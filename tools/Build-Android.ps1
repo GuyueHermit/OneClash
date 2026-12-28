@@ -112,7 +112,7 @@ if(!(Test-Path -LiteralPath $secret)){
 try{
     Copy-Item -Path "$root\res\*" -Destination "$build\res" -Recurse -Force
     Export-OneClashSketches "$project\assets\Sketches.xml" $build
-    foreach($file in @('mark.png','breeze.png')){Copy-Item -LiteralPath "$project\assets\$file" -Destination "$build\res\drawable-nodpi"}
+    foreach($file in @('mark.png','mark_idle.png','mark_linking.png','breeze.png')){Copy-Item -LiteralPath "$project\assets\$file" -Destination "$build\res\drawable-nodpi"}
     foreach($file in @('update-key.txt','LICENSE-mihomo.txt','LICENSE-SnakeYAML.txt')){
         Copy-Item -LiteralPath "$project\vendor\$file" -Destination "$build\common"
     }

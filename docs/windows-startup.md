@@ -2,21 +2,24 @@
 
 先在“设置 → 系统 → 系统信息”查看系统类型。Intel 和 AMD 的 64 位处理器选 x64，骁龙等 ARM 处理器选 ARM64。Windows 11 上两种处理器都有。
 
-## 直接试用兼容版
+## 从旧版迁移
 
-[下载 x64 兼容版](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.4/OneClash-1.2.4-win-x64-compat.zip) · [下载 ARM64 兼容版](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.4/OneClash-1.2.4-win-arm64-compat.zip)
+[下载 x64 离线安装包](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.5/OneClash-1.2.5-win-x64-setup.exe) · [下载 ARM64 离线安装包](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.5/OneClash-1.2.5-win-arm64-setup.exe)
 
-1. 如果已有 OneClash 正在运行，先从托盘退出。退出会断开连接。仅在准备切换版本时执行这一步。
-2. 右键 ZIP，选 **全部解压**，目标选一个新的本地文件夹。保留整个目录，双击里面的 `OneClash.exe`。x64 版旁边有 5 个 DLL，ARM64 版有 4 个。
-3. 两版都包含 .NET 10 桌面运行时。兼容版从程序目录加载窗口组件，采用软件绘制。配置、订阅和虚拟网卡服务沿用原有数据。若原先开启了开机自启，在“设置 → 常规”确认启动项指向当前版本。
+1. 下载并核对对应安装包。若旧版正在运行，请在准备切换时从托盘**退出**。退出会暂时断开代理，直接关闭窗口通常只会收起到托盘。
+2. 双击安装包，完成后从开始菜单打开。安装程序为当前 Windows 账户安装应用、.NET 10 桌面运行库及服务组件。无需另装运行库。单独使用虚拟网卡且尚未安装相应服务时，首次连接会请求授权。
+3. 应用目录是 `%LOCALAPPDATA%\Programs\OneClash\app`。现在可以移动或删除下载的安装包。请保留整个应用目录，通过快捷方式打开。旧版下载文件不会被安装程序删除。
+4. 订阅、规则和设置位于单独的数据目录，已开启的标准开机启动项会切换到安装目录，原有静默选项保留。自定义的启动命令请在「设置 → 常规」核对。
 
-兼容版适合临时目录不可用或显示驱动导致的窗口初始化问题。它也遵守 Windows 应用控制。OneClash 的 EXE 尚无 Authenticode 发布者签名。应用内更新使用独立的签名清单，不能替代 Windows 发布者签名。如果系统提示阻止，请保留安全设置，核对文件来源并咨询设备管理员。
+旧版 1.2.3 和 1.2.4 的单文件程序如果在运行期间被移动，检查更新时可能因为缺少延迟加载的 `System.Formats.Asn1` 组件而提示“无法验证 OneClash 更新信息”。直接安装新版即可。此问题与网络连接错误、清单签名不匹配分别处理。
+
+安装程序会先验证内核、更新组件、服务文件和窗口，再切换程序目录。Windows 客户端和安装包尚无 Authenticode 发布者签名。应用内更新使用独立签名清单。如果系统提示阻止，请保留安全设置，核对文件来源并咨询设备管理员。
 
 ## 查明失败位置
 
-[下载启动检查工具](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.4/OneClash-Check.cmd) · [查看工具源码](../tools/OneClash-Check.cmd) · [核对发布文件 SHA-256](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.4/SHA256SUMS.txt)
+[下载启动检查工具](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.5/OneClash-Check.cmd) · [查看工具源码](../tools/OneClash-Check.cmd) · [核对发布文件 SHA-256](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.5/SHA256SUMS.txt)
 
-将检查工具与原来下载的 EXE 放在同一目录。在确认工具来源和校验值后双击检查工具。它使用 Windows 自带的 PowerShell，只读检查文件、目录和近期本地事件。它不启动待检查的程序、不读取订阅、不请求管理员权限，也不会上传报告。发布版内含 1.2.3 的 x64 独立版和本次三个单文件 EXE 的哈希值。下载器改了文件名时请手动核对。
+将检查工具与原来下载的 EXE 放在同一目录。在确认工具来源和校验值后双击检查工具。它使用 Windows 自带的 PowerShell，只读检查文件、目录和近期本地事件。它不启动待检查的程序、不读取订阅、不请求管理员权限，也不会上传报告。发布版内含 1.2.3 的 x64 独立版和本次 Windows 安装包 的哈希值。下载器改了文件名时请手动核对。
 
 | 观察到的结果 | 建议 |
 | --- | --- |
@@ -37,14 +40,14 @@
 
 ## 本地自检
 
-仅在文件来源和哈希已核对，系统没有提示阻止时使用。打开兼容版所在目录的 PowerShell，以下命令只验证窗口，不连接 VPN，也不读写现有配置。独立版请把文件名改成实际下载的 EXE。
+仅在文件来源和哈希已核对，系统没有提示阻止时使用。打开 PowerShell，以下命令只验证安装后的窗口，不连接 VPN，也不读写现有配置。
 
 ```powershell
-$p = Start-Process -FilePath '.\OneClash.exe' -ArgumentList '--check-startup' -WindowStyle Hidden -Wait -PassThru
+$p = Start-Process -FilePath "$env:LOCALAPPDATA\Programs\OneClash\app\OneClash.exe" -ArgumentList '--check-startup' -WindowStyle Hidden -Wait -PassThru
 '0x{0:X8}' -f $p.ExitCode
 ```
 
-`--check-startup` 从 1.2.4 起可用。它会在屏幕外创建并绘制首页，然后自动退出。`0x00000000` 表示通过，`0x0000001C` 表示窗口检查失败。另有 `--check-engine` 适用于 1.2.3 和 1.2.4，启动一次隔离的 Mihomo 自检进程，`0x00000016` 表示内核自检失败。
+`--check-startup` 从 1.2.4 起可用。它会在屏幕外创建并绘制首页，然后自动退出。`0x00000000` 表示通过，`0x0000001C` 表示窗口检查失败。另有 `--check-engine` 适用于 1.2.3 起的客户端，启动一次隔离的 Mihomo 自检进程，`0x00000016` 表示内核自检失败。
 
 1.2.3 的 `OneClash-1.2.3-win-x64-standalone.exe` 应为 104,945,542 字节，SHA-256 为 `652e8c3585d45c27547fdac470e39e6e6b643c02aff91a49582da0e820899a8b`。在 Windows 11 的隔离测试中，当 `%TEMP%\.net` 被普通文件占用，或临时路径过长时，此包曾分别返回 `0x800080A0`、`0x8000809F`。这些错误发生在窗口创建前。其他机器需要依据实际退出码和日志定位。
 

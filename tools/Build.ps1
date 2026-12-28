@@ -5,7 +5,6 @@ param(
     [switch]$Test,
     [switch]$FullCheck,
     [switch]$Screens,
-    [switch]$Standalone,
     [switch]$Arm64,
     [switch]$SourceArchive
 )
@@ -49,16 +48,8 @@ function Invoke-OneClashTests([string[]]$Options) {
     if ($status -ne 0) { throw "Tests failed, exit $status" }
 }
 . (Join-Path $PSScriptRoot 'WindowsPackages.ps1')
-function Publish-OneClash([bool]$Portable) {
-    $target = if ($Portable) { 'self-contained' } else { 'win-x64' }
-    $folder = Join-Path $output $target
-    $options = @('publish','src','-c','Release','-r','win-x64','--self-contained',$Portable.ToString().ToLowerInvariant(),
-        '-p:PublishSingleFile=true','-p:DebugType=none','-p:RestoreLockedMode=true','-o',$folder)
-    if ($Portable) { $options += @('-p:IncludeNativeLibrariesForSelfExtract=true','-p:EnableCompressionInSingleFile=true') }
-    Invoke-OneClashDotNet $options
-    $file = Join-Path $folder 'OneClash.exe'
-    Test-OneClashDesktop $file "$target/OneClash.exe"
-}
+. (Join-Path $PSScriptRoot 'Setup\Compile.ps1')
+. (Join-Path $PSScriptRoot 'Setup\Test.ps1')
 
 Push-Location -LiteralPath $project
 try {
@@ -101,25 +92,13 @@ try {
             if ($LASTEXITCODE -ne 0) { throw 'Screenshot generation failed.' }
         }
     }
-    Publish-OneClash $false
-    if ($Standalone) { Publish-OneClash $true; Publish-OneClashCompatibility 'win-x64' }
+    Initialize-OneClashWizard
+    Publish-OneClash 'win-x64'
     if ($Arm64) {
         Get-VerifiedAsset 'https://github.com/MetaCubeX/mihomo/releases/download/v1.19.36/mihomo-windows-arm64-v1.19.36.zip' (Join-Path $project 'vendor\mihomo-arm64.zip') '814bfafc43d5d5ddc51b7cf9d8c97f8a083a84b8ba9aab1a002d6ca4a69a96ed'
-        $arm = Join-Path $output 'win-arm64'
-        Invoke-OneClashDotNet @('publish','src','-c','Release','-r','win-arm64','--self-contained','true',
-            '-p:PublishSingleFile=true','-p:DebugType=none','-p:RestoreLockedMode=true','-p:IncludeNativeLibrariesForSelfExtract=true',
-            '-p:EnableCompressionInSingleFile=true','-o',$arm)
-        $stream = [IO.File]::OpenRead((Join-Path $arm 'OneClash.exe'))
-        try {
-            $reader = [IO.BinaryReader]::new($stream)
-            $stream.Position = 60
-            $stream.Position = $reader.ReadUInt32()
-            if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne 0xaa64) { throw 'Wrong ARM64 PE header' }
-        } finally { $stream.Dispose() }
-        if ($Test -or $FullCheck) { Add-Content -LiteralPath $report -Value 'PASS Windows ARM64 cross-publish and PE architecture check (not executed on ARM hardware)' }
-        Publish-OneClashCompatibility 'win-arm64'
+        Publish-OneClash 'win-arm64'
     }
-    & (Join-Path $PSScriptRoot 'Package.ps1') -SourceArchive:$SourceArchive -Standalone:$Standalone -Arm64:$Arm64
+    & (Join-Path $PSScriptRoot 'Package.ps1') -SourceArchive:$SourceArchive -Arm64:$Arm64
 } finally {
     Pop-Location
     foreach ($key in $variables) { [Environment]::SetEnvironmentVariable($key, $prior[$key]) }

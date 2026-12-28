@@ -12,7 +12,7 @@ internal sealed class LocalServer : IDisposable
     public string Url=>$"http://127.0.0.1:{Port}";
     public string Body="";
     public int ProxyRequests;
-    public string? LastRequest;
+    public string? LastRequest,LastAgent,LastAccept;
     public readonly TaskCompletionSource<bool> Hold=new(TaskCreationOptions.RunContinuationsAsynchronously);
     public LocalServer()
     {
@@ -35,11 +35,13 @@ internal sealed class LocalServer : IDisposable
             string? line=await reader.ReadLineAsync();
             if(line==null) return;
             LastRequest=line;
-            static async Task SkipHeaders(StreamReader src)
+            async Task SkipHeaders(StreamReader src)
             {
                 int size=0;
                 while(await src.ReadLineAsync() is {Length:>0} header)
                     if(header.StartsWith("Content-Length:",StringComparison.OrdinalIgnoreCase))int.TryParse(header[15..].Trim(),out size);
+                    else if(header.StartsWith("User-Agent:",StringComparison.OrdinalIgnoreCase))LastAgent=header[11..].Trim();
+                    else if(header.StartsWith("Accept:",StringComparison.OrdinalIgnoreCase))LastAccept=header[7..].Trim();
                 if(size>0&&size<=2*1024*1024)await src.ReadBlockAsync(new char[size],0,size);
             }
             await SkipHeaders(reader);
@@ -61,6 +63,8 @@ internal sealed class LocalServer : IDisposable
                 extra="subscription-userinfo: upload=5; download=23; total=512; expire=2100000000\r\nETag: \"stable\"\r\n";
                 content=Body;
             }
+            if(line.Contains("/generic"))extra+="Content-Type: text/html; charset=utf-8\r\n";
+            if(line.Contains("/redirect-page")){status="302 Found";extra="Location: /bad\r\n";}
             if(line.Contains("/notmodified"))status="304 Not Modified";
             if(line.Contains("/hold")) await Hold.Task.WaitAsync(TimeSpan.FromSeconds(20));
             if(line.Contains("/delay")){await Task.Delay(22);status="204 No Content";content="";}

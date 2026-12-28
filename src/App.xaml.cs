@@ -1,5 +1,4 @@
 using OneClash.UI;
-using System.Security.Principal;
 
 namespace OneClash;
 
@@ -46,7 +45,7 @@ public partial class App : Application
             try{link=ImportLink.Parse(args.Length==2?args[1]:"");}
             catch{MessageBox.Show("导入链接无效，请从订阅页重新复制。","OneClash",MessageBoxButton.OK,MessageBoxImage.Warning);Shutdown(2);return;}
         }
-        string key=@"Local\OneClash."+WindowsIdentity.GetCurrent().User?.Value;
+        string key=SetupGate.DesktopLock;
         try
         {
             _single=new Mutex(false,key);

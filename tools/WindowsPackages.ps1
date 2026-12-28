@@ -1,7 +1,7 @@
 #requires -Version 7.2
 # Loaded by Build.ps1. Exercise the published host, not just the test assembly.
 function Test-OneClashDesktop([string]$File,[string]$Label,[string]$InvalidTemp=''){
-    foreach($command in '--check-startup','--check-engine'){
+    foreach($command in '--check-startup','--check-engine','--setup-verify'){
         $start=[Diagnostics.ProcessStartInfo]::new($File,$command)
         $start.WorkingDirectory=[IO.Path]::GetDirectoryName($File)
         $start.UseShellExecute=$false
@@ -26,64 +26,84 @@ function Test-OneClashDesktop([string]$File,[string]$Label,[string]$InvalidTemp=
     }
 }
 
-function Publish-OneClashCompatibility([ValidateSet('win-x64','win-arm64')][string]$Rid){
-    $folder=Join-Path $output "$Rid-compat"
-    $name="OneClash-$version-$Rid-compat.zip"
-    $zip=Join-Path $output $name
-    $files=@('OneClash.exe','PenImc_cor3.dll','PresentationNative_cor3.dll','vcruntime140_cor3.dll','wpfgfx_cor3.dll')
+function Test-OneClashMachine([string]$File,[int]$Machine) {
+    $stream=[IO.File]::OpenRead($File)
+    try {
+        $reader=[IO.BinaryReader]::new($stream)
+        $stream.Position=60
+        $stream.Position=$reader.ReadUInt32()
+        if($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne $Machine){throw "Unexpected CPU: $File"}
+    } finally { $stream.Dispose() }
+}
+function New-OneClashBridge([string]$Rid,[string]$Payload,[string]$Installer){
+    # OneClash 1.2.4 validates an exact file set when unpacking an update.
+    # Put the same installer at its expected entry point, with unmodified
+    # native files. No release asset contains a portable desktop application.
+    $files=@('PenImc_cor3.dll','PresentationNative_cor3.dll','vcruntime140_cor3.dll','wpfgfx_cor3.dll')
     if($Rid -eq 'win-x64'){$files+='D3DCompiler_47_cor3.dll'}
-    Invoke-OneClashDotNet @('publish','src','-c','Release','-r',$Rid,'--self-contained','true',
-        '-p:OneClashCompatibility=true','-p:IncludeNativeLibrariesForSelfExtract=false','-p:PublishSingleFile=true',
-        '-p:RestoreLockedMode=true','-p:EnableCompressionInSingleFile=true','-p:DebugType=none','-o',$folder)
-    $actual=Get-ChildItem -LiteralPath $folder -Force
-    if(Compare-Object -ReferenceObject $files -DifferenceObject @($actual.Name) -CaseSensitive){throw 'Unexpected compatibility file set'}
     $runtime=[IO.File]::ReadAllText((Join-Path $project 'src\Engine\FolderBundle.cs'))
-    $targetMachine=if($Rid -eq 'win-x64'){0x8664}else{0xaa64}
-    foreach($f in $actual){
-        if($f.PSIsContainer -or $f.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)){throw 'Unexpected entry'}
-        $stream=$f.OpenRead()
-        try{
-            $rd=[IO.BinaryReader]::new($stream)
-            $stream.Position=60
-            $stream.Position=$rd.ReadUInt32()
-            if($rd.ReadUInt32() -ne 0x4550 -or $rd.ReadUInt16() -ne $targetMachine){throw "Incorrect PE machine in $($f.Name)"}
-        }finally{$stream.Dispose()}
-        if($f.Name -eq 'OneClash.exe'){
-            if($f.VersionInfo.FileVersion -ne "$version.0" -or $f.VersionInfo.FileDescription -cne 'OneClash · Windows 兼容版'){
-                throw 'Incorrect executable version or flavor'
-            }
-            continue
-        }
-        $pin='["'+$f.Name+'"]="'+(Get-FileHash -LiteralPath $f.FullName).Hash+'"'
-        if(!$runtime.Contains($pin)){throw "Review SDK runtime digest for $($f.Name)"}
-    }
+    $zip=Join-Path $output "OneClash-$version-$Rid-compat.zip"
     $part=$zip+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
-    [IO.Compression.ZipFile]::CreateFromDirectory($folder,$part,[IO.Compression.CompressionLevel]::Optimal,$false)
+    $archive=[IO.Compression.ZipFile]::Open($part,[IO.Compression.ZipArchiveMode]::Create)
+    try{
+        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$Installer,'OneClash.exe',[IO.Compression.CompressionLevel]::NoCompression)
+        foreach($name in $files) {
+            $path=Join-Path $Payload $name
+            $pin='["'+$name+'"]="'+(Get-FileHash -LiteralPath $path).Hash+'"'
+            if(!$runtime.Contains($pin)){throw "Unexpected runtime library: $name"}
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$path,$name,[IO.Compression.CompressionLevel]::Optimal)
+        }
+    }finally{$archive.Dispose()}
     [IO.File]::Move($part,$zip,$true)
+}
+
+function Publish-OneClash([ValidateSet('win-x64','win-arm64')][string]$Rid){
+    $arch=if($Rid -eq 'win-x64'){'x64'}else{'ARM64'}
+    $machine=if($Rid -eq 'win-x64'){0x8664}else{0xaa64}
+    $scratch=Join-Path $cache ('publish-'+[guid]::NewGuid().ToString('N'))
+    $payload=Join-Path $scratch 'OneClash 程序'
+    $worker=Join-Path $scratch 'worker'
+    $file=Join-Path $output "OneClash-$version-$Rid-setup.exe"
+    Invoke-OneClashDotNet @('publish','tools/TunnelHost','-c','Release','-r',$Rid,"-p:Version=$version",
+        '-p:RestoreLockedMode=true','-o',$worker)
+    $broker=Join-Path $worker 'OneClash.TunnelHost.exe'
+    if(@(Get-ChildItem -LiteralPath $worker -Force).Count -ne 1){throw 'Worker must never depend on desktop files'}
+    $hash=(Get-FileHash -LiteralPath $broker).Hash
+    Invoke-OneClashDotNet @('publish','src','-c','Release','-r',$Rid,'--self-contained','true',
+        '-p:PublishSingleFile=false','-p:RestoreLockedMode=true','-p:DebugType=none',"-p:TunnelHostHash=$hash",'-o',$payload)
+    $exe=Join-Path $payload 'OneClash.exe'
+    $copy=Join-Path $payload 'OneClash.TunnelHost.exe'
+    [IO.File]::Copy($broker,$copy)
+    foreach($path in $exe,$copy){
+        Test-OneClashMachine $path $machine
+        if([Diagnostics.FileVersionInfo]::GetVersionInfo($path).FileVersion -ne "$version.0"){throw "Incorrect file version: $path"}
+    }
+    if((Get-Item -LiteralPath $exe).Length -gt 4MB){throw 'Expected a folder apphost, not a bundled executable'}
     if($Rid -eq 'win-x64'){
-        $scratch=Join-Path $cache ('compatibility-'+[guid]::NewGuid().ToString('N'))
-        $unpacked=Join-Path $scratch '中文 下载 (1)'
-        [IO.Compression.ZipFile]::ExtractToDirectory($zip,$unpacked)
-        $blocked=Join-Path $scratch 'temp'
+        $blocked=Join-Path $scratch 'blocked'
         [void][IO.Directory]::CreateDirectory($blocked)
         [IO.File]::WriteAllText("$blocked\.net",'directory conflict')
-        Test-OneClashDesktop "$unpacked\OneClash.exe" "$Rid-compat ZIP with unavailable .net" $blocked
-        # The privileged broker never loads WPF. It must still work when only
-        # the executable is present. This is unprivileged, no service install.
-        [IO.File]::Move("$unpacked\OneClash.exe","$scratch\OneClash.exe")
-        $p=Start-Process -FilePath "$scratch\OneClash.exe" -ArgumentList '--check-engine' -Wait -WindowStyle Hidden -WorkingDirectory $scratch -PassThru
-        if($p.ExitCode){throw 'Compatibility package cannot run headless without WPF libraries'}
-        $p=Start-Process -FilePath "$scratch\OneClash.exe" -ArgumentList '--check-startup' -Wait -WindowStyle Hidden -WorkingDirectory $scratch -PassThru
-        if($p.ExitCode -ne 28){throw 'Unpacked host must reject missing WPF components'}
-        if($Test -or $FullCheck){Add-Content -LiteralPath $report -Value 'PASS compatibility package rejects missing GUI files, headless engine OK'}
-        # Remove just the temporary files created above and leave any unrecognized files alone.
-        foreach($item in $files){
-            $path=if($item -eq 'OneClash.exe'){"$scratch\$item"}else{"$unpacked\$item"}
-            [IO.File]::Delete($path)
-        }
-        [IO.File]::Delete("$blocked\.net")
-        foreach($d in $unpacked,$blocked,$scratch){[IO.Directory]::Delete($d,$false)}
-    }elseif($Test -or $FullCheck){
-        Add-Content -LiteralPath $report -Value 'PASS win-arm64-compat ZIP PE architecture and native library checks (not executed on ARM hardware)'
+        Test-OneClashDesktop $exe "$Rid folder with unavailable .net and no shared runtime" $blocked
+        $p=Start-Process -FilePath $broker -ArgumentList '--check-engine' -WorkingDirectory $worker -WindowStyle Hidden -PassThru -Wait
+        if($p.ExitCode){throw 'Headless worker self-check failed'}
+        # Prove the desktop refuses a modified service worker before elevation.
+        $stream=[IO.File]::Open($copy,[IO.FileMode]::Append,[IO.FileAccess]::Write)
+        try{$stream.WriteByte(42)}finally{$stream.Dispose()}
+        $p=Start-Process -FilePath $exe -ArgumentList '--check-worker' -WindowStyle Hidden -PassThru -Wait
+        if($p.ExitCode -ne 26){throw 'Modified service worker was accepted'}
+        [IO.File]::Copy($broker,$copy,$true)
+        if($Test -or $FullCheck){Add-Content -LiteralPath $report -Value 'PASS self-contained isolated service worker and tamper rejection'}
     }
+    New-OneClashInstaller -Payload $payload -Target $file -Arch $arch
+    New-OneClashBridge $Rid $payload $file
+    if($Rid -eq 'win-x64'){
+        $p=Start-Process -FilePath $file -ArgumentList '--verify-setup' -WindowStyle Hidden -PassThru -Wait
+        if($p.ExitCode){throw "Windows setup self-check failed: $($p.ExitCode)"}
+        if($Test -or $FullCheck){Add-Content -LiteralPath $report -Value 'PASS x64 installer unpacks and runs worker verification, Mihomo and WPF probes'}
+        if($FullCheck){Test-OneClashLifecycle $payload $scratch}
+    }elseif($Test -or $FullCheck){
+        Add-Content -LiteralPath $report -Value 'PASS ARM64 payload PE architecture, runtime and installer compilation (not executed on ARM hardware)'
+    }
+    # Retain the isolated layout in the local build cache for installer diagnostics.
+    Write-Verbose "Staged $Rid in $scratch"
 }

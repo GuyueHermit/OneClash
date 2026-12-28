@@ -12,7 +12,7 @@ chcp 65001 >nul
  "Write-Host ('Windows 版本号 ' + $build + '    处理器 ' + $cpu);" ^
  "$dir=$env:ONECLASH_CHECK_DIR;" ^
  "$known=@{'OneClash-1.2.3-win-x64-standalone.exe'='652e8c3585d45c27547fdac470e39e6e6b643c02aff91a49582da0e820899a8b'};" ^
- "$bins=@(Get-ChildItem -LiteralPath $dir -Filter 'OneClash*.exe' -File -ErrorAction SilentlyContinue | Where-Object {$_.Name -match '^OneClash(-[0-9.]+-win-(x64|arm64)(-standalone)?)?( \([0-9]+\))?\.exe$'} | Sort-Object LastWriteTime -Descending | Select-Object -First 4);" ^
+ "$bins=@(Get-ChildItem -LiteralPath $dir -Filter 'OneClash*.exe' -File -ErrorAction SilentlyContinue | Where-Object {$_.Name -match '^OneClash(-[0-9.]+-win-(x64|arm64)(-standalone|-setup)?)?( \([0-9]+\))?\.exe$'} | Sort-Object LastWriteTime -Descending | Select-Object -First 4);" ^
  "if(!$bins.Count){Write-Host '同目录未发现 OneClash EXE，跳过文件比对。'};" ^
  "foreach($f in $bins){" ^
  " $name=$f.Name -replace ' \([0-9]+\)(?=\.exe$)','';$result='请按发布页的 SHA256SUMS.txt 核对';" ^
@@ -32,20 +32,20 @@ chcp 65001 >nul
  "try{" ^
  " $tmp=$env:DOTNET_BUNDLE_EXTRACT_BASE_DIR; if(!$tmp){$tmp=Join-Path ([IO.Path]::GetTempPath()) '.net'};" ^
  " if($tmp -match '^([a-zA-Z]:[\\/])'){" ^
- "  if(Test-Path -LiteralPath $tmp -PathType Leaf){Write-Host '解包目录与同名文件冲突，请用兼容版 ZIP。' -ForegroundColor Yellow}" ^
- "  elseif($tmp.Length -ge 245){Write-Host '解包路径过长，建议试用兼容版 ZIP。'}" ^
+ "  if(Test-Path -LiteralPath $tmp -PathType Leaf){Write-Host '解包目录与同名文件冲突，请使用新版安装包。' -ForegroundColor Yellow}" ^
+ "  elseif($tmp.Length -ge 245){Write-Host '解包路径过长，请使用新版安装包。'}" ^
  "  else{Write-Host ('解包路径长度 ' + $tmp.Length + ' 字符，仅检查路径，不测试写入。')}" ^
  " }else{Write-Host '使用自定义或远程解包路径，已跳过。'}" ^
  "}catch{Write-Host '解包路径无法读取。'};" ^
  "$log=Join-Path $env:LOCALAPPDATA 'OneClash\startup.log';" ^
  "if(Test-Path -LiteralPath $log -PathType Leaf){" ^
  " $last=Get-Content -LiteralPath $log -TotalCount 1 -ErrorAction SilentlyContinue;" ^
- " if($last -match '^[0-9T:.Z-]+ OneClash/[0-9.]+ win-(x64|arm64)(-standalone|-compat)? Windows/[0-9]+ [a-z]+ (ok|[a-z0-9_]+/0x[0-9a-f]{8})$'){Write-Host ('上次启动（UTC） '+$last)}" ^
+ " if($last -match '^[0-9T:.Z-]+ OneClash/[0-9.]+ win-(x64|arm64)(-standalone|-compat|-setup)? Windows/[0-9]+ [a-z]+ (ok|[a-z0-9_]+/0x[0-9a-f]{8})$'){Write-Host ('上次启动（UTC） '+$last)}" ^
  "};" ^
  "Write-Host '最近 48 小时内匹配 OneClash 的 Windows 事件（每项最多 4 条）';" ^
  "function Show-Events($label,$channel,$ids){" ^
  " try{" ^
- "  $events=@(Get-WinEvent -FilterHashtable @{LogName=$channel;Id=$ids;StartTime=(Get-Date).AddHours(-48)} -MaxEvents 1500 -ErrorAction Stop | Where-Object {$_.ToXml() -match '(?i)\bOneClash(?:-[0-9.]+-win-(?:x64|arm64)(?:-standalone)?)?(?: \(\d+\))?(?:\.exe\b|\\[^<\\]*\\?[^<\\]*_cor3\.dll\b)'} | Select-Object -First 4);" ^
+ "  $events=@(Get-WinEvent -FilterHashtable @{LogName=$channel;Id=$ids;StartTime=(Get-Date).AddHours(-48)} -MaxEvents 1500 -ErrorAction Stop | Where-Object {$_.ToXml() -match '(?i)\bOneClash(?:-[0-9.]+-win-(?:x64|arm64)(?:-standalone|-setup)?)?(?: \(\d+\))?(?:\.exe\b|\\[^<\\]*\\?[^<\\]*_cor3\.dll\b)'} | Select-Object -First 4);" ^
  "  if(!$events.Count){Write-Host ($label+'  未找到相关记录')};" ^
  "  foreach($event in $events){" ^
  "   $detail=switch($event.Id){3077{'应用控制阻止了文件'}3076{'仅审核'}8004{'AppLocker 阻止了文件'}8003{'仅审核'}1116{'检测记录'}1117{'处理记录'}1026{'.NET 异常'}1000{'应用错误'}1002{'程序未响应'}default{'相关事件'}};" ^

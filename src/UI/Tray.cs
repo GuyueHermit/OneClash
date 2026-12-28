@@ -86,9 +86,14 @@ internal sealed partial class MainShell
         var subtitle=T("",12.3,"HeroSub");
         void Finish(Action act){close();act();}
         var power=PowerCircle(()=>Finish(()=>{if(C.Active==null)BringBack();ToggleConnection();}),title,C.Connected,55);
-        _trayReadout=()=>subtitle.Text=C.Connected&&C.StartedAt is {} t?Duration(DateTimeOffset.Now-t):Client.Describe(C.Prefs.Transport);
+        var status=T("",18,"Ink",true);
+        _trayReadout=()=>
+        {
+            status.Text=C.Connected?(C.Prefs.Transport==Transport.Local?"本地代理":"已连接"):
+                C.Recovering?"重连中":C.Connecting?"连接中":"未连接";
+            subtitle.Text=C.Connected&&C.StartedAt is {} t?Duration(DateTimeOffset.Now-t):Client.Describe(C.Prefs.Transport);
+        };
         _trayReadout();
-        var status=T(C.Connected?(C.Prefs.Transport==Transport.Local?"本地代理":"已连接"):C.Recovering?"重连中":"未连接",18,"Ink",true);
         var details=Click(VStack(status,subtitle.M(top:4)).At(),()=>Finish(BringBack),tip:"打开 OneClash");
         hero.Children.Add(HStack(power,details.M(left:10)).M(left:13));
         Button Entry(string text,string glyph,Action act,string? value=null,bool next=false,bool selected=false,string? hint=null)
@@ -152,8 +157,7 @@ internal sealed partial class MainShell
             if(!_preview)Dispatcher.BeginInvoke(DispatcherPriority.Input,()=>back.Focus());
         }
         PageInto(start);
-        var emblem=new Image{Source=StatusArt.WindowIcon(Status).Decoder!.Frames[^1],Width=22,Height=22};
-        RenderOptions.SetBitmapScalingMode(emblem,BitmapScalingMode.HighQuality);
+        var emblem=ConnectionMark(22);
         var bottom=Columns("auto * auto auto",
             Click(HStack(emblem.M(right:8),T("OneClash",14.5,"Ink",true)),
                 ()=>Finish(BringBack),height:34,padding:Pad(7),tip:"打开 OneClash"),

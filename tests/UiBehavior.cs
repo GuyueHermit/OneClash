@@ -61,8 +61,12 @@ internal static partial class Program
         Expect(!testTray.Visible&&sleeping!=null&&testTray.Text.Contains("未连接"),"hidden notification icon starts disconnected");
         var idleSmall=NativeWindowPixels(s,0);
         var idleLarge=NativeWindowPixels(s,1);
+        var headerArt=Children<System.Windows.Shapes.Rectangle>(s.Root)
+            .Where(x=>x.Width==34).Select(x=>x.Fill).OfType<ImageBrush>().Single();
+        bool LiveArt(LinkState state)=>headerArt.ImageSource is BitmapSource current&&MatchesMark(current,state);
+        Expect(LiveArt(LinkState.Idle),"the sidebar starts with the violet E face");
         bool linking=false;
-        client.Changed+=()=>linking|=s.Status==LinkState.Linking&&s.Icon==StatusArt.WindowIcon(LinkState.Linking)
+        client.Changed+=()=>linking|=s.Status==LinkState.Linking&&LiveArt(LinkState.Linking)&&s.Icon==StatusArt.WindowIcon(LinkState.Linking)
             &&s.TaskbarItemInfo.Overlay==StatusArt.Badge(LinkState.Linking);
         var visual=s.Root;
         visual.Width=1096;visual.Height=730;
@@ -198,6 +202,7 @@ internal static partial class Program
         Expect(client.Catalog.CurrentNode(Routing.Rule)=="回环测试 B"&&client.Active.Selection["手动选择"]=="回环测试 B","batch test never selects its own result");
         Press("概览");Press("开始连接");await Until(()=>client.Connected);
         Expect(client.Connected&&fake.Read()==original,"connect button starts local-only mode");
+        Expect(linking&&LiveArt(LinkState.Online),"the sidebar and taskbar change in sync from yellow G to mint F");
         Expect(linking&&s.Status==LinkState.Online&&s.Icon==StatusArt.WindowIcon(LinkState.Online)&&
             s.TaskbarItemInfo.Overlay==null&&!NativeWindowPixels(s,0).SequenceEqual(idleSmall)&&!NativeWindowPixels(s,1).SequenceEqual(idleLarge),
             "the connection updates small and large native window icons and clears the pinned badge");
@@ -295,6 +300,7 @@ internal static partial class Program
             Expect(client.Runtime?.ProcessId==enginePid && client.History.Count>=60 && client.Traffic.Up>5*1024*1024,"one minute of continuous mixed-port traffic, no restart");
         }
         Press("断开连接");await Until(()=>!client.Connected);
+        Expect(LiveArt(LinkState.Idle),"the sidebar returns to E after disconnection");
         Expect(s.Status==LinkState.Idle&&s.TaskbarItemInfo.Description.Contains("未连接")&&
             NativeWindowPixels(s,0).SequenceEqual(idleSmall)&&NativeWindowPixels(s,1).SequenceEqual(idleLarge),
             "disconnect restores both native window icons and removes old connection details");

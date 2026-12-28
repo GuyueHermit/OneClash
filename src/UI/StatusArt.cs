@@ -77,10 +77,20 @@ internal sealed partial class MainShell
             catch(Exception error) when(!DesktopStartup.Probe && error is not OutOfMemoryException)
             {
                 _artUnavailable=true;
+                _markBrush.ImageSource=Ui.Bitmap("mark.png");
                 C.Log.Add("任务栏图标不可用，已保留窗口标题。","warning");
             }
         }
         UpdateNotification(state);
+    }
+    // The sidebar and tray popup may already be visible when a connection
+    // changes. Share the current large frame, without adding event listeners.
+    readonly ImageBrush _markBrush=new(){Stretch=Stretch.Uniform};
+    internal FrameworkElement ConnectionMark(double size)
+    {
+        var mark=new System.Windows.Shapes.Rectangle{Fill=_markBrush,Width=size,Height=size};
+        RenderOptions.SetBitmapScalingMode(mark,BitmapScalingMode.HighQuality);
+        return mark;
     }
     bool _artUnavailable;
     void UpdateTaskbar(LinkState state)
@@ -88,6 +98,7 @@ internal sealed partial class MainShell
         var icon=StatusArt.WindowIcon(state);
         if(!ReferenceEquals(Icon,icon))
         {
+            _markBrush.ImageSource=icon.Decoder!.Frames.First(f=>f.PixelWidth==256);
             Icon=icon;
             TaskbarItemInfo??=new TaskbarItemInfo();
             TaskbarItemInfo.Overlay=StatusArt.Badge(state);

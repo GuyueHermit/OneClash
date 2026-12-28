@@ -184,6 +184,30 @@ internal static partial class Program
         string link="ss://"+Convert.ToBase64String("aes-128-gcm:example-password"u8)+"@127.0.0.1:8388#Tokyo";
         var imported=await CoreSession.Validate(pkg,vault,Single(Convert.ToBase64String(Encoding.UTF8.GetBytes(link))),prefs,Ct);
         Expect(imported.Nodes.ContainsKey("Tokyo"),"Base64 Shadowsocks subscription");
+        var common=new Profile {Url=server.Url+"/subscription/generic?token=test%2Bonly%3D"};
+        var yaml=await SubscriptionSource.Download(common,false,true,Ct);
+        Expect(yaml.Body==remote.Body&&yaml.Quota.Used==28&&server.LastRequest!.Contains("token=test%2Bonly%3D")&&
+            server.LastAgent=="clash.meta/"+ProductInfo.CoreVersion&&server.LastAccept!.Contains("application/yaml"),
+            "read generic text/html YAML and quota without changing the signed query");
+        foreach(var value in new[]{link,Convert.ToBase64String(Encoding.UTF8.GetBytes("# nodes\n"+link))})
+        {
+            server.Body="\uFEFF  "+value+"\r\n";
+            var generic=await SubscriptionSource.Download(common with {UserAgent="custom/1.0"},false,true,Ct);
+            var parsed=await CoreSession.Validate(pkg,vault,generic,prefs,Ct);
+            Expect(parsed.Nodes.ContainsKey("Tokyo")&&server.LastAgent=="custom/1.0",
+                "Mihomo validates mislabelled plain and Base64 node lists with custom agent");
+        }
+        foreach(var (body,expected) in new[]{("<html><input type=password>never-echo","登录页"),
+            ("\uFEFF \r\n<!DOCTYPE html><title>Just a moment...</title>never-echo","安全验证页"),("<HTML>never-echo","网页")})
+        {
+            server.Body=body;
+            try {await SubscriptionSource.Download(common,false,false,Ct);throw new Exception("HTML accepted");}
+            catch(UserError e){Expect(e.Message.Contains(expected)&&!e.Message.Contains("never-echo")&&!e.Message.Contains("token"),
+                "reject actual pages privately · "+expected);}
+        }
+        try {await SubscriptionSource.Download(common with {Url=server.Url+"/redirect-page"},false,false,Ct);throw new Exception("redirect accepted");}
+        catch(UserError e){Expect(e.Message.Contains("跳转"),"identify redirects to web pages");}
+        server.Body=content;
         var tun=await CoreSession.Validate(pkg,vault,sample,prefs with{ Transport=Transport.Tun,Sniff=true,AllowLan=true,LanPassword="sample-password1"},Ct);
         Expect(tun.Count==2,"TUN and LAN config validation only, no network changes");
         await CoreSession.Validate(pkg,vault,sample,prefs,Ct);

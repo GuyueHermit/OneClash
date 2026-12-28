@@ -1,0 +1,71 @@
+#requires -Version 7.2
+# Compile a per-user setup. The only payload sources are clean publish trees.
+function Initialize-OneClashWizard {
+    $zip=Join-Path $cache 'nsis-3.13.zip'
+    $digest='BA63DFFC4410EE89193E1CB5A41989991BD77C61068DA17E3156D136B7B0B3D8'
+    if(!(Test-Path -LiteralPath $zip)){
+        foreach($mirror in 'netix.dl','downloads','phoenixnap.dl','master.dl'){
+            try{
+                Get-VerifiedAsset "https://$mirror.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip" $zip $digest
+                break
+            }catch{Write-Verbose "$mirror unavailable"}
+        }
+    }
+    if(!(Test-Path -LiteralPath $zip) -or (Get-FileHash -LiteralPath $zip).Hash -ne $digest){
+        throw 'Missing or unverified NSIS 3.13 distribution'
+    }
+    # Do not trust a stale extracted tool just because the archive is pinned.
+    $toolDir=Join-Path $cache ('wizard-'+[guid]::NewGuid().ToString('N'))
+    [IO.Compression.ZipFile]::ExtractToDirectory($zip,$toolDir)
+    $script:wizard=Join-Path $toolDir 'nsis-3.13\makensis.exe'
+    $script:wizardArt=Join-Path $cache 'setup-art'
+    Invoke-OneClashDotNet @('run','--project','tools/Art','-c','Release','--','--setup',$wizardArt)
+    foreach($icon in 'OneClash.ico','Idle.ico'){
+        [IO.File]::Copy((Join-Path $project "assets\$icon"),(Join-Path $wizardArt $icon),$true)
+    }
+}
+
+function New-OneClashInstaller {
+    param([Parameter(Mandatory)][string]$Payload,[Parameter(Mandatory)][string]$Target,
+        [Parameter(Mandatory)][ValidateSet('x64','ARM64')][string]$Arch,[string]$TestHome='')
+    if($TestHome -and ![IO.Path]::GetFullPath($TestHome).StartsWith(
+        [IO.Path]::GetFullPath($cache)+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'QA installation must stay in the build cache'}
+    [IO.File]::WriteAllText((Join-Path $Payload 'OneClash.install'),$version)
+    $files=Get-ChildItem -LiteralPath $Payload -Recurse -File -Force
+    $names=foreach($file in $files){
+        $rel=[IO.Path]::GetRelativePath($Payload,$file.FullName)
+        if($file.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or
+            $rel -cnotmatch '^(?:zh-Hans\\)?[A-Za-z0-9_.-]+\.dll$|^(?:createdump\.exe|OneClash(?:\.TunnelHost)?\.exe|OneClash\.(?:install|deps\.json|runtimeconfig\.json))$'){
+            throw "Unexpected payload file: $rel"
+        }
+        $rel
+    }
+    foreach($folder in (Get-ChildItem -LiteralPath $Payload -Recurse -Directory -Force)){
+        if($folder.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or [IO.Path]::GetRelativePath($Payload,$folder.FullName) -cne 'zh-Hans'){
+            throw 'Unexpected directory in setup payload'
+        }
+    }
+    foreach($item in 'OneClash.exe','OneClash.dll','OneClash.TunnelHost.exe','System.Formats.Asn1.dll','hostfxr.dll','hostpolicy.dll','coreclr.dll','PresentationCore.dll','PresentationFramework.dll'){
+        if($names -cnotcontains $item){throw "Missing $item in setup payload"}
+    }
+    # Emit explicit deletions rather than recursive removal. Leave anything the
+    # user has added, profiles, rules and preferences outside the uninstall set.
+    $index=$Target+'.nsh'
+    $macros=@('!macro CheckTree ROOT','    !insertmacro NoLink "${ROOT}"','    !insertmacro NoLink "${ROOT}\zh-Hans"',
+        '    !insertmacro NoLink "${ROOT}\OneClash.install"','!macroend','!macro RemovePayload ROOT','    !insertmacro CheckTree "${ROOT}"')
+    foreach($name in @($names)+@('Uninstall.exe','LICENSE-NSIS.txt')){$macros+='    Delete "${ROOT}\'+$name+'"'}
+    $macros+='    RMDir "${ROOT}\zh-Hans"','    RMDir "${ROOT}"','!macroend'
+    [IO.File]::WriteAllLines($index,$macros,[Text.UTF8Encoding]::new($true))
+    $size=[Math]::Ceiling(($files|Measure-Object Length -Sum).Sum/1024)
+    $options=@('/V2','/WX','/INPUTCHARSET','UTF8',"/DVERSION=$version","/DARCH=$Arch","/DOUTPUT=$Target",
+        "/DINDEX=$index","/DPAYLOAD=$Payload","/DART=$wizardArt","/DINSTALLED_KB=$size")
+    if($TestHome){$options+="/DQA_HOME=$TestHome"}
+    try{
+        & $wizard @options (Join-Path $project 'tools\Setup\OneClash.nsi')
+        if($LASTEXITCODE -ne 0){throw "Failed to compile setup for $Arch"}
+        $info=[Diagnostics.FileVersionInfo]::GetVersionInfo($Target)
+        if($info.FileVersion -ne "$version.0" -or $info.FileDescription -cne "OneClash · Windows $Arch 安装程序"){
+            throw "Incorrect NSIS metadata: $($info.FileDescription) $($info.FileVersion)"
+        }
+    }finally{[IO.File]::Delete($index)}
+}

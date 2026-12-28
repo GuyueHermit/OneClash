@@ -29,6 +29,7 @@ internal sealed class Vault
         Directory.CreateDirectory(EngineFolder);
     }
 
+#if !ONECLASH_TUNNEL
     public ClientState Load()
     {
         if (!File.Exists(Data) && !File.Exists(Data+".bak")) return new();
@@ -78,4 +79,5 @@ internal sealed class Vault
         using var gzip=new GZipStream(data,CompressionMode.Decompress);
         return JsonSerializer.Deserialize<T>(gzip) ?? throw new InvalidDataException("保存文件无效。");
     }
+#endif
 }

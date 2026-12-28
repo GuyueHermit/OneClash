@@ -2,11 +2,11 @@
 
 中文代理客户端，支持 Windows 和 Android 手机、平板。基于 [Mihomo v1.19.36](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.36)。第一次打开时保持未连接，请添加自己的可信订阅。
 
-[下载 1.2.4](https://github.com/GuyueHermit/OneClash/releases/tag/v1.2.4) · [最新稳定版](https://github.com/GuyueHermit/OneClash/releases/latest) · [OneVPN 服务端](https://github.com/GuyueHermit/OneVPN) · [第三方组件及对应源码](THIRD-PARTY.md)
+[下载 1.2.5](https://github.com/GuyueHermit/OneClash/releases/tag/v1.2.5) · [最新稳定版](https://github.com/GuyueHermit/OneClash/releases/latest) · [OneVPN 服务端](https://github.com/GuyueHermit/OneVPN) · [第三方组件及对应源码](THIRD-PARTY.md)
 
 ![Windows 实时流量与接入方式](docs/desktop.png)
 
-Windows 任务栏和通知区域会一起显示连接状态。断开时是灰蓝色闭眼头像，连接和重连中是杏色眯眼头像，连接成功后是薄荷青笑脸。离线测速会保留断开状态。安卓桌面和应用内使用薄荷青主图标。
+Windows 任务栏、托盘和窗口内的图标会同步切换。断开时是淡紫色闭眼头像，连接中是黄色转圈眼，连接成功后是薄荷青亮眼头像。离线测速保持断开图标。安卓应用内也会切换这三种状态，桌面入口用薄荷青主图标。
 
 ![OneClash 在浅色和深色任务栏上的三种连接状态](docs/status.png)
 
@@ -16,16 +16,16 @@ Windows 任务栏和通知区域会一起显示连接状态。断开时是灰蓝
 
 ## 下载
 
-**Windows 双击后没有窗口？** 请选 [x64 兼容版 ZIP](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.4/OneClash-1.2.4-win-x64-compat.zip) 或 [ARM64 兼容版 ZIP](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.4/OneClash-1.2.4-win-arm64-compat.zip)，右键“全部解压”，打开文件夹内的 `OneClash.exe`。详见[启动检查与错误码](docs/windows-startup.md)。
+**Windows 请下载对应架构的离线安装包。** 退出原有 OneClash 后双击安装，完成后从开始菜单打开。升级保留当前用户的配置，已开启的开机启动项会迁移到安装目录。遇到旧版双击无响应或更新检查失败，可直接安装新版。详见[启动检查与错误码](docs/windows-startup.md)。
 
 | 设备 | 选择一个文件 |
 | --- | --- |
-| Windows x64，Intel / AMD | [独立版，包含运行库](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.4/OneClash-1.2.4-win-x64-standalone.exe) · [轻量版，需要 .NET 10 桌面运行时](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.4/OneClash-1.2.4-win-x64.exe) |
-| Windows ARM64 | [独立版，包含运行库](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.4/OneClash-1.2.4-win-arm64-standalone.exe) |
-| Android 9 及以上，不确定处理器型号 | [通用 APK](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.4/OneClash-1.2.4-android-universal.apk) |
-| Android 分架构包 | [ARM64](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.4/OneClash-1.2.4-android-arm64-v8a.apk) · [ARMv7](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.4/OneClash-1.2.4-android-armeabi-v7a.apk) · [x86_64](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.4/OneClash-1.2.4-android-x86_64.apk) |
+| Windows x64，Intel / AMD | [x64 安装包，含运行库](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.5/OneClash-1.2.5-win-x64-setup.exe) |
+| Windows ARM64 | [ARM64 安装包，含运行库](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.5/OneClash-1.2.5-win-arm64-setup.exe) |
+| Android 9 及以上，不确定处理器型号 | [通用 APK](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.5/OneClash-1.2.5-android-universal.apk) |
+| Android 分架构包 | [ARM64](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.5/OneClash-1.2.5-android-arm64-v8a.apk) · [ARMv7](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.5/OneClash-1.2.5-android-armeabi-v7a.apk) · [x86_64](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.5/OneClash-1.2.5-android-x86_64.apk) |
 
-Windows 独立版是包含运行库的单文件。兼容版也包含运行库，直接从程序目录加载窗口组件，使用软件绘制。请将程序放在固定、可写的目录，并保留兼容版的 DLL 文件。轻量版用 [x64 .NET 10 桌面运行时](https://dotnet.microsoft.com/zh-cn/download/dotnet/10.0)。发布的 EXE 未做 Authenticode 签名，下载后可用 `Get-FileHash` 对照 [SHA-256 清单](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.4/SHA256SUMS.txt)。安卓安装时请核对应用名称和来源，官方 APK 签名证书的 SHA-256 指纹为 `9b61162d659a3110f9039d02af8b30d345ee44719f9aad26b66bee0b5d928f5f`。
+Windows 10 和 11 安装到 `%LOCALAPPDATA%\Programs\OneClash\app`。安装后可移动或删除下载的安装包，请保留程序目录中的文件。GitHub 中 `-standalone.exe`、`-win-x64.exe` 和 `-compat.zip` 是为旧版更新保留的文件名，对应架构的安装程序内容完全相同。发布的 EXE 未做 Authenticode 签名，下载后可用 `Get-FileHash` 对照 [SHA-256 清单](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.5/SHA256SUMS.txt)。安卓安装时请核对应用名称和来源，官方 APK 签名证书的 SHA-256 指纹为 `9b61162d659a3110f9039d02af8b30d345ee44719f9aad26b66bee0b5d928f5f`。
 
 ## 导入并连接
 
@@ -48,13 +48,13 @@ Windows 独立版是包含运行库的单文件。兼容版也包含运行库，
 
 ## 软件更新
 
-- **从 Windows 1.1.0 更新**时，在托盘中完全退出旧版，打开下载的新版。原有订阅和设置沿用，兼容 1.1.0 虚拟网卡服务。已开启开机自启且路径变更时，到「设置 → 常规」点「使用当前版本」。
-- **从 1.2.0 起**，Windows 到「设置 → 内核与关于 → 检查软件更新」，安卓到「设置 → 检查软件更新」。发现新版本后可在应用内下载并确认安装。Windows 在替换文件前检查新版的窗口和内核。兼容版会继续获取兼容版 ZIP，自动更新对应文件，更新时连接会短暂中断。安卓由系统安装器完成确认。桌面「检查内核更新」单独管理 Mihomo。
+- **手动升级**。右键托盘图标退出旧版，运行上面的安装包。即使旧单文件在运行期间被移动、出现“无法验证 OneClash 更新信息”，也无需还原下载目录或删除订阅。已安装的兼容虚拟网卡服务可继续使用。
+- Windows 从「设置 → 内核与关于 → 检查软件更新」下载并确认安装。安装程序先测试运行库、窗口和内核，通过后再切换目录，连接会短暂中断。安卓从「设置 → 检查软件更新」下载，由系统安装器确认安装。桌面「检查内核更新」单独管理 Mihomo。
 - 检查更新从 GitHub 稳定发布读取签名清单。客户端以内置公钥验证 RSA-SHA256 签名，按系统和架构核对文件名、长度与 SHA-256。安卓还检查包名、版本和 APK 签名。下载过程中请保持网络可用。
 
 ## Windows 使用
 
-Windows 首次运行会为当前用户注册 `oneclash://install-config`。在「设置 → 常规」可关闭网页一键导入。需要迁移或卸载时可先关闭此项。
+Windows 安装时为当前用户注册 `oneclash://install-config`，保留已关闭网页导入的选择。可在「设置 → 常规」关闭。通过「已安装的应用」卸载时会移除当前版本的快捷方式、开机启动项和导入关联，保留本机订阅和设置。卸载前可选择是否一起移除虚拟网卡服务。
 
 1. 点击「添加订阅」，粘贴可信服务商的 HTTPS 订阅链接。也可直接拖入 YAML 文件，或选择「粘贴配置」。导入时先交给 Mihomo 校验。
 2. 在「代理节点」点击卡片上的「测速」或右上角的「批量测速」查看延迟。点击下载图标可测单节点下载速度。测速和排序只更新显示结果，点击节点卡片主体才会切换节点。
@@ -81,11 +81,13 @@ Windows 首次运行会为当前用户注册 `oneclash://install-config`。在�
 2. 授权成功后，客户端先检查服务身份、通信和版本，再继续连接。无需重启主窗口或 Windows。以后保留虚拟网卡选项，直接点电源键即可重连。若是已提升权限的程序，也可使用内核直接建立虚拟网卡。
 3. 在「设置 → 网络」中可以提前安装、修复或卸载。维护前请断开虚拟网卡，维护动作需要管理员授权。首次安装后若环境或版本改变导致服务无法启动，请使用「修复」。如有其他账户或软件占用同名服务，应用会保留原服务。
 
-`OneClashTunnel` 为 Windows 按需启动服务，绑定发起安装的 Windows 账户。程序副本安装在 `%ProgramFiles%\OneClash Tunnel`。服务使用系统账户运行，通过本机命名管道接收指定的控制操作，核对调用账户。客户端在发送配置前核对服务进程。服务只运行随版本附带并校验过的内核，用户目录中的桌面内核升级不会替换此副本。连接断开后内核退出，空闲约 45 秒后服务进程停止，服务注册保留。
+`OneClashTunnel` 为 Windows 按需启动服务，绑定发起安装的 Windows 账户。服务组件由桌面端先校验 SHA-256，经管理员确认后独立安装在 `%ProgramFiles%\OneClash Tunnel`。服务使用系统账户运行，通过本机命名管道接收指定的控制操作，核对调用账户。客户端在发送配置前核对服务进程。服务只运行随版本附带并校验过的内核，用户目录中的桌面内核升级不会替换此副本。连接断开后内核退出，空闲约 45 秒后服务进程停止，服务注册保留。
 
 只导入可信来源的配置。建立连接需要将当前配置正文、手选策略和个人规则交给服务。服务专用的 `ServiceData` 目录保存内核和集合缓存，缓存可能含有节点凭据。该目录仅授权管理员与系统访问。卸载服务会删除专用缓存，保留本机订阅、收藏和偏好。
 
 ## Windows 订阅、节点和规则
+
+通用订阅按实际内容识别。即使服务器标注 `text/html`，有效的 YAML、Base64 或节点列表也可以导入。若收到登录或验证页面，请到服务商网站检查账号和订阅状态，必要时改用 Clash / Mihomo 专用链接。不要将带密钥的订阅交给第三方转换网站。
 
 - 支持 Clash / Mihomo YAML、常见 Base64 订阅，以及 SS、VMess、VLESS、Trojan、Hysteria2、TUIC、AnyTLS、SOCKS 和 HTTP(S) 的常用分享格式。链接每行一条。协议扩展各异，复杂传输参数优先用服务商的完整 YAML。文件、粘贴内容与订阅响应上限均为 8 MiB。
 - 订阅默认每 6 小时检查一次，可选仅手动、每 15 分钟至每周等间隔。检查在客户端运行期间执行。若后台更新失败，保留原配置，在 30 分钟内按计划重试。支持 ETag、上次修改时间、自定义 User-Agent。额度与到期时间取决于服务商的响应头。
@@ -121,20 +123,20 @@ Windows 首次运行会为当前用户注册 `oneclash://install-config`。在�
 在 Windows x64 上使用 PowerShell 7.2+，首次构建可将依赖下载到项目的 `.cache` 目录。仅在自己信任的源码目录内执行构建脚本。
 
 ```powershell
-# 桌面端，.NET SDK 10.0.405 和 NuGet 锁文件
-.\tools\Build.ps1 -BootstrapSdk -Test -Standalone -Arm64 -SourceArchive
+# 桌面端，.NET SDK 10.0.405、NuGet 锁文件、NSIS 3.13 离线安装包
+.\tools\Build.ps1 -BootstrapSdk -Test -Arm64 -SourceArchive
 # 额外检查上游版本、全新 GEO 数据、图表和持续传输，导出截图
-.\tools\Build.ps1 -FullCheck -Screens -Standalone -Arm64 -SourceArchive
+.\tools\Build.ps1 -FullCheck -Screens -Arm64 -SourceArchive
 # 安卓开发版，首次下载 JDK、SDK、NDK、Go 工具链和对应内核源码
 .\tools\Build-Android.ps1 -BootstrapSdk -Abi x86_64
 # 构建全部架构和通用 APK
 .\tools\Build-Android.ps1 -BootstrapSdk
 ```
 
-- 输出在 `artifacts\1.2.4`。Android 原生界面使用 Java，JNI 负责传递 VpnService 的文件描述符，Mihomo 作为子进程运行。开发版使用本地生成的测试签名，不能覆盖官方 APK。
+- 输出在 `artifacts\1.2.5`。Android 原生界面使用 Java，JNI 负责传递 VpnService 的文件描述符，Mihomo 作为子进程运行。开发版使用本地生成的测试签名，不能覆盖官方 APK。
 - `tools/Build-MobileEngine.ps1` 中的 Go overlay 是安卓内核相对上游的改动。详细来源、构建选项和许可见[第三方声明](THIRD-PARTY.md)。Windows 直接使用上游压缩包。
 - 发行方使用 `Build-Android.ps1 -Release` 和 `Release.ps1 -Notes '…'` 构建签名文件。私钥不在仓库或源码包中。分支若需独立发布，请替换更新仓库、验证公钥、应用标识和签名身份。
-- 桌面测试使用真实 Mihomo 和本机回环服务。WinINet 只读，代理写入使用测试替身。TUN 测试使用真实命名管道和回环代理替身，无需注册服务或更改操作系统路由。Windows ARM64 经过交叉构建与 PE 校验，尚未在 ARM 电脑上运行。
+- `-FullCheck` 另编译隔离安装向导，验证安装、迁移、回滚与卸载，全程不写入真实安装目录和启动项。桌面测试使用真实 Mihomo 和本机回环服务。WinINet 只读，代理写入使用测试替身。TUN 测试使用真实命名管道和回环代理替身，无需注册服务或更改操作系统路由。Windows ARM64 经过交叉构建与 PE 校验，尚未在 ARM 电脑上运行。
 - 安卓测试在一次性 AOSP x86_64 模拟器执行。启动空白模拟器后执行 `.\tools\Test-Android.ps1 -Serial emulator-5554 -BootstrapSdk`，替换实际的模拟器编号，确保可以运行 `adb.exe`，仅在该模拟器内确认 VPN。测试包使用独立应用 ID、本地开发签名和回环测试流量。覆盖 Android 9、15、16，ARM 真机和华为系统仍需实测。
 - `tests/OneVPN.example.yaml` 从示例配置生成，节点仅指向回环，凭据为占位值，远程规则集替换成本地测试数据。截图来自隔离的测试订阅。
 

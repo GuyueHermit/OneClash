@@ -40,42 +40,41 @@ internal static partial class Program
         }
         var root=Path.Combine(vault.Root,"compat");
         using var bundle=Archive(names);
-        FolderBundle.Unpack(bundle,root);
+        bundle.Position=0;System.IO.Compression.ZipFile.ExtractToDirectory(bundle,root);
         var expected=FolderBundle.Digests(bundle);
         Expect(names.Length==6&&names.All(n=>FolderBundle.Hash(Path.Combine(root,n))==expected[n]),
-            "compatibility update unpacks exactly the signed app and five Windows x64 dependencies");
+            "legacy compatibility update binds the installer and five Windows x64 dependencies");
         try{FolderBundle.CheckRuntime(root);throw new Exception("accepted incorrect runtime libraries");}
         catch(UserError){Expect(true,"corrupt Windows components are rejected before loading WPF");}
-        try{FolderBundle.Unpack(bundle,root);throw new Exception("overwrote populated staging area");}
-        catch(IOException){Expect(true,"updates never reuse an existing extraction directory");}
         foreach(var set in new[] { names.Skip(1),names.Append("extra.exe"),names.Skip(1).Append(names[1]),
             names.Skip(1).Append("../"+names[0]),names.Skip(1).Append("app/"+names[0]) })
         {
             using var invalid=Archive(set);
             var bad=Path.Combine(vault.Root,"malformed");
-            try{FolderBundle.Unpack(invalid,bad);throw new Exception("unexpected archive accepted");}
+            try{FolderBundle.Digests(invalid);throw new Exception("unexpected archive accepted");}
             catch(InvalidDataException) { Expect(!Directory.Exists(bad),"reject missing, duplicate or unexpected package files before writing"); }
         }
-        var dest=Path.Combine(root,"first.bin");
-        var dest2=Path.Combine(root,"second.bin");
-        var stage=dest+".new";
-        var stage2=dest2+".new";
-        File.WriteAllText(dest,"old");File.WriteAllText(dest2,"old2");
-        File.WriteAllText(stage,"new");File.WriteAllText(stage2,"new2");
-        try {ClientUpdate.ReplaceAll([(stage,dest),(stage2,dest2)],()=>throw new IOException());}
-        catch(IOException){}
-        Expect(File.ReadAllText(dest)=="old"&&File.ReadAllText(dest2)=="old2","rollback restores the full set after failed relaunch");
-        File.WriteAllText(stage,"new");File.WriteAllText(stage2,"new2");
-        using(var held=new FileStream(dest2,FileMode.Open,FileAccess.Read,FileShare.None))
+        Expect(SetupGate.StartupMode(@"""C:\Downloads\OneClash-1.2.3-win-x64-standalone.exe"" --startup --silent")==true&&
+            SetupGate.StartupMode(@"""C:\Program Files\OneClash.exe"" --startup")==false&&
+            SetupGate.StartupMode(@"""C:\下载\OneClash-1.2.4-win-arm64-standalone (1).exe"" --startup")==false,
+            "migrate legacy startup opt-in and preserve silent startup after a move");
+        Expect(SetupGate.StartupMode(null)==null&&SetupGate.StartupMode(@"""C:\work\different.exe"" --startup")==null&&
+            SetupGate.StartupMode(@"""C:\work\OneClash.exe"" --startup --more")==null,
+            "never enable autostart or overwrite a custom command during installation");
+        var id=Guid.NewGuid().ToString("N");
+        Expect(SetupGate.ValidRequest(Environment.ProcessId+1,id,"resume")&&SetupGate.ValidRequest(Environment.ProcessId+1,id,"show")&&
+            !SetupGate.ValidRequest(Environment.ProcessId,id,"resume")&&!SetupGate.ValidRequest(-1,id,"resume")&&
+            !SetupGate.ValidRequest(Environment.ProcessId+1,id,"other")&&!SetupGate.ValidRequest(Environment.ProcessId+1,"../x","show"),
+            "legacy and installed update handshakes require a parent, nonce and exact mode");
+        var desktop=@"Local\OneClash.Test."+id;
+        Expect(SetupGate.DesktopIdle(desktop),"fresh installation can proceed");
+        using(var instance=new Mutex(true,desktop))
         {
-            try{ClientUpdate.ReplaceAll([(stage,dest),(stage2,dest2)],()=>throw new InvalidOperationException("unexpected launch"));}
-            catch(IOException){}
-            catch(UnauthorizedAccessException){}
+            try{Expect(!Task.Run(()=>SetupGate.DesktopIdle(desktop)).GetAwaiter().GetResult(),"manual setup refuses to replace running desktop");}
+            finally{instance.ReleaseMutex();}
         }
-        Expect(File.ReadAllText(dest)=="old"&&File.ReadAllText(dest2)=="old2","locked component leaves previous package intact");
-        File.WriteAllText(stage,"new");File.WriteAllText(stage2,"new2");
-        ClientUpdate.ReplaceAll([(stage,dest),(stage2,dest2)],()=>{});
-        Expect(File.ReadAllText(dest)=="new"&&File.ReadAllText(dest2)=="new2"&&!Directory.GetFiles(root,"*.previous").Any(),
-            "successful update commits both files and retires backups");
+        Expect(SetupGate.DesktopIdle(desktop),"desktop exit allows setup to resume");
+        Expect(!SetupGate.InstalledPath.StartsWith(Vault.DefaultDirectory+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)&&
+            Path.GetFileName(SetupGate.InstalledPath)=="OneClash.exe","uninstall target excludes subscription data");
     }
 }

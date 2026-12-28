@@ -16,10 +16,14 @@ if(!(Test-Path -LiteralPath $priv)){throw 'No publishing identity available for 
 $public=[IO.File]::ReadAllText("$root\vendor\update-key.txt").Trim()
 $prefix="OneClash-$version-"
 $files=[ordered]@{}
-$files[$prefix+'win-x64.exe']="$dir\win-x64\OneClash.exe"
-$files[$prefix+'win-x64-standalone.exe']="$dir\self-contained\OneClash.exe"
-$files[$prefix+'win-arm64-standalone.exe']="$dir\win-arm64\OneClash.exe"
 foreach($rid in 'win-x64','win-arm64'){
+    $setup=$prefix+$rid+'-setup.exe'
+    $path=Join-Path $dir $setup
+    $files[$setup]=$path
+    # Earlier clients and OneVPN hard-code their download names. All of
+    # these aliases are byte-identical copies of the offline setup.
+    $files[$prefix+$rid+'-standalone.exe']=$path
+    if($rid -eq 'win-x64'){$files[$prefix+$rid+'.exe']=$path}
     $archive=$prefix+$rid+'-compat.zip'
     $files[$archive]=Join-Path $dir $archive
 }
@@ -54,26 +58,24 @@ $metadata=foreach($entry in $files.GetEnumerator()){
     if($entry.Key.EndsWith('.exe')){
         $details=[Diagnostics.FileVersionInfo]::GetVersionInfo($path)
         if($details.ProductName -ne 'OneClash' -or $details.FileVersion -ne "$version.0"){throw "Wrong version in $path"}
-        $in=[IO.File]::OpenRead($path)
-        try{
-            $rd=[IO.BinaryReader]::new($in);$in.Position=60;$in.Position=$rd.ReadUInt32()
-            $machine=if($entry.Key.Contains('arm64')){0xaa64}else{0x8664}
-            if($rd.ReadUInt32() -ne 0x4550 -or $rd.ReadUInt16() -ne $machine){throw "Unexpected architecture of $path"}
-        }finally{$in.Dispose()}
+        $arch=if($entry.Key.Contains('arm64')){'ARM64'}else{'x64'}
+        if($details.FileDescription -cne "OneClash · Windows $arch 安装程序" -or
+            (Get-Item -LiteralPath $path).Length -gt 200MB){throw "Unexpected installer variant or size: $path"}
     }elseif($entry.Key.EndsWith('-compat.zip')){
         $rid=if($entry.Key.Contains('arm64')){'win-arm64'}else{'win-x64'}
-        $folder="$dir\$rid-compat"
         $verify=[IO.Compression.ZipFile]::OpenRead($path)
         try{
-            $expected=(Get-ChildItem -LiteralPath $folder -File).Name
+            $expected=@('OneClash.exe','PenImc_cor3.dll','PresentationNative_cor3.dll','vcruntime140_cor3.dll','wpfgfx_cor3.dll')
+            if($rid -eq 'win-x64'){$expected+='D3DCompiler_47_cor3.dll'}
             if(Compare-Object $expected @($verify.Entries.FullName) -CaseSensitive){throw "Unexpected entries in $path"}
+            $pins=[IO.File]::ReadAllText("$root\src\Engine\FolderBundle.cs")
             foreach($item in $verify.Entries){
                 $stream=$item.Open()
                 try{$hash=(Get-FileHash -InputStream $stream).Hash}finally{$stream.Dispose()}
-                if($hash -ne (Get-FileHash -LiteralPath (Join-Path $folder $item.Name)).Hash){throw 'Compatibility file changed'}
+                if($item.Name -ceq 'OneClash.exe'){
+                    if($hash -ne (Get-FileHash -LiteralPath $files[$prefix+$rid+'-setup.exe']).Hash){throw 'Unexpected setup inside legacy ZIP'}
+                }elseif(!$pins.Contains('["'+$item.Name+'"]="'+$hash+'"')){throw 'Legacy runtime mismatch'}
             }
-            $info=[Diagnostics.FileVersionInfo]::GetVersionInfo("$folder\OneClash.exe")
-            if($info.FileVersion -ne "$version.0" -or $info.FileDescription -cne 'OneClash · Windows 兼容版'){throw 'Incorrect ZIP build'}
         }finally{$verify.Dispose()}
     }else{
         $result=& $java -jar "$bt\lib\apksigner.jar" verify --print-certs $path

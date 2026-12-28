@@ -18,7 +18,7 @@ internal sealed partial class MainShell
         var info=VStack(
             HStack(Badge("签名已验证","Good","Mint"),T($"Windows {ProductInfo.Platform}  ·  "+ClientUpdate.Label+"  ·  "+Size(release.Asset.Size),13,"Sub").M(left:12)),
             Scroll(P(release.Notes,14,"Ink")).M(top:17),
-            P("下载期间可保持连接。安装前会再次确认。",12.8,"Muted").M(top:14));
+            P("安装包已含运行库。下载时可保持连接，安装前会再次确认。",12.8,"Muted").M(top:14));
         Modal("发现 OneClash "+release.Version,info,()=>
         {
             Dismiss();
@@ -32,7 +32,7 @@ internal sealed partial class MainShell
                     {
                         await ClientUpdate.Prepare(file,release,C.Connected,token);
                         Quit();
-                    },"正在自检并准备重启"),"重启并更新",490,
+                    },"正在检查安装包，请稍候"),"安装并重启",490,
                     leftFooter:Btn("打开下载目录",()=>OpenPath(Path.GetDirectoryName(file)!),"folder","ghost",36,6));
             },"正在下载 OneClash");
         },"下载更新",490,subtitle:"当前版本 "+ProductInfo.Version+"   ·   GitHub 发布");

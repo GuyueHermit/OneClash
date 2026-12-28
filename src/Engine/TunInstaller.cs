@@ -75,14 +75,34 @@ internal static partial class TunService
     }
     [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("SingleFile","IL3000",Justification="An empty assembly location explicitly identifies a bundled executable.")]
     static bool Bundled=>string.IsNullOrEmpty(typeof(Bootstrap).Assembly.Location);
+#if !ONECLASH_TUNNEL
+    internal const string WorkerName="OneClash.TunnelHost.exe";
+    internal static FileStream OpenWorker()
+    {
+        string path=Path.Combine(AppContext.BaseDirectory,WorkerName);
+        string? pin=typeof(TunService).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute),false)
+            .OfType<System.Reflection.AssemblyMetadataAttribute>().SingleOrDefault(a=>a.Key=="TunnelHostHash")?.Value;
+        if(pin?.Length!=64||!File.Exists(path)||File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+            throw new UserError("缺少虚拟网卡服务组件，请重新运行 OneClash 安装包。");
+        // Keep the verified image locked against writes/deletions until the
+        // requested service operation completes. Never elevate the WPF host.
+        var file=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+        try
+        {
+            if(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(file))!=pin||
+               FileVersionInfo.GetVersionInfo(path).FileVersion!=ProductInfo.Version+".0")
+                throw new UserError("虚拟网卡服务组件校验失败，请重新运行 OneClash 安装包。");
+            return file;
+        }
+        catch {file.Dispose();throw;}
+    }
     public static async Task Manage(bool remove)
     {
         if(Conflict)throw new UserError("同名服务已绑定其他账户或路径，未做更改。");
-        if(!Bundled)
-            throw new UserError("请使用 OneClash 的单文件发布版管理 Windows 服务。");
         try
         {
-            using var process=Process.Start(Request(remove,Environment.ProcessPath!,Sid))??throw new UserError("无法启动服务管理程序。");
+            using var verified=await Task.Run(OpenWorker);
+            using var process=Process.Start(Request(remove,verified.Name,Sid))??throw new UserError("无法启动服务管理程序。");
             await process.WaitForExitAsync();
             if(process.ExitCode!=0)
                 throw new UserError(process.ExitCode switch{
@@ -98,6 +118,7 @@ internal static partial class TunService
         }
         catch(Win32Exception e) when(e.NativeErrorCode==1223){throw new UserError("已取消授权，未更改当前接入方式。");}
     }
+#else
     internal static int Handle(string action,string raw)
     {
         try
@@ -204,4 +225,5 @@ internal static partial class TunService
                 Directory.Delete(Data);
         }
     }
+#endif
 }

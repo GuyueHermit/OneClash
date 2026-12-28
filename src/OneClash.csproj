@@ -16,46 +16,36 @@
     <Company>OneClash</Company>
     <Product>OneClash</Product>
     <Description>OneClash · Mihomo 桌面客户端</Description>
-    <Version>1.2.4</Version>
+    <Version>1.2.5</Version>
     <!-- Rebuilding a source archive, including inside a different checkout,
          must not change the public version or embed a parent repository URL. -->
     <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
-    <DefineConstants Condition="'$(SelfContained)' == 'true'">$(DefineConstants);ONECLASH_STANDALONE</DefineConstants>
-    <DefineConstants Condition="'$(OneClashCompatibility)' == 'true'">$(DefineConstants);ONECLASH_COMPAT</DefineConstants>
-    <Description Condition="'$(OneClashCompatibility)' == 'true'">OneClash · Windows 兼容版</Description>
-    <AssemblyTitle Condition="'$(OneClashCompatibility)' == 'true'">OneClash · Windows 兼容版</AssemblyTitle>
+    <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
+    <PublishSingleFile>false</PublishSingleFile>
     <AssemblyName>OneClash</AssemblyName>
     <StartupObject>OneClash.Bootstrap</StartupObject>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
-    <NuGetLockFilePath Condition="'$(PublishSingleFile)' == 'true'">packages.publish.lock.json</NuGetLockFilePath>
+    <NuGetLockFilePath Condition="'$(RuntimeIdentifier)' == 'win-x64'">packages.publish.lock.json</NuGetLockFilePath>
     <NuGetLockFilePath Condition="'$(RuntimeIdentifier)' == 'win-arm64'">packages.arm64.lock.json</NuGetLockFilePath>
     <DebugType>embedded</DebugType>
     <NuGetAudit>true</NuGetAudit>
   </PropertyGroup>
-  <Target Name="CheckCompatibilityDistribution" BeforeTargets="PrepareForBuild"
-          Condition="'$(OneClashCompatibility)' == 'true'">
-    <Error Condition="'$(PublishSingleFile)' != 'true' Or '$(SelfContained)' != 'true' Or '$(IncludeNativeLibrariesForSelfExtract)' == 'true'"
-           Text="The compatibility package needs the self-contained app with Windows Desktop native libraries alongside it." />
+  <Target Name="CheckDesktopDistribution" BeforeTargets="PrepareForPublish">
+    <Error Condition="'$(PublishSingleFile)' == 'true' Or '$(SelfContained)' != 'true' Or '$(TunnelHostHash)' == ''"
+           Text="Use tools/Build.ps1 to publish the desktop folder with its pinned tunnel helper and private runtime." />
   </Target>
+  <Import Project="Engine.props" />
   <ItemGroup>
-    <PackageReference Include="YamlDotNet" Version="18.1.2" />
-    <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.16" />
     <Resource Include="..\assets\OneClash.ico" Link="Art\OneClash.ico" />
     <Resource Include="..\assets\Idle.ico" Link="Art\Idle.ico" />
     <Resource Include="..\assets\Linking.ico" Link="Art\Linking.ico" />
     <Resource Include="..\assets\mark.png" Link="Art\mark.png" />
     <Resource Include="..\assets\breeze.png" Link="Art\breeze.png" />
     <Resource Include="..\assets\mascot.png" Link="Art\mascot.png" />
-    <EmbeddedResource Condition="'$(RuntimeIdentifier)' != 'win-arm64'" Include="..\vendor\mihomo.zip" LogicalName="OneClash.PackedCore" />
-    <EmbeddedResource Condition="'$(RuntimeIdentifier)' == 'win-arm64'" Include="..\vendor\mihomo-arm64.zip" LogicalName="OneClash.PackedCore" />
     <EmbeddedResource Include="..\assets\Sketches.xml" LogicalName="OneClash.Sketches" />
     <EmbeddedResource Include="..\vendor\update-key.txt" LogicalName="OneClash.UpdateKey" />
-    <EmbeddedResource Include="..\vendor\LICENSE-mihomo.txt" LogicalName="OneClash.MihomoLicense" />
-    <EmbeddedResource Include="..\vendor\LICENSE-YamlDotNet.txt" LogicalName="OneClash.YamlLicense" />
-    <EmbeddedResource Include="..\vendor\LICENSE-dotnet.txt" LogicalName="OneClash.RuntimeLicense" />
-    <EmbeddedResource Include="..\vendor\LICENSE-WindowsDesktop.txt" LogicalName="OneClash.DesktopLicense" />
-    <EmbeddedResource Include="..\vendor\NOTICES-dotnet.txt" LogicalName="OneClash.RuntimeNotices" />
+    <AssemblyMetadata Include="TunnelHostHash" Value="$(TunnelHostHash)" Condition="'$(TunnelHostHash)' != ''" />
     <InternalsVisibleTo Include="OneClash.Tests" />
   </ItemGroup>
 </Project>

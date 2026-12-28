@@ -1,0 +1,16 @@
+namespace OneClash;
+
+internal static partial class Bootstrap
+{
+    public static int Main(string[] args)
+    {
+        if(args is [var command,var sid] && command is "--tun-service" or "--tun-install" or "--tun-uninstall")
+            return TunService.Handle(command,sid);
+        if(args is ["--check-engine"])
+        {
+            try {VerifyDistribution().GetAwaiter().GetResult();return 0;}
+            catch {return 22;}
+        }
+        return 2;
+    }
+}

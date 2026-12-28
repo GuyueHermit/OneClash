@@ -121,7 +121,7 @@ final class Design {
         round(e,well,11,0);pad(e,13,11,13,11);return e;
     }
     ImageView mark(){
-        ImageView v=new ImageView(c);v.setImageResource(R.drawable.mark);v.setScaleType(ImageView.ScaleType.FIT_CENTER);return v;
+        ImageView v=new ImageView(c);v.setImageResource(c.app.statusMark());v.setScaleType(ImageView.ScaleType.FIT_CENTER);return v;
     }
     LinearLayout segment(String[] names,int selected,java.util.function.IntConsumer action){
         LinearLayout strip=round(row(),well,12,0);pad(strip,4,4,4,4);

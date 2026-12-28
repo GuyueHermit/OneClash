@@ -194,8 +194,7 @@ internal sealed partial class MainShell : Window
     void Maximize()=>WindowState=WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized;
     void Sidebar()
     {
-        var mark=new Image{Source=Bitmap("mark.png"),Width=34,Height=34};
-        RenderOptions.SetBitmapScalingMode(mark,BitmapScalingMode.HighQuality);
+        var mark=ConnectionMark(34);
         var brand=T("OneClash",21.8,"Ink",true);
         brand.FontWeight=FontWeights.Bold;
         var heading=Box(HStack(mark.M(right:10),brand).At(Horizontal.Center),"Clear",0);

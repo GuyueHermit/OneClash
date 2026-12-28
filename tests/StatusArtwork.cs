@@ -29,6 +29,22 @@ internal static partial class Program
         return pixels;
     }
 
+    static bool MatchesMark(BitmapSource source,LinkState state)
+    {
+        var image=new FormatConvertedBitmap(source,PixelFormats.Bgra32,null,0);
+        var color=new byte[4];
+        image.CopyPixels(new Int32Rect(0,0,1,1),color,4,0);
+        if(color[3]>8)return false;
+        image.CopyPixels(new Int32Rect(image.PixelWidth/2,image.PixelHeight/3,1,1),color,4,0);
+        return color[3]>=245&&state switch
+        {
+            LinkState.Idle=>color[0]>200&&color[2] is >135 and <200&&color[1] is >145 and <205,
+            LinkState.Linking=>color[2]>220&&color[1]>155&&color[0]<95,
+            LinkState.Online=>color[2]<100&&color[1]>195&&color[0]>175,
+            _=>false
+        };
+    }
+
     static void CheckTaskbar(MainShell shell)
     {
         shell.ShowInTaskbar=false;
@@ -41,13 +57,17 @@ internal static partial class Program
         foreach(var state in Enum.GetValues<LinkState>())
         {
             var frame=StatusArt.WindowIcon(state);
-            var native=sizes.Take(12).All(size=>{
+            // The 256 px PNG is the large WPF/Explorer frame. Drawing.Icon
+            // treats its zero width byte as a fallback when picking a tray size.
+            var native=sizes.Where(size=>size<256).All(size=>{
                 using var icon=StatusArt.TrayIcon(state,size);
                 var bitmap=SnapshotIcon(icon.Handle);
-                return bitmap.PixelWidth==size&&bitmap.PixelHeight==size;
+                return bitmap.PixelWidth==size&&bitmap.PixelHeight==size&&MatchesMark(bitmap,state);
             });
-            Expect(frame.IsFrozen&&frame.Decoder!.Frames.Select(f=>f.PixelWidth).Order().SequenceEqual(sizes)&&native,
-                "WPF and native tray icon frames match at each DPI: "+state);
+            var frames=frame.Decoder!.Frames;
+            Expect(frame.IsFrozen&&frames.Select(f=>f.PixelWidth).Order().SequenceEqual(sizes)&&
+                frames.All(f=>f.PixelHeight==f.PixelWidth&&MatchesMark(f,state))&&native,
+                "WPF and native tray icons match the selected color and have clear corners at every size: "+state);
         }
     }
 

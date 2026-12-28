@@ -16,6 +16,7 @@ public final class Tunnel extends VpnService {
     private int recoveryAttempts;
     private long lastFailure;
     private int generation;
+    boolean stopping(){return closing;}
     boolean alwaysOn(){
         if(Build.VERSION.SDK_INT>=29)try{return isAlwaysOn();}catch(RuntimeException ignored){}
         return systemStarted;
@@ -34,6 +35,7 @@ public final class Tunnel extends VpnService {
         PendingIntent stop=PendingIntent.getService(this,2,new Intent(this,Tunnel.class).setAction(STOP),
             PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
         Notification.Builder builder=new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.status).setContentTitle("OneClash")
+            .setLargeIcon(android.graphics.drawable.Icon.createWithResource(this,app.statusMark()))
             .setContentText(text).setContentIntent(mainIntent()).setOngoing(true).setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_SERVICE).setColor(0xff00a69c);
         if(!alwaysOn())builder.addAction(new Notification.Action.Builder(null,"断开",stop).build());

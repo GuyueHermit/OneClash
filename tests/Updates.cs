@@ -42,14 +42,14 @@ internal static partial class Program
             return JsonSerializer.SerializeToUtf8Bytes(new{payload=data,signature});
         }
         var release=ClientUpdate.Parse(Sign(),pub);
-        Expect(release.Newer&&release.Notes=="测试"&&release.Url==ClientUpdate.Repository+"/releases/download/v2.0.0/OneClash-2.0.0-win-x64.exe",
+        Expect(release.Newer&&release.Notes=="测试"&&release.Url==ClientUpdate.Repository+"/releases/download/v2.0.0/OneClash-2.0.0-win-x64-setup.exe",
             "signed release selects the right architecture and fixed download host");
         Expect(!ClientUpdate.Parse(Sign(ProductInfo.Version),pub).Newer&&!ClientUpdate.Parse(Sign("0.9.0"),pub).Newer,
             "updates never downgrade the client");
         foreach(string type in new[]{"win-x64-compat","win-arm64-compat"})
         {
             var zip=ClientUpdate.Parse(Sign(variant:type),pub,type);
-            Expect(zip.Newer&&zip.Asset.Name=="OneClash-2.0.0-"+type+".zip","compatibility installs stay on signed "+type+" ZIP updates");
+            Expect(zip.Newer&&zip.Asset.Name=="OneClash-2.0.0-"+type+".zip","legacy updater can verify signed setup in "+type+" ZIP");
             await Reject(()=>Task.FromResult(ClientUpdate.Parse(Sign(variant:"win-x64-standalone"),pub,type)),"no switch back to a self-extracting EXE");
         }
         await Reject(()=>Task.FromResult(ClientUpdate.Parse(Sign(bad:true),pub)),"reject changed signatures");
@@ -63,19 +63,20 @@ internal static partial class Program
         await Reject(()=>Send([..content,42]),"reject excess bytes");
         await Reject(()=>Send(new byte[content.Length]),"reject same-size corruption");
         Expect(File.ReadAllBytes(target).SequenceEqual(content)&&!Directory.GetFiles(vault.Root,"*.part").Any(),"only verified data becomes available");
-        var stage=target+".new";
-        File.WriteAllText(stage,"new");
-        try {ClientUpdate.Replace(stage,target,_=>throw new InvalidOperationException());}
-        catch(InvalidOperationException){}
-        Expect(File.ReadAllBytes(target).SequenceEqual(content),"atomic update rolls back on failed relaunch");
-        File.WriteAllText(stage,"updated");
-        ClientUpdate.Replace(stage,target,path=>Expect(path==target&&File.ReadAllText(path)=="updated","atomic update targets the same executable path"));
+        var old=ClientUpdate.Parse(Sign("1.2.4",variant:"win-x64-standalone"),pub);
+        Expect(!old.Newer,"stale signed feed is readable before the first setup release");
+        await Reject(()=>Task.FromResult(ClientUpdate.Parse(Sign("2.0.0",variant:"win-x64-standalone"),pub)),
+            "installed clients cannot install a future portable build");
+        await Reject(()=>Task.FromResult(ClientUpdate.Parse(Sign("2.0.0",variant:"win-arm64-setup"),pub)),
+            "refuse a setup intended for another processor");
+        try {ClientUpdate.Parse(" <html>private contents"u8.ToArray(),pub);throw new Exception("HTML manifest accepted");}
+        catch(UserError e){Expect(e.Message.Contains("网页")&&!e.Message.Contains("private"),"distinguish an HTML update response from a bad signature");}
     }
     static async Task CheckPublished(string? file)
     {
         var release=file==null?await ClientUpdate.Latest(Ct):ClientUpdate.Parse(File.ReadAllBytes(file));
         Expect(release.Version==ProductInfo.Version&&!release.Newer,"published manifest validates with embedded production public key");
-        foreach(string variant in new[]{"win-x64","win-x64-standalone","win-arm64-standalone","win-x64-compat","win-arm64-compat"})
+        foreach(string variant in new[]{"win-x64-setup","win-arm64-setup","win-x64","win-x64-standalone","win-arm64-standalone","win-x64-compat","win-arm64-compat"})
         {
             var selected=ClientUpdate.Parse(release.Envelope,null,variant);
             using var http=new HttpClient{Timeout=TimeSpan.FromMinutes(6)};

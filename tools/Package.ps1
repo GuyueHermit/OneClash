@@ -1,20 +1,19 @@
 #requires -Version 7.2
 [CmdletBinding()]
-param([switch]$SourceArchive,[switch]$Standalone,[switch]$Arm64)
+param([switch]$SourceArchive,[switch]$Arm64)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $project = Split-Path -Parent $PSScriptRoot
 $version = ([xml](Get-Content -LiteralPath (Join-Path $project 'src\OneClash.csproj') -Raw)).Project.PropertyGroup.Version
 $output = Join-Path $project "artifacts\$version"
-$files = @('win-x64/OneClash.exe')
-if ($Standalone) { $files += 'self-contained/OneClash.exe',"OneClash-$version-win-x64-compat.zip" }
-if ($Arm64) { $files += 'win-arm64/OneClash.exe',"OneClash-$version-win-arm64-compat.zip" }
+$files = @("OneClash-$version-win-x64-setup.exe","OneClash-$version-win-x64-compat.zip")
+if ($Arm64) { $files += "OneClash-$version-win-arm64-setup.exe","OneClash-$version-win-arm64-compat.zip" }
 if ($SourceArchive) {
     $name = "OneClash-$version-source.zip"
     $archive = Join-Path $output $name
     $temp = $archive + '.' + [Guid]::NewGuid().ToString('N') + '.part'
-    $entries = @('README.md','THIRD-PARTY.md','.gitignore','global.json','assets/Sketches.xml','assets/mark.png','assets/OneClash.ico','assets/Idle.ico','assets/Linking.ico','assets/breeze.png','assets/mascot.png')
+    $entries = @('README.md','THIRD-PARTY.md','.gitignore','global.json','assets/Sketches.xml','assets/mark.png','assets/mark_idle.png','assets/mark_linking.png','assets/OneClash.ico','assets/Idle.ico','assets/Linking.ico','assets/breeze.png','assets/mascot.png')
     $entries += 'assets/masters/OneClash.png','assets/masters/Idle.png','assets/masters/Linking.png'
     $entries += 'vendor/update-key.txt','tests/OneVPN.example.yaml','tools/OneClash-Check.cmd','docs/windows-startup.md'
     foreach ($folder in @('src','tests','tools','vendor','android','docs')) {
@@ -24,7 +23,7 @@ if ($SourceArchive) {
             if ($entry -match '/(bin|obj)/') { continue }
             if ($entry -match '^(android|tests/mobile)/.+\.(c|java|xml)$' -or
                 $entry -match '^docs/(desktop|phone|tablet|nodes|tray|status)\.png$' -or
-                $entry -match '^(src|tests|tools)/.+(\.cs|\.csproj|\.xaml|\.ps1|\.manifest|\.lock\.json)$' -or
+                $entry -match '^(src|tests|tools)/.+(\.cs|\.csproj|\.xaml|\.ps1|\.manifest|\.props|\.nsi|\.lock\.json)$' -or
                 $entry -match '^vendor/(LICENSE|NOTICES)-[^/]+\.txt$') { $entries += $entry }
         }
     }

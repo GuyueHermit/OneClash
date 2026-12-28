@@ -134,6 +134,7 @@ internal sealed class ChildJob : IDisposable
     public void Dispose()=>handle.Dispose();
 }
 
+#if !ONECLASH_TUNNEL
 internal sealed record ProxyValues(int Flags,string Server,string Bypass,string Pac)
 {
     public bool Enabled=>(Flags&2)!=0;
@@ -279,3 +280,4 @@ internal sealed class ProxyLease(Vault vault,IProxyBackend backend,bool watch)
         if(File.Exists(vault.CrashRecord)) new ProxyLease(vault,new InternetOptions(),false).Restore(id);
     }
 }
+#endif

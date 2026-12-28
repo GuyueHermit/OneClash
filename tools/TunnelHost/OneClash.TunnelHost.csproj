@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Only this service worker is an independent image. It has no desktop
+       entry point and never uses the user's profile database or WPF. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ApplicationIcon>..\..\assets\OneClash.ico</ApplicationIcon>
+    <Company>OneClash</Company>
+    <Product>OneClash Tunnel</Product>
+    <Description>OneClash · 虚拟网卡服务</Description>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <PlatformTarget Condition="'$(RuntimeIdentifier)' != 'win-arm64'">x64</PlatformTarget>
+    <PlatformTarget Condition="'$(RuntimeIdentifier)' == 'win-arm64'">ARM64</PlatformTarget>
+    <DefineConstants>$(DefineConstants);ONECLASH_TUNNEL</DefineConstants>
+    <DefineConstants Condition="'$(RuntimeIdentifier)' == 'win-arm64'">$(DefineConstants);ONECLASH_ARM64</DefineConstants>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <NuGetLockFilePath Condition="'$(RuntimeIdentifier)' == 'win-arm64'">packages.arm64.lock.json</NuGetLockFilePath>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>false</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+  <Import Project="..\..\src\Engine.props" />
+  <ItemGroup>
+    <Compile Include="..\..\src\GlobalUsings.cs;..\..\src\Distribution.cs" />
+    <Compile Include="..\..\src\Engine\*.cs" Exclude="..\..\src\Engine\Client*.cs;..\..\src\Engine\Backup.cs;..\..\src\Engine\ImportLink.cs;..\..\src\Engine\DownloadTest.cs;..\..\src\Engine\FolderBundle.cs;..\..\src\Engine\Setup*.cs" />
+  </ItemGroup>
+</Project>

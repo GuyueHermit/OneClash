@@ -47,6 +47,28 @@ public final class MobileChecks extends Activity {
             app=(OneClash)getApplication();
             waitFor(()->app.working.isEmpty(),30);
             if(app.failed)throw new IllegalStateException();
+            android.graphics.drawable.AdaptiveIconDrawable launcher=(android.graphics.drawable.AdaptiveIconDrawable)
+                app.getDrawable(R.mipmap.ic_launcher);
+            ok(launcher.getForeground()!=null&&launcher.getBackground()!=null&&
+                (Build.VERSION.SDK_INT<33||launcher.getMonochrome()!=null),"adaptive launcher includes the themed icon on Android 13+");
+            int[] files={R.drawable.mark_idle,R.drawable.mark_linking,R.drawable.mark};
+            int[] hair={0xffa6afe3,0xfffeca32,0xff38efdb};
+            for(int i=0;i<files.length;i++){
+                android.graphics.Bitmap mark=android.graphics.BitmapFactory.decodeResource(app.getResources(),files[i]);
+                ok(mark.getWidth()==256&&mark.getHeight()==256&&mark.getPixel(0,0)==0&&mark.getPixel(128,85)==hair[i],
+                    "transparent status mark "+i+" uses the expected hair color");
+                mark.recycle();
+            }
+            Profile generic=new Profile();
+            generic.title="Generic";generic.body=Util.subscription(origin+"generic");
+            Engine.validate(app,generic,app.state);
+            ok(generic.index.nodes.containsKey("Generic"),"generic Base64 with a leading comment and HTML MIME label");
+            ok(Util.subscription(origin+"wrong-mime").startsWith("proxies:"),"accept mislabeled YAML");
+            for(String kind:new String[]{"login","challenge"}){
+                try{Util.subscription(origin+kind);throw new AssertionError("HTML accepted");}
+                catch(Util.Problem e){ok(e.getMessage().contains(kind.equals("login")?"登录页":"安全验证页")&&
+                    !e.getMessage().contains("never-echo"),"classify HTML privately "+kind);}
+            }
             Profile example=new Profile();
             example.title="Example";example.body=Util.asset(app,"OneVPN.example.yaml");
             example.selected.put("OneVPN","Trojan TLS");
@@ -63,6 +85,7 @@ public final class MobileChecks extends Activity {
             if(app.state.profiles.isEmpty())serial(()->app.add("OneVPN",origin+"a","",true,0));
             for(Profile p:app.state.profiles)if(!p.url.startsWith(origin))throw new IllegalStateException("fixture profiles only");
             if(app.service!=null){app.service.requestStop();waitFor(()->app.service==null,15);}
+            ok(app.statusMark()==R.drawable.mark_idle,"offline logo E");
             String first=app.state.profiles.get(0).id;
             String name="手动选择",b="回环节点 B";
             serial(()->{
@@ -76,6 +99,7 @@ public final class MobileChecks extends Activity {
             ok(app.state.active().index.sets.contains("onevpn-domestic"),"DNS references survive import");
             runOnUiThread(()->startForegroundService(new Intent(this,Tunnel.class).setAction(Tunnel.START)));
             waitFor(()->app.online(),55);
+            ok(app.statusMark()==R.drawable.mark,"active tunnel uses logo F");
             Engine old=app.connected;
             ok(old.index.selected(app.state.mode).equals(b),"selected B after reloading encrypted state");
             serial(()->app.rules(other,Collections.singletonList("DOMAIN,isolated.example,REJECT")));
@@ -97,11 +121,15 @@ public final class MobileChecks extends Activity {
                 "subscription-scoped overrides, favorites, manual choices and refresh");
             serial(()->app.favorite(b));
             // Simulate an engine exit, not a user's disconnect.
-            old.close();waitFor(()->app.connected!=old&&app.online(),35);
+            old.close();
+            waitFor(()->app.statusMark()==R.drawable.mark_linking,15);
+            ok(!app.online(),"tunnel recovery uses logo G");
+            waitFor(()->app.connected!=old&&app.online(),35);
             ok(app.connected.index.selected("rule").equals(b),"foreground VPN recovers child failure with the same choice");
             app.service.requestStop();
             waitFor(()->app.service==null&&app.connected==null,10);Thread.sleep(3200);
-            ok(app.service==null&&app.connected==null,"manual stop prevents reconnect");
+            ok(app.service==null&&app.connected==null&&app.statusMark()==R.drawable.mark_idle,
+                "manual stop restores E and prevents reconnect");
             serial(()->{app.use(other);app.use(first);app.prefs(true,"light",Util.TEST_URL);});
             ok(app.state.active().index.sets.contains("onevpn-domestic")&&app.state.active().rules.isEmpty(),"switching twice restores A rules");
             android.util.Log.i("OneClashQA","SUCCESS "+checks+" Android checks");

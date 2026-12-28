@@ -13,10 +13,20 @@ final class Links {
     }
     static JSONObject parse(String value)throws Exception{
         String input=value;
-        if(input.length()>16&&input.indexOf(':')<0&&input.indexOf(' ')<0){
+        if(input.length()>16&&input.indexOf(':')<0){
             try{input=decode(input);}catch(IllegalArgumentException e){return null;}
         }
-        if(!input.matches("(?is)^[a-z0-9+.-]{2,15}://.*"))return null;
+        if(input.startsWith("\uFEFF"))input=input.substring(1).trim();
+        int start=0;
+        while(start<input.length()){
+            char c=input.charAt(start);
+            if(Character.isWhitespace(c)){start++;continue;}
+            if(c!='#')break;
+            int end=input.indexOf('\n',start);
+            if(end<0)return null;
+            start=end+1;
+        }
+        if(!input.substring(start,Math.min(start+18,input.length())).matches("(?is)^[a-z0-9+.-]{2,15}://.*"))return null;
         JSONArray result=new JSONArray();Set<String> names=new HashSet<>();
         for(String entry:input.split("\\r?\\n")){
             String line=entry.trim();

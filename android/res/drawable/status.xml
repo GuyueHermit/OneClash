@@ -1,4 +1,27 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#FFFFFFFF" android:pathData="M12,1 L22,5 L22,10 Q22,18 12,23 Q2,18 2,10 L2,5 Z M10,16 L18,8 L16.6,6.6 L10,13.2 L7.4,10.6 L6,12 Z" android:fillType="evenOdd"/>
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="400" android:viewportHeight="400">
+    <!-- Single-color silhouette for Android's status bar and themed launchers.
+         The small gaps at the clips and the face are transparent. -->
+    <group android:translateX="-93.5" android:translateY="-22.75">
+        <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+            android:pathData="M257,116 C221,50 341,6 348,56 C351,81 282,63 307,110
+              Q340,114 360,130 L359,127 Q357,121 365,118
+              L393,108 Q402,104 406,112 L418,137
+              C518,207 477,413 391,410 C340,408 344,332 378,359
+              C398,375 400,337 374,336 C335,371 250,371 213,336
+              C187,337 189,375 209,359 C243,332 247,408 196,410
+              C110,413 69,207 169,137 L181,112 Q185,104 194,108
+              L222,118 Q230,121 228,127 L227,131 Q241,121 257,116 Z
+              M176,190 L199,136 L211,141 L188,196 Z
+              M411,190 L388,136 L376,141 L399,196 Z
+              M218,215 Q243,247 274,243 L317,266 L317,237
+              Q344,250 386,255 C406,373 182,372 200,248 Z" />
+        <path android:fillColor="#FFFFFFFF"
+            android:pathData="M222,284 C222,250 259,250 259,284 C259,318 222,318 222,284 Z
+              M329,284 C329,250 366,250 366,284 C366,318 329,318 329,284 Z"/>
+        <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="13" android:strokeLineCap="round"
+            android:pathData="M276,314 Q294,336 312,314"/>
+    </group>
 </vector>

@@ -6,7 +6,7 @@ OneClash 将 MetaCubeX 发布的原始内核压缩包嵌入桌面客户端。校
 
 - [官方发布页](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.36) · [Windows amd64-v1 原始压缩包](https://github.com/MetaCubeX/mihomo/releases/download/v1.19.36/mihomo-windows-amd64-v1-v1.19.36.zip)
 - [GPL 第 3 版全文](vendor/LICENSE-mihomo.txt) · [对应版本源码与构建文件](https://github.com/MetaCubeX/mihomo/tree/v1.19.36) · [官方源码存档](https://codeload.github.com/MetaCubeX/mihomo/zip/refs/tags/v1.19.36)
-- 发布目录提供同版本 [Mihomo 源码副本](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.4/mihomo-v1.19.36-source.zip)，依赖见其中的 `go.mod` 和 `go.sum`。单独下载 OneClash 客户端源码时可使用上面的官方存档。
+- 发布目录提供同版本 [Mihomo 源码副本](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.5/mihomo-v1.19.36-source.zip)，依赖见其中的 `go.mod` 和 `go.sum`。单独下载 OneClash 客户端源码时可使用上面的官方存档。
 
 | 文件 | SHA-256 |
 | --- | --- |
@@ -20,7 +20,7 @@ OneClash 将 MetaCubeX 发布的原始内核压缩包嵌入桌面客户端。校
 
 2026-12-28，OneClash 在 `listener/sing_tun/server_android.go` 的 `buildAndroidRules` 增加了条件判断。当 Android VpnService 已提供有效文件描述符且关闭内核自动路由时，由系统 VPN 负责应用排除和路由配置，跳过需要系统权限的包列表读取。该修改与 Mihomo 一样按 GPL 第 3 版分发。
 
-[完整适配与构建脚本](tools/Build-MobileEngine.ps1) 使用 Go 1.26.12、Android NDK r30、CGO、`with_gvisor` 和 Go overlay 生成三个架构的独立进程。原始源码保持不变。使用上表的源码压缩包和 [OneClash 对应版本源码](https://github.com/GuyueHermit/OneClash/tree/v1.2.4) 即可查看并重新构建。APK 内含 `LICENSE-mihomo.txt`。
+[完整适配与构建脚本](tools/Build-MobileEngine.ps1) 使用 Go 1.26.12、Android NDK r30、CGO、`with_gvisor` 和 Go overlay 生成三个架构的独立进程。原始源码保持不变。使用上表的源码压缩包和 [OneClash 对应版本源码](https://github.com/GuyueHermit/OneClash/tree/v1.2.5) 即可查看并重新构建。APK 内含 `LICENSE-mihomo.txt`。
 
 ## SnakeYAML 2.7
 
@@ -32,11 +32,15 @@ YAML 解析与序列化使用 [YamlDotNet](https://www.nuget.org/packages/YamlDo
 
 ## .NET 10 与 Windows Desktop
 
-使用 [.NET SDK 10.0.405](https://dotnet.microsoft.com/zh-cn/download/dotnet/10.0) 构建。独立版与兼容版包含对应架构的 Windows x64 或 ARM64 .NET 与 Windows Desktop 10.0.16 运行时。兼容版将微软提供的 WPF 原生 DLL 置于 EXE 旁。轻量版调用系统已安装的桌面运行时。三个版本均通过 [System.ServiceProcess.ServiceController 10.0.16](https://www.nuget.org/packages/System.ServiceProcess.ServiceController/10.0.16) 实现 Windows 服务生命周期管理，使用 .NET 的 MIT 许可及第三方声明。
+使用 [.NET SDK 10.0.405](https://dotnet.microsoft.com/zh-cn/download/dotnet/10.0) 构建。离线安装包包含对应架构的 Windows x64 或 ARM64 .NET 与 Windows Desktop 10.0.16 运行时，桌面程序从安装目录直接加载。虚拟网卡服务组件独立运行。通过 [System.ServiceProcess.ServiceController 10.0.16](https://www.nuget.org/packages/System.ServiceProcess.ServiceController/10.0.16) 实现 Windows 服务生命周期管理，使用 .NET 的 MIT 许可及第三方声明。
 
 [.NET 许可](vendor/LICENSE-dotnet.txt) · [Windows Desktop 许可](vendor/LICENSE-WindowsDesktop.txt) · [第三方声明](vendor/NOTICES-dotnet.txt)
 
 「设置 → 内核与关于 → 查看许可」可离线阅读以上许可。运行时使用的第三方网络服务由用户选择的订阅、测速地址、DNS 和 GEO 配置决定。内置的可选下载测速使用 [Cloudflare Speed Test](https://github.com/cloudflare/speedtest) 的测试端点。
+
+## Windows 安装程序
+
+使用 [NSIS 3.13](https://nsis.sourceforge.io/Download/) 和 Modern UI 2 生成每用户安装程序。编译器 ZIP 的 SHA-256 为 `ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8`。NSIS 及其 LZMA 压缩组件的版权和许可见 [NSIS 许可全文](vendor/LICENSE-NSIS.txt)。[上游源码](https://sourceforge.net/projects/nsis/files/NSIS%203/3.13/)和[安装脚本](tools/Setup/OneClash.nsi)可供查阅。
 
 ## 界面图像
 

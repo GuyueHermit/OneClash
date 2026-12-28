@@ -80,6 +80,7 @@ final class Util {
             HttpURLConnection c=(HttpURLConnection)target.openConnection(Proxy.NO_PROXY);
             c.setInstanceFollowRedirects(false);c.setUseCaches(false);c.setConnectTimeout(15000);c.setReadTimeout(35000);
             c.setRequestProperty("User-Agent",agent);c.setRequestProperty("Accept-Encoding","identity");
+            if(!onlyHttps)c.setRequestProperty("Accept","application/yaml, text/yaml, text/plain, application/octet-stream, */*;q=0.5");
             try {
                 int code=c.getResponseCode();
                 if(code==200)return c;
@@ -101,7 +102,22 @@ final class Util {
             return read(in,max);
         }finally{connection.disconnect();}
     }
-    static String subscription(String url)throws IOException{return text(fetch(url,MAX_CONFIG,false)).trim();}
+    static String subscription(String url)throws IOException{
+        // A generic subscription can be YAML or Base64 even when tagged text/html.
+        String body=text(fetch(url,MAX_CONFIG,false)).trim();
+        if(body.startsWith("\uFEFF"))body=body.substring(1).trim();
+        if(body.isEmpty()||body.indexOf(0)>=0)throw new Problem("收到的内容为空或格式错误，请确认提供的是有效订阅");
+        if(body.startsWith("<")){
+            String head=body.substring(0,Math.min(body.length(),16384)).toLowerCase(Locale.ROOT);
+            if(head.contains("cf-chl-")||head.contains("challenge-platform")||head.contains("captcha")||
+                    head.contains("just a moment")||head.contains("人机验证")||head.contains("安全验证"))
+                throw new Problem("订阅服务器返回了安全验证页，请在服务商网站完成验证或获取客户端订阅地址");
+            if(head.contains("password")||head.contains("sign in")||head.contains("登录")||head.contains("login"))
+                throw new Problem("订阅请求返回了登录页，请确认订阅有效并重新复制通用或 Clash 订阅链接");
+            throw new Problem("订阅服务器返回了网页，请确认订阅有效或尝试 Clash / Mihomo 格式的链接");
+        }
+        return body;
+    }
     static List<String> strings(JSONArray a){
         ArrayList<String> result=new ArrayList<>();
         if(a!=null)for(int i=0;i<a.length();i++)result.add(a.optString(i));

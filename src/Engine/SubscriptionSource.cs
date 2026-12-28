@@ -27,9 +27,10 @@ internal static class SubscriptionSource
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(40));
         using var req=new HttpRequestMessage(HttpMethod.Get,uri);
-        var ua=string.IsNullOrWhiteSpace(source.UserAgent) ? $"clash.meta/{ProductInfo.CoreVersion} OneClash/{ProductInfo.Version}" : source.UserAgent;
+        var ua=string.IsNullOrWhiteSpace(source.UserAgent) ? $"clash.meta/{ProductInfo.CoreVersion}" : source.UserAgent;
         if(ua.Length>180 || ua.Any(c=>c<' '||c>'~')) throw new UserError("User-Agent 必须使用可见英文字符。");
         req.Headers.TryAddWithoutValidation("User-Agent",ua);
+        req.Headers.Accept.ParseAdd("application/yaml, text/yaml, text/plain, application/octet-stream, */*;q=0.5");
         if(!force && source.Body.Length>0)
         {
             if(EntityTagHeaderValue.TryParse(source.ETag,out var tag)) req.Headers.IfNoneMatch.Add(tag);
@@ -44,11 +45,12 @@ internal static class SubscriptionSource
         if(!rsp.IsSuccessStatusCode)
             throw new UserError($"订阅服务器返回 HTTP {(int)rsp.StatusCode}。"+(rsp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
                 ? "请确认订阅链接有效，必要时调整 User-Agent。" : "请稍后重试。"));
-        if(rsp.Content.Headers.ContentType?.MediaType?.Contains("html",StringComparison.OrdinalIgnoreCase)==true)
-            throw new UserError("服务器返回了网页，请使用订阅链接而非管理页面地址。");
+        // Generic subscription handlers sometimes inherit PHP's default text/html
+        // even for YAML and Base64. Bound and inspect the actual response, then
+        // let the usual parser and Mihomo validation decide whether to commit it.
         if(rsp.Content.Headers.ContentLength>Limit) throw new UserError("订阅文件超过 8 MB。");
         await using var stream=await rsp.Content.ReadAsStreamAsync(timeout.Token);
-        var content=await ReadBounded(stream,timeout.Token);
+        var content=await ReadBounded(stream,timeout.Token,rsp.RequestMessage?.RequestUri!=uri);
         var title=source.Title.Trim();
         if(title.Length==0)
         {
@@ -87,7 +89,18 @@ internal static class SubscriptionSource
         await using var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read,65536,true);
         return await ReadBounded(stream,token);
     }
-    private static async Task<string> ReadBounded(Stream stream,CancellationToken token)
+    internal static string PageError(string body,bool redirected)
+    {
+        // Never echo markup, query strings or login/verification URLs in errors.
+        var head=body[..Math.Min(body.Length,16384)].ToLowerInvariant();
+        if(head.Contains("cf-chl-")||head.Contains("challenge-platform")||head.Contains("captcha")||
+           head.Contains("just a moment")||head.Contains("人机验证")||head.Contains("安全验证"))
+            return "订阅服务器返回了安全验证页。请在服务商网站完成验证，或获取可用于客户端的订阅地址。";
+        if(head.Contains("password")||head.Contains("sign in")||head.Contains("登录")||head.Contains("login"))
+            return "订阅请求返回了登录页。请在服务商网站确认订阅有效，并重新复制通用或 Clash 订阅链接。";
+        return (redirected?"订阅链接跳转到了网页。":"订阅服务器返回了网页。")+"请确认订阅有效，或尝试复制 Clash / Mihomo 格式的链接。";
+    }
+    private static async Task<string> ReadBounded(Stream stream,CancellationToken token,bool redirected=false)
     {
         using var result=new MemoryStream();
         var buffer=new byte[65536];
@@ -101,7 +114,8 @@ internal static class SubscriptionSource
         {
             using var reader=new StreamReader(new MemoryStream(result.GetBuffer(),0,(int)result.Length,false),new UTF8Encoding(false,true),true);
             var body=(await reader.ReadToEndAsync(token)).Trim('\uFEFF',' ','\r','\t','\n');
-            if(body.Length==0 || body.StartsWith('<') || body.Contains('\0')) throw new UserError("收到的内容为空或格式错误，请确认提供的是 Clash 配置。");
+            if(body.StartsWith('<'))throw new UserError(PageError(body,redirected));
+            if(body.Length==0 || body.Contains('\0')) throw new UserError("收到的内容为空或格式错误，请确认提供的是有效订阅。");
             return body;
         }
         catch(DecoderFallbackException){ throw new UserError("配置文件编码无效，请将其另存为 UTF-8 后导入。"); }

@@ -62,6 +62,11 @@ public final class OneClash extends Application {
         return true;
     }
     boolean online(){return connected!=null&&"已连接".equals(phase);}
+    int statusMark(){
+        Tunnel current=service;
+        if(online())return R.drawable.mark;
+        return current!=null&&!current.stopping()?R.drawable.mark_linking:R.drawable.mark_idle;
+    }
     Config.Index index(){Engine e=connected;Profile p=state.active();return e!=null?e.index:p==null?null:p.index;}
     void save(Store.State next)throws Exception{store.save(next);state=next;RefreshJob.schedule(this);}
     Profile copy(String id)throws Problem {

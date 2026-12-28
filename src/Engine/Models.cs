@@ -4,7 +4,7 @@ namespace OneClash.Engine;
 
 internal static class ProductInfo
 {
-    public const string Version = "1.2.4";
+    public const string Version = "1.2.5";
     public const string CoreVersion = "v1.19.36";
 #if ONECLASH_ARM64
     public const string Platform="ARM64", Rid="win-arm64", CoreArch="arm64", CoreAsset="arm64";
@@ -125,6 +125,7 @@ internal sealed record Profile
     }
 }
 internal sealed record InstalledCore(string Version, string Digest);
+#if !ONECLASH_TUNNEL
 internal readonly record struct ShortcutKey(Key Key,ModifierKeys Modifiers=ModifierKeys.None);
 internal sealed record ClientState
 {
@@ -150,6 +151,7 @@ internal sealed record ClientState
     }
 }
 
+#endif
 internal sealed record Node(string Name, string Type, string[] Members, string Now, int? Delay = null,
     string? Provider = null, bool Hidden = false)
 {

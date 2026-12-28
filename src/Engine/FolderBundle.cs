@@ -3,18 +3,11 @@ using System.Security.Cryptography;
 
 namespace OneClash.Engine;
 
-// The .NET host normally extracts WPF native libraries under %TEMP% before
-// Main. In this distribution the SDK publishes them beside the executable.
-// Only the GUI depends on these files. TUN and proxy workers remain one EXE.
+// Only the 1.2.4 compatibility updater extracts a ZIP. Check its exact
+// signed contents and the extracted installer before acknowledging it.
 internal static class FolderBundle
 {
     internal const string MainName="OneClash.exe";
-    internal const string Description="OneClash · Windows 兼容版";
-#if ONECLASH_COMPAT
-    internal static bool Enabled=>true;
-#else
-    internal static bool Enabled=>false;
-#endif
     // Microsoft.WindowsDesktop.App.Runtime 10.0.16, pinned alongside the SDK.
     internal static IReadOnlyDictionary<string,string> NativeFiles {get;}=new Dictionary<string,string>(StringComparer.Ordinal)
     {
@@ -44,7 +37,7 @@ internal static class FolderBundle
         {
             string path=Path.Combine(folder,name);
             if(!File.Exists(path)||Hash(path)!=expected)
-                throw new UserError($"缺少组件或文件不匹配（{name}）。请将兼容版 ZIP 全部解压到新文件夹，再打开其中的 OneClash.exe。");
+                throw new UserError($"兼容更新文件不匹配（{name}），请直接运行新版安装包。");
         }
     }
 
@@ -62,22 +55,6 @@ internal static class FolderBundle
                 throw new InvalidDataException();
             return entry;
         }).ToArray();
-    }
-    internal static void Unpack(Stream verified,string folder)
-    {
-        verified.Position=0;
-        using var archive=new ZipArchive(verified,ZipArchiveMode.Read,true);
-        var entries=Entries(archive);
-        if(Path.Exists(folder))throw new IOException();
-        Directory.CreateDirectory(folder);
-        if(File.GetAttributes(folder).HasFlag(FileAttributes.ReparsePoint))throw new IOException();
-        foreach(var entry in entries)
-        {
-            using var src=entry.Open();
-            using var dest=new FileStream(Path.Combine(folder,entry.Name),FileMode.CreateNew,FileAccess.Write,FileShare.None);
-            src.CopyTo(dest);
-            if(dest.Length!=entry.Length)throw new InvalidDataException();
-        }
     }
     internal static IReadOnlyDictionary<string,string> Digests(Stream verified)
     {

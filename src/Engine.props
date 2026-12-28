@@ -1,0 +1,13 @@
+<Project>
+  <ItemGroup>
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.16" />
+    <EmbeddedResource Condition="'$(RuntimeIdentifier)' != 'win-arm64'" Include="$(MSBuildThisFileDirectory)..\vendor\mihomo.zip" LogicalName="OneClash.PackedCore" />
+    <EmbeddedResource Condition="'$(RuntimeIdentifier)' == 'win-arm64'" Include="$(MSBuildThisFileDirectory)..\vendor\mihomo-arm64.zip" LogicalName="OneClash.PackedCore" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\vendor\LICENSE-mihomo.txt" LogicalName="OneClash.MihomoLicense" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\vendor\LICENSE-YamlDotNet.txt" LogicalName="OneClash.YamlLicense" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\vendor\LICENSE-dotnet.txt" LogicalName="OneClash.RuntimeLicense" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\vendor\LICENSE-WindowsDesktop.txt" LogicalName="OneClash.DesktopLicense" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\vendor\NOTICES-dotnet.txt" LogicalName="OneClash.RuntimeNotices" />
+  </ItemGroup>
+</Project>
