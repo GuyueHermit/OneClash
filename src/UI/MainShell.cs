@@ -146,6 +146,7 @@ internal sealed partial class MainShell : Window
         await StartShortcuts();
         RenderFrame();
         _timer.Start();_maintenance.Start();
+        if(!_preview&&!DesktopStartup.Probe)_=RecoverUpdate();
         if((resume??C.Prefs.AutoConnect)&&C.Active!=null)
         {
             await ConnectFlow(!silent);
@@ -300,6 +301,7 @@ internal sealed partial class MainShell : Window
     internal void EmergencyClose()
     {
         _exiting=true;
+        _recovery?.Cancel();
         StopEvents();
         try { if(C.Proxy.Active)C.Proxy.Restore(); } catch { }
         DisposeTray();
@@ -320,13 +322,16 @@ internal sealed partial class MainShell : Window
     {
         if(_exiting)return;
         _exiting=true;
+        _recovery?.Cancel();
         StopEvents();
         _operation?.Cancel();_batchRefresh?.Cancel();_download?.Cancel();
-        if(_downloadTask is {} download)await download;
+        // Release routes and the proxy immediately, even if HTTP cancellation stalls.
         try { await C.DisposeAsync(); }
         catch(Exception e){MessageBox.Show(Journal.Friendly(e),"OneClash",MessageBoxButton.OK,MessageBoxImage.Warning);}
         DisposeTray();
         await TunService.StopIfIdle();
+        if(_downloadTask is {IsCompleted:false} download)
+            await Task.WhenAny(download,Task.Delay(TimeSpan.FromSeconds(2)));
         Application.Current.Shutdown();
     }
 }

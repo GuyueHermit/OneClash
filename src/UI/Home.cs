@@ -34,12 +34,18 @@ internal sealed partial class MainShell
     {
         var prefs=C.Prefs;
         bool connected=C.Connected,configured=C.Active!=null;
-        string state=C.Recovering?"正在重连":connected?(prefs.Transport==Transport.Local?"本地代理已启动":"已连接"):"未连接";
+        string state=C.Recovering?"正在重连":C.Connecting?"正在连接":connected?(prefs.Transport==Transport.Local?"本地代理已启动":"已连接"):"未连接";
         var status=T(state,state.Length>4?25:32,"Title",true);
         status.FontWeight=FontWeights.Bold;
         var elapsed=T("",13.8,"HeroSub");
         var power=PowerCircle(ToggleConnection,C.Recovering?"取消重连":!configured?"添加订阅":connected?"断开连接":"开始连接",connected,86);
-        var text=VStack(status,elapsed.M(top:4)).At(Horizontal.Stretch);
+        bool troubleshoot=configured&&!connected&&!C.Connecting&&!C.Recovering&&
+            prefs.Transport==Transport.Tun&&C.LastTunnelIssue!=null;
+        var detail=troubleshoot
+            ? (FrameworkElement)Btn("网卡未就绪 · 诊断",Diagnostics,"info","link",26,0).At(Horizontal.Left)
+            : elapsed.M(top:4);
+        if(troubleshoot)detail.ToolTip=C.LastTunnelIssue;
+        var text=VStack(status,detail).At(Horizontal.Stretch);
         var heroHeading=Columns("auto *",power.M(right:18),text).M(left:0);
         var picked=T("",14.8,"Ink",true);
         var nodeDetail=T("",12.6,"Muted").M(top:6);
@@ -128,7 +134,7 @@ internal sealed partial class MainShell
         string? lastNode=null;
         _tick=()=>
         {
-            elapsed.Text=connected && C.StartedAt is {} t?"连接时长    "+Duration(DateTimeOffset.Now-t):
+            elapsed.Text=C.Connecting?"正在准备"+Client.Describe(prefs.Transport):connected && C.StartedAt is {} t?"连接时长    "+Duration(DateTimeOffset.Now-t):
                 configured?"点击电源键连接  ·  "+Client.Describe(prefs.Transport):"添加订阅或导入本地配置";
             var name=C.Catalog.CurrentNode(C.Prefs.Mode);
             if(lastNode!=name||nodePlace.Child==null)

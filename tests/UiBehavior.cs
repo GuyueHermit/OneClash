@@ -175,6 +175,32 @@ internal static partial class Program
             Expect(!Has(serviceAction)&&!client.Connected&&fake.Read()==original,"cancelling setup leaves the network untouched");
             await SetTransport("本地端口",Transport.Local);
         }
+        // A failed TUN launch should remain actionable after the toast fades.
+        // This instance cannot call the installed service or change Windows.
+        var troubleshooting=new Vault(Path.Combine(vault.Root,"tun-help"));
+        troubleshooting.Save(client.State with{Settings=client.Prefs with{Transport=Transport.Tun}});
+        await using(var offline=new Client(troubleshooting,new FakeInternet(),(_,_,_,_)=>throw new UserError(TunHealth.Missing)))
+        {
+            await offline.Initialize();
+            await Reject(()=>offline.Connect(),"simulate a missing Windows adapter");
+            var help=new MainShell(offline,true);
+            var panel=help.Root;
+            panel.Width=860;panel.Height=586;
+            void MeasureHelp()
+            {
+                panel.Measure(new Size(panel.Width,panel.Height));
+                panel.Arrange(new Rect(0,0,panel.Width,panel.Height));panel.UpdateLayout();
+            }
+            MeasureHelp();
+            var explain=Children<Button>(panel).Single(b=>AutomationProperties.GetName(b)=="网卡未就绪 · 诊断");
+            Expect(explain.IsEnabled&&offline.LastTunnelIssue==TunHealth.Missing,
+                "failed TUN connection leaves a visible diagnostic shortcut on the compact home page");
+            explain.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(()=>{MeasureHelp();return Children<TextBlock>(panel).Any(t=>t.Text=="上次网卡启动");});
+            Expect(Children<TextBlock>(panel).Any(t=>t.Text==TunHealth.Missing)&&!offline.Connected,
+                "one click shows the sanitized cause without reconnecting or changing system settings");
+            help.HandleKey(new(Key.Escape));
+        }
         bool trayClosed=false;
         var tray=s.TrayPanel(()=>trayClosed=true);
         void LayoutTray()
@@ -330,7 +356,23 @@ internal static partial class Program
         Expect(testTray.Icon!=null&&testTray.Icon!=online&&testTray.Text=="OneClash · 未连接",
             "disconnect switches tray art and clears the node and speed from the tooltip");
         Expect(fake.Read()==original&&WindowsIntegration.PortAvailable(port),"disconnect button releases listener");
+        var hold=new TaskCompletionSource<ClientRelease>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var checking=s.BeginUpdateCheck(token=>hold.Task.WaitAsync(token));
+        Layout();
+        Expect(Has("检查中  ×")&&!checking.IsCompleted,"checking for updates does not take the foreground task lock");
+        Expect(s.BeginUpdateCheck(_=>throw new Exception("duplicate request"))==checking,"duplicate update clicks reuse a running check");
         await CheckGlobalShortcuts(s,client,Until);
+        Press("检查中  ×");await checking.WaitAsync(TimeSpan.FromSeconds(2));Layout();
+        Expect(!Has("检查中  ×")&&Has("已取消检查更新"),"cancel a stalled check after global connect and disconnect");
+        var later=new TaskCompletionSource<ClientRelease>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var deferred=s.BeginUpdateCheck(token=>later.Task.WaitAsync(token));
+        s.WebImport(ImportLink.Parse("oneclash://install-config?url=https%3A%2F%2Fportal.invalid%2Fclash.yaml"));
+        later.SetResult(new ClientRelease("2.0.1","test",new UpdateFile("unused",1000,""),[]));
+        await deferred;Layout();
+        Expect(Has("确认导入")&&Has("发现新版")&&!Has("下载更新"),"a finished check keeps the active dialog intact");
+        Press("取消");Press("发现新版");Layout();
+        Expect(Has("发现 OneClash 2.0.1")&&Has("下载更新"),"deferred release remains available in the title bar");
+        Press("取消");Layout();
         Expect(fake.Read()==original&&WindowsIntegration.PortAvailable(port),"background shortcut restores isolated test connection");
         s.Go(Section.Settings);Layout();
         Expect(Has("开机自启")&&Has("静默启动"),"startup controls live in general settings");

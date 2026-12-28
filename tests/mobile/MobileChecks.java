@@ -161,6 +161,47 @@ public final class MobileChecks extends Activity {
             Updates.tidy(app);
             ok(!scratch.exists()&&keep.exists(),"only abandoned update partials are removed");
         }finally{scratch.delete();keep.delete();}
+        cacheChecks(body);
+        byte[] packageData=Util.bytes("test-package");
+        String sha=Util.hex(java.security.MessageDigest.getInstance("SHA-256").digest(packageData));
+        Updates.Release expected=new Updates.Release("2.0.0","","test.apk",sha,packageData.length);
+        java.io.ByteArrayOutputStream output=new java.io.ByteArrayOutputStream();
+        Updates.copyForInstall(new java.io.ByteArrayInputStream(packageData),output,expected);
+        ok(Arrays.equals(packageData,output.toByteArray()),"transfer exact verified bytes to installer");
+        for(byte[] bad:new byte[][]{new byte[packageData.length],Arrays.copyOf(packageData,4),Arrays.copyOf(packageData,24)}){
+            try{
+                Updates.copyForInstall(new java.io.ByteArrayInputStream(bad),new java.io.ByteArrayOutputStream(),expected);
+                throw new AssertionError("installer accepted changed input");
+            }catch(Util.Problem rejected){ok(true,"block changed staging bytes of length "+bad.length);}
+        }
+    }
+    private void cacheChecks(String unsigned)throws Exception{
+        waitFor(()->!app.restoring,8);
+        java.io.File dir=java.nio.file.Files.createTempDirectory(app.getCacheDir().toPath(),"pending-").toFile();
+        Context isolated=new ContextWrapper(app){
+            @Override public java.io.File getCacheDir(){return dir;}
+        };
+        java.io.File apk=new java.io.File(dir,"update.apk"),metadata=new java.io.File(dir,"update.json");
+        java.io.File temp=java.io.File.createTempFile("oc-update-",".part.json",dir);
+        try{
+            java.nio.file.Files.write(metadata.toPath(),Util.bytes(unsigned));
+            Updates.tidy(isolated);
+            ok(!metadata.exists()&&!temp.exists()&&Updates.restore(isolated)==null,"clean abandoned metadata when system evicts APK");
+            java.nio.file.Files.write(apk.toPath(),new byte[]{1,2,3});
+            java.nio.file.Files.write(metadata.toPath(),new byte[UpdateTransfer.LIMIT+1]);
+            ok(Updates.restore(isolated)==null,"oversized cache metadata never enables install");
+            java.nio.file.Files.write(metadata.toPath(),Util.bytes(unsigned));
+            ok(Updates.restore(isolated)==null&&apk.exists(),"unsigned cache cannot survive as a ready update");
+            java.nio.file.Files.delete(metadata.toPath());
+            java.nio.file.Files.createSymbolicLink(metadata.toPath(),apk.toPath());
+            ok(Updates.restore(isolated)==null,"no link traversal in update recovery");
+            java.nio.file.Files.delete(metadata.toPath());
+            java.nio.file.Files.copy(new java.io.File(getApplicationInfo().sourceDir).toPath(),apk.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            java.nio.file.Files.write(metadata.toPath(),Util.bytes("{}"));
+            Updates.tidy(isolated);
+            ok(!metadata.exists()&&!apk.exists(),"remove already installed APK together with its descriptor");
+        }finally{metadata.delete();apk.delete();temp.delete();dir.delete();}
     }
     private void transferChecks()throws Exception{
         java.io.File part=java.io.File.createTempFile("receive-",".part",app.getCacheDir());

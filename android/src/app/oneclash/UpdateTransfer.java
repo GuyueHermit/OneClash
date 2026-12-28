@@ -8,12 +8,12 @@ import javax.net.ssl.SSLPeerUnverifiedException;
 import static app.oneclash.Util.*;
 
 final class UpdateTransfer {
+    static final int LIMIT=65536;
     interface Source {HttpURLConnection open(long offset)throws IOException;}
 
     // Only the transport may be retried. Parse and authenticate the manifest
     // once, after leaving this loop. Never append to a partial metadata file.
     static byte[] manifest(Source source,Request call)throws Exception{
-        final int limit=65536;
         for(int attempt=0;;attempt++){
             call.check();
             HttpURLConnection c=null;
@@ -23,10 +23,10 @@ final class UpdateTransfer {
                     throw new Problem("更新清单不完整，请重试");
                 long expected=c.getContentLengthLong();
                 boolean gzip="gzip".equalsIgnoreCase(c.getContentEncoding());
-                if(expected>limit)throw new Problem("更新清单大小异常");
+                if(expected>LIMIT)throw new Problem("更新清单大小异常");
                 byte[] data;
                 try(InputStream in=c.getInputStream()){
-                    data=read(gzip?new java.util.zip.GZIPInputStream(in):in,limit);
+                    data=read(gzip?new java.util.zip.GZIPInputStream(in):in,LIMIT);
                 }
                 call.check();
                 if(!gzip&&expected>=0&&data.length>expected)throw new Problem("更新清单大小异常");

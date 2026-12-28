@@ -19,9 +19,18 @@ internal static partial class Program
             TunService.CompatibleHost("1.2.2.0")&&TunService.CompatibleHost("1.2.3.0")&&TunService.CompatibleHost("1.2.4.0")&&TunService.CompatibleHost("1.2.5.0")&&TunService.CompatibleHost("1.2.6.0")&&
             TunService.CompatibleHost("1.3.0.0")&&TunService.CompatibleHost(ProductInfo.Version+".0")&&!TunService.CompatibleHost("1.0.0.0")&&!TunService.CompatibleHost(null),
             "the interface upgrade keeps compatible TUN services without reinstalling");
-        Expect(TunService.SupportsIdleExit("1.3.0.0")&&TunService.SupportsIdleExit(ProductInfo.Version+".0")
+        Expect(TunService.SupportsIdleExit("1.3.0.0")&&TunService.SupportsIdleExit("1.3.1.0")&&TunService.SupportsIdleExit(ProductInfo.Version+".0")
             &&!TunService.SupportsIdleExit("1.2.6.0")&&!TunService.SupportsIdleExit("9.9.9.0")&&!TunService.SupportsIdleExit(null),
-            "hotfixes reuse the 1.3.0 host without sending exit-idle to legacy or unknown services");
+            "hotfixes reuse known 1.3.x hosts without sending exit-idle to legacy or unknown services");
+        var legacy=new TunService.HostStatus("1.1.0.0",4,false);
+        var recent=new TunService.HostStatus("1.3.1.0",1,false);
+        var unknown=new TunService.HostStatus("C:\\private-token",0,true);
+        Expect(legacy.Supported&&legacy.LegacyGeo&&!legacy.Modern&&legacy.Summary=="服务 1.1.0 · 运行中"&&
+            !legacy.Summary.Contains("已连接"),"diagnostics distinguish the helper process from a connected VPN");
+        Expect(recent.Modern&&!recent.LegacyGeo&&recent.Summary.Contains("未运行")&&
+            (recent with{State=3}).Summary.Contains("正在停止"),"on-demand host reports idle and transition states");
+        Expect(!unknown.Supported&&unknown.Summary.Contains("已禁用")&&!unknown.Summary.Contains("private"),
+            "diagnostics redact unexpected host metadata and flag a disabled service");
         Expect(TunService.AccountAllowed(sid)&&!TunService.AccountAllowed(new SecurityIdentifier(WellKnownSidType.WorldSid,null)),
             "installation accepts the user SID and rejects Everyone");
         var damage=new RawSecurityDescriptor("D:(A;;GA;;;SY)(A;;GA;;;BA)");
@@ -60,6 +69,48 @@ internal static partial class Program
         catch(InvalidDataException){large=true;}
         Expect(large,"oversized control frames are refused before allocating their payload");
 
+        // Simulate an idle host being replaced as Windows opens the pipe.
+        uint localPid=(uint)Environment.ProcessId;
+        string handoff="OneClash.Handoff."+Guid.NewGuid().ToString("N");
+        using(var server=TunBroker.Listen(handoff,sid))
+        {
+            var accepted=server.WaitForConnectionAsync(ct);
+            using var stale=await TunService.ConnectToHost(handoff,localPid,()=>0,3000,ct);
+            await accepted;
+            int sent=await server.ReadAsync(new byte[8],ct);
+            Expect(stale==null&&sent==0,"a service stopping during handshake receives no credentials");
+        }
+        using(var server=TunBroker.Listen(handoff,sid))
+        {
+            var accepted=server.WaitForConnectionAsync(ct);
+            await Reject(()=>TunService.ConnectToHost(handoff,uint.MaxValue,()=>uint.MaxValue,3000,ct),
+                "wrong live peer identity is never retried as a service restart");
+            await accepted;
+            Expect(await server.ReadAsync(new byte[8],ct)==0,"an unexpected service peer receives no data");
+        }
+        using(var server=TunBroker.Listen(handoff,sid))
+        {
+            var accepted=server.WaitForConnectionAsync(ct);
+            using var session=await TunService.ConnectToHost(handoff,localPid,()=>localPid,3000,ct);
+            await accepted;
+            using var stop=new CancellationTokenSource();
+            var launching=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var released=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            async Task<CoreSession> Blocked(Journal log,Profile p,Preferences config,CancellationToken token)
+            {
+                launching.TrySetResult();
+                try{await Task.Delay(Timeout.Infinite,token);throw new Exception("unexpected start");}
+                finally{released.TrySetResult();}
+            }
+            var startup=TunBroker.Serve(server,sid,Blocked,ct);
+            var pendingStart=TunSession.Start(session!,new Journal(),profile,settings,stop.Token);
+            await launching.Task.WaitAsync(TimeSpan.FromSeconds(5),ct);
+            stop.Cancel();
+            try{await pendingStart;throw new Exception("start ignored cancellation");}catch(OperationCanceledException){}
+            await Task.WhenAll(startup,released.Task).WaitAsync(TimeSpan.FromSeconds(4),ct);
+            Expect(!server.IsConnected||session?.IsConnected==false,
+                "cancelling an unfinished tunnel launch releases the lease and cancels the service operation");
+        }
         int launches=0;
         var pkg=new CorePackage(vault);
         async Task<CoreSession> LocalOnly(Journal log,Profile p,Preferences config,CancellationToken token)

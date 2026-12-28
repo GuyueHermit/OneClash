@@ -9,7 +9,6 @@ import android.os.*;
 import android.provider.Settings;
 import android.view.*;
 import android.widget.*;
-import java.io.*;
 import java.util.*;
 import static app.oneclash.Design.MATCH;
 import static app.oneclash.Design.WRAP;
@@ -33,7 +32,9 @@ public final class MainActivity extends Activity implements OneClash.Events {
     String group="",filter="",owner="",rulesFilter="";
     int offset,ruleOffset;
     boolean starred;
-    boolean askInstall;
+    private String requestedHash="";
+    private Updates.Pending requestedPackage;
+    private boolean resumed;
     TextView progress;
     private boolean foreground;
     @Override protected void onCreate(Bundle saved){
@@ -43,7 +44,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
         root=new FrameLayout(this);
         if(saved!=null){
             page=saved.getInt("page",0);owner=saved.getString("owner","");group=saved.getString("group","");
-            filter=saved.getString("filter","");starred=saved.getBoolean("starred");askInstall=saved.getBoolean("install");
+            filter=saved.getString("filter","");starred=saved.getBoolean("starred");requestedHash=saved.getString("installHash","");
         }
         Window w=getWindow();
         if(Build.VERSION.SDK_INT>=30)w.setDecorFitsSystemWindows(false);
@@ -93,12 +94,16 @@ public final class MainActivity extends Activity implements OneClash.Events {
     }
     @Override protected void onSaveInstanceState(Bundle data){
         super.onSaveInstanceState(data);data.putInt("page",page);data.putString("owner",owner);data.putString("group",group);
-        data.putString("filter",filter);data.putBoolean("starred",starred);data.putBoolean("install",askInstall);
+        data.putString("filter",filter);data.putBoolean("starred",starred);data.putString("installHash",requestedHash);
     }
     @Override protected void onStart(){
         super.onStart();foreground=true;app.screen=this;render(true);
         app.subscriptions.due(new Request(),()->{});
     }
+    @Override protected void onPostResume(){
+        super.onPostResume();resumed=true;continueInstall();
+    }
+    @Override protected void onPause(){resumed=false;super.onPause();}
     @Override protected void onStop(){
         foreground=false;if(app.screen==this)app.screen=null;super.onStop();
     }
@@ -110,7 +115,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
         else if(page!=0)go(0);
         else super.onBackPressed();
     }
-    @Override public void changed(){if(foreground)render(true);}
+    @Override public void changed(){if(foreground){render(true);continueInstall();}}
     private TextView downloadInfo;
     @Override public void tick(){
         if(!foreground)return;
@@ -126,26 +131,45 @@ public final class MainActivity extends Activity implements OneClash.Events {
         if(page!=4||dialogs.visible!=null&&dialogs.visible.isShowing()){
             notice("发现 OneClash "+release.version+"，可在设置中查看");return;
         }
+        Updates.Pending local=app.pending;
+        if(local!=null&&release.version.equals(local.release.version)&&
+            release.hash.equalsIgnoreCase(local.release.hash)&&local.file.isFile()){
+            ready(local);return;
+        }
         dialogs.confirm("发现 OneClash "+release.version,release.notes+"\n\n签名已验证 · "+size(release.size),"下载更新",()->{
             app.getUpdate(release);
         });
     }
-    @Override public void ready(Updates.Release release,File path){
-        if(!foreground)return;
+    @Override public void ready(Updates.Pending update){
+        if(!foreground||app.pending!=update)return;
         if(page!=4||dialogs.visible!=null&&dialogs.visible.isShowing()){notice("更新包已就绪，可在设置中继续安装");return;}
-        dialogs.confirm("更新包已就绪","已核对文件、版本与应用签名。安装时将暂时断开 VPN，系统会再次请你确认。","继续安装",this::install);
+        String tip=getPackageManager().canRequestPackageInstalls()?"":"首次授权安装时，部分系统会重启应用，返回设置可继续安装。";
+        dialogs.confirm("更新包已就绪","OneClash "+update.release.version+" 已通过文件、版本与签名校验。"+tip+
+            "安装会暂时断开 VPN，系统会再次请你确认。","继续安装",()->install(update));
     }
-    void install(){
+    private void install(Updates.Pending update){
+        if(app.pending!=update||app.download!=null||app.installing){notice("更新状态已改变，请返回设置查看");return;}
         if(!getPackageManager().canRequestPackageInstalls()){
             try{
-                askInstall=true;
+                requestedPackage=update;requestedHash=update.release.hash;
                 startActivityForResult(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName())),14);
-            }catch(Exception e){askInstall=false;notice("请在系统设置中允许 OneClash 安装更新");}
+            }catch(Exception e){requestedHash="";requestedPackage=null;notice("请在系统设置中允许 OneClash 安装更新");}
             return;
         }
-        Updates.Release release=app.available;File file=app.packageFile;
-        if(release==null||file==null||!file.isFile()){notice("更新包已失效，请重新检查更新");return;}
-        app.remote("正在交给系统安装",()->Updates.install(app,release,file),"");
+        app.installUpdate(update);
+    }
+    private void continueInstall(){
+        // The permission change can restart our process on Android 11.
+        // Await local verification and the foreground before using the result.
+        if(!resumed||requestedHash.isEmpty()||app.restoring||app.loading)return;
+        Updates.Pending original=requestedPackage,update=app.pending;
+        String hash=requestedHash;requestedHash="";requestedPackage=null;
+        if(!getPackageManager().canRequestPackageInstalls()){notice("未授权安装，已保留下载的更新");return;}
+        if(update==null||!hash.equals(update.release.hash)){notice("请重新检查软件更新");return;}
+        if(original!=update||page!=4||app.download!=null||dialogs.visible!=null&&dialogs.visible.isShowing()){
+            ready(update);return;
+        }
+        app.installUpdate(update);
     }
     void go(int area){
         if(page!=area){filter="";rulesFilter="";offset=ruleOffset=0;starred=false;group="";owner="";}
@@ -193,11 +217,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
                 app.main.post(()->{if(!isFinishing()&&!isDestroyed())dialogs.importForm(false,body);});
             },"");
         }
-        if(request==14&&askInstall){
-            askInstall=false;
-            if(getPackageManager().canRequestPackageInstalls())install();
-            else notice("未授权安装，已保留下载的更新");
-        }
+        if(request==14)continueInstall();
     }
     private LinearLayout brand(){
         LinearLayout brand=ui.row();ui.add(brand,ui.mark(),34,34);ui.gap(brand,9);
@@ -281,11 +301,17 @@ public final class MainActivity extends Activity implements OneClash.Events {
         ui.add(content,header(),MATCH,wide?73:65);
         // Keep the cancel action reachable even with Settings scrolled to the bottom.
         Util.Request transfer=app.download;
+        Updates.Pending update=app.pending;
         downloadInfo=null;
         if(transfer!=null){
             LinearLayout bar=ui.col();ui.pad(bar,margin,0,margin,10);
             downloadInfo=ui.chip(app.downloadStatus(),ui.accent,ui.mint);
             ui.add(bar,ui.click(downloadInfo,()->app.stopUpdate(transfer),app.downloadPercent<0?"取消检查更新":"取消下载更新"),MATCH,40);
+            ui.put(content,bar,0);
+        }else if(page==4&&update!=null&&!app.installing&&update.file.isFile()){
+            LinearLayout bar=ui.col();ui.pad(bar,margin,0,margin,10);
+            TextView resume=ui.chip("安装已下载的更新    ·    "+update.release.version,ui.accent,ui.mint);
+            ui.add(bar,ui.click(resume,()->ready(update),"安装已下载的更新"),MATCH,40);
             ui.put(content,bar,0);
         }
         scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);scroll.setClipToPadding(false);scroll.setFillViewport(true);

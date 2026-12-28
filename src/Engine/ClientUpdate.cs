@@ -142,7 +142,13 @@ internal static partial class ClientUpdate
     internal static async Task Prepare(string file,ClientRelease release,bool resume,CancellationToken ct)
     {
         var verified=Parse(release.Envelope);
-        if(!verified.Newer||Path.GetFileName(file)!=verified.Asset.Name)throw new UserError("更新包版本不匹配。");
+        if(!verified.Newer||verified.Version!=release.Version||Path.GetFileName(file)!=verified.Asset.Name)
+            throw new UserError("更新包版本不匹配。");
+        var slot=new FileInfo(file).Directory;
+        if(slot?.Parent?.Parent is not {} root||!Guid.TryParseExact(slot.Name,"N",out _)||
+            slot.Parent.Name!=verified.Version||root.Name!="updates"||!PlainDirectory(root)||
+            !PlainDirectory(slot.Parent)||!PlainDirectory(slot)||!PlainFile(new FileInfo(file)))
+            throw new FileNotFoundException("更新包位置已更改。");
         await using var input=File.OpenRead(file);
         await Verify(input,verified.Asset,ct).ConfigureAwait(false);
         var nonce=Guid.NewGuid().ToString("N");

@@ -11,7 +11,7 @@ import static app.oneclash.Util.*;
 public final class OneClash extends Application {
     interface Task {void run()throws Exception;}
     interface Events {
-        void changed();void tick();void notice(String text);void checked(Updates.Release r);void ready(Updates.Release r,File file);
+        void changed();void tick();void notice(String text);void checked(Updates.Release r);void ready(Updates.Pending update);
     }
     final Handler main=new Handler(Looper.getMainLooper());
     private volatile Thread control;
@@ -41,12 +41,13 @@ public final class OneClash extends Application {
     volatile JSONArray flows=new JSONArray();
     volatile boolean failed,loading=true;
     QuickTile listening;
-    volatile Updates.Release available;
-    volatile File packageFile;
+    volatile Updates.Pending pending;
+    volatile boolean restoring=true,installing;
     volatile Request download;
     volatile int downloadPercent;
     private final ExecutorService updater=Executors.newSingleThreadExecutor();
     synchronized void checkUpdate(){
+        if(installing){notice("更新包正在交给系统安装");return;}
         if(download!=null){notice(downloadPercent<0?"正在检查更新":"已经在下载更新");return;}
         Request request=new Request();downloadPercent=-1;download=request;change();
         updater.execute(()->{
@@ -62,17 +63,32 @@ public final class OneClash extends Application {
         });
     }
     synchronized void getUpdate(Updates.Release release){
-        if(download!=null){notice("已经在下载更新");return;}
-        Request request=new Request();download=request;downloadPercent=0;
-        available=null;packageFile=null;change();
+        if(installing||download!=null){notice("正在处理上一项更新");return;}
+        Request request=new Request();downloadPercent=0;download=request;change();
         updater.execute(()->{
             try{
                 File file=Updates.download(this,release,request);
-                request.check();packageFile=file;available=release;
-                main.post(()->{if(screen!=null)screen.ready(release,file);});
+                // Once the verified file replaces the old one, publish both
+                // fields together, even if a late tap cancelled the dialog.
+                Updates.Pending update=new Updates.Pending(release,file);
+                pending=update;
+                main.post(()->{if(screen!=null&&pending==update&&!request.stopped())screen.ready(update);});
             }catch(Exception e){notice(request.stopped()?"已取消下载":problem(e));}
             finally{download=null;change();}
         });
+    }
+    synchronized void installUpdate(Updates.Pending update){
+        if(installing||download!=null){notice("正在处理上一项更新");return;}
+        if(update==null||pending!=update||!update.file.isFile()){
+            if(pending==update){pending=null;change();}
+            notice("更新包已失效，请重新检查更新");return;
+        }
+        installing=true;
+        if(!submit(updater,"正在交给系统安装",()->{
+            try{Updates.install(this,update.release,update.file);}
+            catch(Problem invalid){if(pending==update)pending=null;throw invalid;}
+            finally{installing=false;}
+        },""))installing=false;
     }
     void stopUpdate(Request request){if(request!=null&&download==request){request.stop();tick();}}
     String downloadStatus(){
@@ -82,7 +98,10 @@ public final class OneClash extends Application {
     }
     @Override public void onCreate(){
         super.onCreate();store=new Store(this);
-        updater.execute(()->Updates.tidy(this));
+        updater.execute(()->{
+            try{Updates.tidy(this);pending=Updates.restore(this);}
+            finally{restoring=false;change();}
+        });
         serial.execute(()->{
             try{
                 state=store.load();record("本机配置已就绪");

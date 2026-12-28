@@ -267,9 +267,6 @@ final class Pages {
         d.put(root,network,14);
         LinearLayout about=d.panel();d.pad(about,16,5,16,6);
         d.put(about,d.action("检查软件更新","OneClash "+version(a)+"   ·   Android","检查",app::checkUpdate,"refresh"),0);
-        if(app.available!=null&&app.packageFile!=null&&app.packageFile.isFile()){
-            d.divider(about);d.put(about,d.action("安装已下载的更新",null,app.available.version,a::install,"download"),0);
-        }
         d.divider(about);d.put(about,d.action("开源组件","Mihomo "+CORE+"   ·   SnakeYAML 2.7",null,dialogs::licenses,"score"),0);
         d.divider(about);d.put(about,d.action("使用帮助",null,null,dialogs::help,"headset"),0);
         d.put(root,about,14);

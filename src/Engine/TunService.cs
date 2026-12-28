@@ -28,15 +28,21 @@ internal static partial class TunService
     {
         get
         {
-            using var svc=Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\"+Name);
-            return svc==null?null:svc.GetValue("ImagePath") as string??"";
+            try
+            {
+                using var svc=Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\"+Name);
+                return svc==null?null:svc.GetValue("ImagePath") as string??"";
+            }
+            // An unreadable registration cannot be taken over as a new install.
+            catch(Exception e) when(e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {return "";}
         }
     }
     public static bool Installed=>string.Equals(RegisteredPath,ImagePath(Sid),StringComparison.OrdinalIgnoreCase);
     public static bool Conflict=>RegisteredPath is {} path && !path.Equals(ImagePath(Sid),StringComparison.OrdinalIgnoreCase);
     // Desktop startup changes still use the v1 pipe. Embedded
     // Mihomo build and ACLs are unchanged. Do not force a service reinstall.
-    internal static bool SupportsIdleExit(string? version)=>version==ProductInfo.Version+".0"||version=="1.3.0.0";
+    internal static bool SupportsIdleExit(string? version)=>version==ProductInfo.Version+".0"||version is "1.3.0.0" or "1.3.1.0";
     internal static bool CompatibleHost(string? version)=>SupportsIdleExit(version)||version is "1.1.0.0" or "1.2.0.0" or "1.2.1.0" or "1.2.2.0" or "1.2.3.0" or "1.2.4.0" or "1.2.5.0" or "1.2.6.0";
     internal static bool CurrentHost
     {
@@ -46,17 +52,45 @@ internal static partial class TunService
             catch{return false;}
         }
     }
-    public static bool LegacyGeo
+    // Read only. Opening diagnostics must not start the service, claim the
+    // single controller pipe, or imply a VPN is connected merely from a PID.
+    internal readonly record struct HostStatus(string? FileVersion,uint State,bool Disabled)
     {
-        get
+        internal bool Supported=>CompatibleHost(FileVersion);
+        internal bool Modern=>SupportsIdleExit(FileVersion);
+        internal bool LegacyGeo=>Supported&&Version.TryParse(FileVersion,out var v)&&v<new Version(1,2,6,0);
+        internal string Summary
         {
-            try
+            get
             {
-                var version=FileVersionInfo.GetVersionInfo(Binary).FileVersion;
-                return CompatibleHost(version)&&System.Version.TryParse(version,out var build)&&build<new System.Version(1,2,6,0);
+                string label=Supported?"服务 "+new Version(FileVersion!).ToString(3):"服务版本未知";
+                string state=State switch
+                {
+                    1=>"未运行",2=>"正在启动",3=>"正在停止",4=>"运行中",
+                    5=>"正在恢复",6=>"正在暂停",7=>"已暂停",_=>"状态未知"
+                };
+                return label+" · "+state+(Disabled?" · 已禁用":"");
             }
-            catch{return false;}
         }
+    }
+    internal static HostStatus InspectHost()
+    {
+        if(!Installed)return default;
+        string? version=null;
+        bool disabled=false;
+        uint state=0;
+        try{version=FileVersionInfo.GetVersionInfo(Binary).FileVersion;}
+        catch(Exception e) when(e is not OutOfMemoryException){}
+        try
+        {
+            using var key=Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\"+Name);
+            disabled=key?.GetValue("Start") is 4;
+            using var manager=OpenSCManagerW(null,null,1);manager.Check();
+            using var service=OpenServiceW(manager,Name,4);service.Check();
+            state=Status(service).State;
+        }
+        catch(Exception e) when(e is not OutOfMemoryException){}
+        return new(version,state,disabled);
     }
     public static bool Ready
     {
@@ -109,6 +143,33 @@ internal static partial class TunService
     internal static bool IsPeer(NamedPipeClientStream pipe,uint pid)
         =>pid!=0&&GetNamedPipeServerProcessId(pipe.SafePipeHandle,out uint server)&&server==pid;
 
+    // Windows may retire an idle host while a new connection is opening.
+    // A new PID requires a fresh attempt, never reuse the previous handle.
+    internal static async Task<NamedPipeClientStream?> ConnectToHost(string channel,uint expected,
+        Func<uint> livePid,int waitMs,CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if(expected==0)return null;
+        var pipe=NewPipe(channel);
+        bool retained=false;
+        try
+        {
+            await pipe.ConnectAsync(waitMs,ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if(livePid()!=expected)return null;
+            if(!IsPeer(pipe,expected))throw new UserError("无法确认服务身份，未向其发送配置。");
+            retained=true;
+            return pipe;
+        }
+        catch(System.TimeoutException){return null;}
+        // No request has been sent. Allow a bounded retry if the pipe closed
+        // during the handshake, but never retry access or identity failures.
+        catch(IOException e) when((e.HResult&0xffff) is 2 or 109 or 231 or 232 or 233){return null;}
+        finally{if(!retained)pipe.Dispose();}
+    }
+
+    static uint RunningPid(ServiceHandle service)=>Status(service) is {State:4} state?state.Pid:0;
+
     internal static async Task VerifyVersion(Stream pipe,CancellationToken token)
     {
         await TunProtocol.Write(pipe,new TunRequest("version"),token);
@@ -147,11 +208,9 @@ internal static partial class TunService
             using var service=OpenServiceW(manager,Name,4);service.Check();
             var state=Status(service);
             if(state.State!=4||state.Pid==0)return;
-            using(var pipe=NewPipe(Channel))
+            using(var pipe=await ConnectToHost(Channel,state.Pid,()=>RunningPid(service),1000,timeout.Token).ConfigureAwait(false))
             {
-                await pipe.ConnectAsync(600,timeout.Token).ConfigureAwait(false);
-                if(Status(service).Pid!=state.Pid||!IsPeer(pipe,state.Pid))return;
-                if(!await RequestIdleExit(pipe,timeout.Token).ConfigureAwait(false))return;
+                if(pipe==null||!await RequestIdleExit(pipe,timeout.Token).ConfigureAwait(false))return;
             }
             while(Status(service) is {State:4} current&&current.Pid==state.Pid)
                 await Task.Delay(60,timeout.Token).ConfigureAwait(false);
@@ -185,17 +244,8 @@ internal static partial class TunService
                 }
                 else if(state.State==4)
                 {
-                    var pipe=NewPipe(Channel);
-                    try
-                    {
-                        await pipe.ConnectAsync(900,ct);
-                        // Check the live SCM PID before transmitting even one byte of credentials.
-                        if(!IsPeer(pipe,Status(service).Pid))
-                            throw new UserError("无法确认服务身份，未向其发送配置。");
-                        return pipe;
-                    }
-                    catch(System.TimeoutException){pipe.Dispose();}
-                    catch {pipe.Dispose();throw;}
+                    var pipe=await ConnectToHost(Channel,state.Pid,()=>RunningPid(service),900,ct).ConfigureAwait(false);
+                    if(pipe!=null)return pipe;
                 }
                 await Task.Delay(100,ct);
             }

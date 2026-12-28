@@ -42,11 +42,14 @@ internal sealed record LocalReport(List<ReportItem> Items,bool PortConflict)
             }
             catch(Exception e) when(e is not OutOfMemoryException){Item("系统代理",false,"无法读取 Windows 代理状态");}
         }
-        bool service=TunService.Ready;
-        bool admin=WindowsIntegration.IsAdministrator;
-        string state=service?(TunService.CurrentHost?"已安装按需服务":"旧版服务可用，断开后可在网络设置中点「修复」升级"):
-            admin?"具备管理员权限":"尚未安装按需服务";
-        Item("虚拟网卡",settings.Transport==Transport.Tun?service||admin:null,state);
+        bool installed=TunService.Installed,admin=WindowsIntegration.IsAdministrator;
+        var host=TunService.InspectHost();
+        string state=installed?host.Summary+(host.Disabled?"，请检查系统限制或修复服务":
+            !host.Supported?"，请修复服务":!host.Modern?"，断开后点「修复」可升级退出清理":""):
+            TunService.Conflict?"同名服务归属不符或无法读取":
+            admin?"未安装服务，当前具备管理员权限":"尚未安装按需服务";
+        Item("虚拟网卡服务",settings.Transport==Transport.Tun?
+            (installed?host.Supported&&!host.Disabled:admin):null,state);
         if(settings.Transport==Transport.Tun||client.LastTunnelIssue!=null)
         {
             var link=TunHealth.Inspect();

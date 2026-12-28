@@ -96,6 +96,41 @@ internal static partial class Program
         await Reject(()=>Send(new byte[content.Length]),"reject same-size corruption");
         Expect(File.ReadAllBytes(target).SequenceEqual(content)&&!Directory.GetFiles(vault.Root,"*.part").Any(),"only verified data becomes available");
         await CheckTransfers(target,release,content);
+        string cache=Path.Combine(vault.Root,"updates");
+        string Slot(string folderName,ClientRelease update,string? id=null)
+        {
+            string path=Directory.CreateDirectory(Path.Combine(cache,folderName,id??Guid.NewGuid().ToString("N"))).FullName;
+            File.WriteAllBytes(Path.Combine(path,ClientUpdate.Manifest),update.Envelope);
+            string exe=Path.Combine(path,update.Asset.Name);
+            File.WriteAllBytes(exe,content);
+            return exe;
+        }
+        var wrongVersion=Slot("2.1.0",release);
+        Slot("2.0.0",release,"not-a-guid");
+        Slot("2.0.0.0",release);
+        Slot(ProductInfo.Version,ClientUpdate.Parse(Sign(ProductInfo.Version),pub));
+        Slot("3.0.0",ClientUpdate.Parse(Sign("3.0.0"),pub) with{Envelope=Sign("3.0.0",bad:true)});
+        Slot("4.0.0",release with{Envelope=new byte[ClientUpdate.Limit+1]});
+        Expect(await ClientUpdate.FindPending(vault,Ct,pub)==null,
+            "offline recovery rejects stale, wrongly filed, oversized and unsigned cached manifests");
+        var cached=Slot(release.Version,release);
+        Expect(await ClientUpdate.FindPending(vault,Ct)==null,"cached update still requires the embedded publisher key");
+        using(var blocked=new FileStream(cached,FileMode.Open,FileAccess.Read,FileShare.None))
+            Expect(await ClientUpdate.FindPending(vault,Ct,pub)==null,"a locked installer cannot break desktop startup");
+        var restored=await ClientUpdate.FindPending(vault,Ct,pub);
+        Expect(restored?.File==cached&&restored.Value.Release.Version==release.Version&&
+            restored.Value.Release.Envelope.SequenceEqual(release.Envelope),"restart restores the authenticated local installer without network I/O");
+        var newer=Slot("2.2.0",ClientUpdate.Parse(Sign("2.2.0"),pub));
+        Expect((await ClientUpdate.FindPending(vault,Ct,pub))?.File==newer,"choose the latest locally verified version");
+        File.WriteAllBytes(newer,new byte[content.Length]);
+        Expect((await ClientUpdate.FindPending(vault,Ct,pub))?.File==cached,"skip damaged newer entry and keep a verified update accessible");
+        File.Move(cached,cached+".other");
+        Expect(await ClientUpdate.FindPending(vault,Ct,pub)==null&&File.Exists(wrongVersion),
+            "renamed package is ignored and recovery never deletes unknown files");
+        using var stopped=new CancellationTokenSource();
+        stopped.Cancel();
+        try{await ClientUpdate.FindPending(vault,stopped.Token,pub);throw new Exception("cancel ignored");}
+        catch(OperationCanceledException){Expect(true,"cancel recovery before shutdown");}
         var old=ClientUpdate.Parse(Sign("1.2.4",variant:"win-x64-standalone"),pub);
         Expect(!old.Newer,"stale signed feed is readable before the first setup release");
         await Reject(()=>Task.FromResult(ClientUpdate.Parse(Sign("2.0.0",variant:"win-x64-standalone"),pub)),

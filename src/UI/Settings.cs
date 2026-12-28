@@ -102,7 +102,7 @@ internal sealed partial class MainShell
                 Add(PanelCard(
                     Setting("软件更新","OneClash "+ClientUpdate.Label+" · GitHub 稳定版 · 下载前验证签名",Btn("检查软件更新",CheckClientUpdates,"download","primary")),
                     Setting("Mihomo  "+C.Package.Version,$"桌面内核 · Windows {ProductInfo.Platform} · SHA-256 文件校验",Btn("检查内核更新",CheckUpdates,"refresh")),
-                    Setting("随附内核  "+ProductInfo.CoreVersion,"虚拟网卡服务固定使用此版本，随 OneClash 一同升级。",C.State.Upgrade==null?Badge("当前使用","Accent","Selected"):Btn("切回随附版",()=>Run(t=>C.SwitchCore(null,t),"正在切换内核","已切回随附版"))),
+                    Setting("随附内核  "+ProductInfo.CoreVersion,"修复网卡服务时使用随附内核，更新桌面内核不会更改已安装的服务。",C.State.Upgrade==null?Badge("当前使用","Accent","Selected"):Btn("切回随附版",()=>Run(t=>C.SwitchCore(null,t),"正在切换内核","已切回随附版"))),
                     Setting("运行诊断","检查网络、端口、权限与配置，可复制脱敏摘要。",Btn("运行检查",Diagnostics,"wave")),
                     Setting("重启内核","重新加载当前配置，现有连接会断开。",Btn("重启",()=>{if(!C.Connected){Notify("当前尚未连接");return;}Run(C.Restart,"正在重启内核","内核已重新启动");},"power"))));
                 Add(PanelCard(
@@ -183,12 +183,15 @@ internal sealed partial class MainShell
     FrameworkElement ServiceRow()
     {
         if(TunService.Conflict)
-            return Setting("虚拟网卡服务","已有其他账户或程序的同名服务，请联系该电脑的管理员。",Badge("不可用","Bad","Rose"));
-        bool installed=TunService.Installed,ready=TunService.Ready;
-        string tip=ready&&TunService.LegacyGeo?"已安装旧版服务。需要离线 GEO 规则库时，断开后点「修复」升级一次。":
-            ready&&!TunService.CurrentHost?"旧版服务可用。断开后点「修复」可升级网卡检测与退出清理。":
-            ready?"已安装 · Mihomo "+ProductInfo.CoreVersion+" · 连接时按需启动，无需重启应用。":
-            installed?"服务需要更新，修复后即可使用。":"首次安装需授权，之后可直接连接，无需重启应用。";
+            return Setting("虚拟网卡服务","同名服务归属不符或无法读取，请联系这台电脑的管理员。",Badge("不可用","Bad","Rose"));
+        bool installed=TunService.Installed;
+        var host=TunService.InspectHost();
+        string tip=!installed?"首次安装需授权，之后可直接连接，无需重启应用。":
+            host.Summary+"。"+(host.Disabled?"请检查系统限制，或点「修复」恢复按需启动。":
+            !host.Supported?"请点「修复」更新服务。":
+            host.LegacyGeo?"断开后点「修复」可更新网卡检测、退出清理与离线 GEO 支持。":
+            !host.Modern?"断开后点「修复」可升级网卡检测与退出清理。":
+            "按需启动，断开后可短暂待机。托盘退出时会请求结束空闲服务。");
         return Setting("虚拟网卡服务",tip,HStack(
             Btn(installed?"修复":"安装服务",()=>ServiceDialog(false),installed?null:"shield",installed?"outline":"soft"),
             installed?Btn("卸载",()=>ServiceDialog(true),style:"ghost").M(left:5):null));
@@ -207,7 +210,7 @@ internal sealed partial class MainShell
     void ServiceDialog(bool remove,Func<CancellationToken,Task>? after=null)
     {
         if(C.Runtime is TunSession || C.Connected&&C.Prefs.Transport==Transport.Tun){Notify("请先断开当前虚拟网卡连接。");return;}
-        if(TunService.Conflict){Notify("同名服务由其他账户或程序管理。",true);return;}
+        if(TunService.Conflict){Notify("同名服务归属不符或无法读取。",true);return;}
         var prompt=ServicePrompt(TunService.Installed,remove,after!=null);
         Ask(prompt.Title,prompt.Text,prompt.Accept,()=>
         {
@@ -286,7 +289,7 @@ internal sealed partial class MainShell
                     P(row.Detail,12.8,"Sub")).M(0,5,0,5));
             }
             bool repair=C.Runtime is not TunSession&&TunService.Installed&&!TunService.Conflict&&
-                (C.LastTunnelIssue!=null||C.Prefs.Transport==Transport.Tun&&!TunService.CurrentHost);
+                (C.LastTunnelIssue!=null||C.Prefs.Transport==Transport.Tun&&(!TunService.CurrentHost||TunService.InspectHost().Disabled));
             Modal("运行诊断",data,()=>Copy(result.Text,"已复制诊断摘要"),"复制摘要",525,
                 subtitle:"仅检查本机。摘要不含地址、节点名称、订阅链接和日志。",
                 leftFooter:result.PortConflict?Btn("调整端口",()=>{Dismiss();PortDialog();},"settings","soft"):

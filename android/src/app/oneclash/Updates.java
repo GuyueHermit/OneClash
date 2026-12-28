@@ -6,6 +6,9 @@ import android.content.pm.*;
 import android.os.Build;
 import android.util.Base64;
 import java.io.*;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.StandardCopyOption;
 import java.security.*;
 import java.security.Signature;
 import java.security.spec.X509EncodedKeySpec;
@@ -18,7 +21,10 @@ final class Updates {
     static final class Release {
         final String version,notes,name,hash;
         final long size;
-        Release(String v,String n,String f,String sha,long length){
+        private final byte[] envelope;
+        Release(String v,String n,String f,String sha,long length){this(v,n,f,sha,length,null);}
+        private Release(String v,String n,String f,String sha,long length,byte[] envelope){
+            this.envelope=envelope;
             version=v;notes=n;name=f;hash=sha;size=length;
         }
         boolean newer(Context c){return code(version)>code(Util.version(c));}
@@ -38,12 +44,14 @@ final class Updates {
         return parse(c,data);
     }
     static Release parse(Context c,byte[] envelope)throws Exception{
-        String body=text(envelope).trim();
+        if(envelope.length>UpdateTransfer.LIMIT)throw new Problem("更新清单大小异常");
+        byte[] copy=envelope.clone();
+        String body=text(copy).trim();
         if(body.startsWith("<"))throw new Problem("更新服务返回了网页，请检查网络或代理后重试");
-        try{return authenticate(c,new JSONObject(body));}
+        try{return authenticate(c,new JSONObject(body),copy);}
         catch(JSONException|IllegalArgumentException e){throw new Problem("更新清单格式异常，请稍后重试");}
     }
-    private static Release authenticate(Context c,JSONObject wrapper)throws Exception{
+    private static Release authenticate(Context c,JSONObject wrapper,byte[] envelope)throws Exception{
         byte[] raw=Base64.decode(wrapper.getString("payload"),Base64.DEFAULT);
         Signature verify=Signature.getInstance("SHA256withRSA");
         verify.initVerify(KeyFactory.getInstance("RSA").generatePublic(
@@ -62,45 +70,83 @@ final class Updates {
                 if(!f.getString("name").equals(name))continue;
                 long size=f.getLong("size");String digest=f.getString("sha256");
                 if(size<1||size>200*1024*1024||!digest.matches("[0-9a-fA-F]{64}"))throw new Problem("更新包信息异常");
-                return new Release(version,notes,name,digest,size);
+                return new Release(version,notes,name,digest,size,envelope);
             }
         }
         throw new Problem("暂无此架构的安装包");
     }
-    // Run once, on the same serial executor as downloads. A process kill can
-    // skip finally, leaving a large partial file or a now-installed package.
-    static void tidy(Context c){
-        File[] cached=c.getCacheDir().listFiles();
-        if(cached==null)return;
-        for(File f:cached)try{
-            if(!f.isFile()||java.nio.file.Files.isSymbolicLink(f.toPath()))continue;
-            if(f.getName().matches("oc-update-[0-9]+\\.part\\.apk"))java.nio.file.Files.deleteIfExists(f.toPath());
-            if(f.getName().equals("update.apk")){
-                PackageInfo apk=c.getPackageManager().getPackageArchiveInfo(f.getPath(),0);
-                if(apk==null||!c.getPackageName().equals(apk.packageName)||apk.getLongVersionCode()<=code(version(c)))
-                    java.nio.file.Files.deleteIfExists(f.toPath());
+    // Only the publisher-signed feed can make the private APK usable after
+    // process death. Never trust a saved "verified" flag or a path from disk.
+    static final class Pending {
+        final Release release;
+        final File file;
+        Pending(Release release,File file){this.release=release;this.file=file;}
+    }
+    private static boolean regular(File file){
+        return Files.isRegularFile(file.toPath(),LinkOption.NOFOLLOW_LINKS);
+    }
+    private static void replace(File from,File to)throws IOException{
+        Files.move(from.toPath(),to.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+    }
+    static void remember(Context c,Release release){
+        if(release.envelope==null)return;
+        File part=null;
+        try{
+            File dir=c.getCacheDir();
+            part=File.createTempFile("oc-update-",".part.json",dir);
+            try(FileOutputStream out=new FileOutputStream(part)){
+                out.write(release.envelope);out.getFD().sync();
             }
-        }catch(IOException|RuntimeException ignored){/* cache cleanup cannot block startup */}
+            replace(part,new File(dir,"update.json"));
+        }catch(IOException|RuntimeException ignored){/* still usable in this process */}
+        finally{if(part!=null)part.delete();}
+    }
+    static Pending restore(Context c){
+        try{
+            File dir=c.getCacheDir(),manifest=new File(dir,"update.json"),apk=new File(dir,"update.apk");
+            if(!regular(manifest)||!regular(apk)||manifest.length()>UpdateTransfer.LIMIT)return null;
+            Release release=parse(c,read(new FileInputStream(manifest),UpdateTransfer.LIMIT));
+            check(c,release,apk);
+            return new Pending(release,apk);
+        }catch(Exception ignored){return null;}
+    }
+    // Run on the same serial executor as recovery, downloads and hand-off.
+    static void tidy(Context c){
+        try{
+            File dir=c.getCacheDir();
+            File[] cached=dir.listFiles();
+            if(cached==null)return;
+            for(File f:cached)try{
+                if(!regular(f))continue;
+                if(f.getName().matches("oc-update-[0-9]+\\.part\\.(apk|json)"))Files.deleteIfExists(f.toPath());
+                if(f.getName().equals("update.apk")){
+                    PackageInfo apk=c.getPackageManager().getPackageArchiveInfo(f.getPath(),0);
+                    if(apk==null||!c.getPackageName().equals(apk.packageName)||apk.getLongVersionCode()<=code(version(c)))
+                        Files.deleteIfExists(f.toPath());
+                }
+            }catch(IOException|RuntimeException ignored){/* cleanup cannot block startup */}
+            File manifest=new File(dir,"update.json");
+            if(!regular(new File(dir,"update.apk"))&&regular(manifest))Files.deleteIfExists(manifest.toPath());
+        }catch(IOException|RuntimeException ignored){}
     }
     static File download(OneClash app,Release release,Request call)throws Exception{
         if(!release.newer(app))throw new Problem("当前已是最新版本");
         String url=REPO+"/releases/download/v"+release.version+"/"+release.name;
         File f=new File(app.getCacheDir(),"update.apk");
-        if(f.isFile()){
-            try{check(app,release,f);call.check();return f;}catch(Problem invalid){/* download a new verified package */}
+        if(regular(f)){
+            try{check(app,release,f);call.check();remember(app,release);return f;}catch(Problem invalid){/* download a new verified package */}
         }
         File part=File.createTempFile("oc-update-",".part.apk",app.getCacheDir());
         try{
             UpdateTransfer.receive(offset->open(url,"OneClash-Android",true,offset,null,call),
                 part,release.size,call,pct->{app.downloadPercent=pct;app.tick();});
             check(app,release,part);call.check();
-            java.nio.file.Files.move(part.toPath(),f.toPath(),
-                java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            replace(part,f);remember(app,release);
             return f;
         }finally{java.nio.file.Files.deleteIfExists(part.toPath());}
     }
     static void check(Context c,Release release,File f)throws Exception{
-        if(!release.newer(c)||f.length()!=release.size)throw new Problem("更新包长度或版本不符");
+        if(!release.newer(c)||!regular(f)||f.length()!=release.size)throw new Problem("更新包长度或版本不符");
         MessageDigest sha=MessageDigest.getInstance("SHA-256");
         try(InputStream stream=new FileInputStream(f)){
             byte[] buf=new byte[65536];for(int n;(n=stream.read(buf))!=-1;)sha.update(buf,0,n);
@@ -129,7 +175,22 @@ final class Updates {
             throw new Problem("系统未返回应用签名，请从官方发布页下载并覆盖安装，无需卸载");
         if(!Arrays.equals(incoming,installed))throw new Problem("应用签名与当前版本不同，已停止安装");
     }
+    // Recheck the bytes transferred into the system session. Android can
+    // evict a cache file between archive validation and opening the stream.
+    static void copyForInstall(InputStream in,OutputStream out,Release release)throws Exception{
+        MessageDigest sha=MessageDigest.getInstance("SHA-256");
+        byte[] buf=new byte[65536];long count=0;
+        for(int n;(n=in.read(buf))!=-1;){
+            count+=n;
+            if(count>release.size)throw new Problem("安装包长度已变化，请重新检查更新");
+            sha.update(buf,0,n);out.write(buf,0,n);
+        }
+        if(count!=release.size||!hex(sha.digest()).equalsIgnoreCase(release.hash))
+            throw new Problem("安装包内容已变化，请重新检查更新");
+    }
     static void install(Context c,Release release,File f)throws Exception{
+        if(release.envelope==null)throw new Problem("更新清单缺失，请重新检查更新");
+        release=parse(c,release.envelope);
         check(c,release,f);
         PackageInstaller installer=c.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams params=new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
@@ -138,12 +199,15 @@ final class Updates {
         int id=installer.createSession(params);
         try(PackageInstaller.Session session=installer.openSession(id)){
             try(InputStream in=new FileInputStream(f);OutputStream out=session.openWrite("base.apk",0,release.size)){
-                byte[] buf=new byte[65536];for(int n;(n=in.read(buf))!=-1;)out.write(buf,0,n);session.fsync(out);
+                copyForInstall(in,out,release);session.fsync(out);
             }
             Intent receiver=new Intent(c,InstallResult.class).setAction("app.oneclash.INSTALL");
             PendingIntent pending=PendingIntent.getBroadcast(c,id,receiver,
                 PendingIntent.FLAG_UPDATE_CURRENT|(Build.VERSION.SDK_INT>=31?PendingIntent.FLAG_MUTABLE:0));
             session.commit(pending.getIntentSender());
-        }catch(Exception e){installer.abandonSession(id);throw e;}
+        }catch(Exception e){
+            try{installer.abandonSession(id);}catch(RuntimeException ignored){}
+            throw e;
+        }
     }
 }

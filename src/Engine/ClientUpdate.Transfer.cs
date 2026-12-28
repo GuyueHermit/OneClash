@@ -79,7 +79,11 @@ internal static partial class ClientUpdate
     {
         release=Parse(release.Envelope);
         if(!release.Newer)throw new UserError("已安装相同或更高版本。");
-        string root=Path.Combine(vault.Root,"updates",release.Version);
+        ct.ThrowIfCancellationRequested();
+        string updates=Path.Combine(vault.Root,"updates");
+        MakePlainDirectory(updates);
+        string root=Path.Combine(updates,release.Version);
+        MakePlainDirectory(root);
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromMinutes(45));
         if(await FindVerified(root,release,timeout.Token).ConfigureAwait(false) is {} cached)
@@ -87,7 +91,7 @@ internal static partial class ClientUpdate
             progress.Report(100);return cached;
         }
         string dir=Path.Combine(root,Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dir);
+        MakePlainDirectory(dir);
         var path=Path.Combine(dir,release.Asset.Name);
         var manifest=Path.Combine(dir,Manifest);
         try
@@ -103,25 +107,93 @@ internal static partial class ClientUpdate
         }
     }
 
-    internal static async Task<string?> FindVerified(string root,ClientRelease release,CancellationToken ct)
+    static bool PlainDirectory(DirectoryInfo folder)=>folder.Exists&&
+        !folder.Attributes.HasFlag(FileAttributes.ReparsePoint);
+    static bool PlainFile(FileInfo file)=>file.Exists&&!file.Attributes.HasFlag(FileAttributes.ReparsePoint);
+
+    static void MakePlainDirectory(string path)
     {
-        if(!Directory.Exists(root)||File.GetAttributes(root).HasFlag(FileAttributes.ReparsePoint))return null;
-        foreach(var folder in new DirectoryInfo(root).EnumerateDirectories())
+        if(!PlainDirectory(Directory.CreateDirectory(path)))
+            throw new UserError("无法使用更新目录，请检查目录权限与链接。");
+    }
+
+    // On restart we have no trusted release object. Re-verify the signed
+    // metadata offline, bound the search, and only consider canonical paths.
+    internal static async Task<(ClientRelease Release,string File)?> FindPending(
+        Vault vault,CancellationToken ct,string? publicKey=null)
+    {
+        ct.ThrowIfCancellationRequested();
+        var root=new DirectoryInfo(Path.Combine(vault.Root,"updates"));
+        if(!PlainDirectory(root))return null;
+        try
         {
-            if(!Guid.TryParseExact(folder.Name,"N",out _)||folder.Attributes.HasFlag(FileAttributes.ReparsePoint))continue;
-            var manifest=new FileInfo(Path.Combine(folder.FullName,Manifest));
-            var installer=new FileInfo(Path.Combine(folder.FullName,release.Asset.Name));
-            try
+            var current=new Version(ProductInfo.Version);
+            var versions=new List<Version>();
+            foreach(var folder in root.EnumerateDirectories().Take(128))
             {
-                if(!installer.Exists||!manifest.Exists||installer.Attributes.HasFlag(FileAttributes.ReparsePoint)||
-                    manifest.Attributes.HasFlag(FileAttributes.ReparsePoint)||manifest.Length!=release.Envelope.Length||
-                    !(await File.ReadAllBytesAsync(manifest.FullName,ct).ConfigureAwait(false)).SequenceEqual(release.Envelope))continue;
-                await using var input=installer.OpenRead();
-                await Verify(input,release.Asset,ct).ConfigureAwait(false);
-                return installer.FullName;
+                ct.ThrowIfCancellationRequested();
+                if(PlainDirectory(folder)&&Version.TryParse(folder.Name,out var v)&&v.Build>=0&&v.Revision<0&&
+                    v.ToString()==folder.Name&&v>current)versions.Add(v);
             }
-            catch(Exception e) when(e is IOException or UnauthorizedAccessException or UserError) { }
+            foreach(var v in versions.OrderDescending().Take(8))
+            {
+                var cached=await ReadCache(Path.Combine(root.FullName,v.ToString()),null,ct,publicKey).ConfigureAwait(false);
+                if(cached!=null)return cached;
+            }
         }
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException){ }
+        return null;
+    }
+
+    internal static async Task<string?> FindVerified(string root,ClientRelease release,CancellationToken ct)
+        =>(await ReadCache(root,release,ct,null).ConfigureAwait(false))?.File;
+
+    static async Task<(ClientRelease Release,string File)?> ReadCache(string root,ClientRelease? expected,
+        CancellationToken ct,string? publicKey)
+    {
+        ct.ThrowIfCancellationRequested();
+        var parent=new DirectoryInfo(root);
+        if(!PlainDirectory(parent))return null;
+        try
+        {
+            foreach(var folder in parent.EnumerateDirectories().Take(32))
+            {
+                ct.ThrowIfCancellationRequested();
+                if(!Guid.TryParseExact(folder.Name,"N",out _)||!PlainDirectory(folder))continue;
+                try
+                {
+                    var manifest=new FileInfo(Path.Combine(folder.FullName,Manifest));
+                    if(!PlainFile(manifest)||manifest.Length is <=0 or >Limit)continue;
+                    byte[] bytes;
+                    await using(var input=manifest.OpenRead())
+                    {
+                        if(input.Length is <=0 or >Limit)continue;
+                        bytes=new byte[(int)input.Length];
+                        await input.ReadExactlyAsync(bytes,ct).ConfigureAwait(false);
+                    }
+                    ClientRelease release;
+                    if(expected!=null)
+                    {
+                        // Download already authenticated the feed. Require the
+                        // exact same envelope before reusing an existing file.
+                        if(!bytes.SequenceEqual(expected.Envelope))continue;
+                        release=expected;
+                    }
+                    else
+                    {
+                        release=Parse(bytes,publicKey);
+                        if(!release.Newer||release.Version!=parent.Name)continue;
+                    }
+                    var installer=new FileInfo(Path.Combine(folder.FullName,release.Asset.Name));
+                    if(!PlainFile(installer))continue;
+                    await using var package=installer.OpenRead();
+                    await Verify(package,release.Asset,ct).ConfigureAwait(false);
+                    return (release,installer.FullName);
+                }
+                catch(Exception e) when(e is IOException or UnauthorizedAccessException or UserError){ }
+            }
+        }
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException){ }
         return null;
     }
 }
