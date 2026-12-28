@@ -26,6 +26,36 @@ internal static partial class Program
             prefix+"https%3A%2F%2Fa%40b.example",prefix+"https://portal.invalid/%0d%0aheader",raw+"#fragment"})
             await Reject(()=>Task.FromResult(ImportLink.Parse(invalid)),"reject invalid web import without network access");
     }
+    static async Task CheckManifest(byte[] signed,string pub)
+    {
+        int requests=0;
+        Task<HttpResponseMessage> Interrupt(CancellationToken token)
+        {
+            requests++;
+            if(requests==1)throw new HttpRequestException("connection reset");
+            var response=new HttpResponseMessage{Content=new ByteArrayContent(requests==2?signed[..^1]:signed)};
+            response.Content.Headers.ContentLength=signed.Length;
+            return Task.FromResult(response);
+        }
+        var found=await ClientUpdate.FetchManifest(Interrupt,Ct);
+        Expect(requests==3&&ClientUpdate.Parse(found,pub).Newer,"retry reset and early EOF, then require a valid signed manifest");
+        requests=0;
+        await Reject(()=>ClientUpdate.FetchManifest(_=>{requests++;throw new IOException();},Ct),"bounded manifest attempts");
+        Expect(requests==3,"a failing manifest stops after two retries");
+        requests=0;
+        await Reject(()=>ClientUpdate.FetchManifest(_=>{requests++;throw new UserError("denied");},Ct),"refused update request");
+        await Reject(()=>ClientUpdate.FetchManifest(_=>{requests++;return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.PartialContent));},Ct),"reject partial manifest");
+        await Reject(()=>ClientUpdate.FetchManifest(_=>{requests++;return Task.FromResult(new HttpResponseMessage{Content=new ByteArrayContent(new byte[ClientUpdate.Limit+1])});},Ct),"reject oversized manifest");
+        Expect(requests==3,"refused and invalid manifest responses do not retry");
+        using var stop=new CancellationTokenSource();
+        requests=0;
+        try
+        {
+            await ClientUpdate.FetchManifest(_=>{requests++;stop.Cancel();throw new IOException();},stop.Token);
+            throw new Exception("cancel ignored");
+        }
+        catch(OperationCanceledException){Expect(requests==1,"caller cancellation suppresses retries even on a simultaneous reset");}
+    }
     static async Task CheckUpdates(Vault vault)
     {
         var content="this is only a non-executable test file"u8.ToArray();
@@ -41,6 +71,7 @@ internal static partial class Program
             if(bad)signature[0]^=1;
             return JsonSerializer.SerializeToUtf8Bytes(new{payload=data,signature});
         }
+        await CheckManifest(Sign(),pub);
         var release=ClientUpdate.Parse(Sign(),pub);
         Expect(release.Newer&&release.Notes=="测试"&&release.Url==ClientUpdate.Repository+"/releases/download/v2.0.0/OneClash-2.0.0-win-x64-setup.exe",
             "signed release selects the right architecture and fixed download host");

@@ -87,15 +87,50 @@ internal static partial class ClientUpdate
     }
     internal static async Task<ClientRelease> Latest(CancellationToken ct)
     {
+        // Verify outside the retry loop. Malformed responses, a wrong publisher
+        // or a refused connection policy must never trigger another attempt.
+        var bytes=await FetchManifest(t=>Open($"{Repository}/releases/latest/download/{Manifest}",t),ct).ConfigureAwait(false);
+        return Parse(bytes);
+    }
+    static bool RetryManifest(Exception e)=>e is IOException or OperationCanceledException ||
+        e is HttpRequestException {HttpRequestError:HttpRequestError.Unknown or HttpRequestError.ConnectionError
+            or HttpRequestError.NameResolutionError or HttpRequestError.ResponseEnded or HttpRequestError.HttpProtocolError};
+    internal static async Task<byte[]> FetchManifest(Func<CancellationToken,Task<HttpResponseMessage>> open,CancellationToken ct)
+    {
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(45));
-        using var response=await Open($"{Repository}/releases/latest/download/{Manifest}",timeout.Token).ConfigureAwait(false);
-        if(response.StatusCode!=HttpStatusCode.OK)throw new UserError("更新清单不完整，请重试。");
-        if(response.Content.Headers.ContentLength>Limit)throw new UserError("更新清单大小异常。");
-        var buffer=new byte[Limit+1];
-        using var body=await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
-        var size=await body.ReadAtLeastAsync(buffer,buffer.Length,false,timeout.Token).ConfigureAwait(false);
-        return Parse(buffer[..size]);
+        try
+        {
+            for(int attempt=0;;attempt++)
+            {
+                timeout.Token.ThrowIfCancellationRequested();
+                using var window=CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+                window.CancelAfter(TimeSpan.FromSeconds(16));
+                try
+                {
+                    using var response=await open(window.Token).ConfigureAwait(false);
+                    if(response.StatusCode!=HttpStatusCode.OK||response.Content.Headers.ContentRange!=null)
+                        throw new UserError("更新清单不完整，请重试。");
+                    var expected=response.Content.Headers.ContentLength;
+                    if(expected>Limit)throw new UserError("更新清单大小异常。");
+                    var buffer=new byte[Limit+1];
+                    using var body=await response.Content.ReadAsStreamAsync(window.Token).ConfigureAwait(false);
+                    var size=await body.ReadAtLeastAsync(buffer,buffer.Length,false,window.Token).ConfigureAwait(false);
+                    window.Token.ThrowIfCancellationRequested();
+                    if(size>Limit||size>expected)throw new UserError("更新清单大小异常。");
+                    if(size==0||size<expected)throw new EndOfStreamException();
+                    return buffer[..size];
+                }
+                catch(Exception e) when(RetryManifest(e))
+                {
+                    timeout.Token.ThrowIfCancellationRequested();
+                    if(attempt>=2)throw new UserError("下载更新清单中断，请检查网络或代理后重试。",e);
+                }
+                await Task.Delay(400<<attempt,timeout.Token).ConfigureAwait(false);
+            }
+        }
+        catch(OperationCanceledException e) when(!ct.IsCancellationRequested&&timeout.IsCancellationRequested)
+        {throw new UserError("检查更新超时，请检查网络后重试。",e);}
     }
     internal static async Task Verify(Stream stream,UpdateFile file,CancellationToken ct)
     {

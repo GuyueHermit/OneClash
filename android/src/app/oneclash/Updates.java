@@ -6,7 +6,6 @@ import android.content.pm.*;
 import android.os.Build;
 import android.util.Base64;
 import java.io.*;
-import java.net.HttpURLConnection;
 import java.security.*;
 import java.security.Signature;
 import java.security.spec.X509EncodedKeySpec;
@@ -23,14 +22,28 @@ final class Updates {
             version=v;notes=n;name=f;hash=sha;size=length;
         }
         boolean newer(Context c){return code(version)>code(Util.version(c));}
+        String currentNotice(Context c){
+            String current=Util.version(c);
+            return version.equals(current)?"已是最新版本 · "+current:"本机版本 "+current+" 高于发布页的 "+version+"，已保留当前版本";
+        }
     }
     static long code(String version){
         if(!version.matches("(0|[1-9][0-9]{0,2})(\\.(0|[1-9][0-9]{0,2})){2}"))return -1;
         String[] parts=version.split("\\.");
         return 1000000L*Integer.parseInt(parts[0])+1000L*Integer.parseInt(parts[1])+Integer.parseInt(parts[2]);
     }
-    static Release latest(Context c)throws Exception{
-        JSONObject wrapper=new JSONObject(text(fetch(REPO+"/releases/latest/download/OneClash-update.json",65536,true)));
+    static Release latest(Context c,Request call)throws Exception{
+        String url=REPO+"/releases/latest/download/OneClash-update.json";
+        byte[] data=UpdateTransfer.manifest(offset->open(url,"OneClash-Android",true,offset,null,call),call);
+        return parse(c,data);
+    }
+    static Release parse(Context c,byte[] envelope)throws Exception{
+        String body=text(envelope).trim();
+        if(body.startsWith("<"))throw new Problem("更新服务返回了网页，请检查网络或代理后重试");
+        try{return authenticate(c,new JSONObject(body));}
+        catch(JSONException|IllegalArgumentException e){throw new Problem("更新清单格式异常，请稍后重试");}
+    }
+    private static Release authenticate(Context c,JSONObject wrapper)throws Exception{
         byte[] raw=Base64.decode(wrapper.getString("payload"),Base64.DEFAULT);
         Signature verify=Signature.getInstance("SHA256withRSA");
         verify.initVerify(KeyFactory.getInstance("RSA").generatePublic(
@@ -53,6 +66,21 @@ final class Updates {
             }
         }
         throw new Problem("暂无此架构的安装包");
+    }
+    // Run once, on the same serial executor as downloads. A process kill can
+    // skip finally, leaving a large partial file or a now-installed package.
+    static void tidy(Context c){
+        File[] cached=c.getCacheDir().listFiles();
+        if(cached==null)return;
+        for(File f:cached)try{
+            if(!f.isFile()||java.nio.file.Files.isSymbolicLink(f.toPath()))continue;
+            if(f.getName().matches("oc-update-[0-9]+\\.part\\.apk"))java.nio.file.Files.deleteIfExists(f.toPath());
+            if(f.getName().equals("update.apk")){
+                PackageInfo apk=c.getPackageManager().getPackageArchiveInfo(f.getPath(),0);
+                if(apk==null||!c.getPackageName().equals(apk.packageName)||apk.getLongVersionCode()<=code(version(c)))
+                    java.nio.file.Files.deleteIfExists(f.toPath());
+            }
+        }catch(IOException|RuntimeException ignored){/* cache cleanup cannot block startup */}
     }
     static File download(OneClash app,Release release,Request call)throws Exception{
         if(!release.newer(app))throw new Problem("当前已是最新版本");
@@ -79,12 +107,27 @@ final class Updates {
         }
         if(!hex(sha.digest()).equalsIgnoreCase(release.hash))throw new Problem("更新包校验失败");
         PackageManager pm=c.getPackageManager();
-        PackageInfo apk=pm.getPackageArchiveInfo(f.getAbsolutePath(),PackageManager.GET_SIGNING_CERTIFICATES);
+        PackageInfo apk=readArchive(pm,f);
         PackageInfo current=pm.getPackageInfo(c.getPackageName(),PackageManager.GET_SIGNING_CERTIFICATES);
-        if(apk==null||!c.getPackageName().equals(apk.packageName)||!release.version.equals(apk.versionName)||
-            apk.getLongVersionCode()<=current.getLongVersionCode()||apk.signingInfo==null||
-            !Arrays.equals(apk.signingInfo.getApkContentsSigners(),current.signingInfo.getApkContentsSigners()))
-            throw new Problem("应用标识或签名与当前版本不同，已停止安装");
+        verifyArchive(current,apk,release.version);
+    }
+    @SuppressWarnings("deprecation")
+    static PackageInfo readArchive(PackageManager pm,File file){
+        // Android 9–11 may only collect archive certificates when the legacy
+        // request bit is set (AOSP 159537841). Compare modern signers only.
+        return pm.getPackageArchiveInfo(file.getAbsolutePath(),
+            PackageManager.GET_SIGNING_CERTIFICATES|PackageManager.GET_SIGNATURES);
+    }
+    static void verifyArchive(PackageInfo current,PackageInfo apk,String version)throws Problem{
+        if(apk==null)throw new Problem("系统无法读取更新包，请检查系统版本或从官方发布页下载");
+        if(!current.packageName.equals(apk.packageName))throw new Problem("更新包应用标识不符，已停止安装");
+        if(!version.equals(apk.versionName)||code(version)!=apk.getLongVersionCode()||
+           apk.getLongVersionCode()<=current.getLongVersionCode())throw new Problem("更新包版本不符，已停止安装");
+        android.content.pm.Signature[] installed=current.signingInfo==null?null:current.signingInfo.getApkContentsSigners();
+        android.content.pm.Signature[] incoming=apk.signingInfo==null?null:apk.signingInfo.getApkContentsSigners();
+        if(installed==null||installed.length==0||incoming==null||incoming.length==0)
+            throw new Problem("系统未返回应用签名，请从官方发布页下载并覆盖安装，无需卸载");
+        if(!Arrays.equals(incoming,installed))throw new Problem("应用签名与当前版本不同，已停止安装");
     }
     static void install(Context c,Release release,File f)throws Exception{
         check(c,release,f);

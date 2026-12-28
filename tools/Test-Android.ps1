@@ -53,11 +53,20 @@ try{
     Invoke-TestDevice shell am start -n app.oneclash.sandbox/app.oneclash.MobileChecks
     'Approve the VPN request in your disposable emulator. Press Ctrl+C to cancel.'
     $end=[datetime]::UtcNow.AddMinutes(3)
+    $testPid=$null
     do{
         Start-Sleep -Seconds 2
-        $testPid=Invoke-TestDevice shell pidof app.oneclash.sandbox
-        if(!$testPid){throw 'The test process quit early.'}
-        $lines=Invoke-TestDevice logcat -d --pid $testPid.Trim() -s OneClashQA:I AndroidRuntime:E
+        # Between fork and exec a child may briefly have the same process name.
+        # Bind to one unambiguous process and never accept a replacement's log.
+        $liveIds=@(((Invoke-TestDevice shell pidof app.oneclash.sandbox) -join ' ') -split '\s+' |
+            Where-Object { $_ -cmatch '^[1-9][0-9]*$' })
+        if(!$liveIds.Count){throw 'The test process quit early.'}
+        if(!$testPid){
+            if($liveIds.Count -ne 1){continue}
+            $testPid=$liveIds[0]
+        }
+        if($testPid -notin $liveIds){throw 'The test process restarted.'}
+        $lines=Invoke-TestDevice logcat -d "--pid=$testPid" -s OneClashQA:I AndroidRuntime:E
         # A passing negative test may describe a "failed write" in its name.
         # Only trust explicit terminal records, and give failures precedence.
         if($lines -cmatch 'OneClashQA\s*:\s*FAILED\b|AndroidRuntime\s*:\s*FATAL EXCEPTION\b'){$lines;throw 'Android test failure'}

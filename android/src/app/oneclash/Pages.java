@@ -266,14 +266,7 @@ final class Pages {
         d.divider(network);d.put(network,d.action("运行日志","仅记录本机操作和状态",null,dialogs::logs,"journal"),0);
         d.put(root,network,14);
         LinearLayout about=d.panel();d.pad(about,16,5,16,6);
-        d.put(about,d.action("检查软件更新","OneClash "+version(a)+"   ·   Android","检查",()->{
-            if(app.download!=null){a.notice("正在下载更新");return;}
-            app.remote("正在检查 OneClash 更新",()->{
-                Updates.Release r=Updates.latest(app);
-                if(!r.newer(app)){app.notice("已是最新版本 · "+r.version);return;}
-                app.main.post(()->{if(app.screen!=null)app.screen.checked(r);});
-            },"");
-        },"refresh"),0);
+        d.put(about,d.action("检查软件更新","OneClash "+version(a)+"   ·   Android","检查",app::checkUpdate,"refresh"),0);
         if(app.available!=null&&app.packageFile!=null&&app.packageFile.isFile()){
             d.divider(about);d.put(about,d.action("安装已下载的更新",null,app.available.version,a::install,"download"),0);
         }

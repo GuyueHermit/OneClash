@@ -10,6 +10,36 @@ import static app.oneclash.Util.*;
 final class UpdateTransfer {
     interface Source {HttpURLConnection open(long offset)throws IOException;}
 
+    // Only the transport may be retried. Parse and authenticate the manifest
+    // once, after leaving this loop. Never append to a partial metadata file.
+    static byte[] manifest(Source source,Request call)throws Exception{
+        final int limit=65536;
+        for(int attempt=0;;attempt++){
+            call.check();
+            HttpURLConnection c=null;
+            try{
+                c=source.open(0);
+                if(c.getResponseCode()!=200||c.getHeaderField("Content-Range")!=null)
+                    throw new Problem("更新清单不完整，请重试");
+                long expected=c.getContentLengthLong();
+                boolean gzip="gzip".equalsIgnoreCase(c.getContentEncoding());
+                if(expected>limit)throw new Problem("更新清单大小异常");
+                byte[] data;
+                try(InputStream in=c.getInputStream()){
+                    data=read(gzip?new java.util.zip.GZIPInputStream(in):in,limit);
+                }
+                call.check();
+                if(!gzip&&expected>=0&&data.length>expected)throw new Problem("更新清单大小异常");
+                if(data.length==0||(!gzip&&data.length<expected))throw new EOFException();
+                return data;
+            }catch(Problem|SSLHandshakeException|SSLPeerUnverifiedException e){throw e;}
+            catch(IOException e){
+                call.check();
+                if(attempt>=2)throw new Problem("下载更新清单中断，请检查网络后重试");
+            }finally{if(c!=null)c.disconnect();}
+            for(int i=0;i<(4<<attempt);i++){call.check();Thread.sleep(100);}
+        }
+    }
     static void receive(Source source,File temp,long expected,Request call,IntConsumer progress)throws Exception{
         if(expected<1||expected>200L*1024*1024)throw new Problem("文件大小异常");
         try(RandomAccessFile output=new RandomAccessFile(temp,"rw")){

@@ -36,12 +36,13 @@ internal static partial class TunService
     public static bool Conflict=>RegisteredPath is {} path && !path.Equals(ImagePath(Sid),StringComparison.OrdinalIgnoreCase);
     // Desktop startup changes still use the v1 pipe. Embedded
     // Mihomo build and ACLs are unchanged. Do not force a service reinstall.
-    internal static bool CompatibleHost(string? version)=>version==ProductInfo.Version+".0"||version is "1.1.0.0" or "1.2.0.0" or "1.2.1.0" or "1.2.2.0" or "1.2.3.0" or "1.2.4.0" or "1.2.5.0" or "1.2.6.0";
+    internal static bool SupportsIdleExit(string? version)=>version==ProductInfo.Version+".0"||version=="1.3.0.0";
+    internal static bool CompatibleHost(string? version)=>SupportsIdleExit(version)||version is "1.1.0.0" or "1.2.0.0" or "1.2.1.0" or "1.2.2.0" or "1.2.3.0" or "1.2.4.0" or "1.2.5.0" or "1.2.6.0";
     internal static bool CurrentHost
     {
         get
         {
-            try{return Installed&&FileVersionInfo.GetVersionInfo(Binary).FileVersion==ProductInfo.Version+".0";}
+            try{return Installed&&SupportsIdleExit(FileVersionInfo.GetVersionInfo(Binary).FileVersion);}
             catch{return false;}
         }
     }

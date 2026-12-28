@@ -118,14 +118,6 @@ final class Util {
         }
         throw new Problem("跳转过多，请检查链接");
     }
-    static byte[] fetch(String url,int max,boolean update)throws IOException{
-        HttpURLConnection connection=open(url,update?"OneClash-Android":"clash.meta/"+CORE,update);
-        try{
-            InputStream in=connection.getInputStream();
-            if("gzip".equalsIgnoreCase(connection.getContentEncoding()))in=new GZIPInputStream(in);
-            return read(in,max);
-        }finally{connection.disconnect();}
-    }
     static String subscription(String url)throws IOException{
         // A generic subscription can be YAML or Base64 even when tagged text/html.
         Profile p=new Profile();p.url=url;

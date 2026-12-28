@@ -2,6 +2,8 @@ package app.oneclash;
 
 import android.app.*;
 import android.content.*;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.net.VpnService;
 import android.os.*;
 import java.util.*;
@@ -108,6 +110,57 @@ public final class MobileChecks extends Activity {
         }finally{app.store.clearCache(p);}
         ok(!app.store.profileDir(p).exists()&&new java.io.File(app.getNoBackupFilesDir(),"geo/geoip.metadb").isFile(),
             "clearing profile cache preserves the read-only GEO seed");
+    }
+    private void manifestChecks()throws Exception{
+        String actual=Util.version(app);
+        Updates.Release cached=new Updates.Release("0.0.1","","","",1);
+        ok(!cached.newer(app)&&cached.currentNotice(app).contains(actual)&&!cached.currentNotice(app).contains("最新"),
+            "a stale feed does not present the older version as current");
+        Updates.Release same=new Updates.Release(actual,"","","",1);
+        ok(!same.newer(app)&&same.currentNotice(app).endsWith(actual),"an equal version identifies the current build");
+        Util.Request first=new Util.Request(),next=new Util.Request();
+        app.download=next;
+        try{
+            app.stopUpdate(first);
+            ok(!next.stopped(),"a stale button cannot cancel a later update");
+            app.stopUpdate(next);
+            ok(next.stopped(),"current update can be cancelled while the VPN remains controllable");
+        }finally{app.download=null;}
+        final int[] hits={0};
+        Util.Request call=new Util.Request();
+        byte[] reply=UpdateTransfer.manifest(offset->{
+            if(++hits[0]==1)throw new java.net.SocketException();
+            return Util.open(origin+(hits[0]==2?"download-cut":"bad-profile"),"Test",false,offset,null,call);
+        },call);
+        ok(hits[0]==3&&Util.text(reply).equals("proxies: []"),"reset and truncated manifest restart from the beginning");
+        hits[0]=0;
+        try{UpdateTransfer.manifest(offset->{hits[0]++;throw new java.io.EOFException();},call);
+            throw new AssertionError("empty manifest accepted");}
+        catch(Util.Problem e){ok(hits[0]==3,"no more than two manifest retries");}
+        hits[0]=0;
+        try{UpdateTransfer.manifest(offset->{hits[0]++;throw new Util.Problem("denied");},call);
+            throw new AssertionError("refusal accepted");}
+        catch(Util.Problem e){ok(hits[0]==1,"explicit denial stops without retry");}
+        try{UpdateTransfer.manifest(offset->{hits[0]++;throw new javax.net.ssl.SSLHandshakeException("rejected");},call);
+            throw new AssertionError("untrusted peer accepted");}
+        catch(javax.net.ssl.SSLHandshakeException e){ok(hits[0]==2,"TLS refusal is not retried");}
+        try{UpdateTransfer.manifest(offset->{hits[0]++;call.stop();throw new java.io.EOFException();},call);
+            throw new AssertionError("ignored cancellation");}
+        catch(java.io.InterruptedIOException e){ok(hits[0]==3,"cancel prevents any subsequent manifest transfer");}
+        try{Updates.parse(app,Util.bytes(" <html>private</html>"));throw new AssertionError("HTML accepted");}
+        catch(Util.Problem e){ok(e.getMessage().contains("网页")&&!e.getMessage().contains("private"),"identify HTML without echoing it");}
+        try{Updates.parse(app,Util.bytes("{}"));throw new AssertionError("incomplete feed accepted");}
+        catch(Util.Problem e){ok(e.getMessage().contains("格式异常"),"a malformed update manifest cannot launch a download");}
+        String signature=android.util.Base64.encodeToString(new byte[256],android.util.Base64.NO_WRAP);
+        String body="{\"payload\":\"e30=\",\"signature\":\""+signature+"\"}";
+        try{Updates.parse(app,Util.bytes(body));throw new AssertionError("unsigned manifest accepted");}
+        catch(Util.Problem|java.security.SignatureException e){ok(true,"require a valid signature before reading release metadata");}
+        java.io.File scratch=java.io.File.createTempFile("oc-update-",".part.apk",app.getCacheDir());
+        java.io.File keep=java.io.File.createTempFile("oc-other-",".part.apk",app.getCacheDir());
+        try{
+            Updates.tidy(app);
+            ok(!scratch.exists()&&keep.exists(),"only abandoned update partials are removed");
+        }finally{scratch.delete();keep.delete();}
     }
     private void transferChecks()throws Exception{
         java.io.File part=java.io.File.createTempFile("receive-",".part",app.getCacheDir());
@@ -240,6 +293,44 @@ public final class MobileChecks extends Activity {
             app.save(s);
         });
     }
+    private void archiveChecks()throws Exception{
+        PackageManager pm=app.getPackageManager();
+        PackageInfo current=pm.getPackageInfo(getPackageName(),PackageManager.GET_SIGNING_CERTIFICATES);
+        java.io.File apk=java.io.File.createTempFile("verify-",".apk",getCacheDir());
+        try{
+            java.nio.file.Files.copy(new java.io.File(getApplicationInfo().sourceDir).toPath(),apk.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            PackageInfo old=pm.getPackageArchiveInfo(apk.getPath(),PackageManager.GET_SIGNING_CERTIFICATES);
+            PackageInfo next=Updates.readArchive(pm,apk);
+            android.util.Log.i("OneClashQA","SDK "+Build.VERSION.SDK_INT+" modern flag alone returns signer info: "+
+                (old!=null&&old.signingInfo!=null));
+            ok(next!=null&&next.signingInfo!=null&&next.signingInfo.getApkContentsSigners().length>0,
+                "archive exposes modern signers on this API");
+            String version=current.versionName;
+            long actual=current.getLongVersionCode();
+            rejectArchive(current,next,version,"版本","same build");
+            current.setLongVersionCode(actual-1);
+            Updates.verifyArchive(current,next,version);
+            ok(true,"a signed APK passes for the preceding version");
+            rejectArchive(current,null,version,"读取","unreadable APK");
+            rejectArchive(current,next,"9.0.0","版本","different release name");
+            next.setLongVersionCode(actual+1);
+            rejectArchive(current,next,version,"版本","forged version code");
+            next.setLongVersionCode(actual);next.packageName="app.invalid";
+            rejectArchive(current,next,version,"标识","other package");
+            next.packageName=current.packageName;
+            next.signingInfo=pm.getPackageInfo("android",PackageManager.GET_SIGNING_CERTIFICATES).signingInfo;
+            rejectArchive(current,next,version,"不同","foreign certificate");
+            next.signingInfo=null;
+            rejectArchive(current,next,version,"未返回","unavailable archive signers");
+            current.signingInfo=null;
+            rejectArchive(current,next,version,"未返回","two missing signatures");
+        }finally{java.nio.file.Files.deleteIfExists(apk.toPath());}
+    }
+    private void rejectArchive(PackageInfo current,PackageInfo next,String version,String cause,String what)throws Exception{
+        try{Updates.verifyArchive(current,next,version);throw new AssertionError("accepted "+what);}
+        catch(Util.Problem e){ok(e.getMessage().contains(cause),"reject "+what);}
+    }
     void runChecks(){new Thread(this::check,"emulator-tests").start();}
     void check(){
         try{
@@ -248,6 +339,8 @@ public final class MobileChecks extends Activity {
             app=(OneClash)getApplication();
             waitFor(()->app.working.isEmpty(),30);
             if(app.failed)throw new IllegalStateException();
+            archiveChecks();
+            manifestChecks();
             android.graphics.drawable.AdaptiveIconDrawable launcher=(android.graphics.drawable.AdaptiveIconDrawable)
                 app.getDrawable(R.mipmap.ic_launcher);
             ok(launcher.getForeground()!=null&&launcher.getBackground()!=null&&

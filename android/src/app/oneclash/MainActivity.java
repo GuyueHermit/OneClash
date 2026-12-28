@@ -123,6 +123,9 @@ public final class MainActivity extends Activity implements OneClash.Events {
     }
     @Override public void checked(Updates.Release release){
         if(!foreground)return;
+        if(page!=4||dialogs.visible!=null&&dialogs.visible.isShowing()){
+            notice("发现 OneClash "+release.version+"，可在设置中查看");return;
+        }
         dialogs.confirm("发现 OneClash "+release.version,release.notes+"\n\n签名已验证 · "+size(release.size),"下载更新",()->{
             app.getUpdate(release);
         });
@@ -276,15 +279,20 @@ public final class MainActivity extends Activity implements OneClash.Events {
         LinearLayout content=ui.col();
         if(wide)ui.stretch(outer,content,MATCH);else ui.add(outer,content,MATCH,0,1,0);
         ui.add(content,header(),MATCH,wide?73:65);
+        // Keep the cancel action reachable even with Settings scrolled to the bottom.
+        Util.Request transfer=app.download;
+        downloadInfo=null;
+        if(transfer!=null){
+            LinearLayout bar=ui.col();ui.pad(bar,margin,0,margin,10);
+            downloadInfo=ui.chip(app.downloadStatus(),ui.accent,ui.mint);
+            ui.add(bar,ui.click(downloadInfo,()->app.stopUpdate(transfer),app.downloadPercent<0?"取消检查更新":"取消下载更新"),MATCH,40);
+            ui.put(content,bar,0);
+        }
         scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);scroll.setClipToPadding(false);scroll.setFillViewport(true);
         ui.add(content,scroll,MATCH,0,1,0);
         LinearLayout panel=ui.col();ui.pad(panel,margin,0,margin,16);
         scroll.addView(panel,new FrameLayout.LayoutParams(MATCH,WRAP));
-        pages=new Pages(this,panel);progress=null;downloadInfo=null;
-        if(app.download!=null){
-            downloadInfo=ui.chip(app.downloadStatus(),ui.accent,ui.mint);
-            ui.add(panel,ui.click(downloadInfo,app::stopUpdate,"取消下载更新"),MATCH,40);ui.space(panel,10);
-        }
+        pages=new Pages(this,panel);progress=null;
         if(!app.working.isEmpty()){
             progress=ui.chip(app.working,ui.accent,ui.mint);
             ui.add(panel,progress,MATCH,34);ui.space(panel,10);

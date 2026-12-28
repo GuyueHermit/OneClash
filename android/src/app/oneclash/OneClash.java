@@ -46,6 +46,21 @@ public final class OneClash extends Application {
     volatile Request download;
     volatile int downloadPercent;
     private final ExecutorService updater=Executors.newSingleThreadExecutor();
+    synchronized void checkUpdate(){
+        if(download!=null){notice(downloadPercent<0?"正在检查更新":"已经在下载更新");return;}
+        Request request=new Request();downloadPercent=-1;download=request;change();
+        updater.execute(()->{
+            ScheduledFuture<?> deadline=watch.schedule(request::stop,45,TimeUnit.SECONDS);
+            try{
+                Updates.Release release=Updates.latest(this,request);
+                request.check();
+                if(!release.newer(this))notice(release.currentNotice(this));
+                else main.post(()->{if(screen!=null&&!request.stopped())screen.checked(release);});
+            }catch(Exception e){
+                notice(!request.stopped()?problem(e):deadline.isDone()?"检查更新超时，请检查网络后重试":"已取消检查更新");
+            }finally{deadline.cancel(false);download=null;change();}
+        });
+    }
     synchronized void getUpdate(Updates.Release release){
         if(download!=null){notice("已经在下载更新");return;}
         Request request=new Request();download=request;downloadPercent=0;
@@ -59,13 +74,15 @@ public final class OneClash extends Application {
             finally{download=null;change();}
         });
     }
-    void stopUpdate(){Request request=download;if(request!=null){request.stop();tick();}}
+    void stopUpdate(Request request){if(request!=null&&download==request){request.stop();tick();}}
     String downloadStatus(){
         Request request=download;
+        if(request!=null&&downloadPercent<0)return request.stopped()?"正在取消检查…":"正在检查软件更新    ·    点此取消";
         return request==null?"":request.stopped()?"正在取消下载…":"正在下载更新  "+downloadPercent+"%    ·    点此取消";
     }
     @Override public void onCreate(){
         super.onCreate();store=new Store(this);
+        updater.execute(()->Updates.tidy(this));
         serial.execute(()->{
             try{
                 state=store.load();record("本机配置已就绪");

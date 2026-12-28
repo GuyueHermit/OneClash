@@ -17,8 +17,11 @@ internal static partial class Program
         var sid=identity.User!;
         Expect(TunService.CompatibleHost("1.1.0.0")&&TunService.CompatibleHost("1.2.0.0")&&TunService.CompatibleHost("1.2.1.0")&&
             TunService.CompatibleHost("1.2.2.0")&&TunService.CompatibleHost("1.2.3.0")&&TunService.CompatibleHost("1.2.4.0")&&TunService.CompatibleHost("1.2.5.0")&&TunService.CompatibleHost("1.2.6.0")&&
-            TunService.CompatibleHost(ProductInfo.Version+".0")&&!TunService.CompatibleHost("1.0.0.0")&&!TunService.CompatibleHost(null),
+            TunService.CompatibleHost("1.3.0.0")&&TunService.CompatibleHost(ProductInfo.Version+".0")&&!TunService.CompatibleHost("1.0.0.0")&&!TunService.CompatibleHost(null),
             "the interface upgrade keeps compatible TUN services without reinstalling");
+        Expect(TunService.SupportsIdleExit("1.3.0.0")&&TunService.SupportsIdleExit(ProductInfo.Version+".0")
+            &&!TunService.SupportsIdleExit("1.2.6.0")&&!TunService.SupportsIdleExit("9.9.9.0")&&!TunService.SupportsIdleExit(null),
+            "hotfixes reuse the 1.3.0 host without sending exit-idle to legacy or unknown services");
         Expect(TunService.AccountAllowed(sid)&&!TunService.AccountAllowed(new SecurityIdentifier(WellKnownSidType.WorldSid,null)),
             "installation accepts the user SID and rejects Everyone");
         var damage=new RawSecurityDescriptor("D:(A;;GA;;;SY)(A;;GA;;;BA)");
