@@ -25,19 +25,24 @@ internal sealed partial record Catalog(Dictionary<string,Node> Nodes, List<Polic
     {
         if(!Nodes.TryGetValue("GLOBAL",out var global)||!global.Selectable||global.Automatic)return null;
         var saved=profile.Selection.GetValueOrDefault("GLOBAL");
+        if(saved!=null&&LocalKey(saved)&&RestoreKey(saved,global)==null)return null;
         if(saved!=null)saved=RestoreKey(saved,global)??saved;
         // The synthetic GLOBAL starts on REJECT before an old static
         // choice is resolved. Preserve guarded provider and type changes.
         if(saved!=null&&IsHeld(global,profile)&&(Providers.Count>0||Qualified(saved)||DirectAlias(saved)))return null;
         var primary=Primary;
         if(primary=="GLOBAL"||primary==null||!global.Members.Contains(primary))primary=null;
+        bool stale=saved!=null&&!global.Members.Contains(saved);
         bool Usable(string key,out bool removed)
         {
             removed=false;
             for(int i=0;i<16&&Nodes.TryGetValue(key,out var node);i++)
             {
                 if(node.BuiltIn)return false;
-                if(!node.Group)return node.Type.ToLowerInvariant() is not ("direct" or "reject" or "pass" or "compatible");
+                if(!node.Group)return !DirectAlias(key)&&node.Type.ToLowerInvariant() is not ("reject" or "reject-drop");
+                // An instantaneous winner is not a stable replacement. It can
+                // become DIRECT after a health check, even behind a selector.
+                if(stale&&(!node.Selectable||node.Automatic))return false;
                 if(IsHeld(node,profile))return true; // keep the guarded group in place until reselected
                 if(node.Selectable&&profile.Selection.TryGetValue(key,out var pin)&&RestoreKey(pin,node)==null)removed=true;
                 if(node.Now.Length==0)return false;
@@ -45,7 +50,6 @@ internal sealed partial record Catalog(Dictionary<string,Node> Nodes, List<Polic
             }
             return false;
         }
-        bool stale=saved!=null&&!global.Members.Contains(saved);
         string? preferred=stale?primary:saved??primary??GlobalDefault??global.Now;
         if(preferred!=null&&global.Members.Contains(preferred)&&
             (Usable(preferred,out bool removed)||(!stale&&!removed)))return preferred;
@@ -245,15 +249,16 @@ internal static partial class Configuration
             {Addresses=addresses,AddressSummary=summary,GlobalDefault=globalDefault,HideInitialReject=hideInitialReject};
         // A missing static pin can be resolved without a provider fetch.
         // Keep the offline state consistent with the live blocked group.
-        if(sources.Count==0)
-            foreach(var (name,saved) in p.Selection)
-            {
-                if(name=="GLOBAL"||!nodes.TryGetValue(name,out var group)||!group.Selectable)continue;
-                var key=catalog.RestoreKey(saved,group);
-                if(key==null||catalog.ChangedType(saved,key))nodes[name]=group with {Now="REJECT"};
-            }
+        foreach(var (name,saved) in p.Selection)
+        {
+            if(sources.Count!=0&&!Catalog.LocalKey(saved))continue;
+            if(name=="GLOBAL"||!nodes.TryGetValue(name,out var group)||!group.Selectable)continue;
+            var key=catalog.RestoreKey(saved,group);
+            if(key==null||catalog.ChangedType(saved,key))nodes[name]=group with {Now="REJECT"};
+        }
         if(catalog.GlobalChoice(p,false) is {} chosen)nodes["GLOBAL"]=nodes["GLOBAL"] with {Now=chosen};
-        else if(sources.Count==0&&p.Selection.ContainsKey("GLOBAL")&&nodes["GLOBAL"].Selectable&&!nodes["GLOBAL"].Automatic)
+        else if(p.Selection.TryGetValue("GLOBAL",out var pin)&&(sources.Count==0||Catalog.LocalKey(pin))&&
+            nodes["GLOBAL"].Selectable&&!nodes["GLOBAL"].Automatic)
             nodes["GLOBAL"]=nodes["GLOBAL"] with {Now="REJECT"};
         return new(result.ToYaml(),catalog);
     }

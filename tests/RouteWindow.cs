@@ -134,6 +134,9 @@ internal static partial class Program
         }
         await RuleWindow(root);
         await RemovedStatic(root);
+        await ReusedName(root);
+        await LostAutomatic(root);
+        await UnknownGlobalFeed(root);
         await RuleToGlobal(root);
         await ReplacedType(root);
         await StartupWindows(root);

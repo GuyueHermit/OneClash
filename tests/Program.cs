@@ -66,6 +66,9 @@ internal static partial class Program
             {
                 RuleToGlobal(vault).GetAwaiter().GetResult();
                 RemovedStatic(vault).GetAwaiter().GetResult();
+                ReusedName(vault).GetAwaiter().GetResult();
+                LostAutomatic(vault).GetAwaiter().GetResult();
+                UnknownGlobalFeed(vault).GetAwaiter().GetResult();
                 return 0;
             }
             if(args is ["--rule-window"])

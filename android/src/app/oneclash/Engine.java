@@ -180,8 +180,9 @@ final class Engine implements AutoCloseable {
                 if(core.index.changedType(kv.getValue(),choice)){
                     core.select(group.name,choice,false);
                 }else if(choice==null){
-                    if(!global||kv.getValue().startsWith("⟦")||
-                        (group.members.contains(kv.getValue())&&!core.index.providers.isEmpty())){
+                    // An unbound legacy name cannot inherit a changing
+                    // provider's first member through an unpinned group.
+                    if(!global||kv.getValue().startsWith("⟦")||!core.index.providers.isEmpty()){
                         core.request("POST","/oneclash",object("epoch",core.epoch,"group",group.name,
                             "pin",core.index.bind(kv.getValue(),group)),3000);
                         group.now="REJECT";
@@ -256,7 +257,8 @@ final class Engine implements AutoCloseable {
         Config.Node group=index.nodes.get("GLOBAL");
         String saved=p.selected.get("GLOBAL");
         if(group==null||!group.manual)return;
-        if(saved!=null&&index.held(group,p.selected)&&(saved.startsWith("⟦")||index.changedType(saved,index.restore(saved,group))))return;
+        if(saved!=null&&index.held(group,p.selected)&&
+            (!index.providers.isEmpty()||saved.startsWith("⟦")||index.changedType(saved,index.restore(saved,group))))return;
         String choice=index.globalChoice(p.selected);
         if(choice.isEmpty()){
             if(required)throw new Problem("原全局节点已失效，请先在 GLOBAL 分组选择可用节点");

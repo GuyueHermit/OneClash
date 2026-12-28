@@ -170,6 +170,12 @@ public final class OneClash extends Application {
     void commit(Store.State next,boolean restart)throws Exception{
         Store.State old=state;
         if(restart&&service!=null&&connected==null)throw new Problem("请等待 VPN 恢复，或先断开连接");
+        for(Profile p:next.profiles){
+            Profile previous=old.profile(p.id);
+            if(previous==null||previous.body.equals(p.body)||p.selected.isEmpty()&&p.favorites.isEmpty())continue;
+            if(p.index==null)p.index=Config.index(p);
+            p.index.preserveSources(previous,p);
+        }
         boolean swap=restart&&connected!=null;
         if(restart){cancelMeasurements();latency.clear();}
         if(swap){
@@ -234,7 +240,7 @@ public final class OneClash extends Application {
         Store.State next=new Store.State(state);Profile p=copy(id);
         if(p.staged){
             Profile pending=new Profile(p);pending.swap();
-            try{Engine.validate(this,pending,next);p=pending;}
+            try{Engine.validate(this,pending,next);pending.index.checkTargets(pending);p=pending;}
             catch(Exception invalid){
                 // Rules may have changed after staging. A successful fallback
                 // keeps the new body, the working body and the personal rules.

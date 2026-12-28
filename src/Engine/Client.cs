@@ -395,6 +395,18 @@ internal sealed partial class Client : IAsyncDisposable
         Catalog? parsed=null;
         if(runtimeChange || prior==null || prior.Body!=p.Body || prior.Overrides!=p.Overrides)
             parsed=await CoreSession.Validate(Package,Vault,p,Prefs,ct);
+        if(prior!=null&&prior.Body!=p.Body&&(p.Selection.Count!=0||p.Stars.Count!=0))
+        {
+            Catalog? previous;
+            try{previous=await Task.Run(()=>Configuration.Build(prior,Prefs).Catalog,ct);}
+            catch(UserError){previous=null;} // Keep damaged imports editable without guessing old identities.
+            var kept=parsed!.PreserveSources(previous,prior,p);
+            if(kept!=p)
+            {
+                p=kept;
+                parsed=await Task.Run(()=>Configuration.Build(p,Prefs).Catalog,ct);
+            }
+        }
         var before=Active;
         var priorProxy=Proxy.Previous;
         var next=State.Put(p,activate);
