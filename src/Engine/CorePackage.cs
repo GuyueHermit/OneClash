@@ -41,9 +41,7 @@ internal sealed class CorePackage(Vault vault)
         {
             using var packed=typeof(CorePackage).Assembly.GetManifestResourceStream("OneClash.PackedCore")
                 ?? throw new UserError("无法读取内置内核，请重新下载 OneClash。");
-            using var archive=new ZipArchive(packed,ZipArchiveMode.Read);
-            var entry=archive.Entries.Single(f=>f.Name==$"mihomo-windows-{ProductInfo.CoreAsset}.exe");
-            await using(var input=entry.Open())
+            await using(var input=new BrotliStream(packed,CompressionMode.Decompress))
             await using(var output=new FileStream(part,FileMode.CreateNew,FileAccess.Write,FileShare.None,131072,true))
                 await input.CopyToAsync(output,131072,token).ConfigureAwait(false);
             if(!ProductInfo.CoreSha256.Equals(await HashFile(part,token).ConfigureAwait(false),StringComparison.OrdinalIgnoreCase))

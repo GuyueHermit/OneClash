@@ -6,6 +6,7 @@ param(
     [switch]$FullCheck,
     [switch]$Screens,
     [switch]$Arm64,
+    [switch]$LegacyWindows,
     [switch]$SourceArchive
 )
 
@@ -102,7 +103,7 @@ try {
         & (Join-Path $PSScriptRoot 'Build-Mihomo.ps1') -Target win-arm64 -BootstrapSdk:$BootstrapSdk
         Publish-OneClash 'win-arm64'
     }
-    & (Join-Path $PSScriptRoot 'Package.ps1') -SourceArchive:$SourceArchive -Arm64:$Arm64
+    & (Join-Path $PSScriptRoot 'Package.ps1') -SourceArchive:$SourceArchive -Arm64:$Arm64 -LegacyWindows:$LegacyWindows
 } finally {
     Pop-Location
     foreach ($key in $variables) { [Environment]::SetEnvironmentVariable($key, $prior[$key]) }

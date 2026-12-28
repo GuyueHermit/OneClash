@@ -1,14 +1,18 @@
 #requires -Version 7.2
 [CmdletBinding()]
-param([switch]$SourceArchive,[switch]$Arm64)
+param([switch]$SourceArchive,[switch]$Arm64,[switch]$LegacyWindows)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $project = Split-Path -Parent $PSScriptRoot
 $version = ([xml](Get-Content -LiteralPath (Join-Path $project 'src\OneClash.csproj') -Raw)).Project.PropertyGroup.Version
 $output = Join-Path $project "artifacts\$version"
-$files = @("OneClash-$version-win-x64-setup.exe","OneClash-$version-win-x64-compat.zip")
-if ($Arm64) { $files += "OneClash-$version-win-arm64-setup.exe","OneClash-$version-win-arm64-compat.zip" }
+$files = @("OneClash-$version-win-x64-setup.exe")
+if ($Arm64) { $files += "OneClash-$version-win-arm64-setup.exe" }
+if ($LegacyWindows) {
+    $files += "OneClash-$version-win-x64-compat.zip"
+    if ($Arm64) { $files += "OneClash-$version-win-arm64-compat.zip" }
+}
 if ($SourceArchive) {
     $name = "OneClash-$version-source.zip"
     $archive = Join-Path $output $name

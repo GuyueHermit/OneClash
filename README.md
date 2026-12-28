@@ -187,6 +187,10 @@ Windows 从托盘或「设置 → 内核与关于 → 运行检查」进入，An
 - 输出在 `artifacts\1.3.5`。Android 原生界面使用 Java，JNI 负责传递 VpnService 的文件描述符，Mihomo 作为子进程运行。开发版使用本地生成的测试签名，不能覆盖官方 APK。新开发密钥存于 `%LOCALAPPDATA%\OneClash-Development`。若 `.cache\android` 中已有旧开发密钥，会优先沿用，清理缓存前请妥善保存该密钥和对应的密码文件。
 - Windows 和安卓共用 [Mihomo 构建脚本](tools/Build-Mihomo.ps1)。脚本校验上游源码，构建时应用 Go overlay。详细来源、构建选项和许可见[第三方声明](THIRD-PARTY.md)。桌面 `-Test` 和 `-FullCheck` 会运行[内核回归测试](tests/mihomo/udp_test.go)，用内存中的发包器和回显服务检查真实 TUN 和 SOCKS5 处理路径，不改系统路由。
 - 发行方使用 `Build-Android.ps1 -Release` 和 `Release.ps1 -Notes '…'` 构建签名文件。私钥不在仓库或源码包中。分支若需独立发布，请替换更新仓库、验证公钥、应用标识和签名身份。
+- 从下一次发布开始，默认保留两个 Windows 离线安装包和四个 Android 包。Windows 1.2.5 及之后的更新器和 OneVPN 下载页都使用这些文件名。1.2.4 及更早的用户可手动安装最新版，或先安装 [1.3.5](https://github.com/GuyueHermit/OneClash/releases/tag/v1.3.5)。需要额外提供早期升级包时，给 `Build.ps1` 和 `Release.ps1` 同时加 `-LegacyWindows`。
+- Windows 安装器将网卡服务和两端共用的运行库排在一起，使用 LZMA 压缩。内核单独用 Brotli 压缩，解压后验证原始文件的 SHA-256。独立服务保留完整的运行库，装好后会比单独压缩服务文件占用更多磁盘空间。已发布的 1.3.5 附件保持原样。
+- 发布前执行 `.\tools\Measure-Release.ps1` 查看文件大小和总量。可传入 `-ReleaseJson <GitHub 发布接口返回的本地 JSON>` 核对已上传的附件，配合 `-MaxMiB 205` 等预算检查剩余字节。脚本只读取本地文件，超出预算或同名文件不一致时返回错误。
+- 使用 `OneClash.Tests.exe --check-release <本地 OneClash-update.json 路径>` 校验签名及同目录下全部安装包。不传路径时只下载签名清单和 GitHub 发布元数据，比对文件名、长度和 SHA-256，避免再次下载整套安装包。
 - `-FullCheck` 另编译隔离安装向导，验证安装、迁移、回滚与卸载，全程不写入真实安装目录和启动项。桌面测试使用真实 Mihomo 和本机回环服务。WinINet 只读，代理写入使用测试替身。TUN 测试使用真实命名管道和回环代理替身，无需注册服务或更改操作系统路由。Windows ARM64 经过交叉构建与 PE 校验，尚未在 ARM 电脑上运行。
 - 安卓测试在一次性 AOSP x86_64 模拟器执行。启动空白模拟器后执行 `.\tools\Test-Android.ps1 -Serial emulator-5554 -BootstrapSdk`，替换实际的模拟器编号，确保可以运行 `adb.exe`，仅在该模拟器内确认 VPN。测试包使用独立应用 ID、本地开发签名和回环测试流量。覆盖 Android 9、10、11、15、16，ARM 真机和华为系统仍需实测。
 - `tests/OneVPN.example.yaml` 从示例配置生成，节点仅指向回环，凭据为占位值，远程规则集替换成本地测试数据。截图来自隔离的测试订阅。

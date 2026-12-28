@@ -1,7 +1,7 @@
 #requires -Version 7.2
 # Local publishing step. No network access and no credentials are written to the distribution.
 [CmdletBinding()]
-param([Parameter(Mandatory)][ValidateLength(1,4096)][string]$Notes)
+param([Parameter(Mandatory)][ValidateLength(1,4096)][string]$Notes,[switch]$LegacyWindows)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
@@ -20,12 +20,14 @@ foreach($rid in 'win-x64','win-arm64'){
     $setup=$prefix+$rid+'-setup.exe'
     $path=Join-Path $dir $setup
     $files[$setup]=$path
-    # Earlier clients and OneVPN hard-code their download names. All of
-    # these aliases are byte-identical copies of the offline setup.
-    $files[$prefix+$rid+'-standalone.exe']=$path
-    if($rid -eq 'win-x64'){$files[$prefix+$rid+'.exe']=$path}
-    $archive=$prefix+$rid+'-compat.zip'
-    $files[$archive]=Join-Path $dir $archive
+    # OneVPN and clients from 1.2.5 on use the setup names. Keep 1.3.5
+    # available as a bridge for the original portable update formats.
+    if($LegacyWindows){
+        $files[$prefix+$rid+'-standalone.exe']=$path
+        if($rid -eq 'win-x64'){$files[$prefix+$rid+'.exe']=$path}
+        $archive=$prefix+$rid+'-compat.zip'
+        $files[$archive]=Join-Path $dir $archive
+    }
 }
 foreach($abi in 'arm64-v8a','armeabi-v7a','x86_64','universal'){
     $name=$prefix+"android-$abi.apk"
@@ -40,21 +42,24 @@ if((Get-FileHash -LiteralPath $artifacts[$upstream]).Hash -ne 'fad45cd58fb5f1633
 }
 $artifacts['THIRD-PARTY.md']="$root\THIRD-PARTY.md"
 $notices=[IO.File]::ReadAllLines($artifacts['THIRD-PARTY.md'])
+function Test-OneClashEngineDigest([string]$label,[IO.Stream]$stream){
+    $digest=(Get-FileHash -InputStream $stream -Algorithm SHA256).Hash
+    $rows=@($notices | Where-Object { $_.StartsWith("| $label 内核 | ") })
+    if($rows.Count -ne 1 -or $rows[0] -notmatch $digest){throw "Incorrect published core digest for $label"}
+}
 function Test-OneClashBundledCore([string]$label,[IO.Compression.ZipArchive]$archive,[string]$path){
     $entries=@($archive.Entries | Where-Object FullName -CEQ $path)
     if($entries.Count -ne 1){throw "Unexpected number of $path entries for $label"}
     $stream=$entries[0].Open()
-    try{$digest=(Get-FileHash -InputStream $stream).Hash}finally{$stream.Dispose()}
-    $rows=@($notices | Where-Object { $_.StartsWith("| $label 内核 | ") })
-    if($rows.Count -ne 1 -or $rows[0] -notmatch $digest){throw "Incorrect published core digest for $label"}
+    try{Test-OneClashEngineDigest $label $stream}finally{$stream.Dispose()}
 }
 foreach($arch in 'x64','arm64'){
-    $archive=[IO.Compression.ZipFile]::OpenRead("$root\.cache\mihomo\win-$arch.zip")
+    $compressed=[IO.File]::OpenRead("$root\.cache\mihomo\win-$arch.br")
     try{
-        $cpu=if($arch -eq 'x64'){'amd64-v1'}else{'arm64'}
         $label=if($arch -eq 'x64'){'Windows x64'}else{'Windows ARM64'}
-        Test-OneClashBundledCore $label $archive "mihomo-windows-$cpu.exe"
-    }finally{$archive.Dispose()}
+        $reader=[IO.Compression.BrotliStream]::new($compressed,[IO.Compression.CompressionMode]::Decompress)
+        try{Test-OneClashEngineDigest $label $reader}finally{$reader.Dispose()}
+    }finally{$compressed.Dispose()}
 }
 $artifacts['OneClash-Check.cmd']=Join-Path $dir 'OneClash-Check.cmd'
 $manifest='OneClash-update.json'
@@ -158,3 +163,4 @@ $lines=foreach($name in ($allowed | Sort-Object)){
 }
 [IO.File]::WriteAllText((Join-Path $dest $summary),($lines -join [char]10)+[char]10)
 $lines
+& (Join-Path $PSScriptRoot 'Measure-Release.ps1') -Directory $dest

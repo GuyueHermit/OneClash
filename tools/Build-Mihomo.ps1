@@ -34,6 +34,17 @@ function Get-OneClashEngineAsset([string]$uri,[string]$file,[string]$digest){
     if((Get-FileHash -LiteralPath $file).Hash -ne $digest){throw "Unexpected SHA-256 for $file"}
 }
 
+function Test-OneClashPackedEngine([string]$Path,[string]$Digest){
+    if(![IO.File]::Exists($Path)){return $false}
+    $stream=[IO.File]::OpenRead($Path)
+    try {
+        $reader=[IO.Compression.BrotliStream]::new($stream,[IO.Compression.CompressionMode]::Decompress)
+        try{return (Get-FileHash -InputStream $reader -Algorithm SHA256).Hash -eq $Digest}
+        finally{$reader.Dispose()}
+    } catch [IO.InvalidDataException],[InvalidOperationException]{return $false}
+    finally{$stream.Dispose()}
+}
+
 function New-OneClashUdpOverlay([string]$Module,[string]$Stage){
     $target=Join-Path $Module 'tunnel\tunnel.go'
     if((Get-FileHash -LiteralPath $target).Hash -ne '9248F1E12B2DB0ABD17BABCAF82A0B8333D76F44021ECABC62A41BD3C0B87771'){
@@ -132,18 +143,22 @@ try {
         if($pins -notmatch ('CoreAsset="'+$spec[1]+'";\s*public const string CoreSha256\s*=\s*"'+$digest+'"')){
             throw "Unexpected $Target Mihomo executable SHA-256: $digest"
         }
-        $out=Join-Path $stage "$Target.zip"
-        $zip=[IO.Compression.ZipFile]::Open($out,[IO.Compression.ZipArchiveMode]::Create)
-        try {
-            $entry=$zip.CreateEntry("mihomo-windows-$($spec[1]).exe")
-            $entry.LastWriteTime=[DateTimeOffset]::new(2026,12,28,0,0,0,[TimeSpan]::Zero)
+        # The seed contains one pinned executable. Both hosts verify the
+        # original PE digest after decompression, even when the cache is warm.
+        $packed=Join-Path $cache "$Target.br"
+        if(!(Test-OneClashPackedEngine $packed $digest)){
+            $part=Join-Path $stage "$Target.br"
             $inputFile=[IO.File]::OpenRead($binary)
             try {
-                $outputFile=$entry.Open()
-                try {$inputFile.CopyTo($outputFile)} finally {$outputFile.Dispose()}
+                $outputFile=[IO.File]::Open($part,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+                try {
+                    $encoder=[IO.Compression.BrotliStream]::new($outputFile,[IO.Compression.CompressionLevel]::SmallestSize)
+                    try{$inputFile.CopyTo($encoder)}finally{$encoder.Dispose()}
+                } finally {$outputFile.Dispose()}
             } finally {$inputFile.Dispose()}
-        } finally {$zip.Dispose()}
-        [IO.File]::Move($out,"$cache\$Target.zip",$true)
+            if(!(Test-OneClashPackedEngine $part $digest)){throw "Invalid packed engine for $Target"}
+            [IO.File]::Move($part,$packed,$true)
+        }
     } else {
         [IO.File]::Move($binary,"$cache\core-$Target",$true)
     }

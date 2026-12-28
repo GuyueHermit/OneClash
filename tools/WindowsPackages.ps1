@@ -95,7 +95,7 @@ function Publish-OneClash([ValidateSet('win-x64','win-arm64')][string]$Rid){
         if($Test -or $FullCheck){Add-Content -LiteralPath $report -Value 'PASS self-contained isolated service worker and tamper rejection'}
     }
     New-OneClashInstaller -Payload $payload -Target $file -Arch $arch
-    New-OneClashBridge $Rid $payload $file
+    if($LegacyWindows){New-OneClashBridge $Rid $payload $file}
     if($Rid -eq 'win-x64'){
         $p=Start-Process -FilePath $file -ArgumentList '--verify-setup' -WindowStyle Hidden -PassThru -Wait
         if($p.ExitCode){throw "Windows setup self-check failed: $($p.ExitCode)"}

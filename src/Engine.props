@@ -2,8 +2,8 @@
   <ItemGroup>
     <PackageReference Include="YamlDotNet" Version="18.1.2" />
     <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.16" />
-    <EmbeddedResource Condition="'$(RuntimeIdentifier)' != 'win-arm64'" Include="$(MSBuildThisFileDirectory)..\.cache\mihomo\win-x64.zip" LogicalName="OneClash.PackedCore" />
-    <EmbeddedResource Condition="'$(RuntimeIdentifier)' == 'win-arm64'" Include="$(MSBuildThisFileDirectory)..\.cache\mihomo\win-arm64.zip" LogicalName="OneClash.PackedCore" />
+    <EmbeddedResource Condition="'$(RuntimeIdentifier)' != 'win-arm64'" Include="$(MSBuildThisFileDirectory)..\.cache\mihomo\win-x64.br" LogicalName="OneClash.PackedCore" />
+    <EmbeddedResource Condition="'$(RuntimeIdentifier)' == 'win-arm64'" Include="$(MSBuildThisFileDirectory)..\.cache\mihomo\win-arm64.br" LogicalName="OneClash.PackedCore" />
     <!-- Both desktop and the separate, elevated tunnel worker have their own verified seed. -->
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\vendor\geodata.json" LogicalName="OneClash.Geo.manifest" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\vendor\geodata\geoip.metadb.br" LogicalName="OneClash.Geo.geoip.metadb.br" />

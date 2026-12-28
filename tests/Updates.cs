@@ -72,6 +72,20 @@ internal static partial class Program
             return JsonSerializer.SerializeToUtf8Bytes(new{payload=data,signature});
         }
         await CheckManifest(Sign(),pub);
+        ClientRelease Distribution(params string[] extra)
+        {
+            var packages=new[]{"win-x64-setup.exe","win-arm64-setup.exe","android-universal.apk",
+                "android-arm64-v8a.apk","android-armeabi-v7a.apk","android-x86_64.apk"}.Concat(extra);
+            var payload=JsonSerializer.SerializeToUtf8Bytes(new{version="2.0.0",notes="",files=packages.Select(n=>
+                new{name="OneClash-2.0.0-"+n,sha256=digest,size=content.Length})});
+            var signature=key.SignData(payload,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1);
+            return ClientUpdate.Parse(JsonSerializer.SerializeToUtf8Bytes(new{payload,signature}),pub);
+        }
+        Expect(PublishedInstallers(Distribution(),pub).Length==6,"default release serves both Windows and four OneVPN Android downloads");
+        Expect(PublishedInstallers(Distribution("win-x64.exe","win-x64-standalone.exe","win-arm64-standalone.exe",
+            "win-x64-compat.zip","win-arm64-compat.zip"),pub).Length==11,"complete legacy bridge remains verifiable");
+        try{PublishedInstallers(Distribution("win-x64.exe"),pub);throw new Exception("partial legacy set accepted");}
+        catch(InvalidDataException){Expect(true,"no accidental extra upload names");}
         var release=ClientUpdate.Parse(Sign(),pub);
         Expect(release.Newer&&release.Notes=="测试"&&release.Url==ClientUpdate.Repository+"/releases/download/v2.0.0/OneClash-2.0.0-win-x64-setup.exe",
             "signed release selects the right architecture and fixed download host");
@@ -140,19 +154,55 @@ internal static partial class Program
         try {ClientUpdate.Parse(" <html>private contents"u8.ToArray(),pub);throw new Exception("HTML manifest accepted");}
         catch(UserError e){Expect(e.Message.Contains("网页")&&!e.Message.Contains("private"),"distinguish an HTML update response from a bad signature");}
     }
+    // An ordinary release has two installers and four Android packages.
+    // If legacy Windows aliases are requested, require the complete set.
+    static UpdateFile[] PublishedInstallers(ClientRelease release,string? publicKey=null)
+    {
+        using var envelope=JsonDocument.Parse(release.Envelope);
+        using var payload=JsonDocument.Parse(envelope.RootElement.GetProperty("payload").GetBytesFromBase64());
+        var assets=payload.RootElement.GetProperty("files").EnumerateArray().Select(f=>new UpdateFile(
+            f.GetProperty("name").GetString()!,f.GetProperty("size").GetInt64(),f.GetProperty("sha256").GetString()!)).ToArray();
+        var windows=new List<string>{"win-x64-setup","win-arm64-setup"};
+        if(assets.Length==11)windows.AddRange(["win-x64","win-x64-standalone","win-arm64-standalone","win-x64-compat","win-arm64-compat"]);
+        var expected=windows.Select(v=>ClientUpdate.Parse(release.Envelope,publicKey,v).Asset.Name).ToList();
+        foreach(string abi in new[]{"universal","arm64-v8a","armeabi-v7a","x86_64"})
+            expected.Add($"OneClash-{release.Version}-android-{abi}.apk");
+        if(assets.Length!=expected.Count||!expected.ToHashSet(StringComparer.Ordinal).SetEquals(assets.Select(a=>a.Name))||
+            assets.Any(a=>a.Size<=0||a.Sha256.Length!=64||!a.Sha256.All(Uri.IsHexDigit)))
+            throw new InvalidDataException("Incomplete package set or unexpected download name.");
+        return assets;
+    }
     static async Task CheckPublished(string? file)
     {
         var release=file==null?await ClientUpdate.Latest(Ct):ClientUpdate.Parse(File.ReadAllBytes(file));
         Expect(release.Version==ProductInfo.Version&&!release.Newer,"published manifest validates with embedded production public key");
-        foreach(string variant in new[]{"win-x64-setup","win-arm64-setup","win-x64","win-x64-standalone","win-arm64-standalone","win-x64-compat","win-arm64-compat"})
+        var assets=PublishedInstallers(release);
+        if(file!=null)
         {
-            var selected=ClientUpdate.Parse(release.Envelope,null,variant);
-            using var http=new HttpClient{Timeout=TimeSpan.FromMinutes(6)};
-            using var input=file==null?await http.GetStreamAsync(selected.Url):File.OpenRead(Path.Combine(Path.GetDirectoryName(file)!,selected.Asset.Name));
-            using var temp=new MemoryStream();
-            await input.CopyToAsync(temp);temp.Position=0;
-            await ClientUpdate.Verify(temp,selected.Asset,Ct);
-            Expect(true,variant+" resolves to matching signed package");
+            foreach(var asset in assets)
+            {
+                using var input=File.OpenRead(Path.Combine(Path.GetDirectoryName(file)!,asset.Name));
+                await ClientUpdate.Verify(input,asset,Ct);
+                Expect(true,asset.Name+" matches the signed digest on disk");
+            }
+            return;
+        }
+        // Compare server-reported hashes to the signed feed. Never download
+        // the installer matrix to verify publication over a metered VPN.
+        using var http=new HttpClient{Timeout=TimeSpan.FromSeconds(30),MaxResponseContentBufferSize=512*1024};
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("OneClash-Release-Check/"+ProductInfo.Version);
+        var url="https://api.github.com/repos/GuyueHermit/OneClash/releases/tags/v"+release.Version;
+        using var data=JsonDocument.Parse(await http.GetByteArrayAsync(url,Ct));
+        var root=data.RootElement;
+        Expect(root.GetProperty("tag_name").GetString()=="v"+release.Version&&
+            !root.GetProperty("draft").GetBoolean()&&!root.GetProperty("prerelease").GetBoolean(),"release is public and stable");
+        var published=root.GetProperty("assets").EnumerateArray().ToDictionary(a=>a.GetProperty("name").GetString()!,StringComparer.Ordinal);
+        foreach(var asset in assets)
+        {
+            var entry=published[asset.Name];
+            Expect(entry.GetProperty("state").GetString()=="uploaded"&&entry.GetProperty("size").GetInt64()==asset.Size&&
+                string.Equals(entry.GetProperty("digest").GetString(),"sha256:"+asset.Sha256,StringComparison.OrdinalIgnoreCase),
+                asset.Name+" matches the size and SHA-256 reported by GitHub");
         }
     }
 }

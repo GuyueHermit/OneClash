@@ -9,10 +9,10 @@ SetOverwrite on
 !ifdef QA_HOME
     SetCompressor zlib
 !else
-    ; The desktop and the isolated service each carry a verified core and
-    ; offline databases. Store their identical bytes once in the installer.
+    ; Cover the common managed runtime as well as the shared engine and
+    ; offline databases. Both installed applications remain self-contained.
     SetCompressor /SOLID lzma
-    SetCompressorDictSize 48
+    SetCompressorDictSize 72
 !endif
 
 !include MUI2.nsh
@@ -233,9 +233,7 @@ Section "OneClash" SEC_APP
     DetailPrint "正在展开程序和运行库…"
     SetDetailsPrint none
     ClearErrors
-    File "${PAYLOAD}\OneClash.dll"
-    File "${PAYLOAD}\OneClash.TunnelHost.exe"
-    File /r /x OneClash.dll /x OneClash.TunnelHost.exe "${PAYLOAD}\*"
+    !insertmacro WritePayload
     File /oname=LICENSE-NSIS.txt "..\..\vendor\LICENSE-NSIS.txt"
     IfErrors failedStage
     WriteUninstaller "$Stage\Uninstall.exe"

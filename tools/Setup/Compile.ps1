@@ -25,6 +25,21 @@ function Initialize-OneClashWizard {
     }
 }
 
+function Get-OneClashInstallOrder([string]$Payload,[string[]]$Names){
+    # Keep the runtime files adjacent to the independent service, in the
+    # order recorded by the SDK. NSIS can then reuse the same LZMA window.
+    # Only paths from the validated payload may appear in generated NSIS.
+    $deps=Get-Content -LiteralPath "$Payload\OneClash.deps.json" -Raw | ConvertFrom-Json -AsHashtable
+    $libs=$deps.targets[$deps.runtimeTarget.name]
+    $packs=@($libs.Keys | Where-Object {$_ -clike 'runtimepack.Microsoft.NETCore.App.Runtime.win-*'})
+    if($packs.Count -ne 1){throw 'Expected a single .NET runtime pack'}
+    $rest=[Collections.Generic.HashSet[string]]::new($Names,[StringComparer]::Ordinal)
+    foreach($name in @('OneClash.dll','OneClash.TunnelHost.exe')+@($libs[$packs[0]].runtime.Keys)){
+        if($rest.Remove($name)){$name}
+    }
+    foreach($name in $Names){if($rest.Remove($name)){$name}}
+}
+
 function New-OneClashInstaller {
     param([Parameter(Mandatory)][string]$Payload,[Parameter(Mandatory)][string]$Target,
         [Parameter(Mandatory)][ValidateSet('x64','ARM64')][string]$Arch,[string]$TestHome='')
@@ -48,6 +63,10 @@ function New-OneClashInstaller {
     foreach($item in 'OneClash.exe','OneClash.dll','OneClash.TunnelHost.exe','System.Formats.Asn1.dll','hostfxr.dll','hostpolicy.dll','coreclr.dll','PresentationCore.dll','PresentationFramework.dll'){
         if($names -cnotcontains $item){throw "Missing $item in setup payload"}
     }
+    $ordered=@(Get-OneClashInstallOrder $Payload $names)
+    if($ordered.Count -ne $names.Count -or (Compare-Object $ordered $names -CaseSensitive)){
+        throw 'The installer must include every file exactly once'
+    }
     # Emit explicit deletions rather than recursive removal. Leave anything the
     # user has added, profiles, rules and preferences outside the uninstall set.
     $index=$Target+'.nsh'
@@ -55,6 +74,15 @@ function New-OneClashInstaller {
         '    !insertmacro NoLink "${ROOT}\OneClash.install"','!macroend','!macro RemovePayload ROOT','    !insertmacro CheckTree "${ROOT}"')
     foreach($name in @($names)+@('Uninstall.exe','LICENSE-NSIS.txt')){$macros+='    Delete "${ROOT}\'+$name+'"'}
     $macros+='    RMDir "${ROOT}\zh-Hans"','    RMDir "${ROOT}"','!macroend'
+    $macros+='!macro WritePayload'
+    foreach($name in $ordered){
+        if($name -cnotlike 'zh-Hans\*'){$macros+='    File "${PAYLOAD}\'+$name+'"'}
+    }
+    $macros+='    SetOutPath "$Stage\zh-Hans"'
+    foreach($name in $ordered){
+        if($name -clike 'zh-Hans\*'){$macros+='    File "${PAYLOAD}\'+$name+'"'}
+    }
+    $macros+='    SetOutPath "$Stage"','!macroend'
     [IO.File]::WriteAllLines($index,$macros,[Text.UTF8Encoding]::new($true))
     $size=[Math]::Ceiling(($files|Measure-Object Length -Sum).Sum/1024)
     $options=@('/V2','/WX','/INPUTCHARSET','UTF8',"/DVERSION=$version","/DARCH=$Arch","/DOUTPUT=$Target",
