@@ -273,10 +273,14 @@ public final class OneClash extends Application {
         Profile p=copy(state.activeId);
         Config.Index catalog=index();
         Config.Node n=catalog==null?null:catalog.nodes.get(group);
-        if(n==null||!n.manual||!n.members.contains(name))throw new Problem("请在手动选择组中选择节点");
-        String prior=n.now;
+        if(n==null||!n.selectable()||(name.isEmpty()?!n.automatic:!n.members.contains(name)))throw new Problem("此分组不支持该操作");
+        // Undo to the previous pin, or to automatic selection. The current
+        // winner may be transient and must not become a new manual override.
+        String saved=p.selected.get(group);
+        String prior=n.automatic?(n.members.contains(saved)?saved:""):n.now;
         Store.State next=new Store.State(state);
-        p.selected.put(group,name);p.index=Config.index(p);next.put(p,true);
+        if(name.isEmpty())p.selected.remove(group);else p.selected.put(group,name);
+        p.index=Config.index(p);next.put(p,true);
         Engine e=connected;
         liveChange(next,e,()->e.select(group,name),()->e.select(group,prior));
     }
@@ -285,6 +289,7 @@ public final class OneClash extends Application {
         Store.State next=new Store.State(state);next.mode=mode;
         Engine e=connected;
         String prior=state.mode;
+        if(e!=null&&"global".equals(mode))e.restoreGlobal(state.active(),true);
         liveChange(next,e,()->e.mode(mode),()->e.mode(prior));
     }
     void prefs(String theme,String url)throws Exception{

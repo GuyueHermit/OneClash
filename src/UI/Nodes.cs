@@ -50,6 +50,8 @@ internal sealed partial class MainShell
         var count=T("",12.6,"Muted");var progress=T("",12.5,"Accent");
         var description=HStack(count,progress.M(left:12));
         var tools=HStack();
+        if(group is {Automatic:true}&&p.Selection.ContainsKey(group.Name))
+            tools.Children.Add(Btn("恢复自动",()=>Run(t=>C.Choose(group.Name,"",t),"正在恢复自动选择","已恢复自动选择"),"refresh","link",32,9));
         if(catalog.Providers.Count>0&&!C.Connected&&!C.Probing)
             tools.Children.Add(Btn("加载节点",LoadNodes,"down","link",32,9));
         if(catalog.Providers.Count>0)
@@ -78,6 +80,8 @@ internal sealed partial class MainShell
             };
             _visibleNodes=items.ToList();
             string mode=group==null?"全部节点":NodeType(group);
+            if(group is {Automatic:true}&&p.Selection.TryGetValue(group.Name,out var saved))
+                mode+=group.Members.Contains(saved)?"  ·  已手选":"  ·  手选节点不可用";
             count.Text=$"{mode}  ·  {_visibleNodes.Count} 项";
             if(C.Prefs.Mode==Routing.Direct) count.Text+="  ·  直连模式中";
             else if(C.Prefs.Mode==Routing.Global&&group?.Name!="GLOBAL") count.Text+="  ·  全局模式使用 GLOBAL 组";

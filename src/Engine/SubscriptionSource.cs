@@ -21,6 +21,14 @@ internal static class SubscriptionSource
         return uri;
     }
 
+    // A new URL may return identical YAML, or no quota/validators at all.
+    // Never seed its download (including the rollback slot) with another feed.
+    internal static Task<Profile> DownloadEdited(Profile source,string url,string agent,bool useProxy,CancellationToken token)
+    {
+        if(source.Url!=url)source=source with {Body="",Previous=""};
+        return Download(source with {Url=url,UserAgent=agent,Quota=new(),ETag="",LastModified=null},useProxy,true,token);
+    }
+
     public static async Task<Profile> Download(Profile source, bool useProxy,bool force,CancellationToken token)
     {
         var uri=CheckUrl(source.Url);
@@ -40,7 +48,7 @@ internal static class SubscriptionSource
         string? Header(string key)=>rsp.Headers.TryGetValues(key,out var list)?list.FirstOrDefault():null;
         var now=DateTimeOffset.Now;
         var quota=ParseQuota(Header("subscription-userinfo")) ?? source.Quota;
-        if(rsp.StatusCode==HttpStatusCode.NotModified && source.Body.Length>0)
+        if(rsp.StatusCode==HttpStatusCode.NotModified && (req.Headers.IfNoneMatch.Count>0||req.Headers.IfModifiedSince.HasValue))
             return source with { Updated=now, LastAttempt=now, Quota=quota, Error="", ConsecutiveFailures=0 };
         if(rsp.StatusCode==HttpStatusCode.PartialContent)throw new UserError("订阅内容不完整，请稍后重试。");
         if(!rsp.IsSuccessStatusCode)

@@ -12,6 +12,27 @@ internal static partial class Program
         var original=internet.Read();
         var lease=new ProxyLease(vault,internet,false);
         lease.Apply(port,"localhost");
+        internet.Set(internet.Read() with {Bypass="new.local;<local>"});
+        Expect(!lease.OwnsCurrent() && lease.Restore() && internet.Read()==(original with {Bypass="new.local;<local>"}) &&
+            !File.Exists(vault.CrashRecord),"changing only exceptions releases the dead endpoint and retains the user's new exceptions");
+        internet.Set(original);
+        var crashed=new ProxyLease(vault,internet,false);
+        crashed.Apply(port,"localhost");
+        internet.Set(internet.Read() with {Bypass=""});
+        Expect(new ProxyLease(vault,internet,false).Restore() && internet.Read()==(original with {Bypass=""}),
+            "the guard also releases the endpoint after the user clears the exception list");
+        internet.Set(original);
+        lease.Apply(port,"localhost");
+        internet.Set(internet.Read() with {Flags=7,Pac="https://changed.invalid/pac"});
+        Expect(lease.Restore() && internet.Read()==(original with {Flags=5,Pac="https://changed.invalid/pac"}),
+            "a new automatic proxy is preserved while the stopped manual endpoint is released");
+        internet.Set(original);
+        lease.Apply(port,"localhost");
+        var disabled=internet.Read() with {Flags=1};
+        internet.Set(disabled);
+        Expect(!lease.Restore() && internet.Read()==disabled,"never re-enable a proxy disabled outside the client");
+        internet.Set(original);
+        lease.Apply(port,"localhost");
         File.Delete(vault.CrashRecord);
         Expect(lease.Restore() && internet.Read()==original && !lease.Active,
             "a missing crash record does not leave Windows on a dead port");

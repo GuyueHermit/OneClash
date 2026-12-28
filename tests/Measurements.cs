@@ -72,6 +72,33 @@ internal static partial class Program
             var result=await DownloadTest.Run(client.Package,prefs,profile,client.Catalog.Nodes["A"],"http://measurement.invalid/payload",ct);
             Expect(result.Bytes==1048576&&nodeA.LastRequest?.Contains("/payload")==true,"download is sent to A only");
             Expect(result.Responses==null,"ordinary download does not probe an additional endpoint");
+            using var relay=new LocalServer();
+            var chain=Single($$"""
+                proxies:
+                  - {name: First, type: http, server: 127.0.0.1, port: {{nodeA.Port}}}
+                  - {name: Second, type: http, server: 127.0.0.1, port: {{relay.Port}}}
+                  - {name: Exit, type: http, server: 127.0.0.1, port: 1, dialer-proxy: Relay}
+                proxy-groups:
+                  - {name: Relay, type: select, proxies: [First, Second]}
+                rules:
+                  - MATCH,REJECT
+                """) with {Selection=new(){{"Relay","Second"}}};
+            var exit=Configuration.Build(chain,prefs).Catalog.Nodes["Exit"];
+            var viaRelay=await DownloadTest.Run(client.Package,prefs,chain,exit,"http://measurement.invalid/payload",ct);
+            Expect(viaRelay.Bytes==1048576&&relay.ProxyRequests>=2&&relay.LastRequest?.Contains("/payload")==true &&
+                chain.Selection.Count==1&&chain.Selection["Relay"]=="Second",
+                "isolated download resolves dialer-proxy through the pinned relay without using subscription rules");
+            var pool=Single($$"""
+                proxy-providers:
+                  Lab:
+                    type: inline
+                    payload:
+                      - {name: Remote, type: http, server: 127.0.0.1, port: {{relay.Port}}}
+                """);
+            var providerTest=await DownloadTest.Run(client.Package,prefs,pool,exit with{Name="Remote",Provider="Lab"},
+                "http://measurement.invalid/payload?provider",ct);
+            Expect(providerTest.Bytes==1048576&&relay.LastRequest?.Contains("/payload?provider")==true,
+                "a provider-only download still pins the requested member");
             var compared=await DownloadTest.Run(client.Package,prefs with{TestUrl="http://measurement.invalid/delay"},
                 profile,client.Catalog.Nodes["A"],"http://measurement.invalid/paced-payload",ct,true);
             Expect(compared.Bytes==1048576&&compared.Responses is {Before:>0,During:>0,Samples:3,Attempts:3},

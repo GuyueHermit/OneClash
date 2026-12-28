@@ -2,11 +2,11 @@
 
 ## Mihomo v1.19.36
 
-OneClash 1.3.5 在 Windows 和 Android 上均从 MetaCubeX 的 v1.19.36 源码构建随附内核，标识为 `OneClash-UDP1`。Mihomo 作为独立子进程运行。OneClash 通过标准输入传递配置，使用回环地址的 [REST API](https://wiki.metacubex.one/api/) 管理进程。Windows 用户手动更新桌面内核时下载的是上游发布的版本，虚拟网卡服务仍使用随附版本。
+OneClash 1.3.6 在 Windows 和 Android 上均从 MetaCubeX 的 v1.19.36 源码构建随附内核，标识为 `OneClash-UDP1`。Mihomo 作为独立子进程运行。OneClash 通过标准输入传递配置，使用回环地址的 [REST API](https://wiki.metacubex.one/api/) 管理进程。Windows 用户手动更新桌面内核时下载的是上游发布的版本，虚拟网卡服务仍使用随附版本。
 
 - [官方发布页](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.36) · [上游代码](https://github.com/MetaCubeX/mihomo/tree/v1.19.36) · [GPL 第 3 版全文](vendor/LICENSE-mihomo.txt)
-- 本次发布提供未经修改的 [Mihomo 源码存档](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.5/mihomo-v1.19.36-source.zip)，依赖见其中的 `go.mod` 和 `go.sum`。也可从[上游下载](https://codeload.github.com/MetaCubeX/mihomo/zip/refs/tags/v1.19.36)。
-- [完整修改与构建脚本](tools/Build-Mihomo.ps1)和[内核测试](tests/mihomo/udp_test.go)随 [OneClash 源码](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.5/OneClash-1.3.5-source.zip)提供。所有对 Mihomo 的修改与内核一同按 GPL 第 3 版分发。许可也包含在应用内。
+- 本次发布提供未经修改的 [Mihomo 源码存档](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.6/mihomo-v1.19.36-source.zip)，依赖见其中的 `go.mod` 和 `go.sum`。也可从[上游下载](https://codeload.github.com/MetaCubeX/mihomo/zip/refs/tags/v1.19.36)。
+- [完整修改与构建脚本](tools/Build-Mihomo.ps1)和[内核测试](tests/mihomo/udp_test.go)随 [OneClash 源码](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.6/OneClash-1.3.6-source.zip)提供。所有对 Mihomo 的修改与内核一同按 GPL 第 3 版分发。许可也包含在应用内。
 
 ### 2026-12-28 的修改
 

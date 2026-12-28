@@ -37,6 +37,9 @@ public class Fixture extends Activity {
             "  - {name: 回环节点 A, type: http, server: 127.0.0.1, port: 18901}\n"+
             "  - {name: 回环节点 B, type: http, server: 127.0.0.1, port: 18902}\n"+
             "proxy-groups:\n  - {name: 手动选择, type: select, proxies: [回环节点 A, 回环节点 B, DIRECT]}\n"+
+            "  - {name: Fast, type: url-test, proxies: [回环节点 A, 回环节点 B], url: 'http://127.0.0.1:18899/delay'}\n"+
+            "  - {name: Backup, type: fallback, proxies: [回环节点 A, 回环节点 B], url: 'http://127.0.0.1:18899/delay'}\n"+
+            "  - {name: Balance, type: load-balance, proxies: [回环节点 A, 回环节点 B], url: 'http://127.0.0.1:18899/delay'}\n"+
             "rule-providers:\n  "+name+": {type: inline, behavior: domain, payload: [domestic.invalid]}\n"+
             "dns:\n  enable: true\n  nameserver: [1.1.1.1]\n  nameserver-policy:\n    \"rule-set:"+name+"\": [1.1.1.1]\n"+
             "rules:\n  - RULE-SET,"+name+",DIRECT\n  - MATCH,手动选择\n";
@@ -81,6 +84,10 @@ public class Fixture extends Activity {
                         if(hold)Thread.sleep(35000);
                         if(uri.endsWith("/slow"))Thread.sleep(1100);
                         byte[] data=port==18899?profile(uri.endsWith("/b")):delay?new byte[0]:payload?new byte[1024*1024]:("verified "+port).getBytes();
+                        if(uri.endsWith("/provider")){
+                            Thread.sleep(700);
+                            data="proxies:\n  - {name: FirstProvider, type: http, server: 127.0.0.1, port: 18901}\n".getBytes(StandardCharsets.UTF_8);
+                        }
                         if(uri.endsWith("/revision"))data=new String(data,StandardCharsets.UTF_8).replace("回环节点 A","回环节点 C").getBytes(StandardCharsets.UTF_8);
                         if(uri.endsWith("/bad-profile"))data="proxies: []".getBytes(StandardCharsets.UTF_8);
                         if(cached)data=new byte[0];

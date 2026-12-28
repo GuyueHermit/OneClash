@@ -26,6 +26,7 @@ internal static partial class Program
         var legacy=new TunService.HostStatus("1.1.0.0",4,false);
         var recent=new TunService.HostStatus("1.3.1.0",1,false);
         var previous=new TunService.HostStatus("1.3.4.0",4,false);
+        var udp1=new TunService.HostStatus("1.3.5.0",4,false);
         var latest=new TunService.HostStatus(ProductInfo.Version+".0",4,false);
         var unknown=new TunService.HostStatus("C:\\private-token",0,true);
         Expect(legacy.Supported&&legacy.LegacyGeo&&!legacy.Modern&&legacy.Summary=="服务 1.1.0 · 运行中"&&
@@ -35,9 +36,10 @@ internal static partial class Program
         Expect(!unknown.Supported&&unknown.Summary.Contains("已禁用")&&!unknown.Summary.Contains("private"),
             "diagnostics redact unexpected host metadata and flag a disabled service");
         Expect(previous.ReadsAddressPolicy&&previous.Modern&&previous.UpdateAvailable&&!previous.HasUdpIsolation&&
+            udp1.Supported&&udp1.ReadsAddressPolicy&&udp1.Modern&&udp1.UpdateAvailable&&udp1.HasUdpIsolation&&
             legacy.UpdateAvailable&&!legacy.ReadsAddressPolicy&&!unknown.UpdateAvailable&&
             latest.ReadsAddressPolicy&&!latest.UpdateAvailable&&latest.HasUdpIsolation,
-            "only known old services need the optional UDP upgrade, while 1.3.4 keeps its native address policy");
+            "1.3.5 retains UDP and address support while offering the global route guard upgrade");
         Expect(TunService.AccountAllowed(sid)&&!TunService.AccountAllowed(new SecurityIdentifier(WellKnownSidType.WorldSid,null)),
             "installation accepts the user SID and rejects Everyone");
         var damage=new RawSecurityDescriptor("D:(A;;GA;;;SY)(A;;GA;;;BA)");

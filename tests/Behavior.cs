@@ -212,7 +212,7 @@ internal static partial class Program
             proxy-providers:
               nodes:
                 type: http
-                url: {{server.Url}}/subscription
+                url: {{server.Url}}/subscription/slow
                 interval: 3600
                 path: ../../outside
             """;
@@ -224,12 +224,7 @@ internal static partial class Program
         var remote=Single(external);
         await using(var probe=await CoreSession.Start(package,vault,new Journal(),remote,prefs,true,Ct))
         {
-            if(!probe.Catalog.Nodes.ContainsKey("Local"))
-            {
-                await Task.Delay(400);
-                await probe.Nodes(Ct);
-            }
-            Expect(probe.Catalog.Nodes["Local"].Provider=="nodes","real HTTP provider fetch, import path ignored");
+            Expect(probe.Catalog.Nodes["Local"].Provider=="nodes","a slow HTTP provider is ready in the first snapshot, import path ignored");
             var delay=await probe.Test(probe.Catalog.Nodes["Local"],prefs,Ct);
             Expect(delay>0,"measure a provider-only node with dedicated healthcheck API");
         }

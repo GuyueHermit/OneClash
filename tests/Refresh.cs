@@ -82,5 +82,46 @@ internal static partial class Program
         Expect(await app.Refresh(good.Id,true)==RefreshOutcome.Unchanged && storage.SubscriptionRequests==2 &&
             app.Active!.NextUpdate>DateTimeOffset.Now,"manual refresh bypasses a storage retry delay after the lock is released");
         await app.Edit(good.Id,p=>p with{Url=good.Url});
+        await CheckSourceChange(app,good,pid);
+    }
+
+    static async Task CheckSourceChange(Client app,Profile good,int pid)
+    {
+        using var feed=new LocalServer{Body=good.Body};
+        var old=good with {Id=Guid.NewGuid().ToString("N"),Url=feed.Url+"/subscription/old",Previous=good.Body+"\n# older",
+            ETag="\"old\"",LastModified=DateTimeOffset.UtcNow,Quota=new(2,3,100),Error="stale",ConsecutiveFailures=2};
+        await app.Import(old,false);
+        await Reject(()=>SubscriptionSource.Download(old with {Url=feed.Url+"/notmodified"},false,true,Ct),
+            "an unsolicited 304 cannot confirm an unconditional request");
+        await Reject(()=>SubscriptionSource.DownloadEdited(old,feed.Url+"/notmodified","",false,Ct),
+            "replacement requires its own response body");
+        feed.Body="proxies: []";
+        var url=feed.Url+"/subscription/bare";
+        var invalid=await SubscriptionSource.DownloadEdited(old,url,"",false,Ct);
+        await Reject(()=>app.Import(invalid,false,Ct,old),"invalid replacement cannot remove the last working profile");
+        Profile Saved()=>app.Vault.Load().Profiles.Single(p=>p.Id==old.Id);
+        Expect(Saved().Previous==old.Previous&&Saved().Url==old.Url,"failed change retains original source and rollback");
+
+        feed.Body=old.Body;
+        var next=await SubscriptionSource.DownloadEdited(old,url,"",false,Ct);
+        Expect(next.Body==old.Body&&next.Previous==""&&next.ETag==""&&next.LastModified==null&&next.Quota==new Quota()&&
+            next.Error==""&&next.ConsecutiveFailures==0,"identical YAML at a new URL cannot inherit history, quota or validators");
+        await app.Import(next,false,Ct,old);
+        var saved=Saved();
+        Expect(saved.Url==url&&saved.Previous==""&&!File.Exists(app.Vault.Data+".bak")&&
+            saved.Stars.SequenceEqual(old.Stars)&&saved.Overrides.SequenceEqual(old.Overrides)&&
+            saved.Selection.SequenceEqual(old.Selection)&&app.Runtime?.ProcessId==pid,
+            "source replacement keeps personal choices but removes the old rollback and stale vault backup");
+        await Reject(()=>app.Import(old with {Title="stale"},false,Ct,old),"stale metadata cannot rename another source");
+        feed.Body=old.Body+"\n# second revision";
+        await app.Refresh(old.Id,true);
+        var changed=Saved();
+        Expect(changed.Previous==next.Body&&changed.Body==feed.Body,"new updates remember only the current source");
+        await Reject(()=>app.RestoreProfile(old),"a stale rollback confirmation cannot restore another revision");
+        await app.RestoreProfile(changed);
+        var restored=Saved();
+        Expect(restored.Body==next.Body&&restored.Previous==changed.Body&&restored.Url==url&&
+            restored.ETag==""&&restored.LastModified==null,"restore swaps revisions and clears validators");
+        await app.Delete(old.Id);
     }
 }

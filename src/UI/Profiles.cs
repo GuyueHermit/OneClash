@@ -69,7 +69,7 @@ internal sealed partial class MainShell
             };
             if(p.Remote)options.Add(("复制订阅链接",false,()=>Copy(p.Url,"订阅链接已复制，请妥善保管")));
             if(p.Previous.Length>0)options.Add(("恢复上一版",false,()=>Ask("恢复上一次的配置","将重新校验上一版内容。远程订阅下次更新时仍会同步服务器内容。","恢复",
-                ()=>Run(t=>C.Edit(p.Id,old=>old with {Body=old.Previous,Previous=old.Body,Error="",ConsecutiveFailures=0,LastAttempt=null,Updated=DateTimeOffset.Now,ETag="",LastModified=null},t),"正在恢复配置","已恢复上一版"))));
+                ()=>Run(t=>C.RestoreProfile(p,t),"正在恢复配置","已恢复上一版"))));
             options.Add(("删除配置",false,()=>Ask("删除配置？","将从本机删除「"+p.Title+"」及相关选择、收藏和自定义规则。","删除",()=>Run(_=>C.Delete(p.Id),"正在删除","配置已删除"),true)));
             Popup(more,options);
         });
@@ -197,7 +197,8 @@ internal sealed partial class MainShell
             var text=body.Text.Trim();
             string url=link.Text.Trim();
             bool remote=type==0;
-            var next=source with { Title=name,Url=remote?url:"",UserAgent=ua.Text.Trim(),UpdateMinutes=remote?interval:0 };
+            var agent=ua.Text.Trim();
+            var next=source with { Title=name,UpdateMinutes=remote?interval:0 };
             if(!remote)
                 next=next with {Title=name.Length>0?name:"本地配置 "+DateTime.Now.ToString("MM-dd HH:mm"),Body=text,
                     Previous=source.Body==text?source.Previous:source.Body,Updated=DateTimeOffset.Now,Error=""};
@@ -206,9 +207,9 @@ internal sealed partial class MainShell
                 if(remote)
                 {
                     SubscriptionSource.CheckUrl(url);
-                    if(!edit || source.Url!=url || source.UserAgent!=next.UserAgent)
+                    if(!edit || source.Url!=url || source.UserAgent!=agent)
                     {
-                        next=await SubscriptionSource.Download(next with {Quota=new(),ETag="",LastModified=null},C.Prefs.UpdateViaProxy,true,token);
+                        next=await SubscriptionSource.DownloadEdited(next,url,agent,C.Prefs.UpdateViaProxy,token);
                     }
                     else if(name.Length==0)next=next with {Title=new Uri(url).IdnHost};
                 }

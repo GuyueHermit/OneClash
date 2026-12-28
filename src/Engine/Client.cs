@@ -336,14 +336,12 @@ internal sealed partial class Client : IAsyncDisposable
             var current=State.Profiles.FirstOrDefault(x=>x.Id==original.Id);
             if(current==null || original.Id!=profile.Id)throw new UserError("此配置已移除，请重新打开编辑器。");
             bool metadataOnly=original.Remote && !editingBody && profile.Url==original.Url && profile.UserAgent==original.UserAgent;
+            if(current.Url!=original.Url || current.UserAgent!=original.UserAgent || (!metadataOnly && current.Body!=original.Body))
+                throw new UserError("编辑期间配置已更新。请先复制你的修改，重新打开最新配置再保存。");
             if(metadataOnly)
                 profile=current with {Title=profile.Title,UpdateMinutes=profile.UpdateMinutes};
             else
-            {
-                if(current.Body!=original.Body || current.Url!=original.Url || current.UserAgent!=original.UserAgent)
-                    throw new UserError("编辑期间配置已更新。请先复制你的修改，重新打开最新配置再保存。");
                 profile=profile with {Selection=current.Selection,Stars=current.Stars,Overrides=current.Overrides};
-            }
         }
         if(State.Profiles.Any(p=>p.Id!=profile.Id&&profile.Remote&&p.Url==profile.Url))
             throw new UserError("此订阅已存在，直接更新即可。");
@@ -354,10 +352,20 @@ internal sealed partial class Client : IAsyncDisposable
         var src=State.Profiles.FirstOrDefault(x=>x.Id==id)??throw new UserError("配置已移除。");
         await CommitProfile(change(src),false,token);
     },ct);
+    public Task RestoreProfile(Profile expected,CancellationToken ct=default)=>Edit(expected.Id,current=>
+    {
+        if(current.Url!=expected.Url||current.UserAgent!=expected.UserAgent||current.Body!=expected.Body||
+            current.Previous.Length==0||current.Previous!=expected.Previous)
+            throw new UserError("订阅版本已变化，请重新选择要恢复的配置。");
+        return current with {Body=current.Previous,Previous=current.Body,Error="",ConsecutiveFailures=0,
+            LastAttempt=null,Updated=DateTimeOffset.Now,ETag="",LastModified=null};
+    },ct);
     async Task CommitProfile(Profile p,bool activate,CancellationToken ct)
     {
         p.Check();
         var prior=State.Profiles.FirstOrDefault(x=>x.Id==p.Id);
+        bool replaced=prior!=null&&prior.Url!=p.Url;
+        if(replaced)p=p with {Previous=""};
         bool current=activate||Active==null||State.ActiveId==p.Id;
         bool runtimeChange=current && (p.Id!=Active?.Id||p.Body!=Active?.Body||p.Overrides!=Active?.Overrides);
         Catalog? parsed=null;
@@ -380,7 +388,7 @@ internal sealed partial class Client : IAsyncDisposable
                     parsed=Runtime.Catalog;
                 }
             }
-            await Save(next);
+            await Save(next,forget:replaced);
         }
         catch
         {

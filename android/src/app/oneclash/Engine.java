@@ -21,6 +21,7 @@ final class Engine implements AutoCloseable {
     private int status=-2;
     private volatile String detail="";
     private volatile boolean tunFailure;
+    private volatile int failedProviders;
     private final CountDownLatch outputDone=new CountDownLatch(1);
     volatile Config.Index index;
     private final AtomicReference<IOException> writeError=new AtomicReference<>();
@@ -62,6 +63,7 @@ final class Engine implements AutoCloseable {
             String s;
             while((s=reader.readLine())!=null){
                 String lower=s.toLowerCase(Locale.ROOT);
+                if(lower.contains("initial proxy provider ")&&lower.contains(" error:"))failedProviders++;
                 // Do not keep raw logs. They can include URLs, credentials, server names or file paths.
                 if(lower.contains("not found rule-set"))detail="订阅引用了缺失的规则集";
                 else if(lower.contains("unsupported proxy")||lower.contains("unsupport proxy"))detail="订阅含当前内核不支持的节点";
@@ -115,6 +117,8 @@ final class Engine implements AutoCloseable {
         Engine core=new Engine(app,app.store.dir(p.id,tunnel==null?"probe":"main"),p,state,tunnel,false);
         try{
             long end=SystemClock.elapsedRealtime()+48000;
+            long providerEnd=SystemClock.elapsedRealtime()+20500;
+            int interval=120;
             while(true){
                 if(tunnel!=null){
                     Tunnel owner=app.service;
@@ -124,9 +128,14 @@ final class Engine implements AutoCloseable {
                 if(SystemClock.elapsedRealtime()>end)throw new Problem("内核就绪超时，请检查订阅资源下载");
                 try{
                     if(core.get("/version",1600).optString("version").contains(CORE.substring(1))){
+                        JSONObject providers=p.index.providers.isEmpty()?null:
+                            core.get("/providers/proxies",4000).getJSONObject("providers");
+                        if(providers!=null&&SystemClock.elapsedRealtime()<providerEnd&&core.pendingProviders(providers)){
+                            Thread.sleep(interval);interval=Math.min(1200,interval*2);continue;
+                        }
                         JSONObject result=core.get("/proxies",3000).getJSONObject("proxies");
-                        if(result.length()>0){
-                            core.index=Config.live(p.index,result);
+                        if(result.has("GLOBAL")){
+                            core.index=Config.live(p.index,result,providers,tunnel!=null&&"global".equals(state.mode));
                             break;
                         }
                     }
@@ -135,16 +144,31 @@ final class Engine implements AutoCloseable {
             }
             if(tunnel!=null&&!core.get("/configs",5000).getJSONObject("tun").optBoolean("enable"))
                 throw new Problem("内核未启用 VPN 接口");
-            Map<String,String> choices=new LinkedHashMap<>(p.selected);
-            choices.putIfAbsent("GLOBAL",core.index.primary());
-            for(Map.Entry<String,String> kv:choices.entrySet()){
+            for(Map.Entry<String,String> kv:p.selected.entrySet()){
                 Config.Node group=core.index.nodes.get(kv.getKey());
-                if(group!=null&&group.manual&&group.members.contains(kv.getValue())&&!kv.getValue().equals(group.now))
+                if(group==null||!group.selectable()||(group.manual&&"GLOBAL".equals(group.name)))continue;
+                // Matching an automatic group's current winner does not pin it.
+                if(group.members.contains(kv.getValue())&&(group.automatic||!kv.getValue().equals(group.now)))
                     core.select(kv.getKey(),kv.getValue());
             }
+            core.restoreGlobal(p,tunnel!=null&&"global".equals(state.mode));
             if(!core.alive())throw core.failure();
             return core;
         }catch(Throwable e){core.close();throw e;}
+    }
+    // The controller starts before the first HTTP fetch. A snapshot taken
+    // then has no provider nodes and some selectors still show COMPATIBLE.
+    // Bound the wait by the core's request timeout, including failed feeds.
+    private boolean pendingProviders(JSONObject providers){
+        int pending=0;
+        for(String name:index.providers){
+            JSONObject provider=providers.optJSONObject(name);
+            if(provider==null)return true;
+            JSONArray proxies=provider.optJSONArray("proxies");
+            if("HTTP".equalsIgnoreCase(provider.optString("vehicleType"))&&(proxies==null||proxies.length()==0)&&
+                provider.optString("updatedAt").startsWith("0001-"))pending++;
+        }
+        return pending>failedProviders;
     }
     private JSONObject request(String method,String path,JSONObject body,int timeout)throws Exception{
         if(!alive())throw new Problem("内核已断开");
@@ -166,12 +190,39 @@ final class Engine implements AutoCloseable {
     }
     JSONObject get(String path,int timeout)throws Exception{return request("GET",path,null,timeout);}
     void mode(String value)throws Exception{request("PATCH","/configs",object("mode",value),3500);}
+    void restoreGlobal(Profile p,boolean required)throws Exception{
+        Config.Node group=index.nodes.get("GLOBAL");
+        if(group!=null&&!group.manual)return;
+        String choice=index.globalChoice(p.selected);
+        if(choice.isEmpty()){
+            if(required)throw new Problem("原全局节点已失效，请先在 GLOBAL 分组选择可用节点");
+        }else if(!choice.equals(group.now)){
+            select("GLOBAL",choice);
+            group.now=get("/proxies/GLOBAL",3000).getString("now");
+            if(!choice.equals(group.now))throw new Problem("全局节点切换未生效，请重新选择节点");
+        }
+    }
+    private static String segment(String name)throws Problem{
+        if(name.isEmpty()||name.equals(".")||name.equals(".."))throw new Problem("内核对象名称无效");
+        return Uri.encode(name);
+    }
     void select(String group,String name)throws Exception{
-        request("PUT","/proxies/"+Uri.encode(group),object("name",name),4000);
-        index.nodes.get(group).now=name;
+        Config.Node node=index.nodes.get(group);
+        if(node==null||!node.selectable()||(name.isEmpty()?!node.automatic:!node.members.contains(name)))
+            throw new Problem("此分组不支持该操作");
+        String route="/proxies/"+segment(group);
+        if(name.isEmpty())request("DELETE",route,null,4000);
+        else request("PUT",route,object("name",name),node.automatic?6500:4000);
+        node.now=node.automatic?get(route,3000).getString("now"):name;
     }
     int delay(String name,String address){
-        try{return get("/proxies/"+Uri.encode(name)+"/delay?timeout=6000&url="+Uri.encode(address),8500).getInt("delay");}
+        try{
+            Config.Node node=index.nodes.get(name);
+            if(node==null||node.group)return -1;
+            String route=node.provider==null?"/proxies/"+segment(name)+"/delay":
+                "/providers/proxies/"+segment(node.provider)+"/"+segment(name)+"/healthcheck";
+            return get(route+"?timeout=6000&url="+Uri.encode(address),8500).getInt("delay");
+        }
         catch(Exception e){return -1;}
     }
     // Authenticated localhost only. A WAN outage or slow provider is not a

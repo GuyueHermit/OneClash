@@ -241,7 +241,6 @@ internal sealed class ProxyLease(Vault vault,IProxyBackend backend,bool watch)
             var actual=backend.Read();
             if(!actual.Enabled || actual.Server!=desired.Server || (actual.Flags&12)!=0)
             {
-                if(actual.Server==desired.Server) backend.Set(before);
                 throw new UserError("代理设置已被 Windows 策略或其他应用接管。");
             }
             _applied=actual;
@@ -249,8 +248,23 @@ internal sealed class ProxyLease(Vault vault,IProxyBackend backend,bool watch)
         }
         catch { Restore();throw; }
     }
-    static bool Matches(ProxyValues a,ProxyValues b)=>a.Enabled && a.Server.Equals(b.Server,StringComparison.OrdinalIgnoreCase)
-        && (a.Flags&12)==(b.Flags&12) && a.Bypass.TrimEnd(';')==b.Bypass.TrimEnd(';') && a.Pac==b.Pac;
+    static bool SameEndpoint(ProxyValues current,ProxyValues applied)=>current.Enabled &&
+        current.Server.Equals(applied.Server,StringComparison.OrdinalIgnoreCase);
+    static bool SameBypass(ProxyValues a,ProxyValues b)=>a.Bypass.TrimEnd(';')==b.Bypass.TrimEnd(';');
+    static bool SameAutomatic(ProxyValues a,ProxyValues b)=>(a.Flags&12)==(b.Flags&12) && a.Pac==b.Pac;
+    static bool Matches(ProxyValues a,ProxyValues b)=>SameEndpoint(a,b)&&SameAutomatic(a,b)&&SameBypass(a,b);
+
+    // A change to the exceptions or PAC ends our right to manage the full
+    // settings, but the manual endpoint still dies with this session.
+    static ProxyValues ReleaseEndpoint(ProxyValues current,Snapshot record)
+    {
+        var restored=record.Before;
+        if(!SameAutomatic(current,record.Applied))
+            restored=restored with {Flags=(current.Flags & ~2) | 1,Pac=current.Pac};
+        if(!SameBypass(current,record.Applied))
+            restored=restored with {Bypass=current.Bypass};
+        return restored;
+    }
     public bool Restore(string? requiredId=null)
     {
         using var mutex=new Mutex(false,@"Local\OneClash.ProxyRestore."+WindowsIdentity.GetCurrent().User?.Value);
@@ -272,8 +286,9 @@ internal sealed class ProxyLease(Vault vault,IProxyBackend backend,bool watch)
             if(disk!=null && live!=null && disk.Id!=live.Id){complete=true;return false;}
             var record=live??disk;
             if(record==null || (requiredId!=null && record.Id!=requiredId))return false;
-            bool ours=Matches(backend.Read(),record.Applied);
-            if(ours)backend.Set(record.Before);
+            var current=backend.Read();
+            bool ours=SameEndpoint(current,record.Applied);
+            if(ours)backend.Set(ReleaseEndpoint(current,record));
             complete=true;
             if(readable)
             {

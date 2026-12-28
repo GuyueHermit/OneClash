@@ -93,6 +93,7 @@ internal static partial class Program
             Check(vault).GetAwaiter().GetResult();
             CheckClient(vault).GetAwaiter().GetResult();
             CheckFormats(vault).GetAwaiter().GetResult();
+            CheckSelections(vault).GetAwaiter().GetResult();
             CheckTunnel(vault).GetAwaiter().GetResult();
             CheckMeasurements(vault).GetAwaiter().GetResult();
             CheckUpdates(vault).GetAwaiter().GetResult();

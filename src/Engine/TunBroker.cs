@@ -83,8 +83,7 @@ internal static class TunBroker
                 case "stats":
                     return new(Traffic:await engine.Stats(command.Flag,ct));
                 case "select" when command.Name!=null && command.Value!=null:
-                    if(!engine.Catalog.Nodes.TryGetValue(command.Name,out var group)||!group.Selectable||
-                        (command.Value.Length==0 ? !group.Automatic : string.IsNullOrWhiteSpace(command.Value)||!group.Members.Contains(command.Value)))
+                    if(!engine.Catalog.Nodes.TryGetValue(command.Name,out var group)||!group.Accepts(command.Value))
                         throw new UserError("节点不属于当前策略组。");
                     await engine.Select(command.Name,command.Value,ct);break;
                 case "mode" when Enum.IsDefined(command.Mode):

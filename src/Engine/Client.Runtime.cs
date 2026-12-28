@@ -56,6 +56,11 @@ internal sealed partial class Client
                 }
                 else if(settings.Mode!=old.Mode)
                 {
+                    if(settings.Mode==Routing.Global)
+                    {
+                        await CoreSession.EnsureGlobal(Runtime!,Active,settings.Mode,Log,token);
+                        Catalog=Runtime!.Catalog;
+                    }
                     attempted=true;
                     await Runtime!.ChangeMode(settings.Mode,token);
                 }
@@ -103,10 +108,11 @@ internal sealed partial class Client
     public int? Delay(string name)=>Latencies.TryGetValue(name,out var delay)?delay:Catalog.Nodes.GetValueOrDefault(name)?.Delay;
     public Task Choose(string group,string name,CancellationToken ct=default)=>Exclusive(async token=>
     {
-        if(Active is not {} p || !Catalog.Nodes.TryGetValue(group,out var g) || !g.Selectable ||
-            name.Length==0 || !g.Members.Contains(name)) throw new UserError("此组不支持选择该节点。");
+        if(Active is not {} p || !Catalog.Nodes.TryGetValue(group,out var g) || !g.Accepts(name))
+            throw new UserError("此组不支持选择该节点。");
         var selection=new Dictionary<string,string>(p.Selection);
-        selection[group]=name;
+        if(name.Length==0)selection.Remove(group);
+        else selection[group]=name;
         var after=p with {Selection=selection};
         if(Runtime is {Alive:true} session)
         {
@@ -127,6 +133,7 @@ internal sealed partial class Client
                     // Restore automatic groups to their policy, not a frozen snapshot
                     // of whichever member happened to be active before the switch.
                     var prior=g.Automatic?p.Selection.GetValueOrDefault(group,""):g.Now;
+                    if(g.Automatic&&!g.Accepts(prior))prior="";
                     await session.Select(group,prior,undo.Token);
                     Catalog=await session.Nodes(undo.Token);
                 }
@@ -148,7 +155,7 @@ internal sealed partial class Client
             };
             Catalog=Catalog with {Nodes=nodes};
         }
-        Log.Add("已更改策略组选择。");
+        Log.Add(name.Length==0?"已恢复策略组自动选择。":"已更改策略组选择。");
     },ct);
 
     async Task<IEngineSession> ReadyForTests(CancellationToken token)

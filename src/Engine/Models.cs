@@ -4,7 +4,7 @@ namespace OneClash.Engine;
 
 internal static class ProductInfo
 {
-    public const string Version = "1.3.5";
+    public const string Version = "1.3.6";
     public const string CoreVersion = "v1.19.36";
     // The packaged build and an official upstream binary may have the
     // same base version. Never overwrite one with the other during updates.
@@ -164,8 +164,10 @@ internal sealed record Node(string Name, string Type, string[] Members, string N
     string? Provider = null, bool Hidden = false)
 {
     public bool Group => Members.Length>0 || Type.ToLowerInvariant() is "selector" or "select" or "urltest" or "url-test" or "fallback" or "load-balance" or "loadbalance" or "relay";
-    public bool Automatic => Type.ToLowerInvariant() is "url-test" or "urltest" or "fallback" or "load-balance" or "loadbalance";
+    // Only URLTest and Fallback support both fixing a member and clearing the override.
+    public bool Automatic => Type.ToLowerInvariant() is "url-test" or "urltest" or "fallback";
     public bool Selectable => Type.ToLowerInvariant() is "selector" or "select" || Automatic;
+    public bool Accepts(string choice)=>Selectable && (choice.Length==0 ? Automatic : !string.IsNullOrWhiteSpace(choice)&&Members.Contains(choice));
     public bool BuiltIn => Name is "DIRECT" or "REJECT" or "REJECT-DROP" or "PASS" or "PASS-RULE" or "COMPATIBLE" or "GLOBAL";
 }
 internal sealed record Policy(string Kind,string Match,string Target,int Index);

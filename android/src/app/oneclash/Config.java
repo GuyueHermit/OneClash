@@ -8,21 +8,27 @@ import static app.oneclash.Util.*;
 
 final class Config {
     static final class Node {
-        final String name,type;
+        final String name,type,provider;
         final List<String> members;
-        final boolean group,manual,hidden;
-        String now;
+        final boolean group,manual,automatic,hidden;
+        volatile String now;
         Node(String n,String t,JSONArray list,String choice,boolean hide) {
-            name=n;type=t;group=list!=null;members=strings(list);
-            manual="select".equalsIgnoreCase(t)||"Selector".equalsIgnoreCase(t);
-            now=members.contains(choice)?choice:(members.isEmpty()?"":members.get(0));
+            this(n,t,list,choice,hide,null);
+        }
+        Node(String n,String t,JSONArray list,String choice,boolean hide,String source) {
+            name=n;type=t;provider=source;group=list!=null;members=strings(list);
+            manual=group&&("select".equalsIgnoreCase(t)||"Selector".equalsIgnoreCase(t));
+            automatic=group&&("url-test".equalsIgnoreCase(t)||"URLTest".equalsIgnoreCase(t)||"fallback".equalsIgnoreCase(t));
+            now=!selectable()||members.isEmpty()?"":members.contains(choice)?choice:manual?members.get(0):"";
             hidden=hide;
         }
+        boolean selectable(){return manual||automatic;}
     }
     static final class Index {
         final LinkedHashMap<String,Node> nodes=new LinkedHashMap<>();
-        final List<String> groups=new ArrayList<>(),rules=new ArrayList<>(),sets=new ArrayList<>();
+        final List<String> groups=new ArrayList<>(),rules=new ArrayList<>(),sets=new ArrayList<>(),providers=new ArrayList<>();
         boolean ipv4Exit,ipv4Dns;
+        String globalDefault="";
         int count;
         String primary(){
             for(String g:groups)if(!"GLOBAL".equals(g)&&nodes.get(g).manual&&!nodes.get(g).hidden)return g;
@@ -31,12 +37,40 @@ final class Config {
         String preferred(String mode){return "global".equals(mode)&&nodes.containsKey("GLOBAL")?"GLOBAL":primary();}
         String selected(String mode){
             if("direct".equals(mode))return "DIRECT";
-            String n=preferred(mode);
+            return resolve(preferred(mode));
+        }
+        private String resolve(String n){
             for(int i=0;i<16;i++){
                 Node v=nodes.get(n);if(v==null||!v.group||v.now.isEmpty())break;
                 n=v.now;
             }
             return n;
+        }
+        private boolean allowedPath(String name,Map<String,String> pins,boolean requireProxy){
+            for(int i=0;i<16;i++){
+                Node n=nodes.get(name);
+                if(n==null||BUILT_INS.contains(name))return !requireProxy;
+                if(!n.group)return !requireProxy||!("direct".equalsIgnoreCase(n.type)||"reject".equalsIgnoreCase(n.type)
+                    ||"pass".equalsIgnoreCase(n.type)||"compatible".equalsIgnoreCase(n.type));
+                if(n.selectable()&&pins.containsKey(name)&&!n.members.contains(pins.get(name)))requireProxy=true;
+                if(n.now.isEmpty())return !requireProxy;
+                name=n.now;
+            }
+            return false;
+        }
+        // A removed choice is different from an explicit DIRECT. Never inherit
+        // Mihomo's first entry when a saved global route has disappeared.
+        String globalChoice(Map<String,String> pins){
+            Node g=nodes.get("GLOBAL");
+            if(g==null||!g.manual)return "";
+            String saved=pins.get("GLOBAL"),primary=primary();
+            boolean stale=saved!=null&&!g.members.contains(saved);
+            String preferred=saved;
+            if(saved==null||stale)preferred=g.members.contains(primary)?primary:globalDefault.isEmpty()?g.now:globalDefault;
+            if(g.members.contains(preferred)&&allowedPath(preferred,pins,stale))return preferred;
+            if(g.members.contains(primary)&&allowedPath(primary,pins,true))return primary;
+            for(String candidate:g.members)if(allowedPath(candidate,pins,true))return candidate;
+            return "";
         }
         void put(Node n){
             nodes.put(n.name,n);
@@ -134,17 +168,31 @@ final class Config {
         }
         return out;
     }
+    private static JSONArray globalMembers(JSONObject data)throws JSONException{
+        JSONArray all=new JSONArray().put("REJECT").put("DIRECT");
+        for(String key:Arrays.asList("proxies","proxy-groups")){
+            JSONArray entries=data.optJSONArray(key);
+            if(entries!=null)for(int i=0;i<entries.length();i++){
+                String name=entries.getJSONObject(i).getString("name");
+                if("GLOBAL".equals(name))return null;
+                all.put(name);
+            }
+        }
+        return all;
+    }
     static Index index(Profile p)throws Exception{
         JSONObject data=base(p);Index result=new Index();
         result.ipv4Exit=disabled(data);
         result.ipv4Dns=disabled(data.optJSONObject("dns"));
         result.sets.addAll(names(data.optJSONObject("rule-providers")));
+        result.providers.addAll(names(data.optJSONObject("proxy-providers")));
         result.rules.addAll(strings(data.optJSONArray("rules")));
         for(String key:Arrays.asList("proxy-groups","proxies")){
             JSONArray a=data.optJSONArray(key);
             if(a==null)continue;
             for(int i=0;i<a.length();i++){
                 JSONObject v=a.getJSONObject(i);String name=v.getString("name");
+                if("proxies".equals(key)&&"GLOBAL".equals(name))throw new Problem("GLOBAL 是保留的分组名称，请更换节点名");
                 if(name.isEmpty()||name.length()>250||name.indexOf('\n')!=-1||result.nodes.containsKey(name))
                     throw new Problem("节点名称无效或重复");
                 JSONArray list="proxies".equals(key)?null:v.optJSONArray("proxies");
@@ -152,28 +200,66 @@ final class Config {
                 result.put(new Node(name,v.getString("type"),list,p.selected.get(name),v.optBoolean("hidden")));
             }
         }
-        if(!result.nodes.containsKey("GLOBAL")){
-            JSONArray all=new JSONArray(result.nodes.keySet()).put("DIRECT").put("REJECT");
-            result.put(new Node("GLOBAL","select",all,p.selected.getOrDefault("GLOBAL",result.primary()),false));
+        if(!result.nodes.containsKey("GLOBAL"))result.put(new Node("GLOBAL","select",globalMembers(data),null,false));
+        Node global=result.nodes.get("GLOBAL");
+        if(global.manual){
+            if(!global.members.isEmpty())result.globalDefault=global.members.get(0);
+            global.now=result.globalChoice(p.selected);
         }
         return result;
     }
-    static Index live(Index source,JSONObject proxies){
+    static Index live(Index source,JSONObject proxies,JSONObject providers,boolean guarded){
         Index result=new Index();
+        result.globalDefault=source.globalDefault;
         result.ipv4Exit=source.ipv4Exit;result.ipv4Dns=source.ipv4Dns;
         result.rules.addAll(source.rules);result.sets.addAll(source.sets);
+        result.providers.addAll(source.providers);
         Set<String> ordered=new LinkedHashSet<>(source.nodes.keySet());ordered.addAll(names(proxies));
         for(String name:ordered){
             JSONObject v=proxies.optJSONObject(name);
             Node local=source.nodes.get(name);
             if(v!=null){
-                result.put(new Node(name,v.optString("type"),v.optJSONArray("all"),v.optString("now"),local!=null&&local.hidden));
+                Node n=new Node(name,v.optString("type"),v.optJSONArray("all"),v.optString("now"),local!=null&&local.hidden);
+                if(guarded&&"GLOBAL".equals(name)&&n.manual&&local!=null&&!local.members.isEmpty()&&!local.members.contains("REJECT"))
+                    n.members.remove("REJECT");
+                result.put(n);
             }else if(local!=null&&!local.group)result.put(local);
+        }
+        // /proxies only lists the group's member names. Provider members
+        // have their own health-check route, even for inline providers.
+        if(providers!=null)for(String provider:source.providers){
+            JSONObject item=providers.optJSONObject(provider);
+            JSONArray members=item==null?null:item.optJSONArray("proxies");
+            if(members==null)continue;
+            for(int i=0;i<members.length();i++){
+                JSONObject n=members.optJSONObject(i);
+                String name=n==null?"":n.optString("name");
+                if(!name.isEmpty()&&!result.nodes.containsKey(name))
+                    result.put(new Node(name,n.optString("type"),null,"",false,provider));
+            }
         }
         return result;
     }
     static String build(Profile p,Store.State settings,int port,String secret,boolean tun,NetworkPath path)throws Exception{
         JSONObject out=base(p);
+        // The implicit GLOBAL starts on DIRECT. Hold new flows on REJECT
+        // until Engine restores child groups and selects the global route.
+        // Explicit groups create same-name providers in Mihomo.
+        JSONObject providers=out.optJSONObject("proxy-providers");
+        if(tun&&"global".equals(settings.mode)&&(providers==null||!providers.has("GLOBAL"))){
+            JSONArray all=globalMembers(out);
+            JSONArray groups=out.getJSONArray("proxy-groups");
+            if(all!=null)groups.put(object("name","GLOBAL","type","select","proxies",all));
+            else for(int i=0;i<groups.length();i++){
+                JSONObject group=groups.getJSONObject(i);
+                if(!"GLOBAL".equals(group.optString("name"))||!"select".equalsIgnoreCase(group.optString("type")))continue;
+                List<String> members=strings(group.optJSONArray("proxies"));
+                if(members.isEmpty())break;
+                members.remove("REJECT");members.add(0,"REJECT");
+                group.put("proxies",new JSONArray(members));
+                break;
+            }
+        }
         JSONArray rules=new JSONArray(p.rules);
         for(String item:strings(out.optJSONArray("rules")))rules.put(item);
         out.put("rules",rules);out.put("mode",settings.mode);out.put("log-level","info");

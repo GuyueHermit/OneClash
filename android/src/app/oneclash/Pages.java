@@ -78,7 +78,9 @@ final class Pages {
         LinearLayout bar=d.round(d.row(),d.card,13,d.line);d.pad(bar,13,0,12,0);
         d.add(bar,d.symbol("globe",d.accent),22,22);d.gap(bar,8);
         d.stretch(bar,d.label(group.name,15,d.ink,true),WRAP);
-        d.add(bar,d.chip(group.manual?"手动选择":"订阅策略",d.accent,d.mint),WRAP,WRAP);d.gap(bar,6);d.add(bar,d.symbol("next",d.sub),16,16);
+        boolean pinned=group.automatic&&app.state.active().selected.containsKey(group.name);
+        String label=group.manual?"手动选择":group.automatic?(pinned?"已指定":"自动选择"):"订阅策略";
+        d.add(bar,d.chip(label,d.accent,d.mint),WRAP,WRAP);d.gap(bar,6);d.add(bar,d.symbol("next",d.sub),16,16);
         d.add(root,d.click(bar,()->dialogs.pick("选择分组",index.groups,a.group,name->{
             a.group=name;a.offset=0;a.filter="";a.render(false);}),"选择分组"),MATCH,54);
         LinearLayout tools=d.row();
@@ -89,7 +91,9 @@ final class Pages {
         d.add(tools,d.click(favorite,()->{a.starred=!a.starred;a.offset=0;a.render(false);},"仅收藏"),46,46);
         d.put(root,tools,10);LinearLayout caption=d.row();
         count=d.stretch(caption,d.label("",12,d.sub,false),WRAP);
-        d.add(caption,d.label(group.manual?"测速不切换节点":"由订阅策略管理",12,d.muted,false),WRAP,WRAP);
+        if(pinned)d.add(caption,d.button("恢复自动",false,()->app.task("正在恢复自动选择",
+            ()->app.choose(group.name,""),"已恢复自动选择")),100,42);
+        else d.add(caption,d.label(group.manual?"测速不切换节点":group.automatic?"点选可指定节点":"由订阅策略管理",12,d.muted,false),WRAP,WRAP);
         d.put(root,caption,11);cards=d.put(root,d.col(),0);nodeList();
     }
     private void nodeList(){
@@ -135,8 +139,8 @@ final class Pages {
                 mark.addView(d.symbol(star?"starred":"star",star?d.accent:d.muted),new FrameLayout.LayoutParams(d.dp(18),d.dp(18),Gravity.CENTER));
                 d.add(card,d.click(mark,()->app.task("正在保存收藏",()->app.favorite(name),""),"收藏 "+name),38,52);
                 d.click(card,()->{
-                    if(group.manual)app.task("正在选择节点",()->app.choose(group.name,name),"已选择 "+name);
-                    else a.notice("自动分组由订阅管理，请切换到手动选择组");
+                    if(group.selectable())app.task("正在选择节点",()->app.choose(group.name,name),"已选择 "+name);
+                    else a.notice("此分组由订阅策略管理，不支持手动指定节点");
                 },null);card.setSelected(active);
                 d.stretch(row,card,75);
             }

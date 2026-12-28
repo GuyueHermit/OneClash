@@ -27,6 +27,7 @@ internal sealed class CoreSession : IEngineSession
     int _closed;
     string _lastError="";
     volatile string? _tunFailure;
+    int _failedProviders;
     public Catalog Catalog { get;private set; }
     public int ApiPort { get; }
     public int ProcessId=>_process.Id;
@@ -140,7 +141,7 @@ internal sealed class CoreSession : IEngineSession
             timeout.CancelAfter(TimeSpan.FromSeconds(95));
             await WriteInput(session._process,config.Yaml,timeout.Token);
             await session.WaitReady(prefs,timeout.Token);
-            await session.Sync(profile,timeout.Token);
+            await session.Sync(profile,prefs.Mode,timeout.Token);
             return session;
         }
         catch
@@ -153,6 +154,8 @@ internal sealed class CoreSession : IEngineSession
     void Receive(string? s)
     {
         if(string.IsNullOrWhiteSpace(s)) return;
+        if(s.Contains("initial proxy provider ",StringComparison.OrdinalIgnoreCase)&&s.Contains(" error:",StringComparison.OrdinalIgnoreCase))
+            Interlocked.Increment(ref _failedProviders);
         string level=s.Contains("level=error")||s.Contains("level=fatal")?"error":
             s.Contains("level=warning")?"warning":s.Contains("level=debug")?"debug":"info";
         string line=Extract(s.Replace(_secret,"•••",StringComparison.Ordinal));
@@ -220,11 +223,12 @@ internal sealed class CoreSession : IEngineSession
         var config=await Task.Run(()=>Configuration.Build(profile,prefs,ApiPort,_secret,_probe),ct);
         await OfflineGeo.Ensure(_process.StartInfo.WorkingDirectory,config.Yaml,ct);
         _tunFailure=null;
+        Interlocked.Exchange(ref _failedProviders,0);
         await Send(HttpMethod.Put,"configs?force=true",new{payload=config.Yaml},ct);
         _tun=!_probe&&prefs.Transport==Transport.Tun;
         Catalog=config.Catalog;
         await WaitReady(prefs,ct);
-        await Sync(profile,ct);
+        await Sync(profile,prefs.Mode,ct);
     }
 
     async Task<JsonElement> Get(string route,CancellationToken ct)=>await Send(HttpMethod.Get,route,null,ct);
@@ -283,27 +287,64 @@ internal sealed class CoreSession : IEngineSession
             history.ValueKind==JsonValueKind.Object?(int)history.Num("delay"):null,provider,item.Get("hidden").ValueKind==JsonValueKind.True);
     }
 
-    async Task Sync(Profile profile,CancellationToken ct)
+    async Task Sync(Profile profile,Routing mode,CancellationToken ct)
     {
+        // The controller can answer before the first HTTP provider fetch.
+        // Restoring pins against that partial list would discard valid choices.
+        if(Catalog.Providers.Count>0)
+        {
+            var wait=Stopwatch.StartNew();
+            int delay=120;
+            while(wait.Elapsed<TimeSpan.FromSeconds(20))
+            {
+                var providers=(await Get("providers/proxies",ct)).Get("providers");
+                int pending=0;
+                foreach(var name in Catalog.Providers)
+                {
+                    var p=providers.Get(name);
+                    if(p.ValueKind==JsonValueKind.Undefined ||
+                       (p.Str("vehicleType").Equals("HTTP",StringComparison.OrdinalIgnoreCase)&&
+                        p.Str("updatedAt").StartsWith("0001-",StringComparison.Ordinal)&&!p.Get("proxies").Items().Any()))
+                        pending++;
+                }
+                if(pending<=Volatile.Read(ref _failedProviders))break;
+                await Task.Delay(delay,ct);
+                delay=Math.Min(1200,delay*2);
+            }
+        }
         var live=await Nodes(ct);
-        var selections=new Dictionary<string,string>(profile.Selection);
-        if(!selections.ContainsKey("GLOBAL") && Catalog.Primary is {} primary && primary!="GLOBAL"
-            && live.Nodes.TryGetValue("GLOBAL",out var global) && global.Members.Contains(primary))
-            selections["GLOBAL"]=primary;
         bool changed=false;
-        foreach(var (group,choice) in selections)
+        foreach(var (group,choice) in profile.Selection)
         {
             if(!live.Nodes.TryGetValue(group,out var g)||!g.Selectable||!g.Members.Contains(choice) || (g.Now==choice&&!g.Automatic)) continue;
+            if(group=="GLOBAL"&&!g.Automatic)continue;
             try { await Select(group,choice,ct); changed=true; }
             catch(UserError e) { _log.Add("未能恢复策略选择 · "+e.Message,"warning"); }
         }
         Catalog=changed ? await Nodes(ct) : live;
+        await EnsureGlobal(this,profile,mode,_log,ct);
+    }
+    // Also run on the desktop after connecting to a previously installed
+    // tunnel service. Its older Sync may have left a missing pin on DIRECT.
+    internal static async Task EnsureGlobal(IEngineSession session,Profile profile,Routing mode,Journal log,CancellationToken ct)
+    {
+        var current=session.Catalog;
+        if(current.GlobalChoice(profile,!session.Probe&&mode==Routing.Global) is not {} target)return;
+        var global=current.Nodes["GLOBAL"];
+        if(global.Now==target)return;
+        await session.Select("GLOBAL",target,ct);
+        if((await session.Nodes(ct)).Nodes.GetValueOrDefault("GLOBAL")?.Now!=target)
+            throw new UserError("全局节点切换未生效，请重新选择节点。");
+        if(profile.Selection.TryGetValue("GLOBAL",out var previous)&&previous!=target)
+            log.Add("原全局节点已失效，已改用当前配置中的可用线路。","warning");
     }
     public async Task<Catalog> Nodes(CancellationToken ct)
     {
         var received=(await Get("proxies",ct)).Get("proxies");
         var parsed=new Dictionary<string,Node>(StringComparer.Ordinal);
         foreach(var item in received.Fields()) parsed[item.Name]=ReadNode(item.Value);
+        if(Catalog.HideInitialReject&&parsed.TryGetValue("GLOBAL",out var guarded))
+            parsed["GLOBAL"]=guarded with {Members=guarded.Members.Where(name=>name!="REJECT").ToArray()};
         if(Catalog.Providers.Count>0)
         {
             var providers=(await Get("providers/proxies",ct)).Get("providers");

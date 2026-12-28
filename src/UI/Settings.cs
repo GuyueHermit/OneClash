@@ -187,7 +187,7 @@ internal sealed partial class MainShell
         bool installed=TunService.Installed;
         var host=TunService.InspectHost();
         string tip=!installed?"首次安装需授权，之后可直接连接，无需重启应用。":
-            host.Summary+"。"+(host.UpdateAvailable?"更新服务以修复网页请求排队，保留当前订阅和节点。":
+            host.Summary+"。"+(host.UpdateAvailable?"更新服务可在全局节点恢复前阻止意外直连，保留当前订阅和节点。":
             host.Disabled?"请检查系统限制，或点「修复」恢复按需启动。":
             !host.Supported?"请点「修复」更新服务。":
             "已包含 UDP1 修复。服务按需启动，托盘退出时会请求结束空闲服务。");
@@ -201,7 +201,7 @@ internal sealed partial class MainShell
         if(!TunService.InspectHost().UpdateAvailable){Page(false);return;}
         var session=C.Runtime;
         bool resume=C.Connected&&C.Prefs.Transport==Transport.Tun;
-        Ask("更新虚拟网卡服务","本次更新修复了部分网页请求因其他域名解析慢而排队的问题。"+
+        Ask("更新虚拟网卡服务","更新后，全局模式会先恢复节点选择，避免启动时短暂直连。"+
             "Windows 将请求一次管理员授权。"+(resume?"虚拟网卡会短暂断开，完成后将用当前节点重新连接。":"保留订阅、节点选择和设置。"),
             resume?"更新并重连":"更新服务",()=>Run(ct=>C.UpdateTunnel(session,ct),"正在更新虚拟网卡服务","虚拟网卡服务已更新"));
     }

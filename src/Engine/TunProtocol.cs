@@ -117,6 +117,7 @@ internal sealed class TunSession : IEngineSession
             session.ProcessId=ready.Pid;
             session._checkHealth=ready.Answers is ["health-v1"];
             session.Catalog=ready.Nodes with {Addresses=input.Addresses};
+            await CoreSession.EnsureGlobal(session,p,settings.Mode,log,ct);
             return session;
         }
         catch {session.ClosePipe();throw;}
@@ -185,6 +186,7 @@ internal sealed class TunSession : IEngineSession
         var input=await Task.Run(()=>TunnelInput.From(profile,settings,_readsAddressPolicy),ct).ConfigureAwait(false);
         var data=await Call(new("reload",input),ct).ConfigureAwait(false);
         Catalog=(data.Nodes??throw new InvalidDataException()) with {Addresses=input.Addresses};
+        await CoreSession.EnsureGlobal(this,profile,settings.Mode,_log,ct);
     }
     public Task ChangeMode(Routing mode,CancellationToken ct)=>Call(new("mode",Mode:mode),ct);
     public Task Select(string group,string name,CancellationToken ct)=>Call(new("select",Name:group,Value:name),ct);

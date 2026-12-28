@@ -10,6 +10,8 @@ internal sealed record Catalog(Dictionary<string,Node> Nodes, List<Policy> Rules
     // Runtime metadata only. Do not change the on-wire service catalog.
     internal AddressPolicy Addresses { get; init; }
     internal string AddressSummary { get; init; }="";
+    internal string? GlobalDefault { get; init; }
+    internal bool HideInitialReject { get; init; }
     public static Catalog Empty=>new([],[],[],[],0);
     public int Count=>Nodes.Values.Count(n=>!n.Group&&!n.BuiltIn);
     public string? Primary => Nodes.Values.FirstOrDefault(n=>n.Group && n.Selectable && !n.Hidden && n.Name!="GLOBAL")?.Name
@@ -17,6 +19,36 @@ internal sealed record Catalog(Dictionary<string,Node> Nodes, List<Policy> Rules
         ?? (Nodes.ContainsKey("GLOBAL")?"GLOBAL":null);
 
     public string? PreferredGroup(Routing mode)=>mode==Routing.Global && Nodes.ContainsKey("GLOBAL") ? "GLOBAL" : Primary;
+    // A removed pin must never turn into the core's implicit DIRECT. Check
+    // the actual child selections after restoring them, including nested groups.
+    public string? GlobalChoice(Profile profile,bool required)
+    {
+        if(!Nodes.TryGetValue("GLOBAL",out var global)||!global.Selectable||global.Automatic)return null;
+        var saved=profile.Selection.GetValueOrDefault("GLOBAL");
+        var primary=Primary;
+        if(primary=="GLOBAL"||primary==null||!global.Members.Contains(primary))primary=null;
+        bool Usable(string key,out bool removed)
+        {
+            removed=false;
+            for(int i=0;i<16&&Nodes.TryGetValue(key,out var node);i++)
+            {
+                if(node.BuiltIn)return false;
+                if(!node.Group)return node.Type.ToLowerInvariant() is not ("direct" or "reject" or "pass" or "compatible");
+                if(node.Selectable&&profile.Selection.TryGetValue(key,out var pin)&&!node.Members.Contains(pin))removed=true;
+                if(node.Now.Length==0)return false;
+                key=node.Now;
+            }
+            return false;
+        }
+        bool stale=saved!=null&&!global.Members.Contains(saved);
+        string? preferred=stale?primary:saved??primary??GlobalDefault??global.Now;
+        if(preferred!=null&&global.Members.Contains(preferred)&&
+            (Usable(preferred,out bool removed)||(!stale&&!removed)))return preferred;
+        if(primary!=null&&Usable(primary,out _))return primary;
+        if(global.Members.FirstOrDefault(name=>Usable(name,out _)) is {} next)return next;
+        if(required)throw new UserError("原全局节点已失效。请先在 GLOBAL 或下级策略组中重新选择节点。");
+        return null;
+    }
     public string? CurrentNode(Routing mode)
     {
         if(mode==Routing.Direct) return "DIRECT";
@@ -96,22 +128,39 @@ internal static class Configuration
             result.Set("proxy-groups",groups);
         }
         var nodes=new Dictionary<string,Node>(StringComparer.Ordinal);
+        bool guardGlobal=!probe&&prefs.Mode==Routing.Global&&!sources.Contains("GLOBAL");
+        string? globalDefault=null;
+        bool hideInitialReject=false;
         foreach(var item in groups.Children)
         {
             if(item is not Mapping g) throw new UserError("策略组格式错误。");
             var name=CheckName(g,true);
             string[] members=g.Seq("proxies")?.Children.Select(x=>x.Str()).ToArray()??[];
-            string selection=p.Selection.GetValueOrDefault(name,"");
-            if(!members.Contains(selection)) selection=members.FirstOrDefault()??"";
-            var group=new Node(name,g.Text("type"),members,selection,Hidden:g.Text("hidden").Equals("true",StringComparison.OrdinalIgnoreCase));
+            var group=new Node(name,g.Text("type"),members,"",Hidden:g.Text("hidden").Equals("true",StringComparison.OrdinalIgnoreCase));
+            if(group.Selectable)
+            {
+                string selection=p.Selection.GetValueOrDefault(name,"");
+                group=group with {Now=members.Contains(selection)?selection:group.Automatic?"":members.FirstOrDefault()??""};
+                if(guardGlobal&&name=="GLOBAL"&&!group.Automatic&&members.Length>0&&members[0]!="REJECT")
+                {
+                    // Preserve the subscription's original default. The temporary
+                    // guard must not become a new choice in a custom group.
+                    globalDefault=members[0];
+                    hideInitialReject=!members.Contains("REJECT");
+                    g.Set("proxies",Strings(members.Where(member=>member!="REJECT").Prepend("REJECT")));
+                }
+            }
             if(!nodes.TryAdd(name,group) || raw.ContainsKey(name)) throw new UserError("策略组名称不能重复或与节点重名。");
         }
         string first=nodes.Keys.First();
         if(!nodes.ContainsKey("GLOBAL"))
         {
-            string[] members=["DIRECT","REJECT",..names,..nodes.Keys];
-            string selected=p.Selection.GetValueOrDefault("GLOBAL",first);
-            nodes.Add("GLOBAL",new("GLOBAL","Selector",members,members.Contains(selected)?selected:first));
+            string[] members=["REJECT","DIRECT",..names,..nodes.Keys];
+            nodes.Add("GLOBAL",new("GLOBAL","Selector",members,"REJECT"));
+            // Block the brief window before the controller restores selections.
+            // Mihomo creates a provider named after each explicit group.
+            if(guardGlobal)
+                groups.Add(new Mapping{{"name",S("GLOBAL")},{"type",S("select")},{"proxies",Strings(members)}});
         }
         foreach(var entry in raw) nodes.Add(entry.Key,entry.Value);
         foreach(var key in Reserved) nodes[key]=new(key,key,[],"");
@@ -186,8 +235,10 @@ internal static class Configuration
         int.TryParse(source.Text("x-oneclash-skipped"),out int skipped);
         string summary=addresses.AllowV6&&!policy.Outbound?"自动 · 订阅使用 IPv4 出口":
             policy.Outbound&&!policy.Dns?"自动 · 订阅仅返回 IPv4 解析结果":addresses.Description;
-        return new(result.ToYaml(),new(nodes,policies,sources,ruleSets.Children.Keys.Select(x=>x.Str()).ToList(),skipped)
-            {Addresses=addresses,AddressSummary=summary});
+        var catalog=new Catalog(nodes,policies,sources,ruleSets.Children.Keys.Select(x=>x.Str()).ToList(),skipped)
+            {Addresses=addresses,AddressSummary=summary,GlobalDefault=globalDefault,HideInitialReject=hideInitialReject};
+        if(catalog.GlobalChoice(p,false) is {} chosen)nodes["GLOBAL"]=nodes["GLOBAL"] with {Now=chosen};
+        return new(result.ToYaml(),catalog);
     }
     // A nameserver-policy may reference a provider in a *mapping key*.
     // fake-ip-filter and sniffer lists use scalar values instead.

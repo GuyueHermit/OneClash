@@ -47,7 +47,7 @@ internal sealed class LocalServer : IDisposable
                 if(size>0&&size<=2*1024*1024)await src.ReadBlockAsync(new char[size],0,size);
             }
             await SkipHeaders(reader);
-            if(line.StartsWith("CONNECT "))
+            while(line.StartsWith("CONNECT "))
             {
                 Interlocked.Increment(ref ProxyRequests);
                 await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 Connection Established\r\n\r\n"));
@@ -65,6 +65,7 @@ internal sealed class LocalServer : IDisposable
                 Interlocked.Increment(ref SubscriptionRequests);
                 Arrived.TrySetResult(true);
                 extra="subscription-userinfo: upload=5; download=23; total=512; expire=2100000000\r\nETag: \"stable\"\r\n";
+                if(line.Contains("/subscription/bare"))extra="";
                 content=Body;
             }
             if(line.Contains("/generic"))extra+="Content-Type: text/html; charset=utf-8\r\n";

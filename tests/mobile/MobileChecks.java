@@ -59,6 +59,14 @@ public final class MobileChecks extends Activity {
                     previous.equals(app.state.active().selected.get(name)) &&
                     previous.equals(live.get("/proxies/"+android.net.Uri.encode(name),2500).optString("now")),
                     "failed storage write rolls back a live Android node switch");
+                try{app.choose("Fast","");throw new AssertionError("reset write should fail");}
+                catch(java.io.IOException expected){}
+                ok(previous.equals(live.get("/proxies/Fast",2500).optString("fixed"))&&
+                    previous.equals(app.state.active().selected.get("Fast")),"rollback restores the previous automatic-group pin");
+                try{app.choose("Backup",previous);throw new AssertionError("pin write should fail");}
+                catch(java.io.IOException expected){}
+                ok(live.get("/proxies/Backup",2500).getString("fixed").isEmpty()&&
+                    !app.state.active().selected.containsKey("Backup"),"rollback restores automatic selection, not the transient winner");
                 try{app.mode("global");throw new AssertionError("mode write should fail");}
                 catch(java.io.IOException expected){}
                 ok(app.connected==live && "rule".equals(app.state.mode) &&
@@ -69,6 +77,53 @@ public final class MobileChecks extends Activity {
             ok("rule".equals(saved.mode)&&previous.equals(saved.active().selected.get(name)),
                 "failed Android edits keep the prior encrypted settings intact");
         });
+    }
+    private void routingChecks()throws Exception{
+        Profile p=new Profile();
+        p.body="proxy-providers:\n  测试来源:\n    type: inline\n    payload:\n"+
+            "      - {name: 集合节点 A, type: http, server: 127.0.0.1, port: 18901}\n"+
+            "proxy-groups:\n  - {name: Main, type: select, use: [测试来源]}\n";
+        p.selected.put("GLOBAL","Removed");
+        Store.State settings=new Store.State();settings.mode="global";
+        org.json.JSONArray groups=new org.json.JSONObject(Config.build(p,settings,0,"",true,NetworkPath.DUAL)).getJSONArray("proxy-groups");
+        ok(groups.length()==2&&"GLOBAL".equals(groups.getJSONObject(1).getString("name"))&&
+            "REJECT".equals(groups.getJSONObject(1).getJSONArray("proxies").getString(0)),"global startup blocks until selection has been restored");
+        try{
+            Engine.validate(app,p,settings);
+            try(Engine probe=Engine.start(app,p,settings,null)){
+                String member="集合节点 A";
+                ok("测试来源".equals(probe.index.nodes.get(member).provider)&&probe.delay(member,origin+"delay")>0,
+                    "provider nodes use their own encoded health-check endpoint");
+                ok("Main".equals(probe.get("/proxies/GLOBAL",2500).getString("now"))&&member.equals(probe.index.selected("global")),
+                    "removed GLOBAL entry falls back through a provider-backed primary group");
+                p.selected.put("GLOBAL","DIRECT");probe.restoreGlobal(p,true);
+                ok("DIRECT".equals(probe.get("/proxies/GLOBAL",2500).getString("now")),"explicit GLOBAL DIRECT is preserved");
+            }
+            p.body+="  - {name: GLOBAL, type: select, proxies: [DIRECT]}\n";
+            p.selected.put("GLOBAL","Removed");
+            groups=new org.json.JSONObject(Config.build(p,settings,0,"",true,NetworkPath.DUAL)).getJSONArray("proxy-groups");
+            ok(groups.length()==2&&"REJECT".equals(groups.getJSONObject(1).getJSONArray("proxies").getString(0)),
+                "a static subscription GLOBAL is guarded without a duplicate group");
+            Engine.validate(app,p,settings);
+            try(Engine probe=Engine.start(app,p,settings,null)){
+                try{probe.restoreGlobal(p,true);throw new AssertionError("stale global route became DIRECT");}
+                catch(Util.Problem expected){ok(expected.getMessage().contains("GLOBAL"),"no implicit DIRECT when every proxy is gone");}
+            }
+            p.body="proxies:\n  - {name: A, type: http, server: 127.0.0.1, port: 18901}\n"+
+                "proxy-groups:\n  - {name: Main, type: select, proxies: [DIRECT, A]}\n";
+            p.selected.put("GLOBAL","Main");p.selected.put("Main","Gone");
+            Engine.validate(app,p,settings);
+            try(Engine probe=Engine.start(app,p,settings,null)){
+                ok("A".equals(p.index.selected("global"))&&"A".equals(probe.index.selected("global")),
+                    "deleted nested selection does not activate the first DIRECT entry");
+            }
+            p.body="proxy-providers:\n  feed: {type: http, url: '"+origin+"provider'}\n"+
+                "proxy-groups:\n  - {name: Main, type: select, use: [feed]}\n";
+            p.selected.clear();Engine.validate(app,p,settings);
+            try(Engine probe=Engine.start(app,p,settings,null)){
+                ok(probe.delay("FirstProvider",origin+"delay")>0,"wait for HTTP provider on first uncached probe");
+            }
+        }finally{app.store.clearCache(p);}
     }
     void geoChecks()throws Exception{
         // No real subscription credentials or internet destination is used.
@@ -305,6 +360,30 @@ public final class MobileChecks extends Activity {
         ok(staged.staged&&staged.body.equals(old)&&staged.alternate.contains("回环节点 C")&&app.connected==live&&live.alive(),
             "changed online feed is validated and staged without interrupting the selected route");
     }
+    private void offlineStageChecks(String first,String other)throws Exception{
+        Profile waiting=app.state.active();
+        serial(()->{
+            Profile p=app.copy(first);p.refreshed=1;p.hours=1;
+            Store.State s=new Store.State(app.state);s.put(p,false);app.save(s);
+        });
+        app.subscriptions.run(first,true,new Util.Request());
+        Profile next=app.store.load().active();
+        ok(next.staged&&next.used==30&&next.body.equals(waiting.body)&&next.alternate.equals(waiting.alternate),
+            "offline 304 updates staged quota without losing the last working configuration");
+        serial(()->{
+            Profile p=app.copy(other);p.staged=true;p.alternate=waiting.alternate;
+            p.used=42;p.total=90;p.expires=1;p.issue="stale";p.failures=2;p.modified="stale";
+            Store.State s=new Store.State(app.state);s.put(p,false);app.save(s);
+        });
+        Profile before=app.state.profile(other);
+        app.edit(other,before.title,origin+"replacement",0);
+        Profile replaced=app.store.load().profile(other);
+        ok(!replaced.staged&&replaced.alternate.isEmpty()&&replaced.modified.isEmpty()&&replaced.failures==0&&
+            replaced.issue.isEmpty()&&replaced.used==28&&replaced.total==1024&&replaced.expires==2100000000L&&
+            replaced.rules.equals(before.rules)&&replaced.index.sets.contains("onevpn-domestic"),
+            "changing URL clears old pending contents and metadata but retains personal rules");
+        app.edit(other,before.title,before.url,before.hours);
+    }
     private void resumeAndRollback(String first,String name,String selected)throws Exception{
         runOnUiThread(()->startForegroundService(new Intent(this,Tunnel.class).setAction(Tunnel.START)));
         waitFor(app::online,40);
@@ -416,6 +495,7 @@ public final class MobileChecks extends Activity {
                 mark.recycle();
             }
             geoChecks();
+            routingChecks();
             Profile generic=new Profile();
             generic.title="Generic";generic.body=Util.subscription(origin+"generic");
             Engine.validate(app,generic,app.state);
@@ -481,6 +561,12 @@ public final class MobileChecks extends Activity {
                 app.use(first);
                 app.prefs("light",origin+"delay");
                 app.choose(name,b);
+                try{app.choose("Balance",b);throw new AssertionError("offline load balance accepted selection");}
+                catch(Util.Problem expected){ok(!app.state.active().selected.containsKey("Balance"),"offline load balance is read-only");}
+                app.choose("Fast",b);app.choose("Fast","");
+                ok(!app.store.load().active().selected.containsKey("Fast")&&app.index().nodes.get("Fast").now.isEmpty(),
+                    "offline reset clears the saved pin and does not invent a winner");
+                app.choose("Fast",b);
                 if(app.state.profiles.size()<2)app.add("测试订阅 B",origin+"b","",false,0);
             });
             String other=app.state.profiles.get(1).id;
@@ -492,7 +578,19 @@ public final class MobileChecks extends Activity {
             Engine old=app.connected;
             ok(old.index.nodes.containsKey("回环节点 A"),"measurement fixture A exists after a previous interrupted run");
             ok(old.index.selected(app.state.mode).equals(b),"selected B after reloading encrypted state");
+            ok(b.equals(old.get("/proxies/Fast",2500).getString("fixed")),"automatic group pin survives Android startup");
             storageChecks(name,b,old);
+            serial(()->{
+                try{app.choose("Balance",b);throw new AssertionError("live load balance accepted selection");}
+                catch(Util.Problem expected){ok(!app.state.active().selected.containsKey("Balance"),"live load balance is read-only");}
+                for(String group:new String[]{"Fast","Backup"}){
+                    app.choose(group,b);
+                    ok(b.equals(old.get("/proxies/"+group,2500).getString("fixed")),group+" accepts a manual pin");
+                    app.choose(group,"");
+                    ok(old.get("/proxies/"+group,2500).getString("fixed").isEmpty()&&!app.store.load().active().selected.containsKey(group),
+                        group+" reset clears both engine and encrypted preferences");
+                }
+            });
             serial(()->app.rules(other,Collections.singletonList("DOMAIN,isolated.example,REJECT")));
             ok(old==app.connected&&app.state.active().rules.isEmpty()&&app.state.profile(other).rules.size()==1,
                 "inactive rule edit does not reconnect or affect subscription A");
@@ -555,6 +653,7 @@ public final class MobileChecks extends Activity {
             waitFor(()->app.service==null&&app.connected==null,10);Thread.sleep(3200);
             ok(app.service==null&&app.connected==null&&app.statusMark()==R.drawable.mark_idle,
                 "manual stop restores E and prevents reconnect");
+            offlineStageChecks(first,other);
             resumeAndRollback(first,name,b);
             serial(()->{app.use(other);app.use(first);app.prefs("light",Util.TEST_URL);});
             ok(app.state.active().index.sets.contains("onevpn-domestic")&&app.state.active().rules.isEmpty(),"switching twice restores A rules");

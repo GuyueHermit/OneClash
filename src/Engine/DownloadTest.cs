@@ -18,29 +18,47 @@ internal static class DownloadTest
     {
         if(node.Group||node.BuiltIn)throw new UserError("请选择一个独立节点测速。");
         var source=ShareLinks.Parse(original.Body);
-        var target=new Mapping();
+        var providers=source.Map("proxy-providers");
+        var entries=source.Seq("proxies");
+        // A dialer-proxy can name a group, which can itself use other groups
+        // or providers. Keep that graph and its pins inside the isolated core.
+        bool chained=entries?.Children.OfType<Mapping>().Any(p=>p.Text("dialer-proxy").Length>0)==true ||
+            providers?.Children.Values.OfType<Mapping>().Any(p=>p.Text("proxy").Length>0 ||
+                p.Map("override")?.Text("dialer-proxy").Length>0 ||
+                p.Seq("payload")?.Children.OfType<Mapping>().Any(n=>n.Text("dialer-proxy").Length>0)==true)==true;
+        var groups=chained?source.Seq("proxy-groups")??new Sequence():new Sequence();
+        var used=chained?providers??new Mapping():new Mapping();
+        var selection=chained?new Dictionary<string,string>(original.Selection):new();
         // Do not touch any running listener or the user's selected routing mode.
         string id="OneClash-"+Guid.NewGuid().ToString("N");
         var group=new Mapping{{"name",S(id)},{"type",S("select")}};
         if(node.Provider is {} provider)
         {
-            var definition=source.Map("proxy-providers")?.Map(provider)??throw new UserError("此节点的来源已更改，请刷新代理集合。");
-            definition.Children.Remove("health-check");
-            target.Set("proxy-providers",new Mapping{{provider,definition}});
+            var definition=providers?.Map(provider)??throw new UserError("此节点的来源已更改，请刷新代理集合。");
+            used.Set(provider,definition);
             group.Set("use",Strings([provider]));
         }
         else
         {
-            var entries=source.Seq("proxies")??throw new UserError("请先加载代理集合。");
+            if(entries==null)throw new UserError("请先加载代理集合。");
             if(!entries.Children.OfType<Mapping>().Any(x=>x.Text("name")==node.Name))
                 throw new UserError("节点信息已变更，请刷新后重试。");
             group.Set("proxies",Strings([node.Name]));
         }
-        foreach(string key in new[]{"proxies","hosts","global-client-fingerprint"})
+        var target=new Mapping();
+        foreach(string key in new[]{"proxies","hosts","global-client-fingerprint","ipv6","dns","rule-providers","geodata-mode"})
             if(source.Get(key) is {} obj)target.Set(key,obj);
-        target.Set("proxy-groups",new Sequence(group));
+        if(used.Children.Count>0)
+        {
+            foreach(var definition in used.Children.Values.OfType<Mapping>())definition.Children.Remove("health-check");
+            target.Set("proxy-providers",used);
+        }
+        if(Configuration.CanSkipRoutes(target))Configuration.PruneRoutes(target);
+        groups.Add(group);
+        target.Set("proxy-groups",groups);
         target.Set("rules",Strings(["MATCH,"+id]));
-        return (new Profile{Title="下载测速",Body=target.ToYaml(),Selection=new(){{id,node.Name}}},id);
+        selection[id]=node.Name;
+        return (new Profile{Title="下载测速",Body=target.ToYaml(),Selection=selection},id);
     }
 
     // Time HTTP response headers over a separate connection on the same tested

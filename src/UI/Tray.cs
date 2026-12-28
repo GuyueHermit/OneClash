@@ -142,6 +142,8 @@ internal sealed partial class MainShell
                 if(C.Active is {} prof && C.Catalog.PreferredGroup(C.Prefs.Mode) is {} group &&
                    C.Catalog.Nodes.TryGetValue(group,out var g)&&g.Selectable)
                 {
+                    if(g.Automatic&&prof.Selection.ContainsKey(group))
+                        all.Children.Add(Entry("恢复自动","refresh",()=>Finish(()=>Run(t=>C.Choose(group,"",t)))));
                     foreach(var n in g.Members.OrderByDescending(prof.Stars.Contains).Take(24))
                         all.Children.Add(Entry(n,prof.Stars.Contains(n)?"star":"nodes",()=>Finish(()=>Run(t=>C.Choose(group,n,t))),
                             C.Delay(n) is {} latency?Ping(latency):null,selected:g.Now==n,hint:n));
