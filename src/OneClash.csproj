@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <!-- WPF owns per-monitor DPI through the application manifest. WinForms is only used for NotifyIcon. -->
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <PlatformTarget Condition="'$(RuntimeIdentifier)' != 'win-arm64'">x64</PlatformTarget>
+    <PlatformTarget Condition="'$(RuntimeIdentifier)' == 'win-arm64'">ARM64</PlatformTarget>
+    <DefineConstants Condition="'$(RuntimeIdentifier)' == 'win-arm64'">$(DefineConstants);ONECLASH_ARM64</DefineConstants>
+    <ApplicationIcon>..\assets\OneClash.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Company>OneClash</Company>
+    <Product>OneClash</Product>
+    <Description>OneClash · Mihomo 桌面客户端</Description>
+    <Version>1.2.0</Version>
+    <!-- Rebuilding a source archive, including inside a different checkout,
+         must not change the public version or embed a parent repository URL. -->
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <DefineConstants Condition="'$(SelfContained)' == 'true'">$(DefineConstants);ONECLASH_STANDALONE</DefineConstants>
+    <AssemblyName>OneClash</AssemblyName>
+    <StartupObject>OneClash.Bootstrap</StartupObject>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <NuGetLockFilePath Condition="'$(PublishSingleFile)' == 'true'">packages.publish.lock.json</NuGetLockFilePath>
+    <NuGetLockFilePath Condition="'$(RuntimeIdentifier)' == 'win-arm64'">packages.arm64.lock.json</NuGetLockFilePath>
+    <DebugType>embedded</DebugType>
+    <NuGetAudit>true</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.16" />
+    <Resource Include="..\assets\OneClash.ico" Link="Art\OneClash.ico" />
+    <Resource Include="..\assets\mark.png" Link="Art\mark.png" />
+    <Resource Include="..\assets\breeze.png" Link="Art\breeze.png" />
+    <Resource Include="..\assets\mascot.png" Link="Art\mascot.png" />
+    <EmbeddedResource Condition="'$(RuntimeIdentifier)' != 'win-arm64'" Include="..\vendor\mihomo.zip" LogicalName="OneClash.PackedCore" />
+    <EmbeddedResource Condition="'$(RuntimeIdentifier)' == 'win-arm64'" Include="..\vendor\mihomo-arm64.zip" LogicalName="OneClash.PackedCore" />
+    <EmbeddedResource Include="..\vendor\update-key.txt" LogicalName="OneClash.UpdateKey" />
+    <EmbeddedResource Include="..\vendor\LICENSE-mihomo.txt" LogicalName="OneClash.MihomoLicense" />
+    <EmbeddedResource Include="..\vendor\LICENSE-YamlDotNet.txt" LogicalName="OneClash.YamlLicense" />
+    <EmbeddedResource Include="..\vendor\LICENSE-dotnet.txt" LogicalName="OneClash.RuntimeLicense" />
+    <EmbeddedResource Include="..\vendor\LICENSE-WindowsDesktop.txt" LogicalName="OneClash.DesktopLicense" />
+    <EmbeddedResource Include="..\vendor\NOTICES-dotnet.txt" LogicalName="OneClash.RuntimeNotices" />
+    <InternalsVisibleTo Include="OneClash.Tests" />
+  </ItemGroup>
+</Project>

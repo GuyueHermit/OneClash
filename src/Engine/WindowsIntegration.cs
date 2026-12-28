@@ -1,0 +1,281 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
+using System.Net.Sockets;
+
+namespace OneClash.Engine;
+
+internal static class WindowsIntegration
+{
+    public static bool IsAdministrator
+    {
+        get
+        {
+            using var token=WindowsIdentity.GetCurrent();
+            return token.IsSystem||new WindowsPrincipal(token).IsInRole(WindowsBuiltInRole.Administrator);
+        }
+    }
+    private const string RunKey=@"Software\Microsoft\Windows\CurrentVersion\Run";
+    public static string StartupCommand(bool silent)=>$"\"{Environment.ProcessPath}\" --startup"+(silent?" --silent":"");
+    internal static string? RegisteredStartup
+    {
+        get { using var key=Registry.CurrentUser.OpenSubKey(RunKey); return key?.GetValue("OneClash") as string; }
+    }
+    public static bool StartupEnabled=>RegisteredStartup!=null;
+    internal static bool StartupMatches(string? command,bool silent)=>string.Equals(command?.Trim(),StartupCommand(silent),StringComparison.OrdinalIgnoreCase);
+    public static void SetStartup(bool enabled,bool silent)
+    {
+        using var key=Registry.CurrentUser.CreateSubKey(RunKey,true);
+        if(enabled) key.SetValue("OneClash",StartupCommand(silent),RegistryValueKind.String);
+        else key.DeleteValue("OneClash",false);
+    }
+    public static int FreePort()
+    {
+        // A TCP-assigned ephemeral port can still be occupied by UDP. Mixed
+        // listeners (including the isolated download test) need both protocols.
+        for(int attempt=0;attempt<24;attempt++)
+        {
+            try
+            {
+                // Windows may hand out a long consecutive run of TCP ports
+                // reserved for UDP. Retry with non-consecutive candidates.
+                using var probe=new TcpListener(IPAddress.Loopback,attempt==0?0:Random.Shared.Next(16384,65536));
+                probe.Start();
+                int port=((IPEndPoint)probe.LocalEndpoint).Port;
+                using var udp=new UdpClient(new IPEndPoint(IPAddress.Loopback,port));
+                return port;
+            }
+            catch(SocketException){}
+        }
+        throw new UserError("暂时没有可用的本地端口，请稍后重试。");
+    }
+    public static bool PortAvailable(int port, bool lan=false)
+    {
+        try
+        {
+            var address=lan?IPAddress.Any:IPAddress.Loopback;
+            using var p=new TcpListener(address,port){ExclusiveAddressUse=true};
+            p.Start();
+            using var udp=new UdpClient(new IPEndPoint(address,port));
+            return true;
+        }
+        catch(SocketException){return false;}
+    }
+    [DllImport("iphlpapi.dll")] static extern uint GetExtendedTcpTable(IntPtr p,ref int size,bool order,int family,int cls,uint reserved);
+    public static bool OwnsPort(int port,int pid)
+    {
+        // IPv4 or dual-stack IPv6 listener. Read only the local owner, never remote endpoints.
+        foreach(int af in new[]{2,23})
+        {
+            int len=0;
+            GetExtendedTcpTable(IntPtr.Zero,ref len,false,af,3,0);
+            if(len<=4 || len>16*1024*1024) continue;
+            var table=Marshal.AllocHGlobal(len);
+            try
+            {
+                if(GetExtendedTcpTable(table,ref len,false,af,3,0)!=0) continue;
+                int size=af==2?24:56, offset=af==2?8:20;
+                int count=Marshal.ReadInt32(table);
+                for(int i=0; i<count && 4+(i+1)*size<=len; i++)
+                {
+                    var row=table+4+i*size;
+                    if(Marshal.ReadInt32(row,size-4)==pid && Marshal.ReadByte(row,offset)*256+Marshal.ReadByte(row,offset+1)==port)
+                        return true;
+                }
+            }
+            finally { Marshal.FreeHGlobal(table); }
+        }
+        return false;
+    }
+}
+
+// Children never outlive the process, including if the UI is ended by Task Manager.
+internal sealed class ChildJob : IDisposable
+{
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BasicLimits
+    {
+        public long PerProcessTime,PerJobTime;
+        public uint Flags;
+        public nuint MinimumSet, MaximumSet;
+        public uint ActiveProcessLimit;
+        public nuint Affinity;
+        public uint PriorityClass,SchedulingClass;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Limits
+    {
+        public BasicLimits Basic;
+        public ulong ReadOps,WriteOps,OtherOps,ReadBytes,WriteBytes,OtherBytes;
+        public nuint ProcessMemory,JobMemory,PeakProcessMemory,PeakJobMemory;
+    }
+    [DllImport("kernel32.dll",SetLastError=true)] static extern SafeFileHandle CreateJobObjectW(IntPtr attributes,IntPtr name);
+    [DllImport("kernel32.dll",SetLastError=true)] static extern bool SetInformationJobObject(SafeFileHandle job,int cls,ref Limits limits,int size);
+    [DllImport("kernel32.dll",SetLastError=true)] static extern bool AssignProcessToJobObject(SafeFileHandle job,SafeProcessHandle process);
+    readonly SafeFileHandle handle;
+    public ChildJob()
+    {
+        handle=CreateJobObjectW(IntPtr.Zero,IntPtr.Zero);
+        Limits limits=new() { Basic=new(){Flags=0x2000} }; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if(handle.IsInvalid || !SetInformationJobObject(handle,9,ref limits,Marshal.SizeOf<Limits>()))
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+    }
+    public void Assign(Process p)
+    {
+        if(!AssignProcessToJobObject(handle,p.SafeHandle))
+        {
+            var error=new Win32Exception(Marshal.GetLastWin32Error());
+            if(!p.HasExited) p.Kill();
+            throw error;
+        }
+    }
+    public void Dispose()=>handle.Dispose();
+}
+
+internal sealed record ProxyValues(int Flags,string Server,string Bypass,string Pac)
+{
+    public bool Enabled=>(Flags&2)!=0;
+}
+internal interface IProxyBackend
+{
+    ProxyValues Read();
+    void Set(ProxyValues value);
+}
+internal sealed class InternetOptions : IProxyBackend
+{
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Option { public int Key; public IntPtr Value; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Options { public int Size; public IntPtr Connection; public int Count; public int Error; public IntPtr Pointer; }
+    [DllImport("wininet.dll",SetLastError=true)] static extern bool InternetQueryOptionW(IntPtr internet,int option,ref Options list,ref int size);
+    [DllImport("wininet.dll",SetLastError=true)] static extern bool InternetSetOptionW(IntPtr internet,int option,ref Options list,int size);
+    [DllImport("wininet.dll",SetLastError=true,EntryPoint="InternetSetOptionW")] static extern bool Notify(IntPtr internet,int option,IntPtr ptr,int size);
+    [DllImport("kernel32.dll")] static extern IntPtr GlobalFree(IntPtr p);
+
+    public ProxyValues Read()=>Exchange(null);
+    public void Set(ProxyValues value)
+    {
+        Exchange(value);
+        Notify(0,39,0,0); Notify(0,37,0,0);
+    }
+    static ProxyValues Exchange(ProxyValues? desired)
+    {
+        const int PerConnection=75;
+        int stride=Marshal.SizeOf<Option>();
+        var data=new Options { Size=Marshal.SizeOf<Options>(), Count=4, Pointer=Marshal.AllocHGlobal(4*stride) };
+        IntPtr At(int i)=>data.Pointer+i*stride;
+        Option ReadAt(int i)=>Marshal.PtrToStructure<Option>(At(i));
+        string Text(int i)=>Marshal.PtrToStringUni(ReadAt(i).Value)??"";
+        string[] values=["",desired?.Server??"",desired?.Bypass??"",desired?.Pac??""];
+        for(int i=0;i<4;i++)
+        {
+            var opt=new Option { Key=i==0 ? (desired==null?10:1) : i+1,
+                Value=i==0?(IntPtr)(desired?.Flags??0):desired==null?IntPtr.Zero:Marshal.StringToHGlobalUni(values[i]) };
+            Marshal.StructureToPtr(opt,At(i),false);
+        }
+        try
+        {
+            int size=data.Size;
+            if(desired!=null)
+            {
+                if(!InternetSetOptionW(0,PerConnection,ref data,size)) throw new UserError("Windows 拒绝写入系统代理设置。",new Win32Exception());
+                return desired;
+            }
+            if(!InternetQueryOptionW(0,PerConnection,ref data,ref size)) throw new UserError("无法读取系统代理，已停止切换以保护原设置。",new Win32Exception());
+            return new((int)ReadAt(0).Value,Text(1),Text(2),Text(3));
+        }
+        finally
+        {
+            for(int i=1;i<4;i++)
+            {
+                var ptr=ReadAt(i).Value;
+                if(ptr==IntPtr.Zero) continue;
+                if(desired==null) GlobalFree(ptr); else Marshal.FreeHGlobal(ptr);
+            }
+            Marshal.FreeHGlobal(data.Pointer);
+        }
+    }
+}
+
+internal sealed class ProxyLease(Vault vault,IProxyBackend backend,bool watch)
+{
+    private sealed record Snapshot(ProxyValues Before, ProxyValues Applied, string Id);
+    private EventWaitHandle? _stop;
+    private string? _id;
+    static string GuardEvent(string id)=>@"Local\OneClash.Proxy."+id;
+    public bool Active => _id!=null;
+    ProxyValues? _applied;
+    public bool OwnsCurrent()=>_applied!=null && Matches(backend.Read(),_applied);
+    public bool HasExternalProxy
+    {
+        get { var state=backend.Read(); return (state.Flags & 6)!=0; }
+    }
+    public void Apply(int port,string bypass)
+    {
+        if(File.Exists(vault.CrashRecord)) Restore();
+        var before=backend.Read();
+        var desired=new ProxyValues(3,"127.0.0.1:"+port,bypass,"");
+        _id=Guid.NewGuid().ToString("N");
+        Vault.Write(vault.CrashRecord,new Snapshot(before,desired,_id));
+        try
+        {
+            if(watch)
+            {
+                _stop=new EventWaitHandle(false,EventResetMode.ManualReset,GuardEvent(_id));
+                using var watcher=Process.Start(new ProcessStartInfo(Environment.ProcessPath!) {
+                    Arguments=$"--proxy-guard {Environment.ProcessId} {_id}",UseShellExecute=false,CreateNoWindow=true
+                }) ?? throw new UserError("无法启动系统代理恢复助手。");
+            }
+            backend.Set(desired);
+            var actual=backend.Read();
+            if(!actual.Enabled || actual.Server!=desired.Server || (actual.Flags&12)!=0)
+            {
+                if(actual.Server==desired.Server) backend.Set(before);
+                throw new UserError("代理设置已被 Windows 策略或其他应用接管。");
+            }
+            _applied=actual;
+            if(actual!=desired) Vault.Write(vault.CrashRecord,new Snapshot(before,actual,_id));
+        }
+        catch { Restore();throw; }
+    }
+    static bool Matches(ProxyValues a,ProxyValues b)=>a.Enabled && a.Server.Equals(b.Server,StringComparison.OrdinalIgnoreCase)
+        && (a.Flags&12)==(b.Flags&12) && a.Bypass.TrimEnd(';')==b.Bypass.TrimEnd(';') && a.Pac==b.Pac;
+    public bool Restore(string? requiredId=null)
+    {
+        using var mutex=new Mutex(false,@"Local\OneClash.ProxyRestore."+WindowsIdentity.GetCurrent().User?.Value);
+        try { if(!mutex.WaitOne(TimeSpan.FromSeconds(5))) throw new UserError("代理恢复助手忙，请稍后重试。"); }
+        catch(AbandonedMutexException) { }
+        try
+        {
+            if(!File.Exists(vault.CrashRecord)) return false;
+            var record=Vault.Read<Snapshot>(vault.CrashRecord);
+            if(requiredId!=null && record.Id!=requiredId) return false;
+            bool ours=Matches(backend.Read(),record.Applied);
+            if(ours) backend.Set(record.Before);
+            File.Delete(vault.CrashRecord);
+            return ours;
+        }
+        finally
+        {
+            _stop?.Set();_stop?.Dispose();_stop=null;_id=null;_applied=null;
+            mutex.ReleaseMutex();
+        }
+    }
+
+    public static void Guard(int pid,string id)
+    {
+        if(!Guid.TryParseExact(id,"N",out _)) return;
+        try
+        {
+            using var parent=Process.GetProcessById(pid);
+            using var done=EventWaitHandle.OpenExisting(GuardEvent(id));
+            while(!parent.HasExited) if(done.WaitOne(1000))return;
+        }
+        catch(ArgumentException) { }
+        catch(WaitHandleCannotBeOpenedException) { }
+        var vault=new Vault(Vault.DefaultDirectory);
+        if(File.Exists(vault.CrashRecord)) new ProxyLease(vault,new InternetOptions(),false).Restore(id);
+    }
+}

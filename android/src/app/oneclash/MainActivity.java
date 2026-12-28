@@ -1,0 +1,292 @@
+package app.oneclash;
+
+import android.app.*;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.graphics.*;
+import android.net.*;
+import android.os.*;
+import android.provider.Settings;
+import android.view.*;
+import android.widget.*;
+import java.io.*;
+import java.util.*;
+import static app.oneclash.Design.MATCH;
+import static app.oneclash.Design.WRAP;
+import static app.oneclash.Util.*;
+
+public final class MainActivity extends Activity implements OneClash.Events {
+    OneClash app;
+    Design ui;
+    Bitmap art;
+    Pages pages;
+    Dialogs dialogs;
+    FrameLayout root;
+    ScrollView scroll;
+    boolean wide,split;
+    int page=0,width,bodyWidth;
+    final String[] labels={"概览","节点","订阅","规则","设置"};
+    final String[] icons={"home","nodes","profiles","rules","settings"};
+    final String[] titles={"概览","代理节点","订阅管理","规则","设置"};
+    final String[] modes={"rule","global","direct"};
+    final String[] modeLabels={"规则","全局","直连"};
+    String group="",filter="",owner="",rulesFilter="";
+    int offset,ruleOffset;
+    boolean starred;
+    boolean askInstall;
+    TextView progress;
+    private boolean foreground;
+    @Override protected void onCreate(Bundle saved){
+        super.onCreate(saved);
+        app=(OneClash)getApplication();
+        art=BitmapFactory.decodeResource(getResources(),R.drawable.breeze);
+        root=new FrameLayout(this);
+        if(saved!=null){
+            page=saved.getInt("page",0);owner=saved.getString("owner","");group=saved.getString("group","");
+            filter=saved.getString("filter","");starred=saved.getBoolean("starred");askInstall=saved.getBoolean("install");
+        }
+        Window w=getWindow();
+        if(Build.VERSION.SDK_INT>=30)w.setDecorFitsSystemWindows(false);
+        else w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        w.setStatusBarColor(Color.TRANSPARENT);w.setNavigationBarColor(Color.TRANSPARENT);
+        root.setOnApplyWindowInsetsListener((v,i)->{
+            if(Build.VERSION.SDK_INT>=30){
+                Insets a=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
+                v.setPadding(a.left,a.top,a.right,a.bottom);
+            }else v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),0);
+            return i;
+        });
+        setContentView(root);
+        root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            int value=Math.round((r-l-v.getPaddingLeft()-v.getPaddingRight())/getResources().getDisplayMetrics().density);
+            if(value>0&&width!=value){width=value;root.post(()->render(false));}
+        });
+        width=getResources().getConfiguration().screenWidthDp;
+        render(false);
+        if(saved==null)incoming(getIntent());
+    }
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);incoming(intent);}
+    void incoming(Intent intent){
+        if(intent==null||!Intent.ACTION_VIEW.equals(intent.getAction()))return;
+        Uri u=intent.getData();
+        try{
+            if(u==null||u.toString().length()>9600||!"oneclash".equals(u.getScheme())||
+                !"install-config".equals(u.getEncodedAuthority())||u.getEncodedFragment()!=null||
+                (u.getPath()!=null&&!u.getPath().isEmpty()&&!u.getPath().equals("/"))||
+                u.getQueryParameters("url").size()!=1)throw new IllegalArgumentException();
+            String link=u.getQueryParameter("url");
+            if(link==null||link.length()>4096||link.matches("(?s).*[\\s\\p{Cntrl}\\\\].*"))throw new IllegalArgumentException();
+            java.net.URL target=secure(link);
+            String host=target.getHost();
+            if(!host.matches("[A-Za-z0-9.\\-\\[\\]:]+"))throw new IllegalArgumentException();
+            String name="OneVPN".equals(u.getQueryParameter("name"))?"OneVPN":host;
+            root.post(()->{
+                if(isFinishing()||isDestroyed())return;
+                dialogs.confirm("导入订阅","来自 "+target.getProtocol()+"://"+target.getAuthority()+"\n\n仅在信任这个来源时继续。已有相同订阅将更新，正在使用的其他订阅不会自动切换。","确认导入",()->{
+                    app.task("正在导入并校验配置",()->{
+                        for(Profile p:app.state.profiles)if(link.equals(p.url)){
+                            app.refresh(p.id,false);return;
+                        }
+                        app.add(name,link,"",!app.online(),6);
+                    },"订阅已导入");
+                });
+            });
+        }catch(Exception e){root.post(()->notice("导入链接无效，请从订阅页重新复制"));}
+    }
+    @Override protected void onSaveInstanceState(Bundle data){
+        super.onSaveInstanceState(data);data.putInt("page",page);data.putString("owner",owner);data.putString("group",group);
+        data.putString("filter",filter);data.putBoolean("starred",starred);data.putBoolean("install",askInstall);
+    }
+    @Override protected void onStart(){
+        super.onStart();foreground=true;app.screen=this;render(true);
+        app.serial.execute(()->{
+            for(Profile p:app.state.profiles)if(p.due()){app.updateDue();break;}
+        });
+    }
+    @Override protected void onStop(){
+        foreground=false;if(app.screen==this)app.screen=null;super.onStop();
+    }
+    @Override protected void onDestroy(){
+        if(dialogs!=null)dialogs.dismiss();super.onDestroy();
+    }
+    @Override public void onBackPressed(){
+        if(page==1&&(!filter.isEmpty()||starred)){filter="";starred=false;offset=0;render(false);}
+        else if(page!=0)go(0);
+        else super.onBackPressed();
+    }
+    @Override public void changed(){if(foreground)render(true);}
+    @Override public void tick(){
+        if(!foreground)return;
+        if(progress!=null)progress.setText(app.working);
+        if(pages!=null)pages.tick();
+    }
+    @Override public void notice(String message){
+        if(foreground)Toast.makeText(this,message,Toast.LENGTH_SHORT).show();
+    }
+    @Override public void checked(Updates.Release release){
+        if(!foreground)return;
+        dialogs.confirm("发现 OneClash "+release.version,release.notes+"\n\n签名已验证 · "+size(release.size),"下载更新",()->{
+            app.cancelled=false;
+            app.task("正在下载更新",()->{
+                File path=Updates.download(app,release);
+                app.packageFile=path;app.available=release;
+                app.main.post(()->{if(app.screen!=null)app.screen.ready(release,path);});
+            },"");
+        });
+    }
+    @Override public void ready(Updates.Release release,File path){
+        if(foreground)dialogs.confirm("更新包已就绪","已核对文件、版本与应用签名。安装时将暂时断开 VPN，系统会再次请你确认。","继续安装",this::install);
+    }
+    void install(){
+        if(!getPackageManager().canRequestPackageInstalls()){
+            try{
+                askInstall=true;
+                startActivityForResult(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName())),14);
+            }catch(Exception e){askInstall=false;notice("请在系统设置中允许 OneClash 安装更新");}
+            return;
+        }
+        app.task("正在交给系统安装",()->Updates.install(app,app.available,app.packageFile),"");
+    }
+    void go(int area){
+        if(page!=area){filter="";rulesFilter="";offset=ruleOffset=0;starred=false;group="";owner="";}
+        page=area;render(false);
+    }
+    void rulesFor(String id){page=3;owner=id;rulesFilter="";ruleOffset=0;render(false);}
+    void connect(){
+        if(app.service!=null){
+            if(app.service.alwaysOn()){dialogs.background();return;}
+            app.service.requestStop();return;
+        }
+        if(!app.working.isEmpty()){notice(app.working);return;}
+        if(app.state.active()==null){dialogs.addProfile(0);return;}
+        try{
+            Intent prompt=android.net.VpnService.prepare(this);
+            if(prompt!=null)startActivityForResult(prompt,10);
+            else launchTunnel();
+        }catch(Exception e){notice("系统未提供 VPN 授权，请检查设备兼容性或系统限制");}
+    }
+    void launchTunnel(){
+        try{
+            startForegroundService(new Intent(this,Tunnel.class).setAction(Tunnel.START));
+            if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED
+                &&!getPreferences(MODE_PRIVATE).getBoolean("notification",false)){
+                getPreferences(MODE_PRIVATE).edit().putBoolean("notification",true).apply();
+                requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},11);
+            }
+        }catch(Exception e){notice("无法启动 VPN 服务，请检查系统权限");}
+    }
+    void pick(){
+        try{
+            Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+            startActivityForResult(i,12);
+        }catch(Exception e){notice("无法打开文件选择器，请粘贴配置");}
+    }
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(request==10){if(result==RESULT_OK)launchTunnel();else notice("未授权 VPN，网络未变更");}
+        if(request==12&&result==RESULT_OK&&data!=null&&data.getData()!=null){
+            Uri uri=data.getData();
+            if(!"content".equals(uri.getScheme())){notice("请选择本机文档");return;}
+            app.task("正在读取文件",()->{
+                String body=text(read(getContentResolver().openInputStream(uri),MAX_CONFIG));
+                app.main.post(()->{if(!isFinishing()&&!isDestroyed())dialogs.importForm(false,body);});
+            },"");
+        }
+        if(request==14&&askInstall){
+            askInstall=false;
+            if(getPackageManager().canRequestPackageInstalls())install();
+            else notice("未授权安装，已保留下载的更新");
+        }
+    }
+    private LinearLayout brand(){
+        LinearLayout brand=ui.row();ui.add(brand,ui.mark(),34,34);ui.gap(brand,9);
+        ui.add(brand,ui.label("OneClash",21,ui.ink,true),WRAP,WRAP);return brand;
+    }
+    private LinearLayout navigation(){
+        LinearLayout nav=ui.box(!wide);nav.setBackgroundColor(ui.card);nav.setGravity(Gravity.CENTER_VERTICAL);
+        if(wide){
+            ui.pad(nav,15,22,15,16);ui.put(nav,brand(),0);ui.space(nav,32);
+        }else ui.pad(nav,6,6,6,7);
+        for(int i=0;i<labels.length;i++){
+            final int pos=i;
+            boolean yes=i==page;
+            int tint=yes?ui.accent:ui.sub;
+            LinearLayout item=ui.box(wide);
+            item.setGravity(Gravity.CENTER);
+            if(wide){
+                item.setGravity(Gravity.CENTER_VERTICAL);ui.pad(item,16,0,6,0);
+                ui.round(item,yes?ui.mint:Color.TRANSPARENT,12,0);ui.add(item,ui.symbol(icons[i],tint),20,20);ui.gap(item,14);
+                ui.add(item,ui.label(titles[i],15,tint,yes),WRAP,WRAP);ui.add(nav,item,MATCH,48,0,6);
+            }else{
+                FrameLayout icon=ui.round(new FrameLayout(this),yes?ui.mint:Color.TRANSPARENT,15,0);
+                icon.addView(ui.symbol(icons[i],tint),new FrameLayout.LayoutParams(ui.dp(21),ui.dp(21),Gravity.CENTER));
+                ui.add(item,icon,52,29);ui.add(item,ui.label(labels[i],11.5f,tint,yes),WRAP,20);ui.stretch(nav,item,54);
+            }
+            item.setSelected(yes);ui.click(item,()->go(pos),labels[i]);
+        }
+        if(wide){
+            ui.add(nav,new Space(this),MATCH,0,1,0);ui.divider(nav);ui.space(nav,14);
+            ui.put(nav,ui.label(app.online()?"●   Mihomo 运行中":"○   Mihomo 待机",13,app.online()?ui.accent:ui.muted,false),0);
+        }
+        return nav;
+    }
+    private LinearLayout header(){
+        LinearLayout top=ui.row();ui.pad(top,wide?24:18,0,wide?18:12,0);
+        if(!wide&&page==0)ui.add(top,brand(),WRAP,WRAP);
+        else ui.add(top,ui.label(titles[page],wide?22:21,ui.ink,true),WRAP,WRAP);
+        ui.stretch(top,new Space(this),1);
+        if(page==0){
+            FrameLayout button=new FrameLayout(this);
+            button.addView(ui.symbol("flows",ui.sub),new FrameLayout.LayoutParams(ui.dp(23),ui.dp(23),Gravity.CENTER));
+            ui.add(top,ui.click(button,dialogs::flows,"活动连接"),42,42);
+            FrameLayout theme=new FrameLayout(this);
+            theme.addView(ui.symbol(ui.dark?"sun":"moon",ui.sub),new FrameLayout.LayoutParams(ui.dp(21),ui.dp(21),Gravity.CENTER));
+            ui.add(top,ui.click(theme,()->setPrefs(app.state.ipv6,ui.dark?"light":"dark",app.state.test),"切换明暗主题"),42,42);
+        }else if(page==2)ui.add(top,ui.button("＋ 添加订阅",true,()->dialogs.addProfile(0)),WRAP,40);
+        else if(page==3&&app.state.active()!=null)ui.add(top,ui.button("＋ 添加规则",true,()->dialogs.rule(pages.ruleOwner(),-1)),WRAP,40);
+        else if(page==4)ui.add(top,ui.chip("v"+version(this),ui.accent,ui.mint),WRAP,WRAP);
+        else if(page==1&&app.state.active()!=null)ui.add(top,ui.button(app.testing?"停止测速":"批量测速",!app.testing,()->pages.batch()),WRAP,40);
+        return top;
+    }
+    void setPrefs(boolean ipv6,String theme,String test){app.task("正在保存设置",()->app.prefs(ipv6,theme,test),"");}
+    void render(boolean keep){
+        if(isFinishing()||isDestroyed())return;
+        int y=keep&&scroll!=null?scroll.getScrollY():0;
+        ui=new Design(this,app.state.theme);
+        if(dialogs==null)dialogs=new Dialogs(this);
+        wide=width>=760;
+        int margin=wide?24:width<360?12:16;
+        bodyWidth=width-(wide?192:0)-margin*2;
+        split=bodyWidth>=640;
+        if(Build.VERSION.SDK_INT>=30){
+            int flags=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            getWindow().getInsetsController().setSystemBarsAppearance(ui.dark?0:flags,flags);
+        }else getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_STABLE|
+            (ui.dark?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR));
+        root.removeAllViews();root.setBackgroundColor(ui.bg);
+        LinearLayout outer=ui.box(wide);root.addView(outer,new FrameLayout.LayoutParams(MATCH,MATCH));
+        if(wide)ui.add(outer,navigation(),192,MATCH);
+        LinearLayout content=ui.col();
+        if(wide)ui.stretch(outer,content,MATCH);else ui.add(outer,content,MATCH,0,1,0);
+        ui.add(content,header(),MATCH,wide?73:65);
+        scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);scroll.setClipToPadding(false);scroll.setFillViewport(true);
+        ui.add(content,scroll,MATCH,0,1,0);
+        LinearLayout panel=ui.col();ui.pad(panel,margin,0,margin,16);
+        scroll.addView(panel,new FrameLayout.LayoutParams(MATCH,WRAP));
+        pages=new Pages(this,panel);progress=null;
+        if(!app.working.isEmpty()){
+            progress=ui.chip(app.working,ui.accent,ui.mint);
+            if(app.working.contains("下载更新"))ui.click(progress,()->app.cancelled=true,"取消下载");
+            ui.add(panel,progress,MATCH,34);ui.space(panel,10);
+        }
+        if(!app.error.isEmpty()){
+            TextView error=ui.round(ui.body(app.error,ui.bad),ui.card,12,ui.line);ui.pad(error,12,9,12,9);
+            ui.put(panel,ui.click(error,()->{app.error="";render(true);},"关闭提示"),0);ui.space(panel,10);
+        }
+        if(!app.failed)pages.show();
+        if(!wide){ui.divider(outer);ui.add(outer,navigation(),MATCH,67);}
+        ScrollView current=scroll;
+        if(y>0)current.post(()->{if(scroll==current)current.scrollTo(0,y);});
+        tick();
+    }
+}

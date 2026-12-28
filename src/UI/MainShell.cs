@@ -1,0 +1,295 @@
+using System.ComponentModel;
+using System.Windows.Shell;
+using System.Windows.Media.Animation;
+using System.Windows.Interop;
+using Microsoft.Win32;
+using static OneClash.UI.Ui;
+
+namespace OneClash.UI;
+
+internal enum Section { Home, Nodes, Profiles, Flows, Rules, Logs, Settings }
+
+internal sealed partial class MainShell : Window
+{
+    internal readonly Client C;
+    readonly bool _preview;
+    internal readonly Grid Root=new();
+    Grid _shell=null!;
+    Border _body=null!,_header=null!,_side=null!;
+    readonly DispatcherTimer _timer=new(){Interval=TimeSpan.FromSeconds(1)};
+    readonly DispatcherTimer _toastTimer=new(){Interval=TimeSpan.FromSeconds(3.5)};
+    readonly DispatcherTimer _maintenance=new(){Interval=TimeSpan.FromSeconds(25)};
+    readonly Border _message=new() { IsHitTestVisible=false, HorizontalAlignment=Horizontal.Center,VerticalAlignment=Vertical.Bottom,
+        Margin=new Thickness(20,0,20,28), CornerRadius=new(12),Padding=Pad(18,12), MaxWidth=560, Visibility=Visibility.Collapsed };
+    readonly Grid _dialog=new(){Visibility=Visibility.Collapsed};
+    readonly Grid _busy=new(){Visibility=Visibility.Collapsed};
+    CancellationTokenSource? _operation;
+    Section _current;
+    bool _exiting,_renderPending,_ready;
+    string _settingsTab="常规";
+    int _interval=60;
+    Action? _tick;
+    Action? _dialogDefault;
+    Action? _onDismiss;
+    TextBlock? _kernelState;
+    readonly Dictionary<Section,double> _offsets=[];
+    internal static readonly (Section Key,string Label,string Icon)[] Areas=[
+        (Section.Home,"概览","house"),(Section.Nodes,"代理节点","nodes"),(Section.Profiles,"订阅管理","link"),
+        (Section.Flows,"连接","connections"),(Section.Rules,"规则","list"),(Section.Logs,"日志","prompt"),(Section.Settings,"设置","adjust")
+    ];
+    static readonly (string Label,Routing Key)[] Modes=[("规则",Routing.Rule),("全局",Routing.Global),("直连",Routing.Direct)];
+    static readonly (string Label,Transport Key)[] Transports=[("系统代理",Transport.SystemProxy),("虚拟网卡",Transport.Tun),("仅本地端口",Transport.Local)];
+
+    internal MainShell(Client client,bool preview=false)
+    {
+        C=client;_preview=preview;
+        Title="OneClash";Icon=Bitmap("OneClash.ico");FontFamily=Ui.Font;
+        WindowStyle=WindowStyle.None; ResizeMode=ResizeMode.CanResize;
+        WindowStartupLocation=WindowStartupLocation.CenterScreen;
+        SnapsToDevicePixels=true;UseLayoutRounding=true;
+        TextOptions.SetTextFormattingMode(this,TextFormattingMode.Ideal);
+        TextOptions.SetTextRenderingMode(this,TextRenderingMode.Auto);
+        double workWidth=SystemParameters.WorkArea.Width,workHeight=SystemParameters.WorkArea.Height;
+        MinWidth=preview?840:Math.Min(870,workWidth-12);MinHeight=preview?550:Math.Min(586,workHeight-12);
+        Width=preview?1140:Math.Clamp(workWidth-64,MinWidth,1140);
+        Height=preview?744:Math.Clamp(workHeight-56,MinHeight,744);
+        WindowChrome.SetWindowChrome(this,new WindowChrome {
+            CaptionHeight=0,ResizeBorderThickness=new(6), GlassFrameThickness=new(0), CornerRadius=new(12),
+            UseAeroCaptionButtons=false
+        });
+        Content=Root;
+        _shell=new Grid();
+        Root.Children.Add(_shell);Root.Children.Add(_dialog);Root.Children.Add(_busy);Root.Children.Add(_message);
+        RenderFrame();
+        _toastTimer.Tick+=(_,_)=>{ _toastTimer.Stop();_message.Visibility=Visibility.Collapsed; };
+        if(preview){_ready=true;return;}
+        SourceInitialized+=(_,_)=>{UpdateNativeTitle();};
+        StateChanged+=(_,_)=>{AdjustBounds();Header();};
+        SizeChanged+=(_,_)=>{AdjustSidebar();};
+        Closing+=BeforeClose;
+        PreviewKeyDown+=Keys;
+        AllowDrop=true;
+        PreviewDragOver+=(_,e)=>{e.Effects=e.Data.GetDataPresent(DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;e.Handled=true;};
+        Drop+=(_,e)=>{
+            if(_dialog.IsVisible||_operation!=null)return;
+            if(e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length>0) OpenLocal(files[0]);
+        };
+        C.Changed+=RequestRedraw;
+        C.Alert+=Notify;
+        C.Tick+=()=>_tick?.Invoke();
+        C.TestProgress+=TestChanged;
+        _timer.Tick+=async (_,_)=>
+        {
+            if(_exiting||!_ready)return;
+            try
+            {
+                if(IsVisible&&WindowState!=WindowState.Minimized)
+                {
+                    if(C.Connected)await C.Poll(_current==Section.Flows);
+                    else _tick?.Invoke();
+                }
+                else if(C.Connected&&DateTime.Now.Second%5==0)await C.Poll(false);
+                UpdateTrayText();
+            }
+            catch(Exception e){C.Log.Add(Journal.Friendly(e),"warning");}
+        };
+        _maintenance.Tick+=async (_,_)=>await C.Maintenance();
+        SystemEvents.UserPreferenceChanged+=ThemeChanged;
+        SetupTray();
+    }
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr hwnd,int attr,ref int value,int size);
+    void UpdateNativeTitle()
+    {
+        if(_preview||!IsInitialized)return;
+        int dark=Dark?1:0, round=2;
+        IntPtr handle=new WindowInteropHelper(this).Handle;
+        if(handle==IntPtr.Zero)return;
+        DwmSetWindowAttribute(handle,20,ref dark,sizeof(int));
+        DwmSetWindowAttribute(handle,33,ref round,sizeof(int));
+    }
+    void ThemeChanged(object sender,UserPreferenceChangedEventArgs args)
+    {
+        if(C.Prefs.Theme==Appearance.Auto && !_exiting) Dispatcher.BeginInvoke(()=>
+        {
+            if(Dark!=SystemDark()&&!_dialog.IsVisible){Palette(Appearance.Auto);RenderFrame();}
+        });
+    }
+
+    public async Task Initialize(bool silent,bool? resume=null)
+    {
+        await C.Initialize();
+        _ready=true;
+        RenderFrame();
+        _timer.Start();_maintenance.Start();
+        if((resume??C.Prefs.AutoConnect)&&C.Active!=null)
+        {
+            await ConnectFlow(!silent);
+        }
+        _=C.Maintenance();
+    }
+
+    void RequestRedraw()
+    {
+        if(_exiting||_renderPending)return;
+        _renderPending=true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background,()=>
+        {
+            _renderPending=false;
+            if(!_exiting){Sidebar();Page(false);UpdateTrayText();}
+        });
+    }
+    void RenderFrame()
+    {
+        Background=B("Canvas");Root.Background=Background;
+        _shell.Children.Clear();
+        _side=new Border{Background=B("Side"),BorderThickness=new(0,0,1,0),BorderBrush=B("Line"),Width=186};
+        _body=new Border {Padding=new(29,0,29,26)};
+        _header=new Border{Padding=new(30,0,18,0)};
+        var right=Rows("71 *",_header,_body);
+        var layout=Columns("auto *",_side,right);
+        _shell.Children.Add(layout);
+        AdjustBounds();AdjustSidebar();UpdateNativeTitle();
+        Sidebar(); Header(); Page(false);
+    }
+    void AdjustBounds()=>Root.Margin=WindowState==WindowState.Maximized?new Thickness(SystemParameters.WindowResizeBorderThickness.Left+4):new Thickness(0);
+    internal void AdjustSidebar(double? simulatedWidth=null)
+    {
+        bool compact=(simulatedWidth??ActualWidth) is >0 and <982;
+        _side.Width=compact?167:202;
+        _body.Padding=compact?new(19,0,19,16):new(27,0,27,21);
+        _header.Padding=compact?new(19,0,12,0):new(27,0,18,0);
+    }
+    void DragArea(FrameworkElement element)
+    {
+        element.MouseLeftButtonDown+=(_,e)=>
+        {
+            if(e.ChangedButton!=MouseButton.Left||_preview)return;
+            if(e.ClickCount==2){Maximize();return;}
+            if(WindowState==WindowState.Maximized)
+            {
+                var p=PointToScreen(e.GetPosition(this));
+                var scale=VisualTreeHelper.GetDpi(this);
+                double t=e.GetPosition(this).X/Math.Max(1,ActualWidth);
+                WindowState=WindowState.Normal;
+                Left=p.X/scale.DpiScaleX-Width*t; Top=p.Y/scale.DpiScaleY-20;
+            }
+            if(Mouse.LeftButton==MouseButtonState.Pressed)DragMove();
+        };
+    }
+    void Maximize()=>WindowState=WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized;
+    void Sidebar()
+    {
+        var mark=new Image{Source=Bitmap("mark.png"),Width=34,Height=34};
+        RenderOptions.SetBitmapScalingMode(mark,BitmapScalingMode.HighQuality);
+        var brand=T("OneClash",21.8,"Ink",true);
+        brand.FontWeight=FontWeights.Bold;
+        var heading=Box(HStack(mark.M(right:10),brand).At(Horizontal.Center),"Clear",0);
+        DragArea(heading);
+        var items=new StackPanel();
+        Button Nav((Section Key,string Label,string Icon) item)
+        {
+            bool active=_current==item.Key;
+            string fg=active?"Accent":"Sub";
+            var btn=Click(HStack(Icon(item.Icon,19,fg,active?1.9:1.75).M(right:15),T(item.Label,15.2,fg,active)),
+                ()=>Go(item.Key),active?"Selected":"Clear",radius:12,height:46,padding:Pad(19)).M(0,0,0,7);
+            System.Windows.Automation.AutomationProperties.SetName(btn,item.Key switch{Section.Nodes=>"节点",Section.Profiles=>"订阅",_=>item.Label});
+            if(NavigationHint(item.Key) is {Length:>0} hint)btn.ToolTip=item.Label+"   "+hint;
+            return btn;
+        }
+        foreach(var item in Areas[..^1])
+        {
+            items.Children.Add(Nav(item));
+        }
+        _kernelState=T("Mihomo "+(C.Connected?"运行中":C.Probing?"测速中":"待机"),13.1,"Muted");
+        var footer=Click(HStack(Dot(C.Connected?"Track":C.Probing?"Accent":"Switch",7).M(right:9),_kernelState),
+            ()=>SettingsTab("关于"),height:40,padding:Pad(12),tip:(C.Runtime is TunSession?ProductInfo.CoreVersion:C.Package.Version)+" · 版本与更新");
+        var lower=VStack(Nav(Areas[^1]),Line().M(0,1,0,9),footer).M(0,0,0,13);
+        _side.Child=Rows("96 * auto",heading,items.M(top:10),lower).M(16,0,16);
+    }
+
+    void Header()
+    {
+        var h=T(Areas[(int)_current].Label,20,"Ink",true);
+        h.FontWeight=FontWeights.Bold;
+        var title=Box(h,"Clear",0); DragArea(title);
+        var quick=IBtn("search","快捷操作",CommandPalette,iconSize:18);
+        quick.ToolTip=WithHint("快捷操作",ShortcutAction.Palette);
+        var controls=HStack(quick.M(right:2),
+            IBtn(Dark?"sun":"moon",Dark?"切换浅色":"切换深色",()=>ChangeTheme(Dark?Appearance.Light:Appearance.Dark),iconSize:18),
+            Line(true).M(11,8,11,8),
+            IBtn("min","最小化",()=>WindowState=WindowState.Minimized,iconSize:16),
+            IBtn(WindowState==WindowState.Maximized?"restore":"max","最大化 / 还原",Maximize,iconSize:16),
+            IBtn("close",C.Prefs.KeepInTray?"隐藏到托盘":"退出",Close,iconSize:17));
+        _header.Child=Columns("* auto",title,controls);
+    }
+    void ChangeTheme(Appearance newTheme)=>Run(async token=>
+    {
+        await C.Customize(C.Prefs with{Theme=newTheme},token);
+        Palette(newTheme);RenderFrame();
+    });
+    internal void Go(Section destination)
+    {
+        _message.Visibility=Visibility.Collapsed;
+        if(destination!=Section.Rules) _ruleOwner=null;
+        if(_dialog.Visibility==Visibility.Visible)Dismiss();
+        if(_current!=destination) _offsets.Remove(destination);
+        _current=destination;
+        Sidebar();Header();Page(true);
+    }
+    void Page(bool animate)
+    {
+        if(_body.Child is ScrollViewer sv && !animate) _offsets[_current]=sv.VerticalOffset;
+        _tick=null;_nodeProgress=null;
+        FrameworkElement panel=_current switch
+        {
+            Section.Home=>HomeView(),Section.Nodes=>NodesView(),Section.Profiles=>ProfilesView(),Section.Rules=>RulesView(),
+            Section.Flows=>FlowsView(),Section.Logs=>LogsView(), _=>SettingsView()
+        };
+        _body.Child=panel;
+        if(!animate&&panel is ScrollViewer viewer&&_offsets.TryGetValue(_current,out double offset))
+            viewer.ScrollToVerticalOffset(offset);
+        if(animate&&!_preview&&SystemParameters.ClientAreaAnimation)
+        {
+            panel.BeginAnimation(OpacityProperty,new DoubleAnimation(.67,1,TimeSpan.FromMilliseconds(140)){FillBehavior=FillBehavior.Stop});
+        }
+        _tick?.Invoke();
+    }
+    public void BringBack()
+    {
+        if(_exiting||_preview)return;
+        Show();
+        if(WindowState==WindowState.Minimized) WindowState=WindowState.Normal;
+        Activate();Focus();
+    }
+    void Keys(object sender,KeyEventArgs e)
+    {
+        var key=e.Key==Key.System?e.SystemKey:e.Key;
+        if(HandleKey(new(key,Keyboard.Modifiers),e.IsRepeat,Keyboard.FocusedElement is TextBoxBase or PasswordBox))
+            e.Handled=true;
+    }
+    void BeforeClose(object? sender,CancelEventArgs e)
+    {
+        if(_exiting)return;
+        e.Cancel=true;
+        if(C.Prefs.KeepInTray)Hide();else Quit();
+    }
+    internal void EmergencyClose()
+    {
+        _exiting=true;
+        try { if(C.Proxy.Active)C.Proxy.Restore(); } catch { }
+        DisposeTray();
+    }
+    async void Quit()
+    {
+        if(_exiting)return;
+        _exiting=true;
+        SystemEvents.UserPreferenceChanged-=ThemeChanged;
+        _timer.Stop();_maintenance.Stop();_toastTimer.Stop();
+        _operation?.Cancel();
+        try { await C.DisposeAsync(); }
+        catch(Exception e){MessageBox.Show(Journal.Friendly(e),"OneClash",MessageBoxButton.OK,MessageBoxImage.Warning);}
+        DisposeTray();
+        Application.Current.Shutdown();
+    }
+}

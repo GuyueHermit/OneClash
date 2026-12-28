@@ -1,0 +1,188 @@
+package app.oneclash;
+
+import java.util.*;
+import org.json.*;
+import org.yaml.snakeyaml.*;
+import org.yaml.snakeyaml.constructor.SafeConstructor;
+import static app.oneclash.Util.*;
+
+final class Config {
+    static final class Node {
+        final String name,type;
+        final List<String> members;
+        final boolean group,manual,hidden;
+        String now;
+        Node(String n,String t,JSONArray list,String choice,boolean hide) {
+            name=n;type=t;group=list!=null;members=strings(list);
+            manual="select".equalsIgnoreCase(t)||"Selector".equalsIgnoreCase(t);
+            now=members.contains(choice)?choice:(members.isEmpty()?"":members.get(0));
+            hidden=hide;
+        }
+    }
+    static final class Index {
+        final LinkedHashMap<String,Node> nodes=new LinkedHashMap<>();
+        final List<String> groups=new ArrayList<>(),rules=new ArrayList<>(),sets=new ArrayList<>();
+        int count;
+        String primary(){
+            for(String g:groups)if(!"GLOBAL".equals(g)&&nodes.get(g).manual&&!nodes.get(g).hidden)return g;
+            return groups.isEmpty()?"":groups.get(0);
+        }
+        String preferred(String mode){return "global".equals(mode)&&nodes.containsKey("GLOBAL")?"GLOBAL":primary();}
+        String selected(String mode){
+            if("direct".equals(mode))return "DIRECT";
+            String n=preferred(mode);
+            for(int i=0;i<16;i++){
+                Node v=nodes.get(n);if(v==null||!v.group||v.now.isEmpty())break;
+                n=v.now;
+            }
+            return n;
+        }
+        void put(Node n){
+            nodes.put(n.name,n);
+            if(n.group)groups.add(n.name);
+            else if(!BUILT_INS.contains(n.name))count++;
+        }
+    }
+    static final List<String> BUILT_INS=Arrays.asList("DIRECT","REJECT","REJECT-DROP","PASS","PASS-RULE","COMPATIBLE");
+    static final List<String> KEYS=Arrays.asList("proxies","proxy-groups","proxy-providers","rules","rule-providers",
+        "sub-rules","hosts","dns","sniffer","geodata-mode","geodata-loader","geosite-matcher","global-client-fingerprint",
+        "keep-alive-interval","keep-alive-idle","disable-keep-alive");
+    // Reject cyclic and overly expanded aliases before constructing JSON.
+    private static Object copy(Object src,int depth,int[] budget)throws Exception{
+        if(depth>45||--budget[0]<0)throw new Problem("配置嵌套或数据量过大");
+        if(src instanceof Map){
+            JSONObject out=new JSONObject();
+            for(Map.Entry<?,?> kv:((Map<?,?>)src).entrySet()){
+                String key=String.valueOf(kv.getKey());
+                if(out.has(key))throw new Problem("配置包含重复字段");
+                out.put(key,copy(kv.getValue(),depth+1,budget));
+            }
+            return out;
+        }
+        if(src instanceof List){
+            JSONArray a=new JSONArray();
+            for(Object o:(List<?>)src)a.put(copy(o,depth+1,budget));
+            return a;
+        }
+        if(src instanceof String){budget[1]-=((String)src).length();if(budget[1]<0)throw new Problem("配置展开后过大");}
+        if(src==null)return JSONObject.NULL;
+        if(src instanceof Boolean||src instanceof Number||src instanceof String)return src;
+        throw new Problem("配置中含有不支持的数据类型");
+    }
+    private static JSONObject parse(String body)throws Exception{
+        if(body.isEmpty()||bytes(body).length>MAX_CONFIG)throw new Problem("订阅为空或超过 6 MB");
+        String input=body.trim();
+        if(input.startsWith("\ufeff"))input=input.substring(1);
+        JSONObject links=Links.parse(input);
+        if(links!=null)return links;
+        try{
+            LoaderOptions options=new LoaderOptions();
+            options.setAllowDuplicateKeys(false);options.setAllowRecursiveKeys(false);
+            options.setMaxAliasesForCollections(120);options.setNestingDepthLimit(45);options.setCodePointLimit(MAX_CONFIG);
+            Object source=new Yaml(new SafeConstructor(options)).load(input);
+            if(source instanceof Map)return (JSONObject)copy(source,0,new int[]{220000,10*1024*1024});
+        }catch(Problem e){throw e;}
+        catch(Exception e){throw new Problem("无法解析订阅，请检查 YAML 格式和缩进");}
+        throw new Problem("需要 Clash / Mihomo 配置或受支持的节点链接");
+    }
+    static void remove(JSONObject obj,String... blocked) {
+        for(String key:names(obj))for(String b:blocked)if(b.equalsIgnoreCase(key))obj.remove(key);
+    }
+    static void providers(JSONObject sets,boolean proxy)throws Exception{
+        if(sets==null)return;
+        for(String name:names(sets)){
+            JSONObject provider=sets.getJSONObject(name);
+            String type=provider.optString("type"),url=provider.optString("url");
+            remove(provider,"type","url","path","size-limit");
+            if("http".equals(type)){
+                secure(url);provider.put("url",url);provider.put("size-limit",(proxy?8:32)*1024*1024);
+            }else if(!"inline".equals(type))throw new Problem("集合只支持 inline 和 HTTP 订阅，不能引用本机文件");
+            provider.put("type",type);
+        }
+    }
+    static JSONObject base(Profile profile)throws Exception{
+        JSONObject source=parse(profile.body),out=new JSONObject();
+        for(String key:KEYS)if(!source.isNull(key))out.put(key,source.get(key));
+        JSONObject prov=out.optJSONObject("proxy-providers");
+        providers(prov,true);providers(out.optJSONObject("rule-providers"),false);
+        JSONArray proxies=out.optJSONArray("proxies"),groups=out.optJSONArray("proxy-groups");
+        if(proxies==null)proxies=new JSONArray();
+        if(proxies.length()==0&&(prov==null||prov.length()==0))throw new Problem("配置中没有可用节点，请使用 Clash 格式订阅");
+        if(proxies.length()>10000||(groups!=null&&groups.length()>1500))throw new Problem("节点或分组太多");
+        if(groups==null||groups.length()==0){
+            JSONArray members=new JSONArray();
+            for(int i=0;i<proxies.length();i++)members.put(proxies.getJSONObject(i).getString("name"));
+            JSONObject group=object("name","节点选择","type","select");
+            if(members.length()>0)group.put("proxies",members.put("DIRECT"));
+            if(prov!=null&&prov.length()>0)group.put("use",prov.names());
+            groups=new JSONArray().put(group);out.put("proxy-groups",groups);
+        }
+        if(out.optJSONArray("rules")==null||out.getJSONArray("rules").length()==0){
+            String first=groups.getJSONObject(0).getString("name");
+            out.put("rules",new JSONArray(Arrays.asList("DOMAIN,localhost,DIRECT","IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
+                "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve","IP-CIDR,172.16.0.0/12,DIRECT,no-resolve",
+                "IP-CIDR,192.168.0.0/16,DIRECT,no-resolve","IP-CIDR6,fc00::/7,DIRECT,no-resolve","MATCH,"+first)));
+        }
+        return out;
+    }
+    static Index index(Profile p)throws Exception{
+        JSONObject data=base(p);Index result=new Index();
+        result.sets.addAll(names(data.optJSONObject("rule-providers")));
+        result.rules.addAll(strings(data.optJSONArray("rules")));
+        for(String key:Arrays.asList("proxy-groups","proxies")){
+            JSONArray a=data.optJSONArray(key);
+            if(a==null)continue;
+            for(int i=0;i<a.length();i++){
+                JSONObject v=a.getJSONObject(i);String name=v.getString("name");
+                if(name.isEmpty()||name.length()>250||name.indexOf('\n')!=-1||result.nodes.containsKey(name))
+                    throw new Problem("节点名称无效或重复");
+                JSONArray list="proxies".equals(key)?null:v.optJSONArray("proxies");
+                if(list==null&&!"proxies".equals(key))list=new JSONArray();
+                result.put(new Node(name,v.getString("type"),list,p.selected.get(name),v.optBoolean("hidden")));
+            }
+        }
+        if(!result.nodes.containsKey("GLOBAL")){
+            JSONArray all=new JSONArray(result.nodes.keySet()).put("DIRECT").put("REJECT");
+            result.put(new Node("GLOBAL","select",all,p.selected.getOrDefault("GLOBAL",result.primary()),false));
+        }
+        return result;
+    }
+    static Index live(Index source,JSONObject proxies){
+        Index result=new Index();
+        result.rules.addAll(source.rules);result.sets.addAll(source.sets);
+        Set<String> ordered=new LinkedHashSet<>(source.nodes.keySet());ordered.addAll(names(proxies));
+        for(String name:ordered){
+            JSONObject v=proxies.optJSONObject(name);
+            Node local=source.nodes.get(name);
+            if(v!=null){
+                result.put(new Node(name,v.optString("type"),v.optJSONArray("all"),v.optString("now"),local!=null&&local.hidden));
+            }else if(local!=null&&!local.group)result.put(local);
+        }
+        return result;
+    }
+    static byte[] build(Profile p,Store.State settings,int port,String secret,boolean tun)throws Exception{
+        JSONObject out=base(p);
+        JSONArray rules=new JSONArray(p.rules);
+        for(String item:strings(out.optJSONArray("rules")))rules.put(item);
+        out.put("rules",rules);out.put("mode",settings.mode);out.put("log-level","info");
+        out.put("ipv6",settings.ipv6);out.put("allow-lan",false);out.put("mixed-port",0);
+        out.put("tcp-concurrent",true);out.put("find-process-mode","off");
+        out.put("profile",object("store-selected",false,"store-fake-ip",false));
+        if(port>0){out.put("external-controller","127.0.0.1:"+port);out.put("secret",secret);}
+        // VpnService owns routes and DNS. Neither the subscription nor the
+        // probe can request another device, listener or controller.
+        JSONObject dns=out.optJSONObject("dns");if(dns==null)dns=new JSONObject();
+        remove(dns,"listen","enable","ipv6");
+        dns.put("enable",true);dns.put("ipv6",settings.ipv6);
+        if(!dns.has("enhanced-mode"))dns.put("enhanced-mode","fake-ip");
+        if(!dns.has("nameserver"))dns.put("nameserver",new JSONArray(Arrays.asList("https://dns.alidns.com/dns-query","https://doh.pub/dns-query")));
+        out.put("dns",dns);
+        if(tun){
+            out.put("tun",object("enable",true,"file-descriptor",3,"stack","gvisor","auto-route",false,"auto-detect-interface",false,
+                "mtu",1500,"dns-hijack",new JSONArray(Arrays.asList("any:53","tcp://any:53"))));
+        }
+        // Android's JSONStringer escapes slashes. Mihomo's YAML decoder
+        // treats that JSON escape as invalid, including in tcp://any:53.
+        return bytes(out.toString().replace("\\/", "/"));
+    }
+}

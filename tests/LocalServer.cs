@@ -1,0 +1,79 @@
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+
+namespace OneClash.Tests;
+
+internal sealed class LocalServer : IDisposable
+{
+    readonly TcpListener listener=new(IPAddress.Loopback,0);
+    public int Port=>((IPEndPoint)listener.LocalEndpoint).Port;
+    public string Url=>$"http://127.0.0.1:{Port}";
+    public string Body="";
+    public int ProxyRequests;
+    public string? LastRequest;
+    public readonly TaskCompletionSource<bool> Hold=new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public LocalServer()
+    {
+        listener.Start();
+        _=Run();
+    }
+    async Task Run()
+    {
+        try { while(true) _=Reply(await listener.AcceptTcpClientAsync()); }
+        catch(ObjectDisposedException) {}
+        catch(SocketException) {}
+    }
+    async Task Reply(TcpClient client)
+    {
+        using(client)
+        try
+        {
+            using var stream=client.GetStream();
+            using var reader=new StreamReader(stream,Encoding.UTF8,false,4096,true);
+            string? line=await reader.ReadLineAsync();
+            if(line==null) return;
+            LastRequest=line;
+            static async Task SkipHeaders(StreamReader src)
+            {
+                int size=0;
+                while(await src.ReadLineAsync() is {Length:>0} header)
+                    if(header.StartsWith("Content-Length:",StringComparison.OrdinalIgnoreCase))int.TryParse(header[15..].Trim(),out size);
+                if(size>0&&size<=2*1024*1024)await src.ReadBlockAsync(new char[size],0,size);
+            }
+            await SkipHeaders(reader);
+            if(line.StartsWith("CONNECT "))
+            {
+                Interlocked.Increment(ref ProxyRequests);
+                await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 Connection Established\r\n\r\n"));
+                line=await reader.ReadLineAsync();
+                if(line==null)return;
+                LastRequest=line;
+                await SkipHeaders(reader);
+            }
+            if(line.Contains(" http://")) Interlocked.Increment(ref ProxyRequests);
+            string status = "200 OK";
+            string content="verified via OneClash";
+            string extra="";
+            if(line.Contains("/subscription"))
+            {
+                extra="subscription-userinfo: upload=5; download=23; total=512; expire=2100000000\r\nETag: \"stable\"\r\n";
+                content=Body;
+            }
+            if(line.Contains("/notmodified"))status="304 Not Modified";
+            if(line.Contains("/hold")) await Hold.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            if(line.Contains("/delay")){await Task.Delay(22);status="204 No Content";content="";}
+            if(line.Contains("/slow"))await Task.Delay(2400);
+            if(line.Contains("/bad"))content="<html>Error</html>";
+            if(line.Contains("/payload"))content=new string('z',1024*1024);
+            if(line.Contains("/chunk/") && int.TryParse(line.Split("/chunk/")[1].Split(' ')[0],out var length))
+                content=new string('a',Math.Clamp(length,0,2*1024*1024));
+            var bytes=Encoding.UTF8.GetBytes(content);
+            await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 "+status+"\r\nContent-Length: "+bytes.Length+"\r\n"+extra+"Connection: close\r\n\r\n"));
+            await stream.WriteAsync(bytes);
+        }
+        catch(Exception) { }
+    }
+    public void Dispose(){ Hold.TrySetResult(true);listener.Stop(); }
+}

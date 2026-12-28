@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.oneclash.fixture">
+    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35"/>
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <application android:label="OneClash Fixture" android:usesCleartextTraffic="true" android:allowBackup="false">
+        <activity android:name=".Fixture" android:exported="true" android:launchMode="singleTop"/>
+        <service android:name=".Fixture$Work" android:foregroundServiceType="dataSync" android:exported="false"/>
+    </application>
+</manifest>

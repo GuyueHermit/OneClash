@@ -1,0 +1,160 @@
+using System.IO.Pipes;
+using System.Security.AccessControl;
+using System.Security.Principal;
+
+namespace OneClash.Engine;
+
+// The installer binds the service to one interactive Windows account. The desktop
+// never supplies the engine path, working directory, or a raw controller route.
+internal static class TunBroker
+{
+    internal static NamedPipeServerStream Listen(string name,SecurityIdentifier account)
+    {
+        var permissions=new PipeSecurity();
+        permissions.SetAccessRuleProtection(true,false);
+        permissions.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.NetworkSid,null),PipeAccessRights.FullControl,AccessControlType.Deny));
+        permissions.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid,null),PipeAccessRights.FullControl,AccessControlType.Allow));
+        permissions.AddAccessRule(new PipeAccessRule(account,PipeAccessRights.ReadWrite|PipeAccessRights.Synchronize,AccessControlType.Allow));
+        return NamedPipeServerStreamAcl.Create(name,PipeDirection.InOut,1,PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous|PipeOptions.FirstPipeInstance,32768,32768,permissions);
+    }
+
+    internal static bool VerifyOwner(NamedPipeServerStream pipe,SecurityIdentifier account)
+    {
+        bool permitted=false;
+        pipe.RunAsClient(()=>
+        {
+            using var identity=WindowsIdentity.GetCurrent(true);
+            permitted=identity?.User==account;
+        });
+        return permitted;
+    }
+
+    internal delegate Task<CoreSession> Factory(Journal log,Profile p,Preferences prefs,CancellationToken ct);
+
+    internal static async Task Serve(NamedPipeServerStream pipe,SecurityIdentifier owner,Factory launch,CancellationToken stop)
+    {
+        using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(stop);
+        var ct=lifetime.Token;
+        CoreSession? active=null;
+        var log=new Journal();
+        Task<TunRequest>? next=null;
+        void Lost(IEngineSession _)
+        {
+            try {lifetime.Cancel();}catch(ObjectDisposedException){}
+        }
+        async Task Shutdown()
+        {
+            if(active==null)return;
+            var original=active;
+            active=null;
+            original.Exited-=Lost;
+            await original.DisposeAsync();
+        }
+        async Task<TunReply> Handle(TunRequest command)
+        {
+            var input=command.Input;
+            if(command.Action=="start" && input!=null && active==null)
+            {
+                var profile=input.AsProfile();
+                active=await launch(log,profile,input.Settings,ct);
+                active.Exited+=Lost;
+                if(!active.Alive)throw new UserError("虚拟网卡内核未能启动。");
+                return new(active.ProcessId,active.Catalog);
+            }
+            var engine=active??throw new UserError("请先建立虚拟网卡连接。");
+            switch(command.Action)
+            {
+                case "reload" when input!=null:
+                    var profile=input.AsProfile();
+                    await engine.Reload(profile,input.Settings,ct);
+                    return new(engine.ProcessId,engine.Catalog);
+                case "nodes":
+                    return new(Nodes:await engine.Nodes(ct));
+                case "stats":
+                    return new(Traffic:await engine.Stats(command.Flag,ct));
+                case "select" when command.Name!=null && command.Value!=null:
+                    if(!engine.Catalog.Nodes.TryGetValue(command.Name,out var group)||!group.Selectable||
+                        string.IsNullOrWhiteSpace(command.Value)||!group.Members.Contains(command.Value))
+                        throw new UserError("节点不属于当前策略组。");
+                    await engine.Select(command.Name,command.Value,ct);break;
+                case "mode" when Enum.IsDefined(command.Mode):
+                    await engine.ChangeMode(command.Mode,ct);break;
+                case "provider" when command.Name!=null:
+                    if(!(command.Flag?engine.Catalog.RuleSets:engine.Catalog.Providers).Contains(command.Name))
+                        throw new UserError("此集合不存在。");
+                    await engine.RefreshProvider(command.Name,command.Flag,ct);break;
+                case "flush": await engine.Flush(command.Flag,ct);break;
+                case "geo":await engine.UpdateGeo(ct);break;
+                case "drop" when command.Name==null || Guid.TryParse(command.Name,out _):
+                    await engine.Drop(command.Name,ct);break;
+                case "dns" when command.Name!=null&&Uri.CheckHostName(command.Name)==UriHostNameType.Dns:
+                    return new(Answers:await engine.Resolve(command.Name,ct));
+                default:throw new UserError("虚拟网卡服务不接受此操作。");
+            }
+            return new();
+        }
+
+        try
+        {
+            using var first=CancellationTokenSource.CreateLinkedTokenSource(ct);
+            first.CancelAfter(TimeSpan.FromSeconds(12));
+            next=TunProtocol.Read<TunRequest>(pipe,first.Token);
+            var request=await next;
+            // Impersonation identifies the writer of the last pipe message. No operations
+            // or filesystem access take place under the impersonated token.
+            if(!VerifyOwner(pipe,owner))return;
+            // This handshake proves the installed service can answer the desktop
+            // without starting Mihomo, sending a profile or changing routing.
+            if(request==new TunRequest("version"))
+            {
+                await TunProtocol.Write(pipe,new TunReply(Answers:[ProductInfo.Version,ProductInfo.CoreVersion]),first.Token);
+                return;
+            }
+            while(!ct.IsCancellationRequested)
+            {
+                if(request.Action=="stop")
+                {
+                    await Shutdown();
+                    await TunProtocol.Write(pipe,new TunReply(),ct);
+                    return;
+                }
+
+                // A read ahead detects client termination even during a long import.
+                // This is a single-flight protocol, so pipelined requests are invalid.
+                next=TunProtocol.Read<TunRequest>(pipe,ct);
+                TunReply reply;
+                try
+                {
+                    var action=Handle(request);
+                    if(await Task.WhenAny(action,next)==next)
+                    {
+                        lifetime.Cancel();
+                        try{await action;}catch{}
+                        return;
+                    }
+                    reply=await action;
+                }
+                catch(Exception e) when(!ct.IsCancellationRequested)
+                {
+                    reply=new(Error:e is UserError?Journal.Clean(e.Message):"虚拟网卡操作失败，请检查服务和配置。");
+                }
+                var notes=log.Drain();
+                using(var send=CancellationTokenSource.CreateLinkedTokenSource(ct))
+                {
+                    send.CancelAfter(TimeSpan.FromSeconds(12));
+                    await TunProtocol.Write(pipe,reply with {Log=notes.Length>0?notes:null},send.Token);
+                }
+                if(active==null)return;
+                request=await next;
+            }
+        }
+        catch(Exception e) when(e is OperationCanceledException or IOException or InvalidDataException or JsonException or ObjectDisposedException){}
+        finally
+        {
+            lifetime.Cancel();
+            await Shutdown();
+            if(next!=null)try{await next;}catch{}
+        }
+    }
+}

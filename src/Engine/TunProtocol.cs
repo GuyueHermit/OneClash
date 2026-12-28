@@ -1,0 +1,186 @@
+using System.Buffers.Binary;
+using System.IO.Pipes;
+using System.Text.Encodings.Web;
+using System.Text.Json.Serialization;
+
+namespace OneClash.Engine;
+
+// A single named pipe leases exactly one connection. No paths, executable names,
+// controller tokens, HTTP request URLs or command lines are accepted as operations.
+internal sealed record TunnelInput(string Body, Dictionary<string,string> Selection, List<OverrideRule> Overrides, Preferences Settings)
+{
+    public static TunnelInput From(Profile p,Preferences prefs)=>new(p.Body,p.Selection,p.Overrides,
+        prefs with {LanPassword=prefs.AllowLan?prefs.LanPassword:"",Autostart=false,Silent=false,AutoConnect=false});
+    public Profile AsProfile()
+    {
+        if(Settings.Transport!=Transport.Tun||!Enum.IsDefined(Settings.Mode))
+            throw new UserError("服务只能启动虚拟网卡。");
+        Settings.Validate();
+        if(string.IsNullOrWhiteSpace(Body)||Encoding.UTF8.GetByteCount(Body)>SubscriptionSource.Limit||
+            Overrides.Count>50000||Selection.Count>2000)
+            throw new UserError("虚拟网卡配置无效或过大。");
+        var p=new Profile{Title="OneClash",Body=Body,Selection=Selection,Overrides=Overrides};
+        p.Check();
+        return p;
+    }
+}
+
+internal sealed record TunRequest(string Action,TunnelInput? Input=null,string? Name=null,string? Value=null,
+    bool Flag=false, Routing Mode=Routing.Rule);
+internal sealed record TunReply(int Pid=0,Catalog? Nodes=null,Traffic? Traffic=null,string[]? Answers=null,
+    JournalEntry[]? Log=null,string? Error=null);
+
+internal static class TunProtocol
+{
+    // Bounded messages and a private typed contract. Malformed clients lose the lease.
+    const int Maximum=48*1024*1024;
+    static readonly JsonSerializerOptions Json=new()
+    {
+        MaxDepth=24,IgnoreReadOnlyProperties=true,
+        UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow,
+        DefaultIgnoreCondition=JsonIgnoreCondition.WhenWritingNull,
+        Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    public static async Task Write<T>(Stream stream,T value,CancellationToken ct)
+    {
+        byte[] payload=JsonSerializer.SerializeToUtf8Bytes(value,Json);
+        if(payload.Length>Maximum)throw new InvalidDataException("服务消息过长。");
+        byte[] head=new byte[4];
+        BinaryPrimitives.WriteInt32LittleEndian(head,payload.Length);
+        await stream.WriteAsync(head,ct).ConfigureAwait(false);
+        await stream.WriteAsync(payload,ct).ConfigureAwait(false);
+        await stream.FlushAsync(ct).ConfigureAwait(false);
+    }
+    public static async Task<T> Read<T>(Stream stream,CancellationToken ct) where T:class
+    {
+        byte[] head=new byte[4];
+        await stream.ReadExactlyAsync(head,ct).ConfigureAwait(false);
+        int size=BinaryPrimitives.ReadInt32LittleEndian(head);
+        if(size is <=0 or >Maximum)throw new InvalidDataException("服务消息大小无效。");
+        var data=new byte[size];
+        await stream.ReadExactlyAsync(data,ct).ConfigureAwait(false);
+        return JsonSerializer.Deserialize<T>(data,Json)??throw new InvalidDataException();
+    }
+}
+
+// An authenticated connection to the installed service. The caller never receives
+// a controller password or an unauthenticated REST proxy.
+internal sealed class TunSession : IEngineSession
+{
+    readonly NamedPipeClientStream _pipe;
+    readonly Journal _log;
+    readonly SemaphoreSlim _turn=new(1,1);
+    readonly CancellationTokenSource _lifetime=new();
+    TaskCompletionSource<TunReply>? _waiting;
+    int _closing,_broken;
+    public Catalog Catalog {get;private set;}=Catalog.Empty;
+    public int ProcessId {get;private set;}
+    public bool Alive=>_closing==0 && _broken==0 && _pipe.IsConnected;
+    public bool Probe=>false;
+    public event Action<IEngineSession>? Exited;
+
+    public static async Task<TunSession> Connect(Journal log,Profile p,Preferences settings,CancellationToken ct)
+    {
+        var pipe=await TunService.Open(ct);
+        return await Start(pipe,log,p,settings,ct);
+    }
+    internal static async Task<TunSession> Start(NamedPipeClientStream pipe,Journal log,Profile p,Preferences settings,CancellationToken ct)
+    {
+        var session=new TunSession(pipe,log);
+        try
+        {
+            var ready=await session.Call(new("start",TunnelInput.From(p,settings)),ct);
+            if(ready.Pid<=0||ready.Nodes==null)throw new UserError("虚拟网卡服务没有返回内核状态。");
+            session.ProcessId=ready.Pid;
+            session.Catalog=ready.Nodes;
+            return session;
+        }
+        catch {session.ClosePipe();throw;}
+    }
+    TunSession(NamedPipeClientStream pipe,Journal log)
+    {
+        _pipe=pipe;_log=log;
+        _=Receive();
+    }
+    void ClosePipe()
+    {
+        if(Interlocked.Exchange(ref _broken,1)!=0)return;
+        _lifetime.Cancel();
+        _pipe.Dispose();
+        var lost=new UserError("与虚拟网卡服务的连接已中断。");
+        Interlocked.Exchange(ref _waiting,null)?.TrySetException(lost);
+        if(_closing==0)Exited?.Invoke(this);
+    }
+    async Task Receive()
+    {
+        try
+        {
+            while(!_lifetime.IsCancellationRequested)
+            {
+                var reply=await TunProtocol.Read<TunReply>(_pipe,_lifetime.Token).ConfigureAwait(false);
+                var request=Interlocked.Exchange(ref _waiting,null);
+                if(request==null)break;
+                request.TrySetResult(reply);
+            }
+        }
+        catch(Exception e) when(e is IOException or InvalidOperationException or OperationCanceledException or JsonException or InvalidDataException){}
+        finally {ClosePipe();}
+    }
+    async Task<TunReply> Transact(TunRequest request,CancellationToken ct)
+    {
+        await _turn.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            if(_broken!=0||(_closing!=0 && request.Action!="stop"))throw new UserError("虚拟网卡服务已断开。");
+            using var deadline=CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+            deadline.CancelAfter(TimeSpan.FromSeconds(120));
+            var waiting=new TaskCompletionSource<TunReply>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Interlocked.Exchange(ref _waiting,waiting);
+            TunReply result;
+            try
+            {
+                await TunProtocol.Write(_pipe,request,deadline.Token).ConfigureAwait(false);
+                result=await waiting.Task.WaitAsync(deadline.Token).ConfigureAwait(false);
+            }
+            catch
+            {
+                ClosePipe();
+                throw;
+            }
+            if(result.Log!=null)foreach(var line in result.Log)_log.Add(line.Message,line.Level);
+            if(result.Error!=null)throw new UserError(result.Error);
+            return result;
+        }
+        finally {_turn.Release();}
+    }
+    Task<TunReply> Call(TunRequest request,CancellationToken ct)
+        =>Transact(request,ct).WaitAsync(ct);
+    public async Task Reload(Profile profile,Preferences settings,CancellationToken ct)
+    {
+        var data=await Call(new("reload",TunnelInput.From(profile,settings)),ct);
+        Catalog=data.Nodes??throw new InvalidDataException();
+    }
+    public Task ChangeMode(Routing mode,CancellationToken ct)=>Call(new("mode",Mode:mode),ct);
+    public Task Select(string group,string name,CancellationToken ct)=>Call(new("select",Name:group,Value:name),ct);
+    public Task Drop(string? id,CancellationToken ct)=>Call(new("drop",Name:id),ct);
+    public Task RefreshProvider(string name,bool rules,CancellationToken ct)=>Call(new("provider",Name:name,Flag:rules),ct);
+    public Task Flush(bool fake,CancellationToken ct)=>Call(new("flush",Flag:fake),ct);
+    public Task UpdateGeo(CancellationToken ct)=>Call(new("geo"),ct);
+    public async Task<string[]> Resolve(string host,CancellationToken ct)=>(await Call(new("dns",Name:host),ct)).Answers??[];
+    public async Task<Catalog> Nodes(CancellationToken ct)=>Catalog=(await Call(new("nodes"),ct)).Nodes??throw new InvalidDataException();
+    public async Task<Traffic> Stats(bool details,CancellationToken ct)=>(await Call(new("stats",Flag:details),ct)).Traffic??throw new InvalidDataException();
+
+    public async ValueTask DisposeAsync()
+    {
+        if(Interlocked.Exchange(ref _closing,1)!=0)return;
+        try
+        {
+            using var end=new CancellationTokenSource(TimeSpan.FromSeconds(7));
+            if(_broken==0)await Call(new("stop"),end.Token);
+        }
+        catch(Exception e){_log.Add("虚拟网卡服务已关闭 · "+Journal.Friendly(e),"warning");}
+        finally {ClosePipe();}
+    }
+}

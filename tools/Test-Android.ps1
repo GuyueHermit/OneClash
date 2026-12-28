@@ -1,0 +1,66 @@
+#requires -Version 7.2
+# Use a disposable AOSP emulator. This test uses the emulator's VPN.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][ValidatePattern('^emulator-\d+$')][string]$Serial,
+    [ValidateRange(1024,65535)][int]$AdbPort=5037,
+    [string]$Adb='adb.exe',
+    [switch]$BootstrapSdk
+)
+$ErrorActionPreference='Stop'
+$project=Split-Path -Parent $PSScriptRoot
+$ca=Join-Path $project '.cache\android'
+$version=([xml](Get-Content -LiteralPath "$project\src\OneClash.csproj" -Raw)).Project.PropertyGroup.Version
+function Invoke-TestDevice{
+    & $Adb -P $AdbPort -s $Serial @args
+    if($LASTEXITCODE){throw 'Test emulator command failed.'}
+}
+if((Invoke-TestDevice shell getprop ro.kernel.qemu).Trim() -ne '1' -or
+   (Invoke-TestDevice shell getprop ro.hardware).Trim() -ne 'ranchu' -or
+   (Invoke-TestDevice shell getprop ro.product.cpu.abi).Trim() -ne 'x86_64'){
+    throw 'Use a disposable x86_64 AOSP emulator.'
+}
+$oldPath=$env:Path
+Push-Location $project
+try{
+    & "$PSScriptRoot\Build-Android.ps1" -BootstrapSdk:$BootstrapSdk -Abi x86_64 -EmulatorCheck
+    $java=Join-Path (Get-ChildItem "$ca\jdk" -Directory|Select-Object -First 1).FullName 'bin'
+    $env:Path="$java;$oldPath"
+    $bt="$ca\sdk\build-tools\android-16"
+    $android="$ca\sdk\platforms\android-36\android.jar"
+    $fixture="$ca\fixture"
+    [void][IO.Directory]::CreateDirectory($fixture)
+    & "$bt\aapt2.exe" link -I $android --manifest tests\mobile\AndroidManifest.xml -o "$fixture\unsigned.apk"
+    if($LASTEXITCODE){throw 'Fixture build failed'}
+    javac.exe -encoding UTF-8 -source 8 -target 8 -Xlint:-options -bootclasspath "$android;$bt\core-lambda-stubs.jar" -d $fixture .\tests\mobile\Fixture.java
+    if($LASTEXITCODE){throw 'Fixture build failed'}
+    java.exe -cp "$bt\lib\d8.jar" com.android.tools.r8.D8 --min-api 28 --lib $android --output $fixture "$fixture\app\oneclash\fixture\Fixture.class" (Join-Path $fixture 'app\oneclash\fixture\Fixture$Work.class')
+    if($LASTEXITCODE){throw 'Fixture build failed'}
+    $z=[IO.Compression.ZipFile]::Open("$fixture\unsigned.apk",[IO.Compression.ZipArchiveMode]::Update)
+    [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z,"$fixture\classes.dex","classes.dex")
+    $z.Dispose()
+    & "$bt\zipalign.exe" -f 4 "$fixture\unsigned.apk" "$fixture\aligned.apk"
+    $env:OC_APKSIGN=[Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes("$ca\android-password.dpapi"),$null,'CurrentUser'))
+    try{
+    java.exe -jar "$bt\lib\apksigner.jar" sign --ks "$ca\OneClash.p12" --ks-key-alias oneclash --ks-pass env:OC_APKSIGN --key-pass env:OC_APKSIGN --out "$fixture\fixture.apk" "$fixture\aligned.apk"
+    if($LASTEXITCODE){throw 'Fixture build failed'}
+    }finally{$env:OC_APKSIGN=$null}
+    Invoke-TestDevice install -r "$fixture\fixture.apk"
+    Invoke-TestDevice shell am start -n app.oneclash.fixture/.Fixture
+    Invoke-TestDevice install -r -t "$project\artifacts\$version\android-tests\OneClash-$version-android-x86_64.apk"
+    Invoke-TestDevice shell am start -n app.oneclash.sandbox/app.oneclash.MobileChecks
+    'Approve the VPN request in your disposable emulator. Press Ctrl+C to cancel.'
+    $end=[datetime]::UtcNow.AddMinutes(3)
+    do{
+        Start-Sleep -Seconds 2
+        $testPid=Invoke-TestDevice shell pidof app.oneclash.sandbox
+        if(!$testPid){throw 'The test process quit early.'}
+        $lines=Invoke-TestDevice logcat -d --pid $testPid.Trim() -s OneClashQA:I AndroidRuntime:E
+        if($lines -match 'SUCCESS \d+ Android checks'){$lines;return}
+        if($lines -match 'FAILED|FATAL EXCEPTION'){$lines;throw 'Android test failure'}
+    }while([datetime]::UtcNow -lt $end)
+    throw 'Android test timed out.'
+}finally{
+    $env:Path=$oldPath
+    Pop-Location
+}

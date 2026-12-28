@@ -1,0 +1,301 @@
+using System.Security.Cryptography;
+using static OneClash.UI.Ui;
+
+namespace OneClash.UI;
+
+internal sealed partial class MainShell
+{
+    static readonly (string Label,Appearance Key)[] ThemeOptions=[("跟随系统",Appearance.Auto),("浅色",Appearance.Light),("深色",Appearance.Dark)];
+    static readonly (string Label,string Key)[] TabOptions=[("常规","常规"),("网络","网络"),("测速与 DNS","测速与 DNS"),("内核与关于","关于")];
+    static readonly (string Label,string Key)[] StackOptions=[("Mixed","mixed"),("System","system"),("gVisor","gvisor")];
+    static readonly (string Label,string Key)[] LogOptions=[("日志 · 信息","info"),("日志 · 警告","warning"),("日志 · 错误","error"),("日志 · 调试","debug"),("关闭日志","silent")];
+    internal void SettingsTab(string tab)
+    {
+        _settingsTab=tab;_offsets.Remove(Section.Settings);
+        if(_current==Section.Settings)Page(true);else Go(Section.Settings);
+    }
+    void ApplySettings(Preferences settings,bool dismiss=false)
+        =>Run(t=>C.Customize(settings,t),"正在应用设置",dismiss?"设置已保存":null,dismiss);
+    static FrameworkElement Setting(string title,string description,FrameworkElement control)
+    {
+        var desc=VStack(T(title,14.2,"Ink",true),description.Length==0?null:P(description,12.4,"Muted").M(top:3));
+        return Columns("* auto",desc.At(Horizontal.Stretch).M(right:20),control.At(Horizontal.Right)).M(0,15,0,15);
+    }
+    FrameworkElement ToggleSetting(string title,string detail,bool value,Func<bool,Preferences> change)
+        =>Setting(title,detail,Switch(value,v=>ApplySettings(change(v)),title));
+    static Border PanelCard(params FrameworkElement[] options)
+    {
+        var stack=VStack();
+        foreach(var option in options)
+        {
+            if(stack.Children.Count>0)stack.Children.Add(Line());
+            stack.Children.Add(option);
+        }
+        return Card(stack,new Thickness(21,2,21,2)).M(0,0,2,15);
+    }
+
+    FrameworkElement SettingsView()
+    {
+        var prefs=C.Prefs;
+        var tabs=Segment(TabOptions,_settingsTab,SettingsTab,41);
+        tabs.Width=476;tabs.At();
+        var content=VStack();
+        void Add(FrameworkElement child)=>content.Children.Add(child);
+        switch(_settingsTab)
+        {
+            case "常规":
+                var appearance=Segment(ThemeOptions,prefs.Theme,ChangeTheme,37);appearance.Width=245;
+                Add(PanelCard(Setting("界面外观","选择浅色、深色或使用系统外观。",appearance)));
+                if(C.StartupMoved)Add(PanelCard(Setting("更新开机启动项","启动项仍指向其他版本或旧的启动参数。",Btn("使用当前版本",
+                    ()=>Run(_=>C.RepairStartup(),success:"开机启动项已更新"),"refresh","soft"))));
+                Add(PanelCard(
+                    ToggleSetting("开机自启","登录 Windows 时自动运行 OneClash。",prefs.Autostart,v=>prefs with {Autostart=v}),
+                    ToggleSetting("静默启动","启动时隐藏主窗口，点击托盘图标可重新打开。",prefs.Silent,v=>prefs with{Silent=v}),
+                    ToggleSetting("启动后自动连接","使用当前配置连接。静默启动前请先安装所需的虚拟网卡服务。",prefs.AutoConnect,v=>prefs with{AutoConnect=v}),
+                    ToggleSetting("关闭时最小化到托盘","保持后台连接和订阅更新。可从托盘菜单彻底退出。",prefs.KeepInTray,v=>prefs with{KeepInTray=v})));
+                Add(PanelCard(
+                    ToggleSetting("桌面通知","在后台显示连接或订阅异常提醒。",prefs.ShowNotifications,v=>prefs with{ShowNotifications=v}),
+                    ToggleSetting("内核异常后重连","意外中断时尝试恢复，连续失败三次后停止。",prefs.Reconnect,v=>prefs with{Reconnect=v}),
+                    ToggleSetting("切换节点后断开旧连接","让已有应用连接重新选择线路，可能中断传输。",prefs.DisconnectOnSwitch,v=>prefs with{DisconnectOnSwitch=v}),
+                    Setting("键盘快捷键","自定义应用内快捷键，或恢复默认设置。",Btn("快捷键",Shortcuts,"command")),
+                    Setting("网页一键导入","使用 OneClash 打开订阅页的导入链接，确认后再添加。",Switch(!_preview&&ImportLink.Registered,
+                        enabled=>{if(!_preview)ImportLink.Register(enabled);Page(true);},"网页一键导入"))));
+                break;
+            case "网络":
+                var access=AccessSwitch(37);access.Width=252;
+                Add(PanelCard(
+                    Setting("接入方式","连接时只启用一种方式。切换会重新建立连接。",access),
+                    Setting("HTTP / SOCKS5 混合端口","127.0.0.1:"+prefs.Port+"  ·  两种协议共用此端口。",HStack(
+                        IBtn("copy","复制 HTTP 地址",()=>Copy("http://127.0.0.1:"+prefs.Port)),
+                        IBtn("terminal","复制 PowerShell 环境变量",CopyTerminal).M(right:8),
+                        Btn("更改",PortDialog))),
+                    Setting("系统代理绕过列表","对指定的主机或内网地址不使用系统代理。",Btn("编辑列表",BypassDialog)),
+                    Setting("允许局域网连接",prefs.AllowLan?"已开启，私有网段设备需要账号和密码。":"默认仅监听本机。共享时需要身份验证。",Btn(prefs.AllowLan?"管理共享":"配置共享",LanDialog,"network"))));
+                Add(PanelCard(
+                    ServiceRow(),
+                    Setting("TUN 虚拟网卡","配置协议栈、MTU 与严格路由。",Btn("网卡选项",TunDialog,"shield")),
+                    ToggleSetting("通过系统代理更新订阅","使用 Windows 代理访问订阅地址。关闭时独立请求。",prefs.UpdateViaProxy,v=>prefs with{UpdateViaProxy=v}),
+                    ToggleSetting("IPv6","允许解析并连接 IPv6 地址。",prefs.Ipv6,v=>prefs with{Ipv6=v}),
+                    ToggleSetting("TCP 并发","同时尝试目标域名的多个 IP 地址，缩短建连等待时间。",prefs.TcpConcurrent,v=>prefs with{TcpConcurrent=v}),
+                    ToggleSetting("识别连接进程","在连接页显示进程名。关闭后仅在规则需要时查询。",prefs.IdentifyProcesses,v=>prefs with{IdentifyProcesses=v}),
+                    ToggleSetting("强制域名嗅探","为 HTTP、TLS 和 QUIC 开启嗅探。关闭后沿用订阅。",prefs.Sniff,v=>prefs with{Sniff=v})));
+                break;
+            case "测速与 DNS":
+                Add(PanelCard(
+                    Setting("节点测速",$"单次超时 {prefs.Timeout/1000d:0.#} 秒，最多同时测试 {prefs.Parallelism} 个节点。",Btn("测速选项",TestDialog,"speed")),
+                    ToggleSetting("统一延迟","通过第二次请求测量更接近实际使用的延迟。",prefs.UnifiedDelay,v=>prefs with{UnifiedDelay=v}),
+                    Setting("DNS 服务器",string.IsNullOrWhiteSpace(prefs.DnsServers)?"使用订阅配置或内核默认值。":"已使用自定义 DNS 覆盖订阅解析策略。",Btn("设置 DNS",DnsDialog,"nodes")),
+                    Setting("DNS 查询","通过正在运行的内核查询指定域名的 IPv4 记录。",Btn("查询",ResolveDialog,"search")),
+                    Setting("清理缓存","仅影响运行中的 Mihomo。",HStack(
+                        Btn("DNS",()=>RuntimeWork((s,t)=>s.Flush(false,t),"清理 DNS 缓存")),
+                        Btn("Fake IP",()=>RuntimeWork((s,t)=>s.Flush(true,t),"清理 Fake IP 缓存")).M(left:8)))));
+                Add(PanelCard(
+                    ToggleSetting("自动更新 GEO 数据","连接时启用内核的 GeoIP 与 GeoSite 定期更新。",prefs.AutoGeo,v=>prefs with{AutoGeo=v}),
+                    Setting("手动更新 GEO","使用 Mihomo 默认数据源，下载过程可能需要一些时间。",Btn("立即更新",()=>RuntimeWork((s,t)=>s.UpdateGeo(t),"更新 GEO 数据"),"refresh")),
+                    Setting("内核日志级别","调试日志可能包含访问记录。",Choice(LogOptions,prefs.Level,value=>ApplySettings(prefs with{Level=value}),145))));
+                break;
+            default:
+                var mark=new Image{Source=Bitmap("mark.png"),Width=53,Height=53};
+                RenderOptions.SetBitmapScalingMode(mark,BitmapScalingMode.HighQuality);
+                var name=VStack(T("OneClash",22,"Ink",true),T($"版本 {ProductInfo.Version}   ·   Windows {ProductInfo.Platform}",12.5,"Muted").M(top:4));
+                Add(Card(Columns("auto * auto",mark.M(right:17),name.At(Horizontal.Stretch),Badge(C.Connected?"运行中":"待机",C.Connected?"Good":"Muted",C.Connected?"Mint":"Well"))).M(0,0,2,15));
+                Add(PanelCard(
+                    Setting("软件更新","OneClash "+ClientUpdate.Label+" · GitHub 稳定版 · 下载前验证签名",Btn("检查软件更新",CheckClientUpdates,"download","primary")),
+                    Setting("Mihomo  "+C.Package.Version,$"桌面内核 · Windows {ProductInfo.Platform} · SHA-256 文件校验",Btn("检查内核更新",CheckUpdates,"refresh")),
+                    Setting("随附内核  "+ProductInfo.CoreVersion,"虚拟网卡服务固定使用此版本，随 OneClash 一同升级。",C.State.Upgrade==null?Badge("当前使用","Accent","Selected"):Btn("切回随附版",()=>Run(t=>C.SwitchCore(null,t),"正在切换内核","已切回随附版"))),
+                    Setting("运行诊断","检查端口、权限、内核完整性与当前配置。",Btn("运行检查",Diagnostics,"connections")),
+                    Setting("重启内核","重新加载当前配置，现有连接会断开。",Btn("重启",()=>{if(!C.Connected){Notify("当前尚未连接");return;}Run(C.Restart,"正在重启内核","内核已重新启动");},"power"))));
+                Add(PanelCard(
+                    Setting("订阅与配置备份","含收藏、节点选择和规则，仅能在本机同一 Windows 账户恢复。",HStack(
+                        Btn("备份",SaveBackup,"download"),Btn("恢复",RestoreBackup,"refresh").M(left:8))),
+                    Setting("本机数据","配置与订阅使用 Windows DPAPI 保存，内核缓存位于 engine。",Btn("打开目录",()=>OpenPath(C.Vault.Root),"folder")),
+                    Setting("开源组件","Mihomo、YamlDotNet 与 .NET 运行库许可。",Btn("查看许可",()=>ShowLicense("MihomoLicense"),"logs")),
+                    Setting("官方内核仓库","github.com/MetaCubeX/mihomo",Btn("访问",()=>OpenPath("https://github.com/MetaCubeX/mihomo"),"corner"))));
+                break;
+        }
+        return Rows("auto 17 *",tabs,null,Scroll(content));
+    }
+    void OpenPath(string file)
+    {
+        try { Process.Start(new ProcessStartInfo(file){UseShellExecute=true})?.Dispose(); }
+        catch(Exception ex){Report(ex);}
+    }
+    void SaveBackup()
+    {
+        if(C.State.Profiles.Count==0){Notify("还没有可备份的配置");return;}
+        var save=new Microsoft.Win32.SaveFileDialog{Title="保存加密备份",Filter="OneClash 本机备份|*.oneclash",FileName="OneClash-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")};
+        if(save.ShowDialog(this)==true)Run(_=>C.Backup(save.FileName),"正在生成本机加密备份","已保存加密备份");
+    }
+    void RestoreBackup()
+    {
+        var open=new Microsoft.Win32.OpenFileDialog{Title="选择本机备份",Filter="OneClash 本机备份|*.oneclash",CheckFileExists=true};
+        if(open.ShowDialog(this)!=true)return;
+        Run(async token=>
+        {
+            var archive=await Task.Run(()=>ProfileBackup.Open(open.FileName),token);
+            Ask("合并备份中的配置？",$"此备份创建于 {archive.Created.LocalDateTime:yyyy-MM-dd HH:mm}，包含 {archive.Profiles.Count} 份配置。仅添加新配置，跳过重复的订阅地址和本地内容。","合并",()=>Run(t=>C.Merge(archive,t),"正在逐项校验备份"));
+        },"正在读取备份");
+    }
+    void ShowLicense(string component)
+    {
+        var body=EditBox(CorePackage.License(component),true,370);
+        body.FontFamily=Mono;body.IsReadOnly=true;body.FontSize=12.5;
+        var tabs=Segment(new[]{("Mihomo · GPL-3.0","MihomoLicense"),("YamlDotNet · MIT","YamlLicense"),(".NET · MIT","Runtime")},component,ShowLicense).M(bottom:15);
+        Modal("开源许可",VStack(tabs,body),width:680);
+    }
+    static int Number(TextBox input)=>int.TryParse(input.Text.Trim(),out int value)?value:-1;
+    void PortDialog()
+    {
+        var input=EditBox(C.Prefs.Port.ToString());
+        var random=Btn("查找可用端口",()=>input.Text=WindowsIntegration.FreePort().ToString(),"refresh","soft",39);
+        var row=Columns("* auto",input,random.M(left:10));
+        Modal("混合端口",VStack(Label("本地端口  ·  1024–65535"),row),()=>
+        {
+            int port=Number(input);
+            if(port is <1024 or >65535){Notify("端口应在 1024–65535 之间。",true);return;}
+            if(port!=C.Prefs.Port&&!WindowsIntegration.PortAvailable(port,C.Prefs.AllowLan)){Notify("端口已被占用",true);return;}
+            ApplySettings(C.Prefs with {Port=port},true);
+        },"保存",450,subtitle:"更改端口后，活动连接会重新建立。",focus:input);
+    }
+    void BypassDialog()
+    {
+        var entries=EditBox(C.Prefs.Bypass.Replace(";",Environment.NewLine),true,215);
+        Modal("系统代理绕过列表",entries,()=>
+        {
+            string bypass=string.Join(';',entries.Text.Split(['\r','\n',';'],StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries).Distinct());
+            ApplySettings(C.Prefs with {Bypass=bypass},true);
+        },"保存",480,"每行一项，支持通配符和 <local>。仅对系统代理生效。",
+        leftFooter:Btn("恢复默认",()=>entries.Text=ProductInfo.DefaultBypass.Replace(";",Environment.NewLine),style:"ghost"));
+    }
+    void LanDialog()
+    {
+        var prefs=C.Prefs;
+        bool enabled=prefs.AllowLan;
+        var name=EditBox(prefs.LanUser);
+        var password=new PasswordBox{Password=prefs.LanPassword.Length>0?prefs.LanPassword:Convert.ToHexString(RandomNumberGenerator.GetBytes(10))};
+        var toggle=Switch(enabled,v=>enabled=v,"允许局域网访问");
+        var fields=VStack(Columns("* auto",T("允许私有网段的设备连接",14,"Ink",true),toggle).M(bottom:17),Label("用户名"),name,
+            Label("密码（至少 12 位）").M(top:14,bottom:7),Columns("* auto auto",password,IBtn("refresh","生成随机密码",()=>password.Password=Convert.ToHexString(RandomNumberGenerator.GetBytes(10))).M(left:7),
+            IBtn("copy","复制密码",()=>Copy(password.Password,"密码已复制，请妥善保管"))),
+            P("其他设备需使用本机局域网 IP 和端口 "+prefs.Port+"，并提供以上账号密码。请仅在可信网络启用。",12.5,"Muted").M(top:14));
+        Modal("局域网共享",fields,()=>ApplySettings(prefs with{ AllowLan=enabled,LanUser=name.Text.Trim(),LanPassword=password.Password},true),"保存",470);
+    }
+    FrameworkElement ServiceRow()
+    {
+        if(TunService.Conflict)
+            return Setting("虚拟网卡服务","已有其他账户或程序的同名服务，请联系该电脑的管理员。",Badge("不可用","Bad","Rose"));
+        bool installed=TunService.Installed,ready=TunService.Ready;
+        string tip=ready?"已安装 · Mihomo "+ProductInfo.CoreVersion+" · 连接时按需启动，无需重启应用。":
+            installed?"服务需要更新，修复后即可使用。":"首次安装需授权，之后可直接连接，无需重启应用。";
+        return Setting("虚拟网卡服务",tip,HStack(
+            Btn(installed?"修复":"安装服务",()=>ServiceDialog(false),installed?null:"shield",installed?"outline":"soft"),
+            installed?Btn("卸载",()=>ServiceDialog(true),style:"ghost").M(left:5):null));
+    }
+    void ServiceDialog(bool remove,Func<CancellationToken,Task>? after=null)
+    {
+        if(C.Runtime is TunSession){Notify("请先断开当前虚拟网卡连接。");return;}
+        if(TunService.Conflict){Notify("同名服务由其他账户或程序管理。",true);return;}
+        string title=remove?"卸载虚拟网卡服务":TunService.Installed?"修复虚拟网卡服务":"安装虚拟网卡服务";
+        string text=remove?"将请求 Windows 管理员授权，移除服务及其专用缓存。订阅、收藏和应用设置都会保留。":
+            "Windows 将请求一次管理员授权，把 OneClash 服务安装到 Program Files。服务只在需要虚拟网卡时运行，绑定当前账户，使用随附的 Mihomo "+ProductInfo.CoreVersion+"。之后可直接连接，也可在网络设置中卸载。";
+        if(after!=null)text+=" 授权成功后将接管网络路由与 DNS。";
+        Ask(title,text,remove?"卸载":after!=null?"安装并连接":"继续",()=>
+        {
+            Run(async ct=>
+            {
+                await TunService.Manage(remove);
+                if(_current==Section.Settings)Page(false);
+                ct.ThrowIfCancellationRequested();
+                if(after!=null)await after(ct);
+            },remove?"正在卸载服务":"正在配置虚拟网卡服务",remove?"虚拟网卡服务已卸载":after==null?"虚拟网卡服务已就绪":null);
+        },remove);
+    }
+    void TunDialog()
+    {
+        var prefs=C.Prefs;
+        string stack=prefs.TunStack;bool strict=prefs.StrictRoute;
+        var mtu=EditBox(prefs.Mtu.ToString());
+        var row=Columns("* 12 *",VStack(Label("协议栈"),Choice(StackOptions,stack,v=>stack=v,selfUpdate:true)),null,VStack(Label("MTU"),mtu));
+        Modal("虚拟网卡选项",VStack(row,Setting("严格路由","可减少绕过 TUN 的 DNS 请求，可能影响局域网解析。",Switch(strict,v=>strict=v,"严格路由")),
+            P("设备名称为 OneClash，自动设置路由、识别出口并接管 53 端口的 DNS 查询。",12.5,"Muted")),
+            ()=>ApplySettings(prefs with{TunStack=stack,Mtu=Number(mtu),StrictRoute=strict},true),"保存",480);
+    }
+    void TestDialog()
+    {
+        var prefs=C.Prefs;
+        var url=EditBox(prefs.TestUrl);var timeout=EditBox(prefs.Timeout.ToString());var workers=EditBox(prefs.Parallelism.ToString());
+        var fields=VStack(Label("HTTP(S) 测速地址"),url,Columns("* 14 *",VStack(Label("超时（毫秒）"),timeout),null,VStack(Label("并发数 · 1–24"),workers)).M(top:16));
+        Modal("测速选项",fields,()=>ApplySettings(prefs with{TestUrl=url.Text.Trim(),Timeout=Number(timeout),Parallelism=Number(workers)},true),"保存",515,
+        "向指定 URL 发送真实请求，结果显示往返延迟。",leftFooter:Btn("恢复默认",()=>{url.Text=ProductInfo.DefaultTestUrl;timeout.Text="5000";workers.Text="6";},style:"ghost"));
+    }
+    void DnsDialog()
+    {
+        var dns=EditBox(C.Prefs.DnsServers,true,144);
+        var body=InputWithHint(dns,"例如 https://dns.alidns.com/dns-query");
+        Modal("自定义 DNS",body,()=>ApplySettings(C.Prefs with {DnsServers=dns.Text.Trim()},true),"保存",510,
+            "每行一个解析服务器。留空使用订阅或内核默认值，填写后覆盖订阅的 DNS 分流策略。",leftFooter:Btn("清空",dns.Clear,style:"ghost"),focus:dns);
+    }
+    void ResolveDialog()
+    {
+        if(!C.Connected){Notify("请先连接再执行查询");return;}
+        var name=EditBox();var result=P("结果将在这里显示",13,"Muted");
+        Modal("DNS 查询",VStack(InputWithHint(name,"example.com"),result.M(top:12)),()=>
+        {
+            if(Uri.CheckHostName(name.Text.Trim())!=UriHostNameType.Dns){Notify("请输入有效的域名。",true);return;}
+            Run(async ct=>
+            {
+                if(C.Runtime==null)return;
+                var values=await C.Runtime.Resolve(name.Text.Trim(),ct);
+                result.Text=values.Length==0?"没有返回 A 记录。":string.Join(Environment.NewLine,values);
+            },"正在解析域名");
+        },"查询",475,focus:name);
+    }
+    void RuntimeWork(Func<IEngineSession,CancellationToken,Task> call,string task)
+    {
+        if(!C.Connected){Notify("请先连接再操作");return;}
+        Run(t=>call(C.Runtime!,t),"正在"+task,task+"完成");
+    }
+    void Diagnostics()
+    {
+        Run(async token=>
+        {
+            var data=VStack();
+            void Result(string key,bool ok,string pass,string fail)
+                =>data.Children.Add(Columns("auto 120 *",Tile(ok?"check":"info",ok?"Good":"Warn",ok?"Mint":"Peach",25,15).M(right:10),T(key,13,"Ink",true),P(ok?pass:fail,12.5,"Sub")).M(0,6,0,6));
+            try {await C.Package.Verify(token);Result("内核完整性",true,"SHA-256 一致","");}
+            catch(UserError ex){Result("内核完整性",false,"",ex.Message);}
+            bool active=C.Connected && C.Runtime!=null;
+            bool free=active?WindowsIntegration.OwnsPort(C.Prefs.Port,C.Runtime!.ProcessId):WindowsIntegration.PortAvailable(C.Prefs.Port,C.Prefs.AllowLan);
+            Result("混合端口",free,C.Prefs.Port+(active?" · 监听正常":" · 可用"),"端口占用或无法监听");
+            Result("TUN 权限",TunService.Ready||WindowsIntegration.IsAdministrator,TunService.Ready?"已安装按需服务":"管理员","尚未安装虚拟网卡服务");
+            Result("订阅状态",C.Active!=null&& !C.Active.Quota.Expired,"当前配置可用",C.Active==null?"尚未导入配置":"订阅已过期");
+            if(C.Active is {} p)
+            {
+                try {await CoreSession.Validate(C.Package,C.Vault,p,C.Prefs,token); Result("配置检查",true,"内核校验通过","");}
+                catch(UserError e){ Result("配置检查",false,"",e.Message); }
+            }
+            if(active)
+            {
+                try {await C.Runtime!.Stats(false,token);Result("控制器",true,"已通过本机认证","");}
+                catch(Exception e) when(!token.IsCancellationRequested) {Result("控制器",false,"",Journal.Friendly(e));}
+            }
+            Modal("运行诊断",data,width:490,subtitle:"检查本机状态，不测试外部网络。");
+        },"正在检查本机状态");
+    }
+    void CheckUpdates()
+    {
+        Run(async token=>
+        {
+            var release=await CorePackage.Latest(token);
+            if(new Version(release.Version[1..])<=new Version(C.Package.Version[1..]))
+            { Notify("当前已是最新稳定版 · "+C.Package.Version);return; }
+            if(C.Connected){Notify("发现 "+release.Version+"，断开后可更新内核。");return;}
+            Ask("发现内核更新 "+release.Version,"从 MetaCubeX 官方 GitHub 下载 "+Size(release.Size)+"。校验完成后切换，可随时恢复随附版。","下载并切换",
+                ()=>Run(async t=>
+                {
+                    var pkg=await C.Package.Fetch(release,null,t);
+                    await C.SwitchCore(pkg,t);
+                },"正在下载并校验内核","内核更新完成"));
+        },"正在查询官方稳定版");
+    }
+}

@@ -1,0 +1,285 @@
+using YamlDotNet.RepresentationModel;
+using static OneClash.Engine.YamlTools;
+using Mapping=YamlDotNet.RepresentationModel.YamlMappingNode;
+using Sequence=YamlDotNet.RepresentationModel.YamlSequenceNode;
+
+namespace OneClash.Engine;
+
+internal sealed record Catalog(Dictionary<string,Node> Nodes, List<Policy> Rules, List<string> Providers, List<string> RuleSets, int Skipped)
+{
+    public static Catalog Empty=>new([],[],[],[],0);
+    public int Count=>Nodes.Values.Count(n=>!n.Group&&!n.BuiltIn);
+    public string? Primary => Nodes.Values.FirstOrDefault(n=>n.Group && n.Selectable && !n.Hidden && n.Name!="GLOBAL")?.Name
+        ?? Nodes.Values.FirstOrDefault(n=>n.Group && n.Name!="GLOBAL")?.Name
+        ?? (Nodes.ContainsKey("GLOBAL")?"GLOBAL":null);
+
+    public string? PreferredGroup(Routing mode)=>mode==Routing.Global && Nodes.ContainsKey("GLOBAL") ? "GLOBAL" : Primary;
+    public string? CurrentNode(Routing mode)
+    {
+        if(mode==Routing.Direct) return "DIRECT";
+        string? key=PreferredGroup(mode);
+        for(int i=0;i<16 && key!=null && Nodes.TryGetValue(key,out var item) && item.Group;i++)
+        {
+            if(item.Now.Length==0) return item.Name;
+            key=item.Now;
+        }
+        return key;
+    }
+}
+
+internal sealed record RuleBook(IReadOnlyList<Policy> Rules,IReadOnlyList<string> Sets,IReadOnlyList<string> Targets)
+{
+    public static RuleBook Empty=>new([],[],[]);
+    public static RuleBook From(Catalog c)=>new(c.Rules,c.RuleSets,
+        c.Nodes.Values.Where(n=>n.Group&&n.Name!="GLOBAL").Select(n=>n.Name)
+        .Concat(c.Nodes.Values.Where(n=>!n.Group&&!n.BuiltIn&&n.Provider==null).Take(300).Select(n=>n.Name)).ToArray());
+}
+internal sealed record BuiltConfig(string Yaml,Catalog Catalog);
+internal static class Configuration
+{
+    private static readonly string[] PermittedKeys = ["proxies","proxy-groups","proxy-providers","rules","rule-providers",
+        "sub-rules","hosts","dns","sniffer","geodata-mode","geodata-loader","geosite-matcher","global-client-fingerprint",
+        "keep-alive-interval","keep-alive-idle","disable-keep-alive","find-process-mode"];
+    private static readonly string[] Reserved = ["DIRECT","REJECT","REJECT-DROP","PASS","PASS-RULE","COMPATIBLE"];
+
+    public static BuiltConfig Build(Profile p, Preferences prefs, int apiPort=0, string secret="", bool probe=false, bool measurement=false)
+    {
+        p.Check(); prefs.Validate();
+        var source=ShareLinks.Parse(p.Body);
+        var result=new Mapping();
+        // Imports cannot set listeners, management/tunnel ports, file paths, scripts or UI updates.
+        foreach(string key in PermittedKeys)
+            if(source.Get(key) is { } n && (n is not YamlScalarNode || n.Str().Length>0)) result.Set(key,n);
+        if(measurement&&probe&&CanSkipRoutes(result))
+        {
+            // Probing an outbound does not require inbound routing. DNS and the
+            // sniffer still resolve rule-set references while Mihomo parses the file.
+            PruneRoutes(result);
+            result.Set("rules",Strings(["MATCH,REJECT"]));
+            p=p with {Overrides=[]};
+        }
+        var proxies=result.Seq("proxies") ?? new();
+        var groups=result.Seq("proxy-groups") ?? new();
+        var rules=result.Seq("rules") ?? new();
+        var providers=result.Map("proxy-providers") ?? new();
+        var ruleSets=result.Map("rule-providers") ?? new();
+        if(result.Get("proxies")!=null && result.Seq("proxies")==null ||
+           result.Get("proxy-groups")!=null && result.Seq("proxy-groups")==null ||
+           result.Get("rules")!=null && result.Seq("rules")==null) throw new UserError("proxies、proxy-groups 与 rules 必须是列表。");
+        if(proxies.Children.Count==0 && providers.Children.Count==0)
+            throw new UserError("配置里没有可用节点或代理集合。请确认订阅返回的是 Clash / Mihomo 格式。");
+        if(proxies.Children.Count>15000||groups.Children.Count>2000) throw new UserError("配置的节点或策略组过多。");
+        PrepareProviders(providers,true); PrepareProviders(ruleSets,false);
+        var raw=new Dictionary<string,Node>(StringComparer.Ordinal);
+        foreach(var item in proxies.Children)
+        {
+            if(item is not Mapping proxy) throw new UserError("节点配置必须是包含 name 和 type 的映射。");
+            string name=CheckName(proxy);
+            if(!raw.TryAdd(name,new(name,proxy.Text("type"),[],""))) throw new UserError("发现重复节点名称。");
+        }
+        var names=raw.Keys.ToList();
+        var sources=providers.Children.Keys.Select(n=>n.Str()).ToList();
+        if(groups.Children.Count==0)
+        {
+            var manual=Unique("节点选择",names);
+            var select=new Mapping{{"name",S(manual)},{"type",S("select")}};
+            if(names.Count>0)select.Add("proxies",Strings(names.Append("DIRECT")));
+            if(sources.Count>0)select.Add("use",Strings(sources));
+            groups.Add(select);
+            result.Set("proxy-groups",groups);
+        }
+        var nodes=new Dictionary<string,Node>(StringComparer.Ordinal);
+        foreach(var item in groups.Children)
+        {
+            if(item is not Mapping g) throw new UserError("策略组格式错误。");
+            var name=CheckName(g,true);
+            string[] members=g.Seq("proxies")?.Children.Select(x=>x.Str()).ToArray()??[];
+            string selection=p.Selection.GetValueOrDefault(name,"");
+            if(!members.Contains(selection)) selection=members.FirstOrDefault()??"";
+            var group=new Node(name,g.Text("type"),members,selection,Hidden:g.Text("hidden").Equals("true",StringComparison.OrdinalIgnoreCase));
+            if(!nodes.TryAdd(name,group) || raw.ContainsKey(name)) throw new UserError("策略组名称不能重复或与节点重名。");
+        }
+        string first=nodes.Keys.First();
+        if(!nodes.ContainsKey("GLOBAL"))
+        {
+            string[] members=["DIRECT","REJECT",..names,..nodes.Keys];
+            string selected=p.Selection.GetValueOrDefault("GLOBAL",first);
+            nodes.Add("GLOBAL",new("GLOBAL","Selector",members,members.Contains(selected)?selected:first));
+        }
+        foreach(var entry in raw) nodes.Add(entry.Key,entry.Value);
+        foreach(var key in Reserved) nodes[key]=new(key,key,[],"");
+        if(rules.Children.Count==0)
+        {
+            rules=Strings(["DOMAIN,localhost,DIRECT","IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
+                "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve","IP-CIDR,172.16.0.0/12,DIRECT,no-resolve",
+                "IP-CIDR,192.168.0.0/16,DIRECT,no-resolve","IP-CIDR6,::1/128,DIRECT,no-resolve",
+                "IP-CIDR6,fc00::/7,DIRECT,no-resolve","MATCH,"+first]);
+        }
+        var policies=rules.Children.Select((r,i)=>ParseRule(r.Str(),i)).ToList();
+        var merged=Strings(p.Overrides.Where(r=>r.Enabled).Select(r=>r.Text));
+        foreach(var rule in rules.Children) merged.Add(rule);
+        result.Set("rules",merged);
+        result.Set("mode",S(prefs.Mode.ToString().ToLowerInvariant()));
+        result.Set("log-level",S(prefs.Level));
+        result.Set("ipv6",B(prefs.Ipv6));
+        result.Set("tcp-concurrent",B(prefs.TcpConcurrent));
+        result.Set("find-process-mode",S(prefs.IdentifyProcesses&&!probe?"always":"strict"));
+        result.Set("unified-delay",B(prefs.UnifiedDelay));
+        result.Set("geo-auto-update",B(!probe && prefs.AutoGeo));
+        result.Set("profile",new Mapping{{"store-selected",B(false)},{"store-fake-ip",B(false)}});
+        if(apiPort!=0)
+        {
+            if(secret.Length<24) throw new UserError("控制器凭据无效。");
+            result.Set("external-controller",S("127.0.0.1:"+apiPort));
+            result.Set("secret",S(secret));
+        }
+        bool lan=!probe && prefs.AllowLan;
+        result.Set("mixed-port",N(probe?0:prefs.Port));
+        result.Set("allow-lan",B(lan));
+        result.Set("bind-address",S(lan?"*":"127.0.0.1"));
+        if(lan)
+        {
+            result.Set("authentication",Strings([prefs.LanUser+":"+prefs.LanPassword]));
+            result.Set("skip-auth-prefixes",Strings(["127.0.0.1/32","::1/128"]));
+            result.Set("lan-allowed-ips",Strings(["127.0.0.0/8","10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","::1/128","fc00::/7"]));
+        }
+        bool tun=!probe && prefs.Transport==Transport.Tun;
+        result.Set("tun",new Mapping{{"enable",B(tun)},{"stack",S(prefs.TunStack)},{"device",S("OneClash")},
+            {"auto-route",B(true)},{"auto-detect-interface",B(true)},{"strict-route",B(prefs.StrictRoute)},
+            {"dns-hijack",Strings(["any:53","tcp://any:53"])},{"mtu",N(prefs.Mtu)}});
+        var dns=result.Map("dns")??new Mapping();
+        RemoveKeys(dns,"listen");
+        dns.Set("ipv6",B(prefs.Ipv6));
+        var custom=prefs.DnsServers.Split(['\r','\n'],StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
+        if(custom.Length>0)
+        {
+            dns.Set("enable",B(true));
+            dns.Set("nameserver",Strings(custom));
+            foreach(string k in new[]{"fallback","fallback-filter","nameserver-policy","proxy-server-nameserver","proxy-server-nameserver-policy","direct-nameserver","direct-nameserver-follow-policy","respect-rules"}) dns.Children.Remove(k);
+        }
+        if(tun)
+        {
+            dns.Set("enable",B(true));
+            if(dns.Get("enhanced-mode")==null)dns.Set("enhanced-mode",S("fake-ip"));
+            if(dns.Get("nameserver")==null)dns.Set("nameserver",Strings(["https://dns.alidns.com/dns-query","https://doh.pub/dns-query"]));
+        }
+        result.Set("dns",dns);
+        if(prefs.Sniff)
+        {
+            var sniff=result.Map("sniffer")??new Mapping();
+            sniff.Set("enable",B(true));
+            if(sniff.Get("sniff")==null)
+                sniff.Set("sniff",new Mapping {
+                    {"HTTP",new Mapping{{"ports",Strings(["80","8080-8880"])}}},
+                    {"TLS",new Mapping{{"ports",Strings(["443","8443"])}}},
+                    {"QUIC",new Mapping{{"ports",Strings(["443","8443"])}}}
+                });
+            result.Set("sniffer",sniff);
+        }
+        int.TryParse(source.Text("x-oneclash-skipped"),out int skipped);
+        return new(result.ToYaml(),new(nodes,policies,sources,ruleSets.Children.Keys.Select(x=>x.Str()).ToList(),skipped));
+    }
+    // A nameserver-policy may reference a provider in a *mapping key*.
+    // fake-ip-filter and sniffer lists use scalar values instead.
+    static IEnumerable<string> Tokens(YamlNode? root)
+    {
+        if(root is YamlScalarNode scalar)yield return scalar.Str();
+        else if(root!=null)
+        {
+            IEnumerable<YamlNode> children=root switch
+            {
+                Mapping map=>map.Children.SelectMany(pair=>new[]{pair.Key,pair.Value}),
+                Sequence seq=>seq.Children,
+                _=>[]
+            };
+            foreach(var child in children)
+                foreach(string value in Tokens(child))yield return value;
+        }
+    }
+    internal static bool CanSkipRoutes(Mapping config)
+    {
+        var dns=config.Map("dns");
+        // respect-rules, a #RULES resolver or a rules-routed provider needs
+        // the original rules, sub-rules and user overrides as well.
+        if(dns!=null&&dns.Text("respect-rules") is {Length:>0} enabled&&
+            !enabled.Equals("false",StringComparison.OrdinalIgnoreCase))return false;
+        if(Tokens(dns).Any(s=>s.Contains("#RULES",StringComparison.OrdinalIgnoreCase)||
+            s.Contains("&RULES",StringComparison.OrdinalIgnoreCase)))return false;
+        foreach(var section in new[]{"rule-providers","proxy-providers"})
+            if(config.Map(section)?.Children.Values.OfType<Mapping>().Any(p=>
+                p.Text("proxy").Equals("RULES",StringComparison.OrdinalIgnoreCase))==true)return false;
+        return true;
+    }
+    internal static void PruneRoutes(Mapping config)
+    {
+        config.Children.Remove("sub-rules");
+        if(config.Map("rule-providers") is not {} providers)return;
+        var needed=new HashSet<string>(StringComparer.Ordinal);
+        foreach(var token in Tokens(config.Get("dns")).Concat(Tokens(config.Get("sniffer"))))
+        {
+            var raw=token.Trim();
+            if(raw.StartsWith("rule-set:",StringComparison.OrdinalIgnoreCase))
+            {
+                foreach(string name in raw[9..].Split(',',StringSplitOptions.TrimEntries))
+                    needed.Add(name);
+            }
+            else if(raw.Contains("rule-set",StringComparison.OrdinalIgnoreCase))
+            {
+                // Rule-mode fake-ip-filter can hold RULE-SET,name,real-ip
+                // or compound expressions. Preserve all definitions if in doubt.
+                return;
+            }
+        }
+        foreach(var key in providers.Children.Keys.Where(k=>!needed.Contains(k.Str())).ToArray())
+            providers.Children.Remove(key);
+        if(providers.Children.Count==0)config.Children.Remove("rule-providers");
+    }
+    static string Unique(string name,List<string> names)
+    {
+        string s=name;
+        for(int i=2;names.Contains(s);i++) s=name+" "+i;
+        return s;
+    }
+    static string CheckName(Mapping m,bool group=false)
+    {
+        var name=m.Text("name");
+        if(string.IsNullOrWhiteSpace(name) || name.Length>512 || name.Any(char.IsControl) || name is "." or ".." or "" ||
+           Reserved.Contains(name) || (!group && name=="GLOBAL") || string.IsNullOrWhiteSpace(m.Text("type")))
+            throw new UserError("节点或策略组名称为空、使用保留名，或缺少 type。");
+        return name;
+    }
+    static void RemoveKeys(Mapping map,params string[] names)
+    {
+        foreach(var k in map.Children.Keys.Where(k=>names.Contains(k.Str(),StringComparer.OrdinalIgnoreCase)).ToArray())
+            map.Children.Remove(k);
+    }
+    static void PrepareProviders(Mapping providers,bool proxies)
+    {
+        foreach(var pair in providers.Children)
+        {
+            if(pair.Value is not Mapping prov) throw new UserError("集合配置格式错误。");
+            var type=prov.Text("type");
+            // Keep managed fields unambiguous even when a decoder accepts case aliases.
+            var address=prov.Text("url");
+            RemoveKeys(prov,"path","size-limit","type","url");
+            prov.Set("type",S(type));
+            if(type=="file") throw new UserError("此配置依赖外部文件。请将本地集合改为 inline 或 HTTP(S) 集合再导入。");
+            if(type=="http")
+            {
+                SubscriptionSource.CheckUrl(address,"集合地址");
+                prov.Set("url",S(address));
+                prov.Set("size-limit",N(proxies?8*1024*1024:32*1024*1024));
+            }
+            else if(type!="inline") throw new UserError("集合仅支持 http 和 inline 类型。");
+        }
+    }
+    static Policy ParseRule(string text,int index)
+    {
+        if(string.IsNullOrWhiteSpace(text)) throw new UserError("第 "+(index+1)+" 条规则为空。");
+        var parts=text.Split(',',StringSplitOptions.TrimEntries);
+        if(parts.Length<2) throw new UserError("第 "+(index+1)+" 条规则格式有误。");
+        int end=parts.Length-1;
+        while(end>1 && parts[end] is "no-resolve" or "src" or "dst") end--;
+        return new(parts[0],end==1?"":string.Join(",",parts,1,end-1),parts[end],index);
+    }
+}

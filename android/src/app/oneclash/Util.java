@@ -1,0 +1,137 @@
+package app.oneclash;
+
+import android.content.Context;
+import android.net.Uri;
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.security.*;
+import java.util.*;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.GZIPOutputStream;
+import javax.net.ssl.HttpsURLConnection;
+import org.json.*;
+
+final class Util {
+    static final String CORE="v1.19.36", TEST_URL="https://www.gstatic.com/generate_204";
+    static final int MAX_CONFIG=6*1024*1024;
+    static final class Problem extends IOException {
+        Problem(String message){super(message);}
+    }
+    static String problem(Throwable e){
+        if(e instanceof Problem) return e.getMessage();
+        if(e instanceof SocketTimeoutException)return "连接超时，请检查网络或订阅地址";
+        if(e instanceof UnknownHostException)return "无法解析主机名，请检查网络";
+        if(e instanceof IOException)return "读写失败，请检查文件权限或网络连接";
+        if(e instanceof GeneralSecurityException)return "校验失败，请检查系统时间和证书";
+        return "未能完成操作，请检查配置后重试";
+    }
+    static String version(Context c){
+        try{return c.getPackageManager().getPackageInfo(c.getPackageName(),0).versionName;}
+        catch(Exception e){throw new IllegalStateException(e);}
+    }
+    static byte[] read(InputStream in,int limit)throws IOException {
+        try(InputStream source=in;ByteArrayOutputStream out=new ByteArrayOutputStream()){
+            byte[] buf=new byte[16384];
+            for(int n;(n=source.read(buf))!=-1;){
+                if(out.size()+n>limit)throw new Problem("内容超出允许的大小");
+                out.write(buf,0,n);
+            }
+            return out.toByteArray();
+        }
+    }
+    static String text(byte[] b){return new String(b,StandardCharsets.UTF_8);}
+    static byte[] bytes(String s){return s.getBytes(StandardCharsets.UTF_8);}
+    static String hex(byte[] value){
+        StringBuilder b=new StringBuilder();
+        for(byte v:value)b.append(String.format(Locale.ROOT,"%02x",v&255));
+        return b.toString();
+    }
+    static String nonce(){
+        byte[] data=new byte[24];new SecureRandom().nextBytes(data);return hex(data);
+    }
+    static String asset(Context c,String name)throws IOException{return text(read(c.getAssets().open(name),200000));}
+    static String size(long value){
+        long n=Math.max(0,value);String[] unit={"B","KB","MB","GB","TB","PB"};
+        double d=n;int i=0;while(d>=1024&&i<unit.length-1){d/=1024;i++;}
+        return String.format(Locale.ROOT,i==0?"%.0f %s":d>=100?"%.1f %s":"%.2f %s",d,unit[i]);
+    }
+    static String clock(long seconds){
+        return String.format(Locale.ROOT,"%02d:%02d:%02d",seconds/3600,seconds/60%60,seconds%60);
+    }
+    static String since(long stamp){
+        return stamp<=0?"未更新":new java.text.SimpleDateFormat("MM-dd HH:mm",Locale.CHINA).format(new Date(stamp));
+    }
+    static URL secure(String url)throws IOException{
+        try {
+            URL parsed=new URL(url);
+            if(parsed.getUserInfo()!=null||parsed.getHost().isEmpty()||
+                (!"https".equals(parsed.getProtocol())&&!("http".equals(parsed.getProtocol())&&"127.0.0.1".equals(parsed.getHost()))))
+                throw new Problem("请输入 HTTPS 订阅链接");
+            return parsed;
+        }catch(MalformedURLException e){throw new Problem("链接格式有误");}
+    }
+    // Redirects never receive a token from a request header. Do not send
+    // private subscription URLs or body text to crash logs / UI errors.
+    static HttpURLConnection open(String address,String agent,boolean onlyHttps)throws IOException{
+        URL target=secure(address);
+        for(int i=0;i<6;i++){
+            if(onlyHttps&&!"https".equals(target.getProtocol()))throw new Problem("下载地址需要 HTTPS");
+            HttpURLConnection c=(HttpURLConnection)target.openConnection(Proxy.NO_PROXY);
+            c.setInstanceFollowRedirects(false);c.setUseCaches(false);c.setConnectTimeout(15000);c.setReadTimeout(35000);
+            c.setRequestProperty("User-Agent",agent);c.setRequestProperty("Accept-Encoding","identity");
+            try {
+                int code=c.getResponseCode();
+                if(code==200)return c;
+                if(code>=300&&code<=399&&c.getHeaderField("Location")!=null){
+                    URL next=secure(new URL(target,c.getHeaderField("Location")).toString());
+                    if(!next.getProtocol().equals("https"))throw new Problem("已拒绝不安全的跳转");
+                    c.disconnect();target=next;continue;
+                }
+                throw new Problem("服务端返回 HTTP "+code);
+            }catch(IOException e){c.disconnect();throw e;}
+        }
+        throw new Problem("跳转过多，请检查链接");
+    }
+    static byte[] fetch(String url,int max,boolean update)throws IOException{
+        HttpURLConnection connection=open(url,update?"OneClash-Android":"clash.meta/"+CORE,update);
+        try{
+            InputStream in=connection.getInputStream();
+            if("gzip".equalsIgnoreCase(connection.getContentEncoding()))in=new GZIPInputStream(in);
+            return read(in,max);
+        }finally{connection.disconnect();}
+    }
+    static String subscription(String url)throws IOException{return text(fetch(url,MAX_CONFIG,false)).trim();}
+    static List<String> strings(JSONArray a){
+        ArrayList<String> result=new ArrayList<>();
+        if(a!=null)for(int i=0;i<a.length();i++)result.add(a.optString(i));
+        return result;
+    }
+    static List<String> names(JSONObject obj){
+        if(obj==null)return Collections.emptyList();
+        return strings(obj.names());
+    }
+    static JSONObject object(Object... pairs){
+        try{
+            JSONObject o=new JSONObject();
+            for(int i=0;i<pairs.length;i+=2)o.put((String)pairs[i],pairs[i+1]);
+            return o;
+        }catch(JSONException e){throw new IllegalArgumentException(e);}
+    }
+    static void deletePrivate(File root)throws IOException{
+        // Never traverse symbolic links, even if a child points outside
+        // the private cache. Android exposes java.nio.file since API 26.
+        java.nio.file.Path path=root.toPath();
+        if(!java.nio.file.Files.exists(path,java.nio.file.LinkOption.NOFOLLOW_LINKS))return;
+        java.nio.file.Files.walkFileTree(path,new java.nio.file.SimpleFileVisitor<java.nio.file.Path>(){
+            @Override public java.nio.file.FileVisitResult visitFile(java.nio.file.Path item,java.nio.file.attribute.BasicFileAttributes attrs)throws IOException{
+                java.nio.file.Files.delete(item);return java.nio.file.FileVisitResult.CONTINUE;
+            }
+            @Override public java.nio.file.FileVisitResult postVisitDirectory(java.nio.file.Path dir,IOException e)throws IOException{
+                if(e!=null)throw e;
+                java.nio.file.Files.delete(dir);return java.nio.file.FileVisitResult.CONTINUE;
+            }
+        });
+    }
+    private Util(){}
+}

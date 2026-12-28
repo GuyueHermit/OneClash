@@ -1,0 +1,234 @@
+using System.Windows.Media.Effects;
+using static OneClash.UI.Ui;
+
+namespace OneClash.UI;
+
+internal sealed partial class MainShell
+{
+    internal void Report(Exception error)
+    {
+        if(_exiting)return;
+        if(error is OperationCanceledException){Notify("操作已取消");return;}
+        string text=Journal.Friendly(error);
+        C.Log.Add(text,"error");Notify(text,true);
+    }
+    internal void Notify(string text,bool problem=false)
+    {
+        if(_exiting)return;
+        if(!IsVisible&&!_preview && _tray!=null)
+        {
+            if(C.Prefs.ShowNotifications)
+                _tray.ShowBalloonTip(3500,"OneClash",Limit(text,180),problem?Forms.ToolTipIcon.Warning:Forms.ToolTipIcon.Info);
+            return;
+        }
+        _message.Background=B("Toast");
+        _message.Child=Columns("auto *",Icon(problem?"info":"check",18,problem?(Dark?"Bad":"#FFACB1"):(Dark?"Good":"#79E1CE")).M(right:10),
+            P(Limit(text,300),13.2,"ToastInk"));
+        _message.Visibility=Visibility.Visible;
+        _toastTimer.Stop();_toastTimer.Interval=TimeSpan.FromSeconds(problem?6:3);
+        if(!_preview)_toastTimer.Start();
+    }
+    void Copy(string text,string message="已复制")
+    {
+        try {Clipboard.SetText(text);Notify(message);}
+        catch { Notify("剪贴板正在使用，请稍后重试。",true); }
+    }
+    Action<double>? _busyProgress;
+    async void Run(Func<CancellationToken,Task> work,string label="",string? success=null,bool dismiss=false)
+        =>await RunAsync(work,label,success,dismiss);
+    async Task RunAsync(Func<CancellationToken,Task> work,string label="",string? success=null,bool dismiss=false)
+    {
+        if(_operation!=null||_exiting)return;
+        using var cts=new CancellationTokenSource();_operation=cts;
+        _shell.IsEnabled=false;_dialog.IsEnabled=false;
+        var wait=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(200)};
+        wait.Tick+=(_,_)=>
+        {
+            wait.Stop();
+            if(_operation!=cts || label.Length==0)return;
+            var title=T(label,15,"Ink",true);
+            var spinner=new ProgressBar {IsIndeterminate=true,Height=3,BorderThickness=new(0),Foreground=B("Solid"),Background=B("Selected")};
+            _busyProgress=p=>{spinner.IsIndeterminate=false;spinner.Value=p;title.Text=label+"   "+p.ToString("0")+"%";};
+            var panel=VStack(Columns("* auto",title,IBtn("close","取消操作",cts.Cancel).M(left:14)),spinner.M(0,16,0));
+            _busy.Children.Clear();
+            var container=Card(panel,new Thickness(24),16).At(Horizontal.Center);
+            container.Width=365;container.Effect=Shadow();
+            _busy.Children.Add(container);_busy.Background=B("Shade");_busy.Visibility=Visibility.Visible;
+        };
+        if(!_preview && label.Length>0)wait.Start();
+        try
+        {
+            await work(cts.Token);
+            if(dismiss)Dismiss();
+            if(success!=null)Notify(success);
+        }
+        catch(Exception e) {Report(e);}
+        finally
+        {
+            wait.Stop();_busy.Visibility=Visibility.Collapsed;_busy.Children.Clear();_operation=null;_busyProgress=null;
+            _shell.IsEnabled=true;_dialog.IsEnabled=true;
+        }
+    }
+    static DropShadowEffect Shadow()=>new(){Color=Dark?Colors.Black:Color.FromRgb(46,68,105),Opacity=.15,BlurRadius=30,ShadowDepth=7};
+    void Modal(string title,FrameworkElement contents,Action? submit=null,string accept="确定",double width=480,
+        string? subtitle=null,bool danger=false,Action? closing=null,UIElement? leftFooter=null,FrameworkElement? focus=null)
+    {
+        if(_dialog.Visibility==Visibility.Visible)Dismiss();
+        _message.Visibility=Visibility.Collapsed;
+        _dialog.Children.Clear();
+        _dialog.Background=B("Shade");
+        _dialog.Visibility=Visibility.Visible;
+        _dialogDefault=submit;
+        _onDismiss=closing;
+        var heading=Columns("* auto",T(title,18,"Ink",true),IBtn("close","关闭",Dismiss).M(right:-6));
+        var top=VStack(heading,subtitle==null?null:P(subtitle,12.8,"Muted").M(top:5)).M(bottom:18);
+        Grid? actions=null;
+        if(submit!=null)
+        {
+            actions=Columns("* auto",leftFooter,HStack(Btn("取消",Dismiss,style:"ghost",inset:18).M(right:8),
+                Btn(accept,submit,style:danger?"danger":"primary",inset:20))).M(top:22);
+        }
+        var frame=Card(Rows("auto * auto",top,Scroll(contents),actions),new Thickness(25,19,25,23),18).At(Horizontal.Center);
+        frame.Width=width;
+        frame.MaxWidth=Math.Max(400,(ActualWidth>0?ActualWidth:Width)-60);
+        frame.MaxHeight=Math.Max(340,(ActualHeight>0?ActualHeight:Height)-58);
+        frame.Effect=Shadow();
+        _dialog.Children.Add(frame);
+        KeyboardNavigation.SetTabNavigation(frame,KeyboardNavigationMode.Cycle);
+        _shell.IsHitTestVisible=false;
+        if(!_preview)Dispatcher.BeginInvoke(DispatcherPriority.Input,()=>
+        {
+            if(frame.IsVisible)
+            {
+                if(focus!=null)focus.Focus();
+                else frame.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+            }
+        });
+    }
+    void Dismiss()
+    {
+        _dialogDefault=null;_dialog.Visibility=Visibility.Collapsed;
+        _dialog.Children.Clear();_shell.IsHitTestVisible=true;
+        var close=_onDismiss;_onDismiss=null;close?.Invoke();
+    }
+    void Ask(string title,string body,string accept,Action execute,bool danger=false)
+        =>Modal(title,P(body,14,"Sub"),()=>{Dismiss();execute();},accept,430,danger:danger);
+
+    void ToggleConnection()
+    {
+        if(!_ready||_operation!=null)return;
+        if(C.Connected||C.Recovering) Run(_=>C.Disconnect(),"正在断开连接");
+        else _=ConnectFlow(true);
+    }
+    async Task ConnectFlow(bool interactive)
+    {
+        if(C.Active==null)
+        {
+            if(interactive){BringBack();ProfileDialog();}
+            return;
+        }
+        if(C.Prefs.Transport==Transport.Tun&&C.NeedsTunnelSetup)
+        {
+            if(!interactive){ Notify("首次使用虚拟网卡请先安装服务，已暂缓自动连接。",true);return; }
+            BringBack();
+            ServiceDialog(false,C.Connect);
+            return;
+        }
+        if(interactive&&C.Prefs.Transport==Transport.SystemProxy)
+        {
+            try
+            {
+                if(C.Proxy.HasExternalProxy)
+                {
+                    BringBack();
+                    Ask("切换系统代理","系统当前已有代理或自动配置脚本。连接时将临时切换到 OneClash，断开时会尝试恢复原设置。","继续连接",
+                        ()=>Run(C.Connect,"正在启动 Mihomo"));
+                    return;
+                }
+            }
+            catch(Exception e){Report(e);return;}
+        }
+        await RunAsync(C.Connect,"正在启动 Mihomo");
+    }
+    void SelectTransport(Transport transport)
+    {
+        if(C.Prefs.Transport==transport||_operation!=null)return;
+        Task Change(CancellationToken t)=>C.Customize(C.Prefs with{Transport=transport},t);
+        void Apply()=>Run(Change,"正在切换接入方式");
+        if(C.Connected&&transport==Transport.Tun&&C.NeedsTunnelSetup)
+        {
+            BringBack();
+            ServiceDialog(false,Change);
+            return;
+        }
+        if(C.Connected&&transport==Transport.SystemProxy)
+        {
+            try
+            {
+                if(C.Proxy.HasExternalProxy)
+                {
+                    BringBack();
+                    Ask("切换系统代理","Windows 已配置其他代理。继续后将暂时替换，断开时尝试还原。","继续切换",Apply);
+                    return;
+                }
+            }
+            catch(Exception e){Report(e);return;}
+        }
+        Apply();
+    }
+    void SelectMode(Routing mode)
+    {
+        if(C.Prefs.Mode==mode)return;
+        Run(t=>C.Customize(C.Prefs with {Mode=mode},t),"切换代理模式");
+    }
+    void CommandPalette()
+    {
+        var filter=EditBox();
+        var results=VStack();Button? first=null;
+        var commands=new List<(string Name,string Icon,string Hint,Action Action)>{
+            (C.Connected?"断开连接":"开始连接","power",Hint(ShortcutAction.Toggle),ToggleConnection),
+            ("添加订阅","add",Hint(ShortcutAction.Add),()=>ProfileDialog()),("导入文件","folder",Hint(ShortcutAction.Import),PickLocal),
+            ("更新全部订阅","refresh",_current==Section.Profiles?Hint(ShortcutAction.Refresh):"",RefreshAll),
+            ("测试当前组延迟","speed",_current==Section.Nodes?Hint(ShortcutAction.Test):"",()=>{Go(Section.Nodes);TestGroup();}),
+            ("复制 HTTP 代理地址","copy",Hint(ShortcutAction.CopyAddress),()=>Copy("http://127.0.0.1:"+C.Prefs.Port)),
+            ("复制终端代理命令","terminal","",CopyTerminal),
+            ("切换明暗主题",Dark?"sun":"moon",Hint(ShortcutAction.Theme),()=>ChangeTheme(Dark?Appearance.Light:Appearance.Dark)),
+            ("键盘快捷键","command",Hint(ShortcutAction.EditKeys),Shortcuts)
+        };
+        commands.AddRange(Areas.Select(a=>("前往"+a.Label,a.Icon,NavigationHint(a.Key),(Action)(()=>Go(a.Key)))));
+        commands.AddRange(Modes.Select(m=>("切换到"+m.Label+"模式","rules",Hint(ShortcutMap.ForMode(m.Key)),(Action)(()=>SelectMode(m.Key)))));
+        commands.AddRange(Transports.Select(m=>("使用"+m.Label,"device",Hint(ShortcutMap.ForTransport(m.Key)),(Action)(()=>SelectTransport(m.Key)))));
+        void Draw()
+        {
+            string q=filter.Text.Trim();
+            results.Children.Clear();first=null;
+            var options=commands.Where(x=>x.Name.Contains(q,StringComparison.OrdinalIgnoreCase)).ToList();
+            if(q.Length>0 && C.Catalog.PreferredGroup(C.Prefs.Mode) is {} group && C.Catalog.Nodes.TryGetValue(group,out var g))
+                options.AddRange(g.Members.Where(n=>n.Contains(q,StringComparison.OrdinalIgnoreCase)).Take(12)
+                    .Select(n=>(n,"nodes","切换节点",(Action)(()=>Run(t=>C.Choose(group,n,t),"正在切换节点")))));
+            foreach(var option in options.Take(30))
+            {
+                var active=first==null;
+                var btn=Click(Columns("auto * auto",Icon(option.Icon,17,active?"Accent":"Muted").M(right:10),
+                    T(option.Name,13.5,active?"Accent":"Ink"),T(option.Hint,12,"Muted")),
+                    ()=>{Dismiss();option.Action();},active?"Selected":"Clear",height:38,padding:Pad(10));
+                results.Children.Add(btn);first??=btn;
+            }
+            if(first==null)results.Children.Add(T("没有匹配的操作或节点",13,"Muted").M(10,14,0,14));
+        }
+        filter.TextChanged+=(_,_)=>Draw();
+        filter.PreviewKeyDown+=(_,e)=>
+        {
+            if(e.Key==Key.Enter && first!=null){first.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));e.Handled=true;}
+            else if(e.Key==Key.Down){first?.Focus();e.Handled=true;}
+        };
+        Draw();
+        var list=Scroll(results);list.Height=300;
+        Modal("快捷操作",VStack(InputWithHint(filter,"搜索功能或当前组节点",true).M(bottom:12),list),width:490,focus:filter);
+    }
+    void CopyTerminal()
+    {
+        var url="http://127.0.0.1:"+C.Prefs.Port;
+        Copy($"$env:HTTP_PROXY='{url}'; $env:HTTPS_PROXY='{url}'; $env:ALL_PROXY='socks5://127.0.0.1:{C.Prefs.Port}'","已复制 PowerShell 代理命令");
+    }
+}

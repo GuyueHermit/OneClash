@@ -1,0 +1,47 @@
+#requires -Version 7.2
+[CmdletBinding()]
+param([switch]$SourceArchive,[switch]$Standalone,[switch]$Arm64)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$project = Split-Path -Parent $PSScriptRoot
+$version = ([xml](Get-Content -LiteralPath (Join-Path $project 'src\OneClash.csproj') -Raw)).Project.PropertyGroup.Version
+$output = Join-Path $project "artifacts\$version"
+$files = @('win-x64/OneClash.exe')
+if ($Standalone) { $files += 'self-contained/OneClash.exe' }
+if ($Arm64) { $files += 'win-arm64/OneClash.exe' }
+if ($SourceArchive) {
+    $name = "OneClash-$version-source.zip"
+    $archive = Join-Path $output $name
+    $temp = $archive + '.' + [Guid]::NewGuid().ToString('N') + '.part'
+    $entries = @('README.md','THIRD-PARTY.md','.gitignore','global.json','assets/mark.png','assets/OneClash.ico','assets/breeze.png','assets/mascot.png')
+    $entries += 'vendor/update-key.txt','tests/OneVPN.example.yaml'
+    foreach ($folder in @('src','tests','tools','vendor','android','docs')) {
+        if (!(Test-Path -LiteralPath (Join-Path $project $folder))) { continue }
+        foreach ($file in (Get-ChildItem -LiteralPath (Join-Path $project $folder) -File -Recurse)) {
+            $entry = [IO.Path]::GetRelativePath($project,$file.FullName).Replace('\','/')
+            if ($entry -match '/(bin|obj)/') { continue }
+            if ($entry -match '^(android|tests/mobile)/.+\.(c|java|xml)$' -or
+                $entry -match '^docs/(desktop|phone|tablet|nodes)\.png$' -or
+                $entry -match '^(src|tests|tools)/.+(\.cs|\.csproj|\.xaml|\.ps1|\.manifest|\.lock\.json)$' -or
+                $entry -match '^vendor/(LICENSE|NOTICES)-[^/]+\.txt$') { $entries += $entry }
+        }
+    }
+    $zip = [IO.Compression.ZipFile]::Open($temp,[IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($entry in ($entries | Sort-Object -Unique)) {
+            $file = Join-Path $project $entry
+            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,$file,"OneClash/$entry",[IO.Compression.CompressionLevel]::Optimal) | Out-Null
+        }
+    } finally { $zip.Dispose() }
+    [IO.File]::Move($temp,$archive,$true)
+    $files += $name
+    $coreSource = 'mihomo-v1.19.36-source.zip'
+    if ([IO.File]::Exists((Join-Path $output $coreSource))) { $files += $coreSource }
+}
+$hashes = foreach ($entry in $files) {
+    $digest = (Get-FileHash -LiteralPath (Join-Path $output $entry) -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$digest  $entry"
+}
+$hashes | Set-Content -LiteralPath (Join-Path $output 'SHA256SUMS.txt') -Encoding ascii
+$hashes

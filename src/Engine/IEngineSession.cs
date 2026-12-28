@@ -1,0 +1,20 @@
+namespace OneClash.Engine;
+
+internal interface IEngineSession : IAsyncDisposable
+{
+    Catalog Catalog { get; }
+    int ProcessId { get; }
+    bool Alive { get; }
+    bool Probe { get; }
+    event Action<IEngineSession>? Exited;
+    Task Reload(Profile profile,Preferences settings,CancellationToken ct);
+    Task ChangeMode(Routing mode,CancellationToken ct);
+    Task Select(string group,string name,CancellationToken ct);
+    Task Drop(string? id,CancellationToken ct);
+    Task RefreshProvider(string name,bool rules,CancellationToken ct);
+    Task Flush(bool fake,CancellationToken ct);
+    Task UpdateGeo(CancellationToken ct);
+    Task<string[]> Resolve(string host,CancellationToken ct);
+    Task<Catalog> Nodes(CancellationToken ct);
+    Task<Traffic> Stats(bool details,CancellationToken ct);
+}

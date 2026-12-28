@@ -1,0 +1,127 @@
+package app.oneclash.fixture;
+
+import android.app.Activity;
+import android.os.*;
+import android.content.*;
+import android.net.*;
+import android.widget.TextView;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.util.Log;
+import java.io.*;
+import java.net.*;
+import java.util.*;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+
+// Independent test APK. Never included in the client. Loopback listeners and
+// an explicitly VPN-bound, reserved documentation IP test destination only.
+public class Fixture extends Activity {
+    public static class Work extends android.app.Service {
+        @Override public void onCreate(){
+            super.onCreate();
+            getSystemService(android.app.NotificationManager.class).createNotificationChannel(
+                new android.app.NotificationChannel("fixture","Test",android.app.NotificationManager.IMPORTANCE_LOW));
+            startForeground(7,new android.app.Notification.Builder(this,"fixture").setSmallIcon(android.R.drawable.ic_menu_info_details)
+                .setContentTitle("OneClash emulator traffic fixture").build());
+        }
+        public IBinder onBind(Intent i){return null;}
+    }
+    static final String LABEL="OneClashFixture";
+    static final ExecutorService jobs=Executors.newCachedThreadPool();
+    static final AtomicInteger started=new AtomicInteger();
+    static byte[] profile(boolean other){
+        String name=other?"alternate-set":"onevpn-domestic";
+        String data="proxies:\n"+
+            "  - {name: 回环节点 A, type: http, server: 127.0.0.1, port: 18901}\n"+
+            "  - {name: 回环节点 B, type: http, server: 127.0.0.1, port: 18902}\n"+
+            "proxy-groups:\n  - {name: 手动选择, type: select, proxies: [回环节点 A, 回环节点 B, DIRECT]}\n"+
+            "rule-providers:\n  "+name+": {type: inline, behavior: domain, payload: [domestic.invalid]}\n"+
+            "dns:\n  enable: true\n  nameserver: [1.1.1.1]\n  nameserver-policy:\n    \"rule-set:"+name+"\": [1.1.1.1]\n"+
+            "rules:\n  - RULE-SET,"+name+",DIRECT\n  - MATCH,手动选择\n";
+        return data.getBytes(StandardCharsets.UTF_8);
+    }
+    static void serve(int port){
+        try(ServerSocket server=new ServerSocket(port,32,InetAddress.getByName("127.0.0.1"))){
+            Log.i(LABEL,"ready "+port);
+            for(;;){
+                Socket s=server.accept();
+                jobs.execute(()->{
+                    try(Socket client=s){
+                        client.setSoTimeout(15000);
+                        BufferedReader reader=new BufferedReader(new InputStreamReader(client.getInputStream()));
+                        String first=reader.readLine();
+                        if(first==null)return;
+                        String line;
+                        while((line=reader.readLine())!=null&&!line.isEmpty()){}
+                        // Simulate the tunnel locally. Never dial the actual target.
+                        if(first.startsWith("CONNECT ")){
+                            if(!first.startsWith("CONNECT 192.0.2.14:80 ")&&!first.startsWith("CONNECT 127.0.0.1:18899 "))return;
+                            client.getOutputStream().write("HTTP/1.1 200 Connection established\r\n\r\n".getBytes());
+                            client.getOutputStream().flush();
+                            first=reader.readLine();if(first==null)return;
+                            while((line=reader.readLine())!=null&&!line.isEmpty()){}
+                        }
+                        String uri=first.split(" ")[1];
+                        boolean delay=uri.endsWith("/delay"),hold=uri.endsWith("/hold"),payload=uri.endsWith("/payload");
+                        if(delay||hold||payload||port==18899)
+                            Log.i(LABEL,"received "+port+" "+(delay?"delay":hold?"hold":payload?"payload":"subscription"));
+                        if(hold)Thread.sleep(35000);
+                        byte[] data=port==18899?profile(uri.endsWith("/b")):delay?new byte[0]:payload?new byte[1024*1024]:("verified "+port).getBytes();
+                        String header="HTTP/1.1 "+(delay?"204 No Content":"200 OK")+"\r\nContent-Type: text/plain\r\nContent-Length: "+data.length+"\r\nConnection: close\r\n\r\n";
+                        client.getOutputStream().write(header.getBytes());
+                        if(!first.startsWith("HEAD"))client.getOutputStream().write(data);
+                        client.getOutputStream().flush();
+                    }catch(Exception e){Log.w(LABEL,"response failed "+e.getClass().getSimpleName());}
+                });
+            }
+        }catch(Exception e){Log.e(LABEL,"socket "+port+" failed");}
+    }
+    @Override public void onCreate(Bundle saved){
+        super.onCreate(saved);startForegroundService(new Intent(this,Work.class));
+        LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(42,220,42,40);
+        TextView view=new TextView(this);view.setText("OneClash Android loopback integration test");root.addView(view);
+        for(String suffix:new String[]{"a","b","invalid"}){
+            Button button=new Button(this);button.setText("Import fixture "+suffix);
+            button.setOnClickListener(v->{
+                String link=suffix.equals("invalid")?"file:///nonexistent":"http://127.0.0.1:18899/"+suffix;
+                Uri uri=Uri.parse("oneclash://install-config").buildUpon().appendQueryParameter("url",link)
+                    .appendQueryParameter("name",suffix.equals("a")?"OneVPN":"Second").build();
+                startActivity(new Intent(Intent.ACTION_VIEW,uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            });
+            root.addView(button);
+        }
+        setContentView(root);
+        if(started.getAndIncrement()==0)for(int port:new int[]{18899,18901,18902})jobs.execute(()->serve(port));
+        onNewIntent(getIntent());
+    }
+    @Override protected void onNewIntent(Intent i){
+        super.onNewIntent(i);
+        String path=i.getStringExtra("path");
+        if(path==null||!(path.equals("hold")||path.equals("payload")||path.equals("mixed")))return;
+        jobs.execute(()->{
+            try{
+                ConnectivityManager cm=getSystemService(ConnectivityManager.class);
+                Network net=cm.getActiveNetwork();
+                if(net==null||!cm.getNetworkCapabilities(net).hasTransport(NetworkCapabilities.TRANSPORT_VPN))throw new IOException("no VPN");
+                int beats="mixed".equals(path)?64:1;
+                for(int j=0;j<beats;j++){
+                    if("mixed".equals(path)&&j%7==0){SystemClock.sleep(1000);continue;}
+                    String endpoint="mixed".equals(path)?"payload":path;
+                    for(int k=0;k<("mixed".equals(path)?1+(j*7%4):1);k++){
+                        HttpURLConnection h=(HttpURLConnection)new URL("http://192.0.2.14/"+endpoint).openConnection(java.net.Proxy.NO_PROXY);
+                        h.setConnectTimeout(10000);h.setReadTimeout(45000);h.setInstanceFollowRedirects(false);
+                        try(InputStream in=h.getInputStream()){
+                            byte[] buf=new byte[16384];int len=0;
+                            for(int n;(n=in.read(buf))!=-1;)len+=n;
+                            if(beats==1||j%10==1)Log.i(LABEL,"PASS "+endpoint+" length="+len);
+                        }finally{h.disconnect();}
+                    }
+                    if(beats>1)SystemClock.sleep(950);
+                }
+            }catch(Exception e){Log.e(LABEL,"FAIL "+path+" "+e,e);}
+        });
+    }
+}

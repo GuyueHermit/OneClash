@@ -1,0 +1,197 @@
+using System.Diagnostics;
+using System.IO;
+using System.IO.Pipes;
+using System.Net;
+using System.Net.Http;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using OneClash.Engine;
+
+namespace OneClash.Tests;
+
+internal static partial class Program
+{
+    static async Task CheckTunnel(Vault vault)
+    {
+        using var identity=WindowsIdentity.GetCurrent();
+        var sid=identity.User!;
+        Expect(TunService.AccountAllowed(sid)&&!TunService.AccountAllowed(new SecurityIdentifier(WellKnownSidType.WorldSid,null)),
+            "installation accepts the user SID and rejects Everyone");
+        var damage=new RawSecurityDescriptor("D:(A;;GA;;;SY)(A;;GA;;;BA)");
+        var buffer=new byte[damage.BinaryLength];damage.GetBinaryForm(buffer,0);
+        var update=TunService.AddStartPermission(buffer,sid);
+        var allowed=update.DiscretionaryAcl!.OfType<CommonAce>().Single(x=>x.SecurityIdentifier==sid);
+        Expect(allowed.AccessMask==0x14&&allowed.AceQualifier==AceQualifier.AccessAllowed,"owner gets SCM start and query only");
+        var req=TunService.Request(false,@"C:\Example Folder\OneClash.exe",sid.Value);
+        Expect(req.Verb=="runas"&&req.Arguments=="--tun-install "+sid.Value&&!req.Arguments.Contains("restart"),"only the installation action asks for elevation");
+        Expect(TunService.Request(true,req.FileName,sid.Value).Arguments=="--tun-uninstall "+sid.Value,"uninstall is a separate explicit action");
+        using var upstream=new LocalServer();
+        var settings=new Preferences{Transport=Transport.Tun,Port=WindowsIntegration.FreePort(),TestUrl=upstream.Url+"/delay"};
+        var profile=Single($$"""
+            proxies:
+              - {name: "节点 A", type: http, server: 127.0.0.1, port: {{upstream.Port}}}
+              - {name: "节点 B", type: http, server: 127.0.0.1, port: {{upstream.Port}}}
+            proxy-groups:
+              - {name: "手动", type: select, proxies: ["节点 A","节点 B"]}
+            rules:
+              - MATCH,手动
+            """) with {Url="https://subscription.invalid/never-send-this",Previous="never-send-previous",Selection=new(){{"手动","节点 B"}}};
+        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(65));
+        var ct=limit.Token;
+        var start=TunnelInput.From(profile,settings);
+        await Reject(()=>Task.Run(()=>(start with{Settings=settings with{Transport=Transport.Local}}).AsProfile()),"service rejects a non-TUN launch");
+        await Reject(()=>Task.Run(()=>(start with{Settings=settings with{TunStack="bogus"}}).AsProfile()),"service enforces the allowed tunnel stacks");
+        using(var stream=new MemoryStream())
+        {
+            await TunProtocol.Write(stream,new TunRequest("start",start),ct);
+            string text=System.Text.Encoding.UTF8.GetString(stream.ToArray());
+            Expect(!text.Contains("never-send")&&!text.Contains("subscription.invalid"),"request excludes subscription URL and previous revisions");
+        }
+        bool large=false;
+        try {await TunProtocol.Read<TunRequest>(new MemoryStream([255,255,255,127]),ct);}
+        catch(InvalidDataException){large=true;}
+        Expect(large,"oversized control frames are refused before allocating their payload");
+
+        int launches=0;
+        var pkg=new CorePackage(vault);
+        async Task<CoreSession> LocalOnly(Journal log,Profile p,Preferences config,CancellationToken token)
+        {
+            // Real pipe and real core. Only the OS-facing transport is stubbed.
+            if(config.Transport!=Transport.Tun)throw new InvalidOperationException("Expected TUN request");
+            launches++;
+            return await CoreSession.Start(pkg,vault,log,p,config with{Transport=Transport.Local,AllowLan=false},false,token);
+        }
+        {
+            string name="OneClash.Check."+Guid.NewGuid().ToString("N");
+            using var check=TunBroker.Listen(name,sid);
+            var opening=check.WaitForConnectionAsync(ct);
+            using var test=TunService.NewPipe(name);
+            await test.ConnectAsync(3000,ct);await opening;
+            var handshake=TunBroker.Serve(check,sid,LocalOnly,ct);
+            await TunService.VerifyVersion(test,ct);
+            await handshake;
+            Expect(launches==0,"service post-install check succeeds without sending a profile or starting a core");
+        }
+        for(int iteration=0;iteration<3;iteration++)
+        {
+            string name="OneClash.Test."+Guid.NewGuid().ToString("N");
+            using var listener=TunBroker.Listen(name,sid);
+            async Task Accept()
+            {
+                await listener.WaitForConnectionAsync(ct);
+                await TunBroker.Serve(listener,sid,LocalOnly,ct);
+                listener.Disconnect();
+            }
+            var handling=Accept();
+            using var pipe=TunService.NewPipe(name);
+            await pipe.ConnectAsync(3000,ct);
+            Expect(TunService.IsPeer(pipe,(uint)Environment.ProcessId)&&!TunService.IsPeer(pipe,uint.MaxValue),"named pipe verifies the actual server PID");
+            await using var client=await TunSession.Start(pipe,new Journal(),profile,settings,ct);
+            Expect(client.Alive&&client.Catalog.CurrentNode(Routing.Rule)=="节点 B","independent service session restores user selection");
+            if(iteration==0)
+            {
+                await client.Select("手动","节点 A",ct);
+                Expect((await client.Nodes(ct)).CurrentNode(Routing.Rule)=="节点 A","service supports explicit proxy switching");
+                await Reject(()=>client.Select("手动","不存在",ct),"unknown proxy denied without dropping service session");
+                await client.ChangeMode(Routing.Global,ct);
+                await client.ChangeMode(Routing.Rule,ct);
+                using var http=new HttpClient(new SocketsHttpHandler{Proxy=new WebProxy("http://127.0.0.1:"+settings.Port),UseProxy=true});
+                var payload=await http.GetByteArrayAsync("http://broker-test.invalid/payload",ct);
+                var stats=await client.Stats(true,ct);
+                Expect(payload.Length==1048576&&stats.Down>0,"service communication with real proxy traffic and counters");
+                await Task.WhenAll(Enumerable.Range(0,9).Select(_=>client.Stats(false,ct)));
+                Expect(client.Alive,"concurrent UI commands remain serialized");
+                await client.DisposeAsync();
+            }
+            else if(iteration==1)
+            {
+                pipe.Dispose();
+            }
+            else
+            {
+                var notice=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                client.Exited+=_=>notice.TrySetResult();
+                using var core=Process.GetProcessById(client.ProcessId);
+                core.Kill();
+                await notice.Task.WaitAsync(TimeSpan.FromSeconds(5),ct);
+                Expect(!client.Alive,"service notifies the client after a core crash");
+            }
+            await handling.WaitAsync(TimeSpan.FromSeconds(7),ct);
+            Expect(WindowsIntegration.PortAvailable(settings.Port),iteration switch {
+                0=>"service disconnect releases the listener before acknowledgement",
+                1=>"unexpected pipe closure tears down the engine",
+                _=>"a crashed service session releases resources"});
+        }
+        Expect(launches==3,"connect, disconnect and reconnect use one desktop process");
+
+        // An invalid operation cannot start a core or dispatch a control API request.
+        string isolated="OneClash.Test."+Guid.NewGuid().ToString("N");
+        using var invalid=TunBroker.Listen(isolated,sid);
+        var pending=invalid.WaitForConnectionAsync(ct);
+        using var caller=TunService.NewPipe(isolated);
+        await caller.ConnectAsync(3000,ct); await pending;
+        var serving=TunBroker.Serve(invalid,sid,LocalOnly,ct);
+        await TunProtocol.Write(caller,new TunRequest("unsupported"),ct);
+        var response=await TunProtocol.Read<TunReply>(caller,ct);
+        Expect(response.Error!=null&&launches==3,"invalid command is refused without launching an executable");
+        await serving;
+
+        // Exercise the actual Client transition logic over the pipe. Only the
+        // OS proxy backend and the adapter itself are replaced with test peers.
+        var fake=new FakeInternet{Current=new(1,"","","")};
+        var original=fake.Read();
+        var proxy=settings with{Transport=Transport.SystemProxy};
+        vault.Save(new ClientState{Settings=proxy}.Put(profile with{Url="",Previous=""},true));
+        var servingTasks=new List<Task>();
+        bool fail=true;
+        async Task<TunSession> Launch(Journal log,Profile p,Preferences prefs,CancellationToken cancel)
+        {
+            Expect(fake.Read()==original&&WindowsIntegration.PortAvailable(prefs.Port),
+                "system proxy is restored and its listener released before the service is contacted");
+            if(fail)throw new UserError("simulated service unavailable");
+            string channel="OneClash.Switch."+Guid.NewGuid().ToString("N");
+            var listener=TunBroker.Listen(channel,sid);
+            async Task Accept()
+            {
+                using(listener)
+                {
+                    await listener.WaitForConnectionAsync(ct);
+                    await TunBroker.Serve(listener,sid,LocalOnly,ct);
+                }
+            }
+            servingTasks.Add(Accept());
+            var pipe=TunService.NewPipe(channel);
+            try
+            {
+                await pipe.ConnectAsync(3000,cancel);
+                return await TunSession.Start(pipe,log,p,prefs,cancel);
+            }
+            catch {pipe.Dispose();throw;}
+        }
+        await using var app=new Client(vault,fake,Launch);
+        await app.Initialize();await app.Connect(ct);
+        Expect(fake.Read().Enabled&&app.Proxy.Active&&app.Runtime is CoreSession,"system transport owns exactly one proxy lease");
+        await Reject(()=>app.Customize(settings,ct),"unavailable service reports a failed switch");
+        Expect(app.Connected&&app.Proxy.OwnsCurrent()&&app.Prefs.Transport==Transport.SystemProxy&&app.Runtime is CoreSession,
+            "a failed switch restores the previous running proxy");
+        fail=false;
+        await app.Customize(settings,ct);
+        Expect(app.Connected&&app.Runtime is TunSession&&!app.Proxy.Active&&fake.Read()==original&&app.Prefs.Transport==Transport.Tun,
+            "the TUN session cannot coexist with an active system proxy lease");
+        int tunnelPid=app.Runtime!.ProcessId;
+        await app.TestNodes(["节点 A"],ct);
+        Expect(app.Latencies["节点 A"]>0&&app.Runtime.ProcessId==tunnelPid&&app.Catalog.CurrentNode(Routing.Rule)=="节点 B",
+            "measuring another node leaves the service session and selected node intact");
+        await app.Disconnect();
+        Expect(!app.Connected&&!app.Proxy.Active&&WindowsIntegration.PortAvailable(settings.Port),"TUN disconnect leaves both transports inactive");
+        await app.Connect(ct);
+        Expect(app.Runtime is TunSession&&app.Connected&&!app.Proxy.Active&&app.Prefs.Transport==Transport.Tun,
+            "one connect action reuses the installed service after disconnect");
+        await app.Customize(proxy,ct);
+        await Task.WhenAll(servingTasks).WaitAsync(TimeSpan.FromSeconds(6),ct);
+        Expect(app.Runtime is CoreSession&&app.Proxy.OwnsCurrent()&&app.Prefs.Transport==Transport.SystemProxy&&
+            app.Catalog.CurrentNode(Routing.Rule)=="节点 B","switching back waits for tunnel shutdown and keeps the manual node");
+        await app.Disconnect();
+        Expect(fake.Read()==original&&!app.Proxy.Active&&!app.Connected,"no handler or proxy left over after the round trip");
+    }
+}

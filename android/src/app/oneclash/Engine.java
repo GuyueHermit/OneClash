@@ -1,0 +1,168 @@
+package app.oneclash;
+
+import android.content.Context;
+import android.net.Uri;
+import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
+import java.io.*;
+import java.net.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.*;
+import org.json.*;
+import static app.oneclash.Util.*;
+
+final class Engine implements AutoCloseable {
+    final int port;
+    private final String secret;
+    private final int pid;
+    private int status=-2;
+    private volatile String detail="";
+    private volatile boolean tunFailure;
+    private final CountDownLatch outputDone=new CountDownLatch(1);
+    volatile Config.Index index;
+    private final AtomicReference<IOException> writeError=new AtomicReference<>();
+
+    private Engine(Context c,File dir,Profile p,Store.State prefs,ParcelFileDescriptor tunnel,boolean check)throws Exception{
+        if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException();
+        if(check)port=0;
+        else try(ServerSocket reserve=new ServerSocket(0,1,InetAddress.getByName("127.0.0.1"))){port=reserve.getLocalPort();}
+        secret=nonce();index=p.index;
+        byte[] data=Config.build(p,prefs,port,secret,tunnel!=null);
+        File bin=new File(c.getApplicationInfo().nativeLibraryDir,"libmihomo.so");
+        if(!bin.canExecute())throw new Problem("系统未解压对应架构内核，请安装通用版 APK");
+        final ParcelFileDescriptor[] config,logs;
+        // Serialize pipe creation and fork, including concurrent probes.
+        synchronized(Native.class){
+            config=ParcelFileDescriptor.createPipe();
+            try{logs=ParcelFileDescriptor.createPipe();}
+            catch(Throwable e){config[0].close();config[1].close();throw e;}
+            try {
+                pid=Native.start(bin.getAbsolutePath(),dir.getAbsolutePath(),config[0].getFd(),config[1].getFd(),
+                    logs[0].getFd(),logs[1].getFd(),tunnel==null?-1:tunnel.getFd(),check);
+                if(pid<=1)throw new Problem("设备无法启动内核");
+            }catch(Throwable e){
+                config[1].close();logs[0].close();throw e;
+            }finally{config[0].close();logs[1].close();}
+        }
+        new Thread(()->drain(logs[0]),"OneClash-log").start();
+        new Thread(()->{
+            try(OutputStream writer=new ParcelFileDescriptor.AutoCloseOutputStream(config[1])){writer.write(data);}
+            catch(IOException e){writeError.set(e);}
+            finally{Arrays.fill(data,(byte)0);}
+        },"OneClash-config").start();
+    }
+    private void drain(ParcelFileDescriptor fd){
+        try(BufferedReader reader=new BufferedReader(new InputStreamReader(new ParcelFileDescriptor.AutoCloseInputStream(fd)))){
+            String s;
+            while((s=reader.readLine())!=null){
+                String lower=s.toLowerCase(Locale.ROOT);
+                // Do not keep raw logs. They can include URLs, credentials, server names or file paths.
+                if(lower.contains("not found rule-set"))detail="订阅引用了缺失的规则集";
+                else if(lower.contains("unsupported proxy")||lower.contains("unsupport proxy"))detail="订阅含当前内核不支持的节点";
+                else if(lower.contains("proxy")&&lower.contains("not found"))detail="规则或分组引用了不存在的节点";
+                else if(lower.contains("geo")&&(lower.contains("error")||lower.contains("failed")))detail="无法获取地理规则库，请检查网络";
+                else if(lower.contains("tun")&&(lower.contains("start tun listening error")||lower.contains("start tun listener error")||lower.contains("create tun failed")||
+                    lower.contains("start tun listener failed")||lower.contains("start tun error"))){
+                    tunFailure=true;detail="VPN 设备初始化失败";
+                }
+                else if(lower.contains("parse config")&&detail.isEmpty())detail="配置校验失败，请检查节点、DNS 与规则";
+                else if(lower.contains("panic:"))detail="内核在此设备上异常退出";
+            }
+        }catch(IOException ignored){}finally{outputDone.countDown();}
+    }
+    private synchronized int reap(int signal){
+        if(status==-2)status=Native.reap(pid,signal);
+        return status;
+    }
+    boolean alive(){return reap(0)==-2&&!tunFailure;}
+    private Problem failure()throws InterruptedException{
+        outputDone.await(150,TimeUnit.MILLISECONDS);
+        if(!detail.isEmpty())return new Problem(detail);
+        if(status==126)return new Problem("设备未允许执行已安装的内核，请尝试通用版");
+        return new Problem("内核未能启动，请检查配置或设备兼容性（"+status+"）");
+    }
+    static void validate(OneClash app,Profile p,Store.State state)throws Exception{
+        p.index=Config.index(p);
+        try(Engine child=new Engine(app,app.store.dir(p.id,"check"),p,state,null,true)){
+            long end=SystemClock.elapsedRealtime()+45000;
+            while(child.reap(0)==-2){
+                if(SystemClock.elapsedRealtime()>end)throw new Problem("校验配置超时，请检查规则库或网络");
+                Thread.sleep(45);
+            }
+            if(child.status!=0||child.writeError.get()!=null)throw child.failure();
+        }
+    }
+    static Engine start(OneClash app,Profile p,Store.State state,ParcelFileDescriptor tunnel)throws Exception{
+        if(p.index==null)throw new Problem("此配置需要重新导入");
+        Engine core=new Engine(app,app.store.dir(p.id,tunnel==null?"probe":"main"),p,state,tunnel,false);
+        try{
+            long end=SystemClock.elapsedRealtime()+48000;
+            while(true){
+                if(!core.alive())throw core.failure();
+                if(SystemClock.elapsedRealtime()>end)throw new Problem("内核就绪超时，请检查订阅资源下载");
+                try{
+                    if(core.get("/version",1600).optString("version").contains(CORE.substring(1))){
+                        JSONObject result=core.get("/proxies",3000).getJSONObject("proxies");
+                        if(result.length()>0){
+                            core.index=Config.live(p.index,result);
+                            break;
+                        }
+                    }
+                }catch(IOException ignored){}
+                Thread.sleep(120);
+            }
+            if(tunnel!=null&&!core.get("/configs",5000).getJSONObject("tun").optBoolean("enable"))
+                throw new Problem("内核未启用 VPN 接口");
+            Map<String,String> choices=new LinkedHashMap<>(p.selected);
+            choices.putIfAbsent("GLOBAL",core.index.primary());
+            for(Map.Entry<String,String> kv:choices.entrySet()){
+                Config.Node group=core.index.nodes.get(kv.getKey());
+                if(group!=null&&group.manual&&group.members.contains(kv.getValue())&&!kv.getValue().equals(group.now))
+                    core.select(kv.getKey(),kv.getValue());
+            }
+            if(!core.alive())throw core.failure();
+            return core;
+        }catch(Throwable e){core.close();throw e;}
+    }
+    private JSONObject request(String method,String path,JSONObject body,int timeout)throws Exception{
+        if(!alive())throw new Problem("内核已断开");
+        HttpURLConnection c=(HttpURLConnection)new URL("http://127.0.0.1:"+port+path).openConnection(Proxy.NO_PROXY);
+        try{
+            c.setConnectTimeout(1400);c.setReadTimeout(timeout);c.setUseCaches(false);c.setInstanceFollowRedirects(false);
+            c.setRequestMethod(method);c.setRequestProperty("Authorization","Bearer "+secret);
+            if(body!=null){
+                byte[] payload=bytes(body.toString());c.setRequestProperty("Content-Type","application/json");
+                c.setDoOutput(true);c.setFixedLengthStreamingMode(payload.length);
+                try(OutputStream stream=c.getOutputStream()){stream.write(payload);}
+            }
+            int code=c.getResponseCode();
+            if(code<200||code>=300)throw new Problem("内核请求失败（"+code+"）");
+            if(code==204)return new JSONObject();
+            String data=text(read(c.getInputStream(),10*1024*1024));
+            return data.isEmpty()?new JSONObject():new JSONObject(data);
+        }finally{c.disconnect();}
+    }
+    JSONObject get(String path,int timeout)throws Exception{return request("GET",path,null,timeout);}
+    void mode(String value)throws Exception{request("PATCH","/configs",object("mode",value),3500);}
+    void select(String group,String name)throws Exception{
+        request("PUT","/proxies/"+Uri.encode(group),object("name",name),4000);
+        index.nodes.get(group).now=name;
+    }
+    int delay(String name,String address){
+        try{return get("/proxies/"+Uri.encode(name)+"/delay?timeout=6000&url="+Uri.encode(address),8500).getInt("delay");}
+        catch(Exception e){return -1;}
+    }
+    JSONObject stats()throws Exception{return get("/connections",3000);}
+    void closeConnection(String id)throws Exception{request("DELETE","/connections"+(id.isEmpty()?"":"/"+Uri.encode(id)),null,4000);}
+    @Override public void close(){
+        if(reap(15)==-2){
+            for(int i=0;i<35;i++){
+                SystemClock.sleep(30);
+                if(reap(i>22?9:0)!=-2)return;
+            }
+            if(reap(9)==-2)new Thread(()->{while(reap(9)==-2)SystemClock.sleep(150);},"OneClash-reap").start();
+        }
+    }
+}

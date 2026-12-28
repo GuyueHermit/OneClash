@@ -1,0 +1,97 @@
+package app.oneclash;
+
+import android.content.Context;
+import android.security.keystore.*;
+import android.util.AtomicFile;
+import java.io.*;
+import java.security.*;
+import java.util.*;
+import java.util.zip.*;
+import javax.crypto.*;
+import javax.crypto.spec.GCMParameterSpec;
+import org.json.*;
+import static app.oneclash.Util.*;
+
+// Snapshots are copied on the serial worker. Publish to the UI only after
+// Android's atomic write has completed. Key material stays in AndroidKeyStore.
+final class Store {
+    static final class State {
+        final ArrayList<Profile> profiles=new ArrayList<>();
+        String activeId="",mode="rule",test=TEST_URL,theme="system";
+        boolean ipv6=true;
+        State(){}
+        State(State s){profiles.addAll(s.profiles);activeId=s.activeId;mode=s.mode;test=s.test;theme=s.theme;ipv6=s.ipv6;}
+        Profile profile(String id){for(Profile p:profiles)if(p.id.equals(id))return p;return null;}
+        Profile active(){return profile(activeId);}
+        void put(Profile p,boolean use){
+            Profile prior=profile(p.id);
+            if(prior==null)profiles.add(p);else profiles.set(profiles.indexOf(prior),p);
+            if(use||active()==null)activeId=p.id;
+        }
+        JSONObject json(){
+            JSONArray list=new JSONArray();
+            for(Profile p:profiles)list.put(p.encode());
+            return object("profiles",list,"active",activeId,"mode",mode,"ipv6",ipv6,"test",test,"theme",theme);
+        }
+    }
+    private final Context context;
+    private final AtomicFile file;
+    private static final String KEY="OneClash.vault.v1";
+    Store(Context c){context=c;file=new AtomicFile(new File(c.getNoBackupFilesDir(),"profiles.dat"));}
+    File dir(String id,String type){
+        return new File(new File(context.getNoBackupFilesDir(),"engine/"+UUID.fromString(id)),type);
+    }
+    File profileDir(Profile p){return dir(p.id,"main").getParentFile();}
+    void clearCache(Profile p)throws IOException{
+        // /data/user/0 is an alias on some Android builds. Validate the
+        // canonical parent rather than rejecting Android's own alias.
+        File base=context.getNoBackupFilesDir().getCanonicalFile();
+        File expected=new File(base,"engine");
+        File root=profileDir(p);
+        if(!expected.equals(root.getParentFile().getCanonicalFile())||!root.getName().equals(UUID.fromString(p.id).toString()))
+            throw new Problem("缓存路径异常");
+        deletePrivate(root);
+    }
+    private SecretKey key(boolean create)throws Exception{
+        KeyStore ks=KeyStore.getInstance("AndroidKeyStore");
+        ks.load(null);
+        if(ks.containsAlias(KEY))return (SecretKey)ks.getKey(KEY,null);
+        if(!create)throw new Problem("无法解密本机配置，已保留原始数据");
+        KeyGenerator kg=KeyGenerator.getInstance("AES","AndroidKeyStore");
+        kg.init(new KeyGenParameterSpec.Builder(KEY,KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT)
+            .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
+        return kg.generateKey();
+    }
+    State load()throws Exception{
+        State state=new State();
+        if(!file.getBaseFile().exists()&&!new File(file.getBaseFile()+".bak").exists())return state;
+        byte[] raw=read(file.openRead(),32*1024*1024);
+        Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE,key(false),new GCMParameterSpec(128,raw,0,12));
+        byte[] packed=cipher.doFinal(raw,12,raw.length-12);
+        JSONObject data=new JSONObject(text(read(new GZIPInputStream(new ByteArrayInputStream(packed)),28*1024*1024)));
+        state.mode=data.optString("mode","rule");state.activeId=data.optString("active");state.ipv6=data.optBoolean("ipv6",true);
+        state.test=data.optString("test",TEST_URL);state.theme=data.optString("theme","system");
+        JSONArray list=data.getJSONArray("profiles");
+        for(int i=0;i<list.length();i++){
+            Profile p=new Profile(list.getJSONObject(i));
+            try{p.index=Config.index(p);}catch(Exception ignored){}
+            state.profiles.add(p);
+        }
+        return state;
+    }
+    void save(State s)throws Exception{
+        byte[] plain=bytes(s.json().toString());
+        if(plain.length>28*1024*1024)throw new Problem("本机配置总量过大，请先移除不用的订阅");
+        ByteArrayOutputStream buf=new ByteArrayOutputStream();
+        try(GZIPOutputStream zip=new GZIPOutputStream(buf)){zip.write(plain);}
+        Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE,key(true));
+        byte[] sealed=cipher.doFinal(buf.toByteArray());
+        if(cipher.getIV().length!=12)throw new IOException();
+        FileOutputStream out=file.startWrite();
+        try{out.write(cipher.getIV());out.write(sealed);file.finishWrite(out);}
+        catch(Exception e){file.failWrite(out);throw e;}
+    }
+}

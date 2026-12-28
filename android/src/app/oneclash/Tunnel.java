@@ -1,0 +1,142 @@
+package app.oneclash;
+
+import android.app.*;
+import android.content.Intent;
+import android.net.VpnService;
+import android.os.*;
+import static app.oneclash.Util.*;
+
+public final class Tunnel extends VpnService {
+    static final String START="app.oneclash.CONNECT",STOP="app.oneclash.DISCONNECT";
+    private static final String CHANNEL="connection";
+    private static final int ID=11;
+    private OneClash app;
+    private ParcelFileDescriptor device;
+    private volatile boolean closing,systemStarted;
+    private int recoveryAttempts;
+    private long lastFailure;
+    private int generation;
+    boolean alwaysOn(){
+        if(Build.VERSION.SDK_INT>=29)try{return isAlwaysOn();}catch(RuntimeException ignored){}
+        return systemStarted;
+    }
+    private void wanted(boolean desired){
+        getSharedPreferences("session",MODE_PRIVATE).edit().putBoolean("requested",desired).apply();
+    }
+    @Override public void onCreate(){super.onCreate();app=(OneClash)getApplication();}
+    private PendingIntent mainIntent(){
+        return PendingIntent.getActivity(this,1,new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+    private Notification build(String text){
+        NotificationManager manager=getSystemService(NotificationManager.class);
+        manager.createNotificationChannel(new NotificationChannel(CHANNEL,"VPN 连接",NotificationManager.IMPORTANCE_LOW));
+        PendingIntent stop=PendingIntent.getService(this,2,new Intent(this,Tunnel.class).setAction(STOP),
+            PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+        Notification.Builder builder=new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.status).setContentTitle("OneClash")
+            .setContentText(text).setContentIntent(mainIntent()).setOngoing(true).setOnlyAlertOnce(true)
+            .setCategory(Notification.CATEGORY_SERVICE).setColor(0xff00a69c);
+        if(!alwaysOn())builder.addAction(new Notification.Action.Builder(null,"断开",stop).build());
+        return builder.build();
+    }
+    void updateNotice(){
+        if(!closing)getSystemService(NotificationManager.class).notify(ID,build("VPN 已连接 · 轻触管理连接"));
+    }
+    @Override public int onStartCommand(Intent intent,int flags,int id){
+        String action=intent==null?null:intent.getAction();
+        if(STOP.equals(action)){
+            if(alwaysOn())return START_STICKY;
+            requestStop();return START_NOT_STICKY;
+        }
+        if(app.service==this&&!closing)return START_STICKY;
+        boolean recovery=intent==null;
+        systemStarted=!recovery&&!START.equals(action);
+        if(recovery&&!alwaysOn()&&!getSharedPreferences("session",MODE_PRIVATE).getBoolean("requested",false)){
+            stopSelf(id);return START_NOT_STICKY;
+        }
+        closing=false;app.service=this;wanted(true);
+        if(recovery||systemStarted)app.record("系统正在恢复 VPN 服务");
+        startForeground(ID,build("正在连接…"));
+        app.phase="正在连接";app.change();
+        app.serial.execute(()->{
+            try{
+                Store.State s=app.state;
+                if(s.active()==null)throw new Problem("请先导入订阅");
+                if(prepare(this)!=null)throw new Problem("请先允许 OneClash 使用系统 VPN");
+                if(closing){stopEngine();return;}
+                Builder b=new Builder().setSession("OneClash").setMtu(1500).setConfigureIntent(mainIntent())
+                    .addAddress("198.18.0.1",30).addRoute("0.0.0.0",0).addDnsServer("198.18.0.2")
+                    .addDisallowedApplication(getPackageName()).setBlocking(false);
+                if(s.ipv6)b.addAddress("fdfe:dcba:9876::1",126).addRoute("::",0);
+                if(Build.VERSION.SDK_INT>=29)b.setMetered(false);
+                device=b.establish();
+                if(device==null)throw new Problem("未获得系统 VPN 授权");
+                restart(s);
+                if(closing){stopEngine();return;}
+                app.phase="已连接";app.error="";app.record("系统 VPN 已连接");updateNotice();app.change();
+            }catch(Exception e){
+                app.error=problem(e);app.notice(app.error);stopEngine();
+            }
+        });
+        return START_STICKY;
+    }
+    // Keep the VpnService descriptor while only the child recovers. Avoid
+    // restarting the app, mutating routing preferences or looping forever.
+    void engineLost(Engine previous){
+        if(closing||app.service!=this||app.connected!=previous)return;
+        app.connected=null;previous.close();
+        long now=SystemClock.elapsedRealtime();
+        if(now-lastFailure>120000)recoveryAttempts=0;
+        lastFailure=now;
+        if(recoveryAttempts>=3){giveUp();return;}
+        scheduleRecovery(++generation);
+    }
+    private void giveUp(){
+        app.error="内核已停止，VPN 已断开，请检查订阅后重新连接";
+        app.notice(app.error);stopEngine();
+    }
+    private void scheduleRecovery(int request){
+        if(closing||generation!=request||app.service!=this)return;
+        int delay=1<<recoveryAttempts++;
+        app.phase="正在恢复";app.record("内核中断，正在重试 "+recoveryAttempts+" / 3");app.change();
+        getSystemService(NotificationManager.class).notify(ID,build("正在恢复 VPN · "+recoveryAttempts+" / 3"));
+        app.watch.schedule(()->app.serial.execute(()->{
+            if(closing||generation!=request||app.service!=this)return;
+            if(prepare(this)!=null){stopEngine();return;}
+            try{
+                restart(app.state);
+                app.phase="已连接";app.error="";app.record("VPN 已恢复");updateNotice();app.change();
+            }catch(Exception e){
+                if(closing)return;
+                if(recoveryAttempts<3)scheduleRecovery(request);else giveUp();
+            }
+        }),delay,java.util.concurrent.TimeUnit.SECONDS);
+    }
+    void restart(Store.State s)throws Exception{
+        if(device==null||closing)throw new Problem("VPN 已关闭");
+        Engine old=app.connected;app.connected=null;if(old!=null)old.close();
+        Engine next=Engine.start(app,s.active(),s,device);
+        if(closing){next.close();throw new Problem("连接已取消");}
+        app.resetTraffic();app.connected=next;
+    }
+    void requestStop(){
+        closing=true;wanted(false);
+        if(app.service==this){app.phase="正在断开";app.change();}
+        app.serial.execute(this::stopEngine);
+    }
+    void stopEngine(){
+        closing=true;generation++;
+        if(app.service==this){
+            wanted(false);
+            Engine e=app.connected;app.connected=null;if(e!=null)e.close();
+            app.service=null;app.phase="未连接";app.resetTraffic();app.record("VPN 已断开");
+        }
+        if(device!=null){try{device.close();}catch(Exception ignored){}device=null;}
+        stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();app.change();
+    }
+    @Override public void onRevoke(){requestStop();}
+    @Override public void onDestroy(){
+        if(app.service==this&&!closing)requestStop();
+        super.onDestroy();
+    }
+}

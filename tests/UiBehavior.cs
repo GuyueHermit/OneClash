@@ -1,0 +1,324 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using System.Net;
+using System.Net.Http;
+using System.IO;
+using System.Diagnostics;
+using System.Windows.Automation;
+using System.Windows.Input;
+using OneClash.UI;
+using OneClash.Engine;
+
+namespace OneClash.Tests;
+
+internal static partial class Program
+{
+    static IEnumerable<T> Children<T>(DependencyObject obj) where T:DependencyObject
+    {
+        if(obj is T self)yield return self;
+        for(int i=0;i<VisualTreeHelper.GetChildrenCount(obj);i++)
+            foreach(var c in Children<T>(VisualTreeHelper.GetChild(obj,i)))yield return c;
+    }
+    static void RunWpfChecks(Vault vault,string outputs,bool load)
+    {
+        Directory.CreateDirectory(outputs);
+        var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
+        app.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("pack://application:,,,/OneClash;component/UI/Styles.xaml",UriKind.Absolute)});
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+        var frame=new DispatcherFrame();
+        Exception? failure=null;
+        var errors=new List<Exception>();
+        app.DispatcherUnhandledException+=(_,e)=>{e.Handled=true;errors.Add(e.Exception);};
+        app.Dispatcher.BeginInvoke(async ()=>
+        {
+            try {await Simulate(vault,outputs,errors,load);}
+            catch(Exception ex){failure=ex;}
+            finally{frame.Continue=false;}
+        });
+        Dispatcher.PushFrame(frame);
+        app.Shutdown();
+        if(failure!=null)throw new Exception("WPF interaction suite failed",failure);
+        Expect(errors.Count==0,"no unhandled UI events");
+    }
+    static async Task Simulate(Vault vault,string outputs,List<Exception> errors,bool load)
+    {
+        Ui.Palette(Appearance.Light);
+        using var server=new LocalServer();
+        int port=WindowsIntegration.FreePort();
+        var fake=new FakeInternet();
+        var original=fake.Read();
+        var preferences=new Preferences{Port=port,Transport=Transport.Local,TestUrl=server.Url+"/delay"};
+        vault.Save(new ClientState{Settings=preferences});
+        await using var client=new Client(vault,fake);
+        await client.Initialize();
+        var s=new MainShell(client,true);
+        var visual=s.Root;
+        visual.Width=1096;visual.Height=730;
+        void Layout()
+        {
+            visual.Measure(new Size(visual.Width,visual.Height));
+            visual.Arrange(new Rect(0,0,visual.Width,visual.Height));visual.UpdateLayout();
+            if(errors.Count>0)throw errors[0];
+        }
+        bool Visible(DependencyObject child)
+        {
+            for(DependencyObject? el=child;el!=null;el=VisualTreeHelper.GetParent(el))
+                if(el is UIElement {Visibility:not Visibility.Visible})return false;
+            return true;
+        }
+        List<Button> Buttons()=>Children<Button>(visual).Where(b=>Visible(b)&&b.IsEnabled).ToList();
+        List<TextBlock> Texts()=>Children<TextBlock>(visual).Where(Visible).ToList();
+        bool Has(string text)=>Texts().Any(t=>t.Text==text);
+        void Press(string name)
+        {
+            Layout();
+            var btn=Buttons().LastOrDefault(b=> AutomationProperties.GetName(b)==name || Children<TextBlock>(b).Any(t=>t.Text==name));
+            if(btn==null)throw new Exception("No button: "+name+". Visible: "+string.Join(" / ",Texts().Select(t=>t.Text)));
+            btn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+        async Task Until(Func<bool> ready)
+        {
+            var elapsed=Stopwatch.StartNew();
+            do
+            {
+                await Task.Delay(30);Layout();
+                if(ready() && !client.Changing) return;
+            }while(elapsed.Elapsed.TotalSeconds<14);
+            throw new TimeoutException("Visible: "+string.Join(" / ",Texts().TakeLast(35).Select(t=>t.Text))+"  Logs: "+string.Join(" | ",client.Log.Read().TakeLast(8).Select(t=>t.Message)));
+        }
+        void Capture(string name)
+        {
+            Layout();Layout();
+            var bitmap=new RenderTargetBitmap((int)visual.Width,(int)visual.Height,96,96,PixelFormats.Pbgra32);
+            bitmap.Render(visual);
+            var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            using var output=File.Create(Path.Combine(outputs,name+".png"));encoder.Save(output);
+        }
+        Layout();
+        Expect(Has("未连接")&&Has("添加订阅"),"WPF clean start");
+        s.WebImport(ImportLink.Parse("oneclash://install-config?url=https%3A%2F%2Fportal.invalid%2Fprivate%2Fclash.yaml&name=OneVPN"));
+        Layout();
+        Expect(Has("确认导入")&&Texts().Any(t=>t.Text.Contains("portal.invalid"))&&Texts().All(t=>!t.Text.Contains("private")),
+            "web import previews the origin without revealing the subscription path");
+        Press("取消");Layout();
+        Expect(client.State.Profiles.Count==0,"rejecting a web import leaves the vault untouched");
+        Expect(Has("本次总流量")&&Has("实时流量"),"session consumption lives with the live traffic chart");
+        Expect(Has("接入方式")&&Has("本地端口")&&!Has("开机启动")&&!Has("开机自启"),"home keeps access and startup controls separate");
+        async Task SetTransport(string label,Transport value)
+        {
+            Press(label);
+            await Until(()=>client.Prefs.Transport==value);
+            s.Go(Section.Home);Layout();
+            string[] options=["系统代理","虚拟网卡","本地端口"];
+            var picked=Buttons().Select(AutomationProperties.GetName).Where(n=>options.Any(o=>n==o+"，已选中")).ToArray();
+            Expect(picked.SequenceEqual([label+"，已选中"])&&fake.Read()==original&&!client.Connected,"exclusive transport selected offline: "+value);
+        }
+        await SetTransport("系统代理",Transport.SystemProxy);
+        await SetTransport("虚拟网卡",Transport.Tun);
+        await SetTransport("本地端口",Transport.Local);
+        var screen=new System.Drawing.Rectangle(-2560,-360,2560,1400);
+        foreach(var point in new[]{new System.Drawing.Point(-2557,-355),new System.Drawing.Point(-4,1080)})
+        {
+            var at=MainShell.TrayAnchor(screen,point,698,940,30);
+            Expect(screen.Contains(new System.Drawing.Rectangle(at.X,at.Y,698,940)),"tray stays on the current monitor at 200% scaling");
+        }
+        Press("订阅");Press("添加订阅");Layout();
+        var url=Children<TextBox>(visual).First(Visible);
+        url.Text=server.Url+"/subscription";
+        Press("粘贴配置");Layout();
+        Expect(Children<TextBox>(visual).Any(x=>Visible(x)&&x.AcceptsReturn),"WPF switch to pasted configuration");
+        Press("订阅链接");Layout();
+        Expect(Children<TextBox>(visual).First(Visible).Text==server.Url+"/subscription","dialog retains unsaved address");
+        server.Body=$$"""
+        proxies:
+          - {name: 回环测试 A, type: http, server: 127.0.0.1, port: {{server.Port}}}
+          - {name: 回环测试 B, type: http, server: 127.0.0.1, port: {{server.Port}}}
+        proxy-groups:
+          - {name: 手动选择, type: select, proxies: [回环测试 A,回环测试 B]}
+        rules:
+          - MATCH,手动选择
+        """;
+        Children<TextBox>(visual).Where(Visible).ElementAt(1).Text="本机回环测试";
+        Press("导入");await Until(()=>client.Active!=null && !Has("订阅地址"));
+        Expect(client.Active!.Title=="本机回环测试" && client.Catalog.Count==2,"WPF remote import drives Mihomo validation");
+        s.Go(Section.Home);
+        if(!TunService.Conflict)
+        {
+            await SetTransport("虚拟网卡",Transport.Tun);
+            Press("开始连接");
+            Layout();Expect(Has("安装并连接"),"first TUN connection previews the service installation");
+            Capture("35-service");
+            Press("取消");Layout();
+            Expect(!Has("安装并连接")&&!client.Connected&&fake.Read()==original,"cancelling setup leaves the network untouched");
+            await SetTransport("本地端口",Transport.Local);
+        }
+        bool trayClosed=false;
+        var tray=s.TrayPanel(()=>trayClosed=true);
+        void LayoutTray()
+        {
+            tray.Measure(new Size(349,600));tray.Arrange(new Rect(new Point(),tray.DesiredSize));tray.UpdateLayout();
+        }
+        bool TrayHas(string name)=>Children<TextBlock>(tray).Any(t=>Visible(t)&&t.Text==name);
+        void TrayPress(string name)
+        {
+            LayoutTray();
+            var button=Children<Button>(tray).First(b=>Visible(b)&&b.IsEnabled&&(AutomationProperties.GetName(b)==name||
+                Children<TextBlock>(b).Any(t=>t.Text==name)));
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            LayoutTray();
+        }
+        TrayPress("接入方式");
+        Expect(TrayHas("虚拟网卡")&&TrayHas("系统代理")&&TrayHas("仅本地端口"),"tray contains one transport submenu");
+        TrayPress("返回");TrayPress("当前订阅");
+        Expect(TrayHas("本机回环测试")&&TrayHas("订阅管理"),"tray lists imported subscriptions");
+        TrayPress("返回");TrayPress("代理节点");
+        Expect(TrayHas("回环测试 B")&&!TrayHas("选最快"),"tray exposes manual node selection");
+        TrayPress("回环测试 A");await Until(()=>client.Active.Selection.GetValueOrDefault("手动选择")=="回环测试 A");
+        Expect(trayClosed&&client.Catalog.CurrentNode(Routing.Rule)=="回环测试 A","tray commits only an explicit manual selection and closes");
+        Press("节点");Press("回环测试 B");await Until(()=>client.Active.Selection.GetValueOrDefault("手动选择")=="回环测试 B");
+        Expect(client.Catalog.CurrentNode(Routing.Rule)=="回环测试 B","node card saves selection");
+        Layout();
+        Expect(!Has("选最快")&&!Has("恢复自动"),"node view exposes measurements and manual selection only");
+        Press("批量测速");await Until(()=>!client.Testing&&client.Tested==2);
+        Expect(client.Latencies.Count==2&&client.Latencies.Values.All(v=>v>0),"batch test action contacts both local upstreams");
+        Expect(client.Catalog.CurrentNode(Routing.Rule)=="回环测试 B"&&client.Active.Selection["手动选择"]=="回环测试 B","batch test never selects its own result");
+        Press("概览");Press("开始连接");await Until(()=>client.Connected);
+        Expect(client.Connected&&fake.Read()==original,"connect button starts local-only mode");
+        Expect(client.Catalog.Count==2,"built-in PASS-RULE is not counted as a proxy");
+        s.Go(Section.Home);Layout();
+        if(!TunService.Conflict)
+        {
+            Press("系统代理");Layout();if(Has("继续切换"))Press("继续切换");
+            await Until(()=>client.Prefs.Transport==Transport.SystemProxy&&client.Proxy.Active);
+            s.Go(Section.Home);Layout();
+            var pid=client.Runtime!.ProcessId;
+            Press("虚拟网卡");Layout();Expect(Has("安装并连接"),"switching from a running proxy asks before installing a service");
+            Press("取消");Layout();
+            Expect(client.Connected&&client.Runtime.ProcessId==pid&&client.Proxy.OwnsCurrent()&&client.Prefs.Transport==Transport.SystemProxy,
+                "cancelling installation while connected preserves the running system proxy");
+            Press("本地端口");await Until(()=>client.Prefs.Transport==Transport.Local);
+            s.Go(Section.Home);Layout();
+            Expect(!client.Proxy.Active&&fake.Read()==original,"local-only UI switch releases the previous proxy");
+        }
+        Press("全局");await Until(()=>client.Prefs.Mode==Routing.Global);
+        Press("规则");await Until(()=>client.Prefs.Mode==Routing.Rule);
+        Expect(client.Prefs.Mode==Routing.Rule,"segmented control switches live mode");
+        Press("规则");s.Go(Section.Rules);Press("添加规则");Layout();
+        var match=Children<TextBox>(visual).Last(Visible);match.Text="test.example";
+        Press("保存规则");await Until(()=>client.Active.Overrides.Count==1);
+        Expect(client.Active.Overrides.Single().Match=="test.example","editor applies a user rule while connected");
+        var originalPid=client.Runtime!.ProcessId;
+        var other=Single(server.Body.Replace("手动选择","备用组").Replace("rules:", """
+        rule-providers:
+          routeB: {type: inline, behavior: domain, payload: [b.invalid]}
+        rules:
+          - RULE-SET,routeB,REJECT
+        """)) with{Title="其他订阅",Url=server.Url+"/second"};
+        await client.Import(other,false);
+        s.Go(Section.Profiles);Press("管理规则 · 其他订阅");Layout();
+        Expect(Has("未启用")&&client.RulesFor(other.Id).Sets.Count==1&&client.RulesFor(client.Active.Id).Sets.Count==0,
+            "the inactive subscription has its own provider index");
+        Press("添加规则");Layout();Children<TextBox>(visual).Last(Visible).Text="other.example";
+        Press("保存规则");
+        await Until(()=>client.State.Profiles.Single(p=>p.Id==other.Id).Overrides.Count==1);
+        Expect(client.Runtime.ProcessId==originalPid&&client.Active.Overrides.Single().Match=="test.example"&&
+            vault.Load().Profiles.Single(p=>p.Id==other.Id).Overrides.Single().Match=="other.example",
+            "editing inactive rules persists only to the chosen subscription and leaves active connections intact");
+        s.Go(Section.Home);
+        using var http=new HttpClient(new HttpClientHandler{Proxy=new WebProxy("http://127.0.0.1:"+port,false),UseProxy=true});
+        var pending=http.GetAsync("http://test-flow.invalid/hold");
+        await Task.Delay(100);
+        await client.Poll(true);
+        s.Go(Section.Flows);Layout();
+        Expect(Has("test-flow.invalid:80"),"flow table displays an actual local test connection");
+        Expect(client.Traffic.Memory>0,"live process working set in flow table");
+        Capture("31-live-flow");
+        Press("test-flow.invalid:80");Layout();Expect(Has("连接详情"),"clicking a flow opens its details");
+        Press("关闭连接");await Until(()=>!client.Changing);
+        server.Hold.TrySetResult(true);
+        try{using var rsp=await pending;}catch(HttpRequestException){}
+        s.Go(Section.Logs);Layout();Expect(Has("暂停"),"log panel exposes pause and filter");
+        Press("暂停");Layout();Expect(Has("继续"),"pause holds journal snapshot");Press("继续");
+        s.Go(Section.Home);
+        for(int i=0;i<9;i++)
+        {
+            if(i%3!=0)await http.GetByteArrayAsync("http://test-flow.invalid/payload");
+            await Task.Delay(260);
+            await client.Poll(false);
+        }
+        s.Go(Section.Home);
+        Capture("32-live-session");
+        Expect(client.Traffic.Down>5*1024*1024 && client.History.Any(x=>x.Down>0),"real transfer counters feed the graph");
+        if(load)
+        {
+            var duration=Stopwatch.StartNew();
+            var rng=new Random(42);
+            var enginePid=client.Runtime!.ProcessId;
+            for(int i=1;i<=63;i++)
+            {
+                int down=(int)((.1+.48*Math.Pow(Math.Sin(i*.18),2)+.27*rng.NextDouble())*1024*1024);
+                int up=(int)((.04+.17*Math.Pow(Math.Cos(i*.29),2)+.1*rng.NextDouble())*1024*1024);
+                using var payload=new ByteArrayContent(new byte[up]);
+                using var received=await http.PostAsync("http://test-flow.invalid/chunk/"+down,payload);
+                if((await received.Content.ReadAsByteArrayAsync()).Length!=down)throw new InvalidDataException("flow interrupted");
+                var waitMs=(int)(1000*i-duration.ElapsedMilliseconds);
+                if(waitMs>0)await Task.Delay(waitMs);
+                await client.Poll(false);
+                if(i%15==0)Console.WriteLine($"load {i}s / {client.Traffic.Down} down / {client.Traffic.Up} up");
+            }
+            s.Go(Section.Home);
+            Capture("36-load");
+            Expect(client.Runtime?.ProcessId==enginePid && client.History.Count>=60 && client.Traffic.Up>5*1024*1024,"one minute of continuous mixed-port traffic, no restart");
+        }
+        Press("断开连接");await Until(()=>!client.Connected);
+        Expect(fake.Read()==original&&WindowsIntegration.PortAvailable(port),"disconnect button releases listener");
+        s.Go(Section.Settings);Layout();
+        Expect(Has("开机自启")&&Has("静默启动"),"startup controls live in general settings");
+        Press("快捷键");Press("录入 · 快捷操作");
+        s.HandleKey(new(Key.T,ModifierKeys.Control));Layout();
+        Expect(Texts().Any(t=>t.Text.Contains("已用于")),"reject conflicts in shortcut recorder");
+        var palette=new ShortcutKey(Key.P,ModifierKeys.Control|ModifierKeys.Shift);
+        s.HandleKey(palette);Press("清除 · 完全退出");Press("保存");
+        await Until(()=>!Has("全部恢复默认"));
+        var keys=vault.Load().Shortcuts;
+        Expect(ShortcutMap.Lookup(keys,ShortcutAction.Palette)==palette&&ShortcutMap.Lookup(keys,ShortcutAction.Quit).Key==Key.None,
+            "shortcut edits and unbinding persist");
+        Expect(!s.HandleKey(new(Key.K,ModifierKeys.Control))&&s.HandleKey(palette),"reassigned command only fires on its new chord");
+        Layout();Expect(Has("前往设置"),"shortcut launches command palette");
+        s.HandleKey(new(Key.Escape));Press("快捷键");Press("全部恢复默认");Press("取消");Layout();
+        Expect(ShortcutMap.Lookup(client.State.Shortcuts,ShortcutAction.Palette)==palette,"cancel discards shortcut changes");
+        Press("快捷键");Press("全部恢复默认");Press("保存");
+        await Until(()=>client.State.Shortcuts.Count==0&&!Has("全部恢复默认"));
+        Expect(vault.Load().Shortcuts.Count==0&&ShortcutMap.Resolve(keys,new(Key.F5),Section.Nodes)==ShortcutAction.Test&&
+            ShortcutMap.Resolve(keys,new(Key.F5),Section.Profiles)==ShortcutAction.Refresh,"restore defaults preserves page-specific shortcuts");
+        Press("深色");await Until(()=>Ui.Dark);
+        Expect(client.Prefs.Theme==Appearance.Dark,"theme button persists selection");
+        Press("浅色");await Until(()=>!Ui.Dark);
+        Press("网络");Layout();Expect(Has("虚拟网卡服务"),"network settings provide tunnel service management");
+        Expect(Buttons().Count(b=>AutomationProperties.GetName(b)=="本地端口，已选中")==1&&Has("虚拟网卡")&&Has("系统代理"),
+            "network settings share the active home transport");
+        Press("网卡选项");Layout();
+        Expect(Has("虚拟网卡选项"),"TUN options open without modifying the network");
+        Capture("33-tun-dialog");
+        Press("取消");
+        s.Go(Section.Settings);Press("内核与关于");Layout();
+        Expect(Has("检查软件更新")&&Has("检查内核更新"),"client and engine release checks have separate buttons");
+        Press("查看许可");Layout();
+        Expect(Children<TextBox>(visual).Any(x=>x.Text.Contains("GNU GENERAL PUBLIC LICENSE")),"embedded GPL text is accessible in settings");
+        Press("YamlDotNet · MIT");Layout();
+        Expect(Children<TextBox>(visual).Any(x=>x.Text.Contains("Permission is hereby granted")),"embedded MIT text is accessible in settings");
+        Press(".NET · MIT");Layout();
+        Expect(Children<TextBox>(visual).Any(x=>x.Text.Contains(".NET Foundation")&&x.Text.Length>80000),"runtime licenses and third-party notices are readable offline");
+        s.Go(Section.Home);Press("快捷操作");Layout();
+        Expect(Has("前往设置"),"command palette lists navigation");
+        Capture("34-commands");
+        var input=Children<TextBox>(visual).First(Visible);
+        input.Text="回环测试 A";Layout();
+        Expect(Has("切换节点"),"palette searches nodes");
+        Press("回环测试 A");await Until(()=>client.Active.Selection.GetValueOrDefault("手动选择")=="回环测试 A");
+        Expect(client.Catalog.CurrentNode(Routing.Rule)=="回环测试 A","command palette switches selected proxy");
+    }
+}

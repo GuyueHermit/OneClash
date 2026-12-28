@@ -1,0 +1,137 @@
+#requires -Version 7.2
+[CmdletBinding()]
+param(
+    [switch]$BootstrapSdk,
+    [switch]$Release,
+    [switch]$EmulatorCheck,
+    [ValidateSet('arm64-v8a','armeabi-v7a','x86_64','universal')][string[]]$Abi=@('arm64-v8a','armeabi-v7a','x86_64','universal')
+)
+Set-StrictMode -Version Latest
+$ErrorActionPreference='Stop'
+$project=Split-Path -Parent $PSScriptRoot
+$version=([xml](Get-Content -LiteralPath (Join-Path $project 'src\OneClash.csproj') -Raw)).Project.PropertyGroup.Version
+$parts=$version.Split('.')
+$code=1000000*[int]$parts[0]+1000*[int]$parts[1]+[int]$parts[2]
+$root=Join-Path $project 'android'
+$ca=Join-Path $project '.cache\android'
+if($EmulatorCheck -and $Release){throw 'Emulator tests are development-only.'}
+$kind=if($Release){'android'}elseif($EmulatorCheck){'android-tests'}else{'android-debug'}
+$dest=Join-Path $project "artifacts\$version\$kind"
+$build=Join-Path $ca ("output-"+[Guid]::NewGuid().ToString('N'))
+foreach ($dir in @($ca,$dest,$build,"$build\classes","$build\res\drawable-nodpi","$build\common","$build\dex")){
+    [void][IO.Directory]::CreateDirectory($dir)
+}
+function Invoke-AndroidTool([string]$Tool,[string[]]$Arguments) {
+    & $Tool @Arguments
+    if($LASTEXITCODE -ne 0){throw "Android build failed at $([IO.Path]::GetFileName($Tool)), exit $LASTEXITCODE"}
+}
+function Get-AndroidDependency([string]$url,[string]$target,[string]$digest){
+    $hash=if($digest.Length -eq 40){'SHA1'}else{'SHA256'}
+    $download=!(Test-Path -LiteralPath $target)
+    $path=if($download){"$target.part"}else{$target}
+    if($download){
+        Invoke-AndroidTool 'curl.exe' @('-fLsS','--retry','3','--proto','=https','--proto-redir','=https','--output',$path,$url)
+    }
+    if((Get-FileHash -LiteralPath $path -Algorithm $hash).Hash -ne $digest){throw "Wrong checksum on $path"}
+    if($download){[IO.File]::Move($path,$target)}
+}
+$dependencies=@(
+    @('jdk','https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.zip','bbebea1469996b276683c9299c227b294f85c847039c82633218186a4ad4fbf2','jdk'),
+    @('build-tools','https://dl.google.com/android/repository/build-tools_r36_windows.zip','f16ccffd34de8790dede813a6c7d8e2c11a27b50','sdk\build-tools'),
+    @('platform','https://dl.google.com/android/repository/platform-36_r02.zip','2c1a80dd4d9f7d0e6dd336ec603d9b5c55a6f576','sdk\platforms'),
+    @('ndk','https://dl.google.com/android/repository/android-ndk-r30-windows.zip','9bf167a1985fa7d4a036186b78f702eab9179408','ndk')
+)
+$variants=[ordered]@{
+    'arm64-v8a' = 'aarch64-linux-android28'
+    'armeabi-v7a' = 'armv7a-linux-androideabi28'
+    'x86_64' = 'x86_64-linux-android28'
+}
+if($BootstrapSdk){
+    foreach($dep in $dependencies){
+        $archive=Join-Path $ca ($dep[0]+'.zip')
+        Get-AndroidDependency $dep[1] $archive $dep[2]
+        if(!(Test-Path -LiteralPath "$ca\$($dep[0]).ok")){
+            [IO.Compression.ZipFile]::ExtractToDirectory($archive,(Join-Path $ca $dep[3]),$true)
+            Set-Content -LiteralPath "$ca\$($dep[0]).ok" -Value $dep[2]
+        }
+    }
+}
+$bt=Join-Path $ca 'sdk\build-tools\android-16'
+$android=Join-Path $ca 'sdk\platforms\android-36\android.jar'
+$clang=Join-Path $ca 'ndk\android-ndk-r30\toolchains\llvm\prebuilt\windows-x86_64\bin\clang.exe'
+if(!(Test-Path -LiteralPath $clang)){throw 'Run with -BootstrapSdk first.'}
+$java=Join-Path (Get-ChildItem "$ca\jdk" -Directory|Select-Object -First 1).FullName 'bin'
+$yaml=Join-Path $ca 'snakeyaml-2.7.jar'
+Get-AndroidDependency 'https://repo.maven.apache.org/maven2/org/yaml/snakeyaml/2.7/snakeyaml-2.7.jar' $yaml '2E194EBA45A67DEE19A4E272F4A04B18DE8054E9F598B094382F6DAE0B0E4B5E'
+$keys=if($Release){Join-Path $env:LOCALAPPDATA 'OneClash-Publisher'}else{$ca}
+$store=Join-Path $keys 'OneClash.p12'
+$secret=Join-Path $keys 'android-password.dpapi'
+if($Release -and (!(Test-Path -LiteralPath $store) -or !(Test-Path -LiteralPath $secret))){throw 'No release signing identity. Omit -Release for a development build.'}
+if(!(Test-Path -LiteralPath $secret)){
+    [IO.File]::WriteAllBytes($secret,[Security.Cryptography.ProtectedData]::Protect([Security.Cryptography.RandomNumberGenerator]::GetBytes(36),$null,'CurrentUser'))
+}
+try{
+    Copy-Item -Path "$root\res\*" -Destination "$build\res" -Recurse -Force
+    foreach($file in @('mark.png','breeze.png')){Copy-Item -LiteralPath "$project\assets\$file" -Destination "$build\res\drawable-nodpi"}
+    foreach($file in @('update-key.txt','LICENSE-mihomo.txt','LICENSE-SnakeYAML.txt')){
+        Copy-Item -LiteralPath "$project\vendor\$file" -Destination "$build\common"
+    }
+    if($EmulatorCheck){Copy-Item -LiteralPath "$project\tests\OneVPN.example.yaml" -Destination "$build\common"}
+    Invoke-AndroidTool "$bt\aapt2.exe" @('compile','--dir',"$build\res",'-o',"$build\res.zip")
+    $manifest=if($EmulatorCheck){"$project\tests\mobile\Checks.xml"}else{"$root\AndroidManifest.xml"}
+    Invoke-AndroidTool "$bt\aapt2.exe" @('link','-I',$android,'--manifest',$manifest,'--custom-package','app.oneclash','--java',"$build\java",
+        '--version-code',"$code",'--version-name',$version,'--min-sdk-version','28','--target-sdk-version','36',
+        '-A',"$build\common",'-o',"$build\base.apk","$build\res.zip")
+    $sources=@(Get-ChildItem -LiteralPath "$root\src","$build\java" -Recurse -File -Filter '*.java' | ForEach-Object FullName)
+    if($EmulatorCheck){$sources+="$project\tests\mobile\MobileChecks.java"}
+    Invoke-AndroidTool "$java\javac.exe" (@('-encoding','UTF-8','-source','8','-target','8','-Xlint:-options','-bootclasspath',"$android;$bt\core-lambda-stubs.jar",
+        '-classpath',$yaml,'-d',"$build\classes")+$sources)
+    Invoke-AndroidTool "$java\jar.exe" @('cf',"$build\app.jar",'-C',"$build\classes",'.')
+    Invoke-AndroidTool "$java\java.exe" @('-cp',"$bt\lib\d8.jar",'com.android.tools.r8.D8','--release','--min-api','28','--lib',$android,
+        '--output',"$build\dex","$build\app.jar",$yaml)
+    foreach($target in $variants.Keys){
+        if(($Abi -notcontains 'universal') -and ($Abi -notcontains $target)){continue}
+        $data=$variants[$target]
+        & (Join-Path $PSScriptRoot 'Build-MobileEngine.ps1') -Abi $target -BootstrapSdk:$BootstrapSdk
+        $lib=Join-Path $build "lib\$target"
+        [void][IO.Directory]::CreateDirectory($lib)
+        Invoke-AndroidTool $clang @("--target=$data",'-fPIC','-Oz','-shared','-Werror','-Wall','-Wl,-s,-z,max-page-size=16384,-z,relro,-z,now',
+            '-o',"$lib\libbridge.so","$root\native\bridge.c")
+        Copy-Item -LiteralPath "$ca\core-1.19.36-$target" -Destination "$lib\libmihomo.so"
+    }
+    $env:OC_APKSIGN=[Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($secret),$null,'CurrentUser'))
+    if(!$Release -and !(Test-Path -LiteralPath $store)){
+        Invoke-AndroidTool "$java\keytool.exe" @('-genkeypair','-alias','oneclash','-keyalg','RSA','-keysize','3072','-validity','10000',
+            '-storetype','PKCS12','-keystore',$store,'-storepass:env','OC_APKSIGN','-keypass:env','OC_APKSIGN','-dname','CN=OneClash Local','-noprompt')
+    }
+    foreach($arch in $Abi){
+        $apk=Join-Path $dest "OneClash-$version-android-$arch.apk"
+        $package=Join-Path $build "$arch.apk"
+        [IO.File]::Copy("$build\base.apk",$package)
+        $z=[IO.Compression.ZipFile]::Open($package,[IO.Compression.ZipArchiveMode]::Update)
+        try {
+            foreach($dex in (Get-ChildItem -LiteralPath "$build\dex" -Filter '*.dex')){
+                [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z,$dex.FullName,$dex.Name)
+            }
+            foreach($target in $variants.Keys){
+                if($arch -ne 'universal' -and $arch -ne $target){continue}
+                foreach($so in @('libmihomo.so','libbridge.so')){
+                    [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z,"$build\lib\$target\$so","lib/$target/$so")
+                }
+            }
+        }finally{$z.Dispose()}
+        Invoke-AndroidTool "$bt\zipalign.exe" @('-P','16','-f','4',$package,"$build\$arch-aligned.apk")
+        Invoke-AndroidTool "$java\java.exe" @('-jar',"$bt\lib\apksigner.jar",'sign','--ks',$store,'--ks-key-alias','oneclash',
+            '--ks-pass','env:OC_APKSIGN','--key-pass','env:OC_APKSIGN','--v4-signing-enabled','false','--out',$apk,"$build\$arch-aligned.apk")
+        Invoke-AndroidTool "$java\java.exe" @('-jar',"$bt\lib\apksigner.jar",'verify','--verbose','--print-certs',$apk)
+        Invoke-AndroidTool "$bt\zipalign.exe" @('-c','-P','16','4',$apk)
+        "$arch verified · $((Get-Item -LiteralPath $apk).Length) bytes · $((Get-FileHash -LiteralPath $apk).Hash)"
+    }
+}
+finally{
+    $env:OC_APKSIGN=$null
+    $full=[IO.Path]::GetFullPath($build)
+    if([IO.Path]::GetDirectoryName($full) -eq [IO.Path]::GetFullPath($ca) -and [IO.Path]::GetFileName($full) -match '^output-[0-9a-f]{32}$'){
+        Remove-Item -LiteralPath $full -Recurse -Force
+    }
+}

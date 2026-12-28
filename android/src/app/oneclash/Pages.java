@@ -1,0 +1,256 @@
+package app.oneclash;
+
+import android.graphics.*;
+import android.text.*;
+import android.view.*;
+import android.widget.*;
+import java.util.*;
+import java.util.List;
+import java.util.function.Consumer;
+import static app.oneclash.Design.MATCH;
+import static app.oneclash.Design.WRAP;
+import static app.oneclash.Util.*;
+
+final class Pages {
+    private final MainActivity a;
+    private final OneClash app;
+    private final Design d;
+    private final LinearLayout root;
+    private final Dialogs dialogs;
+    private Home home;
+    private Config.Index index;
+    private Config.Node group;
+    private LinearLayout cards;
+    private TextView count;
+    private final LinkedHashMap<String,TextView> delay=new LinkedHashMap<>();
+    private final List<String> filtered=new ArrayList<>();
+    Pages(MainActivity activity,LinearLayout panel){
+        a=activity;app=a.app;root=panel;d=a.ui;dialogs=a.dialogs;
+    }
+    void show(){
+        if(a.page==0){home=new Home(a);home.draw(root);return;}
+        if(a.page==4){settings();return;}
+        if(app.state.active()==null){empty();return;}
+        if(a.page==1)nodes();
+        else if(a.page==2)profiles();
+        else if(a.page==3)rules();
+    }
+    void tick(){
+        if(home!=null)home.tick();
+        if(a.page==1&&count!=null){
+            count.setText(app.testing?"正在测速  ·  "+app.tested+" / "+app.total:"共 "+filtered.size()+" 项");
+            for(Map.Entry<String,TextView> row:delay.entrySet()){
+                Integer value=app.latency.get(row.getKey());TextView v=row.getValue();
+                v.setText(value==null?"测速":value>0?value+" ms":"超时");
+                v.setTextColor(value==null?d.sub:value>0?d.accent:d.bad);
+            }
+        }
+    }
+    void empty(){
+        LinearLayout box=d.panel();box.setGravity(Gravity.CENTER_HORIZONTAL);d.pad(box,22,31,22,28);
+        d.add(box,d.mark(),64,64);d.space(box,17);d.add(box,d.header("先添加一份订阅"),WRAP,WRAP);
+        d.space(box,9);TextView tips=d.body("支持 Clash / Mihomo 订阅、YAML 文件和常见节点链接。",d.sub);tips.setGravity(Gravity.CENTER);
+        d.add(box,tips,MATCH,WRAP);d.space(box,20);
+        d.add(box,d.button("添加订阅",true,()->dialogs.addProfile(0)),187,46);
+        d.space(box,10);d.add(box,d.button("导入文件",false,a::pick),187,46);d.put(root,box,0);
+    }
+    private void filter(LinearLayout parent,String hint,String text,Consumer<String> handler){
+        EditText search=d.input(hint,text,false);d.round(search,d.card,12,d.line);
+        search.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int b,int n,int r){}
+            public void afterTextChanged(Editable s){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){handler.accept(s.toString());}
+        });
+        d.stretch(parent,search,46);
+    }
+    private void pages(LinearLayout parent,int start,int length,int step,java.util.function.IntConsumer click){
+        if(length<=step)return;
+        LinearLayout controls=d.row();controls.setGravity(Gravity.CENTER);
+        if(start>0)d.add(controls,d.button("上一页",false,()->click.accept(start-step)),91,42);
+        d.gap(controls,12);d.add(controls,d.label((start/step+1)+" / "+((length+step-1)/step),13,d.sub,false),WRAP,WRAP);d.gap(controls,12);
+        if(start+step<length)d.add(controls,d.button("下一页",false,()->click.accept(start+step)),91,42);
+        d.put(parent,controls,14);
+    }
+    void nodes(){
+        index=app.index();if(index==null||index.groups.isEmpty()){empty();return;}
+        if(!index.groups.contains(a.group))a.group=index.preferred(app.state.mode);
+        group=index.nodes.get(a.group);
+        LinearLayout bar=d.round(d.row(),d.card,13,d.line);d.pad(bar,13,0,12,0);
+        d.add(bar,d.symbol("nodes",d.accent),19,19);d.gap(bar,8);
+        d.stretch(bar,d.label(group.name,15,d.ink,true),WRAP);
+        d.add(bar,d.chip(group.manual?"手动选择":"订阅策略",d.accent,d.mint),WRAP,WRAP);d.gap(bar,6);d.add(bar,d.symbol("next",d.sub),16,16);
+        d.add(root,d.click(bar,()->dialogs.pick("选择分组",index.groups,a.group,name->{
+            a.group=name;a.offset=0;a.filter="";a.render(false);}),"选择分组"),MATCH,54);
+        LinearLayout tools=d.row();
+        filter(tools,"搜索名称或协议",a.filter,s->{a.filter=s;a.offset=0;nodeList();});
+        d.gap(tools,9);
+        FrameLayout favorite=d.round(new FrameLayout(a),a.starred?d.mint:d.card,12,d.line);
+        favorite.addView(d.symbol(a.starred?"filled":"star",a.starred?d.accent:d.sub),new FrameLayout.LayoutParams(d.dp(21),d.dp(21),Gravity.CENTER));
+        d.add(tools,d.click(favorite,()->{a.starred=!a.starred;a.offset=0;a.render(false);},"仅收藏"),46,46);
+        d.put(root,tools,10);LinearLayout caption=d.row();
+        count=d.stretch(caption,d.label("",12,d.sub,false),WRAP);
+        d.add(caption,d.label(group.manual?"测速不切换节点":"由订阅策略管理",12,d.muted,false),WRAP,WRAP);
+        d.put(root,caption,11);cards=d.put(root,d.col(),0);nodeList();
+    }
+    private void nodeList(){
+        filtered.clear();delay.clear();cards.removeAllViews();
+        Profile p=app.state.active();if(p==null)return;
+        String match=a.filter.trim().toLowerCase(Locale.ROOT);
+        for(String name:group.members){
+            Config.Node n=index.nodes.get(name);
+            if(a.starred&&!p.favorites.contains(name))continue;
+            if(!(name+" "+(n==null?"":n.type)).toLowerCase(Locale.ROOT).contains(match))continue;
+            filtered.add(name);
+        }
+        if(filtered.isEmpty()){
+            d.put(cards,d.body(group.members.isEmpty()?"连接后会载入远程节点集合。":"没有符合条件的节点。",d.muted),20);
+        }
+        int columns=a.bodyWidth>=914?3:a.bodyWidth>=615?2:1;
+        int step=columns*18;
+        if(a.offset>=filtered.size())a.offset=0;
+        for(int i=a.offset;i<Math.min(a.offset+step,filtered.size());i+=columns){
+            LinearLayout row=d.row();
+            for(int j=0;j<columns;j++){
+                if(j!=0)d.gap(row,10);
+                if(i+j>=filtered.size()){d.stretch(row,new Space(a),1);continue;}
+                String name=filtered.get(i+j);Config.Node node=index.nodes.get(name);
+                boolean active=name.equals(group.now),isGroup=node!=null&&node.group;
+                LinearLayout card=d.round(d.row(),active?d.mint:d.card,14,active?d.solid:d.line);d.pad(card,12,0,6,0);
+                FrameLayout check=d.round(new FrameLayout(a),active?d.solid:Color.TRANSPARENT,12,active?0:d.muted);
+                if(active)check.addView(d.symbol("check",d.white),new FrameLayout.LayoutParams(d.dp(14),d.dp(14),Gravity.CENTER));
+                d.add(card,check,18,18);d.gap(card,10);
+                LinearLayout desc=d.stretch(card,d.col(),WRAP);
+                d.put(desc,d.label(name,14,active?d.accent:d.ink,true),0);
+                String secondary=node==null?name:node.type+(isGroup&&!node.now.isEmpty()?"  ·  "+node.now:"");
+                d.put(desc,d.label(secondary,12,d.sub,false),3);d.gap(card,6);
+                if(isGroup){
+                    TextView next=d.chip("查看",d.accent,Color.TRANSPARENT);
+                    d.add(card,d.click(next,()->{a.group=name;a.filter="";a.starred=false;a.offset=0;a.render(false);},"查看 "+name),59,48);
+                }else if(!name.startsWith("REJECT")&&!name.startsWith("PASS")){
+                    TextView ms=d.label("测速",12,d.accent,true);ms.setGravity(Gravity.CENTER);delay.put(name,ms);
+                    d.add(card,d.click(ms,()->app.measure(Collections.singletonList(name)),"测速 "+name),62,50);
+                }
+                boolean star=p.favorites.contains(name);
+                FrameLayout mark=new FrameLayout(a);
+                mark.addView(d.symbol(star?"filled":"star",star?d.accent:d.muted),new FrameLayout.LayoutParams(d.dp(18),d.dp(18),Gravity.CENTER));
+                d.add(card,d.click(mark,()->app.task("正在保存收藏",()->app.favorite(name),""),"收藏 "+name),38,52);
+                d.click(card,()->{
+                    if(group.manual)app.task("正在选择节点",()->app.choose(group.name,name),"已选择 "+name);
+                    else a.notice("自动分组由订阅管理，请切换到手动选择组");
+                },null);card.setSelected(active);
+                d.stretch(row,card,75);
+            }
+            d.put(cards,row,9);
+        }
+        pages(cards,a.offset,filtered.size(),step,start->{a.offset=start;nodeList();a.scroll.scrollTo(0,0);});tick();
+    }
+    void batch(){
+        if(app.testing){app.stopTesting=true;a.notice("正在停止测速");return;}
+        List<String> list=new ArrayList<>();
+        for(String n:filtered){Config.Node item=index.nodes.get(n);if(!Config.BUILT_INS.contains(n)&&(item==null||!item.group))list.add(n);}
+        if(list.isEmpty()){a.notice("请进入有可测速节点的分组");return;}
+        app.measure(list);
+    }
+    private void profiles(){
+        for(Profile p:app.state.profiles){
+            boolean active=p.id.equals(app.state.activeId);
+            LinearLayout item=d.panel(),head=d.row();
+            d.stretch(head,d.header(p.title),WRAP);d.gap(head,6);
+            if(active)d.add(head,d.chip("使用中",d.accent,d.mint),WRAP,WRAP);
+            else d.add(head,d.button("使用",false,()->app.task("正在切换订阅",()->{app.use(p.id);a.group="";a.owner="";},"已切换订阅")),WRAP,38);
+            d.put(item,head,0);
+            Config.Index catalog=active?app.index():p.index;
+            String info=(p.remote()?"远程订阅":"本地配置")+(catalog==null?" · 需修复":"   ·   "+catalog.count+" 个节点   ·   "+catalog.sets.size()+" 个规则集");
+            d.put(item,d.body(info,d.sub),10);
+            d.put(item,d.body("上次更新  "+since(p.refreshed)+(p.remote()?(p.hours==0?"   ·   仅手动":"   ·   每 "+p.hours+" 小时"):""),d.muted),4);
+            LinearLayout controls=d.row();
+            if(p.remote()){
+                d.stretch(controls,d.button("更新",false,()->app.task("正在更新订阅",()->app.refresh(p.id,false),"订阅已更新")),42);d.gap(controls,9);
+            }
+            d.stretch(controls,d.button("规则",false,()->a.rulesFor(p.id)),42);d.gap(controls,9);
+            d.stretch(controls,d.button("管理",false,()->dialogs.edit(p)),42);
+            d.put(item,controls,16);d.put(root,item,0);d.space(root,13);
+        }
+        d.add(root,d.button("从文件导入",false,a::pick),MATCH,46);
+        d.put(root,d.body("每份订阅分别保留节点选择、收藏和自定义规则。自动更新会跳过正在连接的订阅。",d.muted),13);
+    }
+    Profile ruleOwner(){
+        Profile chosen=app.state.profile(a.owner);
+        return chosen==null?app.state.active():chosen;
+    }
+    private void rules(){
+        Profile p=ruleOwner();if(p==null)return;
+        LinearLayout info=d.panel();
+        d.pad(info,14,3,14,8);
+        d.put(info,d.action(p.title,"仅编辑这份订阅",p.id.equals(app.state.activeId)?"使用中":"未启用",()->{
+            List<String> names=new ArrayList<>();
+            for(Profile item:app.state.profiles)names.add(item.title);
+            dialogs.choose("规则归属",names,app.state.profiles.indexOf(p),i->a.rulesFor(app.state.profiles.get(i).id));
+        }),0);
+        if(p.index!=null&&!p.index.sets.isEmpty()){
+            d.divider(info);d.put(info,d.action("规则集合",null,p.index.sets.size()+" 个",
+                ()->dialogs.text("规则集合",TextUtils.join("\n",p.index.sets))),0);
+        }
+        d.put(root,info,0);
+        if(!p.rules.isEmpty()){
+            d.put(root,d.header("自定义规则"),17);
+            for(int i=0;i<p.rules.size();i++){
+                int at=i;
+                LinearLayout v=d.panel();d.pad(v,13,1,12,1);
+                String[] parts=p.rules.get(i).split(",",3);
+                d.put(v,d.action(parts[1],parts[0]+"   ·   "+parts[2],null,()->dialogs.rule(p,at)),0);
+                d.put(root,v,8);
+            }
+        }
+        LinearLayout line=d.row();filter(line,"搜索订阅规则",a.rulesFilter,q->{a.rulesFilter=q;a.ruleOffset=0;ruleList(p);});
+        d.put(root,line,14);cards=d.put(root,d.col(),0);ruleList(p);
+    }
+    private void ruleList(Profile p){
+        cards.removeAllViews();if(p.index==null)return;
+        List<String> matches=new ArrayList<>();String q=a.rulesFilter.toLowerCase(Locale.ROOT);
+        for(String line:p.index.rules)if(line.toLowerCase(Locale.ROOT).contains(q))matches.add(line);
+        d.put(cards,d.label("订阅规则  ·  "+matches.size()+" 条",13,d.sub,true),14);
+        if(a.ruleOffset>=matches.size())a.ruleOffset=0;
+        int step=32;
+        LinearLayout table=d.panel();d.pad(table,14,5,14,5);
+        for(int i=a.ruleOffset;i<Math.min(matches.size(),a.ruleOffset+step);i++){
+            String rule=matches.get(i);int pos=rule.lastIndexOf(',');
+            String target=pos<0?"":rule.substring(pos+1);
+            if("no-resolve".equals(target)){pos=rule.lastIndexOf(',',pos-1);target=rule.substring(pos+1,rule.lastIndexOf(','));}
+            if(i>a.ruleOffset)d.divider(table);
+            LinearLayout r=d.row();d.stretch(r,d.label(pos>0?rule.substring(0,pos):rule,13,d.ink,false),WRAP);
+            TextView dest=d.label(target,12,d.accent,true);dest.setMaxWidth(d.dp(129));d.gap(r,9);d.add(r,dest,WRAP,WRAP);
+            d.add(table,d.click(r,()->dialogs.text("订阅规则",rule),null),MATCH,49);
+        }
+        if(!matches.isEmpty())d.put(cards,table,8);
+        pages(cards,a.ruleOffset,matches.size(),step,start->{a.ruleOffset=start;ruleList(p);a.scroll.scrollTo(0,0);});
+    }
+    private void settings(){
+        Store.State s=app.state;
+        LinearLayout prefs=d.panel();d.put(prefs,d.header("外观"),0);
+        String[] themes={"system","light","dark"};
+        d.put(prefs,d.segment(new String[]{"跟随系统","浅色","深色"},Arrays.asList(themes).indexOf(s.theme),
+            i->a.setPrefs(s.ipv6,themes[i],s.test)),13);
+        d.put(root,prefs,0);
+        LinearLayout network=d.panel();d.pad(network,16,4,16,4);
+        d.put(network,d.action("IPv6","更改后在下次连接生效",s.ipv6?"已开启":"已关闭",()->a.setPrefs(!s.ipv6,s.theme,s.test)),0);
+        d.divider(network);d.put(network,d.action("测速地址","单节点与批量测速共用",null,dialogs::testUrl),0);
+        d.divider(network);d.put(network,d.action("活动连接","查看流量与匹配规则",null,dialogs::flows),0);
+        d.divider(network);d.put(network,d.action("运行日志","仅记录本机操作和状态",null,dialogs::logs),0);
+        d.put(root,network,14);
+        LinearLayout about=d.panel();d.pad(about,16,5,16,6);
+        d.put(about,d.action("检查软件更新","OneClash "+version(a)+"   ·   Android","检查",()->{
+            app.task("正在检查 OneClash 更新",()->{
+                Updates.Release r=Updates.latest(app);
+                if(!r.newer(app)){app.notice("已是最新版本 · "+r.version);return;}
+                app.main.post(()->{if(app.screen!=null)app.screen.checked(r);});
+            },"");
+        }),0);
+        if(app.available!=null&&app.packageFile!=null&&app.packageFile.isFile()){
+            d.divider(about);d.put(about,d.action("安装已下载的更新",null,app.available.version,a::install),0);
+        }
+        d.divider(about);d.put(about,d.action("开源组件","Mihomo "+CORE+"   ·   SnakeYAML 2.7",null,dialogs::licenses),0);
+        d.divider(about);d.put(about,d.action("使用帮助",null,null,dialogs::help),0);
+        d.put(root,about,14);
+    }
+}

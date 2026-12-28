@@ -1,0 +1,111 @@
+package app.oneclash;
+
+import android.app.*;
+import android.content.*;
+import android.net.VpnService;
+import android.os.*;
+import java.util.*;
+import java.util.function.BooleanSupplier;
+import java.util.concurrent.TimeUnit;
+
+// Run only in an isolated emulator with the loopback fixture and VPN consent.
+// No production build contains this class.
+public final class MobileChecks extends Activity {
+    private final String origin="http://127.0.0.1:18899/";
+    private OneClash app;
+    private int checks;
+    private void ok(boolean success,String description){
+        if(!success)throw new AssertionError(description);
+        android.util.Log.i("OneClashQA","PASS "+description);checks++;
+    }
+    private void waitFor(BooleanSupplier ready,int seconds)throws Exception{
+        long deadline=SystemClock.elapsedRealtime()+seconds*1000L;
+        while(!ready.getAsBoolean()){
+            if(SystemClock.elapsedRealtime()>deadline)throw new AssertionError("timeout "+app.phase+" "+app.error);
+            Thread.sleep(100);
+        }
+    }
+    private void serial(OneClash.Task task)throws Exception{
+        app.serial.submit(()->{task.run();return true;}).get(75,TimeUnit.SECONDS);
+    }
+    @Override protected void onCreate(Bundle args){
+        super.onCreate(args);
+        if(!"app.oneclash.sandbox".equals(getPackageName())||!Build.HARDWARE.equals("ranchu")){finish();return;}
+        Intent allow=VpnService.prepare(this);
+        if(allow==null)runChecks();
+        else startActivityForResult(allow,8);
+    }
+    @Override protected void onActivityResult(int req,int result,Intent data){
+        super.onActivityResult(req,result,data);
+        if(result==RESULT_OK)runChecks();else finish();
+    }
+    void runChecks(){new Thread(this::check,"emulator-tests").start();}
+    void check(){
+        try{
+            if(!Build.HARDWARE.equals("ranchu")&&!Build.HARDWARE.equals("goldfish"))
+                throw new IllegalArgumentException("emulator only");
+            app=(OneClash)getApplication();
+            waitFor(()->app.working.isEmpty(),30);
+            if(app.failed)throw new IllegalStateException();
+            Profile example=new Profile();
+            example.title="Example";example.body=Util.asset(app,"OneVPN.example.yaml");
+            example.selected.put("OneVPN","Trojan TLS");
+            Engine.validate(app,example,app.state);
+            ok(example.index.count==5&&example.index.sets.size()==6&&example.index.nodes.containsKey("Naive QUIC"),
+                "OneVPN recommended profile with six rule providers");
+            try(Engine probe=Engine.start(app,example,app.state,null)){
+                ok(probe.index.nodes.containsKey("Naive HTTPS")&&"Trojan TLS".equals(probe.index.selected("rule")),
+                    "OneVPN probe starts with DNS policies and preserves the manual choice");
+            }finally{app.store.clearCache(example);}
+            ok(!app.store.profileDir(example).exists(),"clean private cache under Android's user storage alias");
+            ok(example.index.nodes.get("稳定优先").members.subList(0,2).equals(Arrays.asList("Naive HTTPS","Naive QUIC")),
+                "OneVPN fallback tries both Naive transports before other nodes");
+            if(app.state.profiles.isEmpty())serial(()->app.add("OneVPN",origin+"a","",true,0));
+            for(Profile p:app.state.profiles)if(!p.url.startsWith(origin))throw new IllegalStateException("fixture profiles only");
+            if(app.service!=null){app.service.requestStop();waitFor(()->app.service==null,15);}
+            String first=app.state.profiles.get(0).id;
+            String name="手动选择",b="回环节点 B";
+            serial(()->{
+                app.use(first);
+                app.prefs(true,"light",origin+"delay");
+                app.choose(name,b);
+                if(app.state.profiles.size()<2)app.add("测试订阅 B",origin+"b","",false,0);
+            });
+            String other=app.state.profiles.get(1).id;
+            ok(VpnService.prepare(app)==null,"existing VPN permission retained");
+            ok(app.state.active().index.sets.contains("onevpn-domestic"),"DNS references survive import");
+            runOnUiThread(()->startForegroundService(new Intent(this,Tunnel.class).setAction(Tunnel.START)));
+            waitFor(()->app.online(),55);
+            Engine old=app.connected;
+            ok(old.index.selected(app.state.mode).equals(b),"selected B after reloading encrypted state");
+            serial(()->app.rules(other,Collections.singletonList("DOMAIN,isolated.example,REJECT")));
+            ok(old==app.connected&&app.state.active().rules.isEmpty()&&app.state.profile(other).rules.size()==1,
+                "inactive rule edit does not reconnect or affect subscription A");
+            serial(()->app.mode("global"));ok("global".equals(old.get("/configs",2500).optString("mode")),"live global mode");
+            serial(()->app.mode("rule"));ok("rule".equals(old.get("/configs",2500).optString("mode")),"live rule mode");
+            app.measure(Collections.singletonList("回环节点 A"));
+            waitFor(()->!app.testing,50);
+            ok(app.latency.getOrDefault("回环节点 A",-1)>0,"independent latency test while online");
+            app.measure(Arrays.asList("回环节点 A",b));waitFor(()->!app.testing,50);
+            ok(app.tested==2&&app.latency.getOrDefault(b,-1)>0&&app.latency.getOrDefault("回环节点 A",-1)>0,"concurrent latency test of A + B");
+            ok(old==app.connected&&old.alive()&&b.equals(old.get("/proxies",2500).getJSONObject("proxies").getJSONObject(name).getString("now")),
+                "no test changed live core or selection");
+            serial(()->app.favorite(b));serial(()->app.refresh(other,false));
+            Store.State loaded=app.store.load();
+            ok(loaded.active().favorites.contains(b)&&loaded.active().selected.get(name).equals(b)&&
+                loaded.profile(other).rules.get(0).contains("isolated")&&loaded.profile(other).index.sets.contains("alternate-set"),
+                "subscription-scoped overrides, favorites, manual choices and refresh");
+            serial(()->app.favorite(b));
+            // Simulate an engine exit, not a user's disconnect.
+            old.close();waitFor(()->app.connected!=old&&app.online(),35);
+            ok(app.connected.index.selected("rule").equals(b),"foreground VPN recovers child failure with the same choice");
+            app.service.requestStop();
+            waitFor(()->app.service==null&&app.connected==null,10);Thread.sleep(3200);
+            ok(app.service==null&&app.connected==null,"manual stop prevents reconnect");
+            serial(()->{app.use(other);app.use(first);app.prefs(true,"light",Util.TEST_URL);});
+            ok(app.state.active().index.sets.contains("onevpn-domestic")&&app.state.active().rules.isEmpty(),"switching twice restores A rules");
+            android.util.Log.i("OneClashQA","SUCCESS "+checks+" Android checks");
+        }catch(Throwable e){android.util.Log.e("OneClashQA","FAILED",e);}
+        finally{if(app!=null&&app.service!=null)app.service.requestStop();runOnUiThread(this::finish);}
+    }
+}

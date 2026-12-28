@@ -1,0 +1,109 @@
+using System.Net.Http.Headers;
+
+namespace OneClash.Engine;
+
+internal static class SubscriptionSource
+{
+    public const int Limit=8*1024*1024;
+    private static readonly HttpClient Direct = NewClient(false);
+    private static readonly HttpClient SystemClient = NewClient(true);
+    private static HttpClient NewClient(bool useProxy) => new(new SocketsHttpHandler{
+        UseProxy=useProxy, AllowAutoRedirect=true, MaxAutomaticRedirections=5, UseCookies=false,
+        AutomaticDecompression=DecompressionMethods.All, ConnectTimeout=TimeSpan.FromSeconds(12),
+        PooledConnectionLifetime=TimeSpan.FromMinutes(2)
+    }) { Timeout=TimeSpan.FromSeconds(40),MaxResponseContentBufferSize=Limit };
+
+    public static Uri CheckUrl(string input, string label="订阅地址")
+    {
+        if(input.Length>8192 || input.Any(char.IsControl) || !Uri.TryCreate(input,UriKind.Absolute,out var uri) ||
+           uri.Scheme is not ("https" or "http") || string.IsNullOrEmpty(uri.Host) || uri.UserInfo.Length>0)
+            throw new UserError(label+"格式错误，请使用不含账号密码的 HTTP(S) 链接。");
+        return uri;
+    }
+
+    public static async Task<Profile> Download(Profile source, bool useProxy,bool force,CancellationToken token)
+    {
+        var uri=CheckUrl(source.Url);
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(40));
+        using var req=new HttpRequestMessage(HttpMethod.Get,uri);
+        var ua=string.IsNullOrWhiteSpace(source.UserAgent) ? $"clash.meta/{ProductInfo.CoreVersion} OneClash/{ProductInfo.Version}" : source.UserAgent;
+        if(ua.Length>180 || ua.Any(c=>c<' '||c>'~')) throw new UserError("User-Agent 必须使用可见英文字符。");
+        req.Headers.TryAddWithoutValidation("User-Agent",ua);
+        if(!force && source.Body.Length>0)
+        {
+            if(EntityTagHeaderValue.TryParse(source.ETag,out var tag)) req.Headers.IfNoneMatch.Add(tag);
+            req.Headers.IfModifiedSince=source.LastModified;
+        }
+        using var rsp=await (useProxy ? SystemClient : Direct).SendAsync(req,HttpCompletionOption.ResponseHeadersRead,timeout.Token);
+        string? Header(string key)=>rsp.Headers.TryGetValues(key,out var list)?list.FirstOrDefault():null;
+        var now=DateTimeOffset.Now;
+        var quota=ParseQuota(Header("subscription-userinfo")) ?? source.Quota;
+        if(rsp.StatusCode==HttpStatusCode.NotModified && source.Body.Length>0)
+            return source with { Updated=now, LastAttempt=now, Quota=quota, Error="" };
+        if(!rsp.IsSuccessStatusCode)
+            throw new UserError($"订阅服务器返回 HTTP {(int)rsp.StatusCode}。"+(rsp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
+                ? "请确认订阅链接有效，必要时调整 User-Agent。" : "请稍后重试。"));
+        if(rsp.Content.Headers.ContentType?.MediaType?.Contains("html",StringComparison.OrdinalIgnoreCase)==true)
+            throw new UserError("服务器返回了网页，请使用订阅链接而非管理页面地址。");
+        if(rsp.Content.Headers.ContentLength>Limit) throw new UserError("订阅文件超过 8 MB。");
+        await using var stream=await rsp.Content.ReadAsStreamAsync(timeout.Token);
+        var content=await ReadBounded(stream,timeout.Token);
+        var title=source.Title.Trim();
+        if(title.Length==0)
+        {
+            var name=Header("profile-title");
+            if(name?.StartsWith("base64:",StringComparison.OrdinalIgnoreCase)==true)
+            {
+                try { name=Encoding.UTF8.GetString(Convert.FromBase64String(name[7..])); } catch { name=null; }
+            }
+            name ??= rsp.Content.Headers.ContentDisposition?.FileNameStar ?? rsp.Content.Headers.ContentDisposition?.FileName;
+            if(!string.IsNullOrWhiteSpace(name)) name=Regex.Replace(name.Trim('"',' '),@"(?i)\.ya?ml$","");
+            title=string.IsNullOrWhiteSpace(name)||name.Length>96||name.Contains("://")||name.Any(char.IsControl)?uri.IdnHost:name;
+        }
+        return source with { Title=title, Body=content, Previous=content==source.Body ? source.Previous : source.Body,
+            Updated=now,LastAttempt=now,ETag=rsp.Headers.ETag?.ToString()??"",LastModified=rsp.Content.Headers.LastModified,
+            Quota=quota, Error="" };
+    }
+
+    internal static Quota? ParseQuota(string? input)
+    {
+        if(string.IsNullOrWhiteSpace(input)) return null;
+        var fields=new Dictionary<string,long>(StringComparer.OrdinalIgnoreCase);
+        foreach(var pair in input.Split(';',StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            var kv=pair.Split('=',2,StringSplitOptions.TrimEntries);
+            if(kv.Length==2 && long.TryParse(kv[1],NumberStyles.Integer,CultureInfo.InvariantCulture,out var num) && num>=0)
+                fields[kv[0]]=num;
+        }
+        if(fields.Count==0) return null;
+        long expires=fields.GetValueOrDefault("expire");
+        if(expires>253402300799) expires=0;
+        return new(fields.GetValueOrDefault("upload"),fields.GetValueOrDefault("download"),fields.GetValueOrDefault("total"),expires);
+    }
+
+    public static async Task<string> ReadLocal(string file,CancellationToken token=default)
+    {
+        await using var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read,65536,true);
+        return await ReadBounded(stream,token);
+    }
+    private static async Task<string> ReadBounded(Stream stream,CancellationToken token)
+    {
+        using var result=new MemoryStream();
+        var buffer=new byte[65536];
+        int n;
+        while((n=await stream.ReadAsync(buffer,token))>0)
+        {
+            if(result.Length+n>Limit) throw new UserError("配置超过 8 MB，请精简后再试。");
+            result.Write(buffer,0,n);
+        }
+        try
+        {
+            using var reader=new StreamReader(new MemoryStream(result.GetBuffer(),0,(int)result.Length,false),new UTF8Encoding(false,true),true);
+            var body=(await reader.ReadToEndAsync(token)).Trim('\uFEFF',' ','\r','\t','\n');
+            if(body.Length==0 || body.StartsWith('<') || body.Contains('\0')) throw new UserError("收到的内容为空或格式错误，请确认提供的是 Clash 配置。");
+            return body;
+        }
+        catch(DecoderFallbackException){ throw new UserError("配置文件编码无效，请将其另存为 UTF-8 后导入。"); }
+    }
+}

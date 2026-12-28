@@ -1,0 +1,111 @@
+#requires -Version 7.2
+# Local publishing step. No network access and no credentials are written to the distribution.
+[CmdletBinding()]
+param([Parameter(Mandatory)][ValidateLength(1,4096)][string]$Notes)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference='Stop'
+$root=Split-Path -Parent $PSScriptRoot
+$version=([xml](Get-Content -LiteralPath "$root\src\OneClash.csproj" -Raw)).Project.PropertyGroup.Version
+if($version -notmatch '^\d+\.\d+\.\d+$'){throw 'Expected major.minor.patch version'}
+$dir=Join-Path $root "artifacts\$version"
+$dest=Join-Path $dir 'publish'
+$keys=Join-Path $env:LOCALAPPDATA 'OneClash-Publisher'
+$priv=Join-Path $keys 'feed-key.dpapi'
+if(!(Test-Path -LiteralPath $priv)){throw 'No publishing identity available for this user.'}
+$public=[IO.File]::ReadAllText("$root\vendor\update-key.txt").Trim()
+$prefix="OneClash-$version-"
+$files=[ordered]@{}
+$files[$prefix+'win-x64.exe']="$dir\win-x64\OneClash.exe"
+$files[$prefix+'win-x64-standalone.exe']="$dir\self-contained\OneClash.exe"
+$files[$prefix+'win-arm64-standalone.exe']="$dir\win-arm64\OneClash.exe"
+foreach($abi in 'arm64-v8a','armeabi-v7a','x86_64','universal'){
+    $name=$prefix+"android-$abi.apk"
+    $files[$name]="$dir\android\$name"
+}
+$artifacts=[ordered]@{}
+$artifacts[$prefix+'source.zip']="$dir\OneClash-$version-source.zip"
+$upstream='mihomo-v1.19.36-source.zip'
+$artifacts[$upstream]="$dir\$upstream"
+if((Get-FileHash -LiteralPath $artifacts[$upstream]).Hash -ne 'fad45cd58fb5f1633daada332d7441a2f8235f7ae0183261ca80acadd2297f1c'){
+    throw 'Unexpected upstream source archive.'
+}
+$artifacts['THIRD-PARTY.md']="$root\THIRD-PARTY.md"
+$manifest='OneClash-update.json'
+$summary='SHA256SUMS.txt'
+$allowed=@($files.Keys)+@($artifacts.Keys)+@($manifest,$summary)
+[void][IO.Directory]::CreateDirectory($dest)
+foreach($existing in (Get-ChildItem -LiteralPath $dest -Force)){
+    if($existing.Name -cnotin $allowed -or $existing.PSIsContainer -or $existing.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)){
+        throw "Refusing to mix a release with other files: $($existing.Name)"
+    }
+}
+$android=Join-Path $root '.cache\android'
+$bt=Join-Path $android 'sdk\build-tools\android-16'
+$java=Join-Path (Get-ChildItem "$android\jdk" -Directory|Select-Object -First 1).FullName 'bin\java.exe'
+$certificate=''
+$metadata=foreach($entry in $files.GetEnumerator()){
+    $path=$entry.Value
+    if($entry.Key.EndsWith('.exe')){
+        $details=[Diagnostics.FileVersionInfo]::GetVersionInfo($path)
+        if($details.ProductName -ne 'OneClash' -or $details.FileVersion -ne "$version.0"){throw "Wrong version in $path"}
+        $in=[IO.File]::OpenRead($path)
+        try{
+            $rd=[IO.BinaryReader]::new($in);$in.Position=60;$in.Position=$rd.ReadUInt32()
+            $machine=if($entry.Key.Contains('arm64')){0xaa64}else{0x8664}
+            if($rd.ReadUInt32() -ne 0x4550 -or $rd.ReadUInt16() -ne $machine){throw "Unexpected architecture of $path"}
+        }finally{$in.Dispose()}
+    }else{
+        $result=& $java -jar "$bt\lib\apksigner.jar" verify --print-certs $path
+        if($LASTEXITCODE){throw "Unverified APK: $path"}
+        $cert=[regex]::Match(($result -join ' '),'certificate SHA-256 digest: ([0-9a-fA-F]{64})').Groups[1].Value
+        if(!$cert -or ($certificate -and $certificate -ne $cert)){throw 'The APKs must have one signing identity.'}
+        $certificate=$cert
+        $badging=& "$bt\aapt2.exe" dump badging $path
+        if($LASTEXITCODE -or !$badging[0].Contains("name='app.oneclash'") -or !$badging[0].Contains("versionName='$version'")){
+            throw "Unexpected application or version: $path"
+        }
+        $libs=($badging | Where-Object {$_ -like 'native-code:*'}) -join ' '
+        foreach($abi in 'arm64-v8a','armeabi-v7a','x86_64'){
+            if($libs.Contains("'$abi'") -ne ($entry.Key.EndsWith('-universal.apk') -or $entry.Key.EndsWith("-$abi.apk"))){
+                throw "Unexpected ABI in $path"
+            }
+        }
+    }
+    $out=Join-Path $dest $entry.Key
+    [IO.File]::Copy($path,$out,$true)
+    [ordered]@{name=$entry.Key;size=([IO.FileInfo]$out).Length;sha256=(Get-FileHash -LiteralPath $out).Hash.ToLowerInvariant()}
+}
+if($certificate -ne '9b61162d659a3110f9039d02af8b30d345ee44719f9aad26b66bee0b5d928f5f'){
+    throw 'Unexpected APK certificate. Verify the publisher identity.'
+}
+"APK signing certificate SHA-256 $certificate"
+$feed=[ordered]@{version=$version;notes=$Notes;files=@($metadata)}
+$payload=[Text.Encoding]::UTF8.GetBytes(($feed | ConvertTo-Json -Depth 6 -Compress))
+$rsa=[Security.Cryptography.RSA]::Create()
+$pk=$null
+try{
+    $pk=[Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($priv),$null,'CurrentUser')
+    $read=0
+    $rsa.ImportPkcs8PrivateKey($pk,[ref]$read)
+    if($read -ne $pk.Length -or $rsa.KeySize -lt 3072 -or [Convert]::ToBase64String($rsa.ExportSubjectPublicKeyInfo()) -cne $public){
+        throw 'The signing identity does not match the embedded application key.'
+    }
+    $hash=[Security.Cryptography.HashAlgorithmName]::SHA256
+    $padding=[Security.Cryptography.RSASignaturePadding]::Pkcs1
+    $signature=$rsa.SignData($payload,$hash,$padding)
+    if(!$rsa.VerifyData($payload,$signature,$hash,$padding)){throw 'Signature verification failed.'}
+}finally{
+    if($null -ne $pk){[Array]::Clear($pk,0,$pk.Length)}
+    $rsa.Dispose()
+}
+$envelope=[ordered]@{payload=[Convert]::ToBase64String($payload);signature=[Convert]::ToBase64String($signature)}
+[IO.File]::WriteAllText((Join-Path $dest $manifest),($envelope|ConvertTo-Json -Compress))
+foreach($entry in $artifacts.GetEnumerator()){[IO.File]::Copy($entry.Value,(Join-Path $dest $entry.Key),$true)}
+$lines=foreach($name in ($allowed | Sort-Object)){
+    if($name -eq $summary){continue}
+    $digest=(Get-FileHash -LiteralPath (Join-Path $dest $name)).Hash.ToLowerInvariant()
+    "$digest  $name"
+}
+[IO.File]::WriteAllText((Join-Path $dest $summary),($lines -join [char]10)+[char]10)
+$lines
