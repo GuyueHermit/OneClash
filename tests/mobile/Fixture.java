@@ -67,6 +67,8 @@ public class Fixture extends Activity {
             return s.toString().getBytes(StandardCharsets.UTF_8);
         }
         if(uri.equals("/slow-feed")||(uri.equals("/dynamic")&&slowNext.compareAndSet(1,2)))Thread.sleep(5500);
+        if(revision.get()==5)return ("proxies:\n  - {name: A, type: http, server: 127.0.0.1, port: 18901}\n"+
+            "  - {name: B, type: direct}\n").getBytes(StandardCharsets.UTF_8);
         return ("proxies:\n  - {name: sentinel, type: http, server: 127.0.0.1, port: 1}\n"+
             (revision.get()<2?"  - {name: A, type: http, server: 127.0.0.1, port: 18901}\n":"")+
             (revision.get()==0?"  - {name: B, type: http, server: 127.0.0.1, port: 18902}\n":"")).getBytes(StandardCharsets.UTF_8);

@@ -57,6 +57,11 @@ internal static partial class Program
                 Soak(vault,int.Parse(length)).GetAwaiter().GetResult();
                 return 0;
             }
+            if(args is ["--type"])
+            {
+                ReplacedType(vault).GetAwaiter().GetResult();
+                return 0;
+            }
             if(args is ["--window"])
             {
                 CheckRouteWindow(vault).GetAwaiter().GetResult();

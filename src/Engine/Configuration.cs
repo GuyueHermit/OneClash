@@ -142,7 +142,7 @@ internal static partial class Configuration
             var group=new Node(name,g.Text("type"),members,"",Hidden:g.Text("hidden").Equals("true",StringComparison.OrdinalIgnoreCase));
             if(group.Selectable)
             {
-                string selection=p.Selection.GetValueOrDefault(name,"");
+                string selection=Catalog.Unwrap(p.Selection.GetValueOrDefault(name,""));
                 if(selection.StartsWith("⟦⟧ ",StringComparison.Ordinal))selection=selection["⟦⟧ ".Length..];
                 group=group with {Now=members.Contains(selection)?selection:group.Automatic?"":members.FirstOrDefault()??""};
                 if(guardGlobal&&name=="GLOBAL"&&!group.Automatic&&members.Length>0&&members[0]!="REJECT")

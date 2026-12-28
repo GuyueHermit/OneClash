@@ -177,14 +177,16 @@ final class Engine implements AutoCloseable {
                 if(group==null||!group.selectable())continue;
                 String choice=core.index.restore(kv.getValue(),group);
                 boolean global=group.manual&&"GLOBAL".equals(group.name);
-                if(choice==null){
+                if(core.index.changedType(kv.getValue(),choice)){
+                    core.select(group.name,choice,false);
+                }else if(choice==null){
                     if(kv.getValue().startsWith("⟦")||group.automatic||
                         ((!global||group.members.contains(kv.getValue()))&&!core.index.providers.isEmpty())){
                         core.request("POST","/oneclash",object("epoch",core.epoch,"group",group.name,
                             "pin",core.index.bind(kv.getValue(),group)),3000);
                         group.now="REJECT";
                     }
-                }else if(!global)core.select(group.name,choice);
+                }else if(!global)core.select(group.name,choice,kv.getValue().startsWith(Config.Index.GRANT));
             }
             core.restoreGlobal(p,core.guarded);
             core.request("POST","/oneclash",object("epoch",core.epoch),3000);
@@ -257,8 +259,8 @@ final class Engine implements AutoCloseable {
         if(choice.isEmpty()){
             if(required)throw new Problem("原全局节点已失效，请先在 GLOBAL 分组选择可用节点");
         }else if(!choice.equals(group.now)||p.selected.containsKey("GLOBAL")){
-            select("GLOBAL",choice);
-            group.now=get("/proxies/GLOBAL",3000).getString("now");
+            String stored=p.selected.get("GLOBAL");
+            select("GLOBAL",choice,stored==null||stored.startsWith(Config.Index.GRANT));
             if(!choice.equals(group.now))throw new Problem("全局节点切换未生效，请重新选择节点");
         }
     }
@@ -266,7 +268,15 @@ final class Engine implements AutoCloseable {
         if(name.isEmpty()||name.equals(".")||name.equals(".."))throw new Problem("内核对象名称无效");
         return Uri.encode(name);
     }
-    void select(String group,String name)throws Exception{
+    void restoreMissing(String group,String saved)throws Exception{
+        Config.Node node=index.nodes.get(group);
+        if(node==null)throw new Problem("分组已变化");
+        String prior=index.restore(saved,node);
+        request("POST","/oneclash",object("epoch",epoch,"group",group,"pin",prior==null?index.bind(saved,node):prior),3000);
+        node.now=get("/proxies/"+segment(group),3000).getString("now");
+    }
+    void select(String group,String name)throws Exception{select(group,name,false);}
+    void select(String group,String name,boolean grant)throws Exception{
         Config.Node node=index.nodes.get(group);
         if(node==null||!node.selectable()||(name.isEmpty()?!node.automatic:!node.members.contains(name)))
             throw new Problem("此分组不支持该操作");
@@ -274,8 +284,10 @@ final class Engine implements AutoCloseable {
         try{
         String route="/proxies/"+segment(group);
         if(name.isEmpty())request("DELETE",route,null,4000);
-        else request("PUT",route,object("name",name),node.automatic?6500:4000);
-        node.now=node.automatic?get(route,3000).getString("now"):name;
+        else if(Config.BUILT_INS.contains(name)||(grant&&index.directAlias(name)))
+            request("PUT",route,object("name",name),node.automatic?6500:4000);
+        else request("POST","/oneclash",object("epoch",epoch,"group",group,"pin",name),3000);
+        node.now=get(route,3000).getString("now");
         }finally{synchronized(this){revision++;}}
     }
     int delay(String name,String address){

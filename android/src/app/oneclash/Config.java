@@ -38,8 +38,19 @@ final class Config {
             Node n=nodes.get(key);
             return !providers.isEmpty()&&n!=null&&n.provider==null&&!n.group&&!BUILT_INS.contains(key)?"⟦⟧ "+key:key;
         }
+        static final String GRANT="⟦⟧! ";
+        boolean directAlias(String key){
+            Node n=nodes.get(key);
+            if(n==null||n.group||BUILT_INS.contains(key))return false;
+            switch(n.type.toLowerCase(Locale.ROOT)){
+                case "direct":case "compatible":case "pass":case "passrule":case "pass-rule":return true;
+                default:return false;
+            }
+        }
+        boolean changedType(String saved,String key){return saved!=null&&!saved.startsWith(GRANT)&&directAlias(key);}
         String restore(String old,Node group){
             if(old==null||old.isEmpty())return null;
+            if(old.startsWith(GRANT))old=old.substring(GRANT.length());
             if(old.startsWith("⟦⟧ ")){
                 String raw=old.substring("⟦⟧ ".length());Node n=nodes.get(raw);
                 return n!=null&&n.provider==null&&!n.group&&(group==null||group.members.contains(raw))?raw:null;
@@ -79,8 +90,9 @@ final class Config {
         }
         boolean held(Node n,Map<String,String> pins){
             String old=pins.get(n.name);
-            return "REJECT".equals(n.now)&&old!=null&&!"REJECT".equals(old)&&restore(old,n)==null&&
-                (!providers.isEmpty()||old.startsWith("⟦")||n.automatic);
+            if(!"REJECT".equals(n.now)||old==null||"REJECT".equals(old))return false;
+            String name=restore(old,n);
+            return changedType(old,name)||(name==null&&(!providers.isEmpty()||old.startsWith("⟦")||n.automatic));
         }
         boolean needsChoice(Profile p){
             for(String name:groups)if(held(nodes.get(name),p.selected))return true;
@@ -260,6 +272,7 @@ final class Config {
                 JSONArray list="proxies".equals(key)?null:v.optJSONArray("proxies");
                 if(list==null&&!"proxies".equals(key))list=new JSONArray();
                 String selected=p.selected.get(name);
+                if(selected!=null&&selected.startsWith(Index.GRANT))selected=selected.substring(Index.GRANT.length());
                 if(selected!=null&&selected.startsWith("⟦⟧ "))selected=selected.substring("⟦⟧ ".length());
                 result.put(new Node(name,v.getString("type"),list,selected,v.optBoolean("hidden")));
             }

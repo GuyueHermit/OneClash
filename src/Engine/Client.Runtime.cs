@@ -120,13 +120,15 @@ internal sealed partial class Client
         await Save(State.Put(p with { Stars=favorites }));
     });
     public int? Delay(string name)=>Latencies.TryGetValue(name,out var delay)?delay:Catalog.Nodes.GetValueOrDefault(name)?.Delay;
-    public Task Choose(string group,string name,CancellationToken ct=default)=>Exclusive(async token=>
+    public Task Choose(string group,string name,CancellationToken ct=default,bool confirmAlias=false)=>Exclusive(async token=>
     {
         if(Active is not {} p || !Catalog.Nodes.TryGetValue(group,out var g) || !g.Accepts(name))
             throw new UserError("此组不支持选择该节点。");
         var selection=new Dictionary<string,string>(p.Selection);
+        bool direct=Catalog.DirectAlias(name);
+        if(direct!=confirmAlias)throw new UserError("该节点的直连类型已变化，请重新选择并确认。");
         if(name.Length==0)selection.Remove(group);
-        else selection[group]=Catalog.StoreKey(name);
+        else selection[group]=direct?Catalog.AllowAlias(Catalog.StoreKey(name)):Catalog.StoreKey(name);
         var after=p with {Selection=selection};
         if(Runtime is {Alive:true} session)
         {
@@ -134,7 +136,7 @@ internal sealed partial class Client
             try
             {
                 // Cancellation may arrive after the controller accepted a switch.
-                await session.Select(group,name,token);
+                await session.Select(group,direct?Catalog.AllowAlias(name):name,token);
                 var updated=await session.Nodes(token);
                 await Save(State.Put(after));
                 Catalog=updated;
@@ -149,7 +151,8 @@ internal sealed partial class Client
                     // of whichever member happened to be active before the switch.
                     var prior=g.Automatic?Catalog.RestoreKey(p.Selection.GetValueOrDefault(group,""),g)??"":g.Now;
                     if(g.Automatic&&!g.Accepts(prior))prior="";
-                    await session.Select(group,prior,undo.Token);
+                    if(Catalog.IsHeld(g,p))await session.Reload(p,Prefs,undo.Token);
+                    else await session.Select(group,Catalog.Command(p.Selection.GetValueOrDefault(group),prior),undo.Token);
                     Catalog=await session.Nodes(undo.Token);
                 }
                 catch

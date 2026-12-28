@@ -81,7 +81,7 @@ internal sealed partial class MainShell
             _visibleNodes=items.ToList();
             string mode=group==null?"全部节点":NodeType(group);
             if(group is {Automatic:true}&&p.Selection.TryGetValue(group.Name,out var saved))
-                mode+=catalog.RestoreKey(saved,group)!=null?"  ·  已手选":"  ·  手选节点不可用";
+                mode+=catalog.RestoreKey(saved,group)!=null&&!catalog.IsHeld(group,p)?"  ·  已手选":"  ·  手选节点不可用";
             count.Text=$"{mode}  ·  {_visibleNodes.Count} 项";
             if(C.Prefs.Mode==Routing.Direct) count.Text+="  ·  直连模式中";
             else if(C.Prefs.Mode==Routing.Global&&group?.Name!="GLOBAL") count.Text+="  ·  全局模式使用 GLOBAL 组";
@@ -141,7 +141,7 @@ internal sealed partial class MainShell
         var label=VStack(title,kind).At(Horizontal.Stretch);
         void ChooseNode()
         {
-            if(canSelect)Run(t=>C.Choose(group!.Name,n.Name,t),"正在切换节点");
+            if(canSelect)SelectNode(group!.Name,n.Name);
             else if(n.Group){_group=n.Name;_filter="";_nodesPage=0;Page(false);}
             else if(n.BuiltIn){Notify("内置策略需要在可选策略组中使用。");}
             else QuickSelect(n);
@@ -166,6 +166,13 @@ internal sealed partial class MainShell
         card.Children.Add(body);card.Children.Add(controls.At(Horizontal.Right).M(right:10));
         return card;
     }
+    void SelectNode(string group,string name,bool dismiss=false)
+    {
+        void Apply(bool consent)=>Run(t=>C.Choose(group,name,t,consent),"正在切换节点",dismiss?"选择已保存":null,dismiss);
+        if(!C.Catalog.DirectAlias(name)){Apply(false);return;}
+        BringBack();
+        Ask("确认使用直连别名？",$"「{name}」会绕过代理直接连接。确认后将为此组保存直连选择。","允许直连",()=>Apply(true),true);
+    }
     void QuickSelect(Node n)
     {
         var groups=C.Catalog.Nodes.Values.Where(g=>g.Selectable&&g.Members.Contains(n.Name)).ToList();
@@ -174,7 +181,7 @@ internal sealed partial class MainShell
         foreach(var g in groups)
         {
             list.Children.Add(Click(Columns("* auto",T(g.Name,14),Icon(g.Now==n.Name?"check":"chevron",17,g.Now==n.Name?"Accent":"Muted")),
-                ()=>Run(t=>C.Choose(g.Name,n.Name,t),"正在切换节点","选择已保存",true),height:44,padding:Pad(10)));
+                ()=>SelectNode(g.Name,n.Name,true),height:44,padding:Pad(10)));
         }
         Modal("选择目标策略组",list,width:420,subtitle:n.Name);
     }

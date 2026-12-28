@@ -275,9 +275,22 @@ internal sealed class CoreSession : IEngineSession
         if(!_guard&&mode==Routing.Global)Configuration.CheckLegacyGlobal(Catalog,false);
         return Send(HttpMethod.Patch,"configs",new {mode=mode.ToString().ToLowerInvariant()},ct);
     }
-    public Task Select(string group,string name,CancellationToken ct)=>name.Length==0
-        ? Send(HttpMethod.Delete,"proxies/"+Encode(group),null,ct)
-        : Send(HttpMethod.Put,"proxies/"+Encode(group),new {name},ct);
+    public Task Select(string group,string name,CancellationToken ct)
+    {
+        if(name.Length==0)return Send(HttpMethod.Delete,"proxies/"+Encode(group),null,ct);
+        bool grant=Catalog.Granted(name);
+        name=Catalog.Unwrap(name);
+        if(grant&&(!_guard||!Catalog.DirectAlias(name)))throw new UserError("直连别名已变化，请重新确认。");
+        // A provider can swap the type between the catalog read and this
+        // write. ForceSet pins identity without granting direct access.
+        if(_guard&&!grant&&name!="DIRECT"&&name!="PASS"&&name!="PASS-RULE"&&name!="COMPATIBLE")
+        {
+            if(!Catalog.Nodes.TryGetValue(group,out var target)||!target.Accepts(name))
+                throw new UserError("节点不属于当前策略组。");
+            return Send(HttpMethod.Post,"oneclash",new {epoch=_epoch,group,pin=name},ct);
+        }
+        return Send(HttpMethod.Put,"proxies/"+Encode(group),new {name},ct);
+    }
     public Task Drop(string? id,CancellationToken ct)=>Send(HttpMethod.Delete,"connections"+(id==null?"":"/"+Encode(id)),null,ct);
     public Task RefreshProvider(string name,bool rules,CancellationToken ct)=>Send(HttpMethod.Put,"providers/"+(rules?"rules/":"proxies/")+Encode(name),null,ct);
     public Task Flush(bool fake,CancellationToken ct)=>Send(HttpMethod.Post,fake?"cache/fakeip/flush":"cache/dns/flush",null,ct);
@@ -329,6 +342,12 @@ internal sealed class CoreSession : IEngineSession
         {
             if(!live.Nodes.TryGetValue(group,out var g)||!g.Selectable)continue;
             var choice=live.RestoreKey(saved,g);
+            if(_guard&&choice!=null&&live.ChangedType(saved,choice))
+            {
+                await Select(group,choice,ct);
+                changed=true;
+                continue;
+            }
             if(choice==null)
             {
                 // Preserve the exact source across a temporary absence. An
@@ -343,7 +362,7 @@ internal sealed class CoreSession : IEngineSession
             if(group=="GLOBAL"&&!g.Automatic)continue;
             if(g.Now!=choice||g.Automatic||live.Providers.Count!=0)
             {
-                await Select(group,choice,ct);
+                await Select(group,live.Command(saved,choice),ct);
                 changed=true;
             }
         }
@@ -369,7 +388,7 @@ internal sealed class CoreSession : IEngineSession
         if(current.GlobalChoice(profile,!session.Probe&&mode==Routing.Global) is not {} target)return;
         var global=current.Nodes["GLOBAL"];
         if(global.Now==target&&(!profile.Selection.ContainsKey("GLOBAL")||current.Providers.Count==0))return;
-        await session.Select("GLOBAL",target,ct);
+        await session.Select("GLOBAL",current.Command(profile.Selection.GetValueOrDefault("GLOBAL"),target),ct);
         if((await session.Nodes(ct)).Nodes.GetValueOrDefault("GLOBAL")?.Now!=target)
             throw new UserError("全局节点切换未生效，请重新选择节点。");
         if(profile.Selection.TryGetValue("GLOBAL",out var previous)&&previous!=target)

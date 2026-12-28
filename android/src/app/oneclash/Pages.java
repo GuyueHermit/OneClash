@@ -80,7 +80,7 @@ final class Pages {
         d.stretch(bar,d.label(group.name,15,d.ink,true),WRAP);
         String saved=app.state.active().selected.get(group.name);
         boolean pinned=group.automatic&&saved!=null;
-        boolean missing=saved!=null&&index.restore(saved,group)==null;
+        boolean missing=saved!=null&&(index.restore(saved,group)==null||index.held(group,app.state.active().selected));
         String label=missing?"已失效，请重选":group.manual?"手动选择":group.automatic?(pinned?"已指定":"自动选择"):"订阅策略";
         d.add(bar,d.chip(label,d.accent,d.mint),WRAP,WRAP);d.gap(bar,6);d.add(bar,d.symbol("next",d.sub),16,16);
         d.add(root,d.click(bar,()->dialogs.pick("选择分组",index.groups,a.group,name->{
@@ -141,8 +141,11 @@ final class Pages {
                 mark.addView(d.symbol(star?"starred":"star",star?d.accent:d.muted),new FrameLayout.LayoutParams(d.dp(18),d.dp(18),Gravity.CENTER));
                 d.add(card,d.click(mark,()->app.task("正在保存收藏",()->app.favorite(name),""),"收藏 "+name),38,52);
                 d.click(card,()->{
-                    if(group.selectable())app.task("正在选择节点",()->app.choose(group.name,name),"已选择 "+name);
-                    else a.notice("此分组由订阅策略管理，不支持手动指定节点");
+                    if(!group.selectable()){a.notice("此分组由订阅策略管理，不支持手动指定节点");return;}
+                    boolean direct=index.directAlias(name);
+                    Runnable select=()->app.task("正在选择节点",()->app.choose(group.name,name,direct),"已选择 "+name);
+                    if(direct)dialogs.confirm("确认使用直连别名？","「"+name+"」将绕过代理直接连接，并为此组保存选择。","允许直连",select);
+                    else select.run();
                 },null);card.setSelected(active);
                 d.stretch(row,card,75);
             }

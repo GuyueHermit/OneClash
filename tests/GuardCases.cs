@@ -7,6 +7,53 @@ namespace OneClash.Tests;
 
 internal static partial class Program
 {
+    static async Task ReplacedType(Vault root)
+    {
+        using var a=new LocalServer();
+        using var b=new LocalServer();
+        using var direct=new LocalServer();
+        using var feed=new LocalServer{Body=RouteFeed(a,b,"AB")};
+        var vault=new Vault(Path.Combine(root.Root,"type-switch"));
+        var prefs=new Preferences{Transport=Transport.Local,Mode=Routing.Global,Port=WindowsIntegration.FreePort()};
+        var p=Single($$"""
+            proxy-providers:
+              Feed: {type: http, proxy: DIRECT, url: '{{feed.Url}}/subscription'}
+            proxy-groups:
+              - {name: Main, type: select, proxies: [DIRECT], use: [Feed], filter: '^(A|B)$'}
+            rules: ['MATCH,DIRECT']
+            """) with {Selection=new(){{"GLOBAL","Main"},{"Main","⟦Feed⟧ B"}}};
+        vault.Save(new ClientState{Settings=prefs}.Put(p));
+        await using var app=new Client(vault,new FakeInternet());
+        await app.Initialize();
+        await app.Connect();
+        await RouteRequest(prefs.Port,direct,"B");
+        feed.Body=RouteFeed(a,b,"A")+"  - {name: B, type: direct}\n";
+        await app.RefreshProvider("Feed",false);
+        await RouteRequest(prefs.Port,direct,"hot");
+        bool held=app.Catalog.NeedsChoice(app.Active!);
+        await app.Restart();
+        await RouteRequest(prefs.Port,direct,"restarted");
+        bool after=app.Catalog.NeedsChoice(app.Active!);
+        Console.WriteLine($"type change A={a.Seen.Count} B={string.Join(',',b.Seen)} direct={string.Join(',',direct.Seen)} held={held}/{after}");
+        feed.Body=RouteFeed(a,b,"AB");
+        await app.RefreshProvider("Feed",false);
+        await RouteRequest(prefs.Port,direct,"back");
+        await app.Choose("Main","DIRECT");
+        await app.Restart();
+        await RouteRequest(prefs.Port,direct,"direct");
+        Expect(held&&after&&direct.Seen.SequenceEqual(["direct"])&&b.Seen.SequenceEqual(["B","back"])&&a.Seen.IsEmpty,
+            "a proxy alias changing to type direct cannot reuse the previous grant after restart");
+        feed.Body=RouteFeed(a,b,"A")+"  - {name: B, type: direct}\n";
+        await app.RefreshProvider("Feed",false);
+        await Reject(()=>app.Choose("Main","⟦Feed⟧ B"),"a named direct adapter needs separate consent");
+        await app.Choose("Main","⟦Feed⟧ B",confirmAlias:true);
+        await app.Restart();
+        await RouteRequest(prefs.Port,direct,"confirmed");
+        Expect(!app.Catalog.NeedsChoice(app.Active!)&&direct.Seen.SequenceEqual(["direct","confirmed"]),
+            "explicit user consent for a direct alias survives restart");
+        await app.Disconnect();
+    }
+
     static async Task StartupWindows(Vault root)
     {
         using var a=new LocalServer();

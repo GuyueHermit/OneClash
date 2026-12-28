@@ -6,11 +6,22 @@ internal sealed partial record Catalog
     // static choices separately too, so losing a static node cannot silently
     // switch to a homonym in a feed. Keep the v1 service wire format.
     const string Static="⟦⟧ ", Unknown="⟦⟧? ";
+    // A user-authorized direct alias carries its own grant. This prefix
+    // cannot be a static name or a qualified provider name.
+    const string Grant="⟦⟧! ";
+    internal static bool Granted(string? stored)=>stored?.StartsWith(Grant,StringComparison.Ordinal)==true;
+    internal static string Unwrap(string text)=>Granted(text)?text[Grant.Length..]:text;
+    internal static string AllowAlias(string value)=>Grant+value;
+    internal bool DirectAlias(string? key)=>key!=null&&Nodes.TryGetValue(key,out var item)&&!item.Group&&!item.BuiltIn&&
+        item.Type.ToLowerInvariant() is "direct" or "compatible" or "pass" or "passrule" or "pass-rule";
+    internal bool ChangedType(string? stored,string? key)=>stored!=null&&!Granted(stored)&&DirectAlias(key);
+    internal string Command(string? saved,string name)=>DirectAlias(name)&&(saved==null||Granted(saved))?Grant+name:name;
     internal string StoreKey(string key)=>Providers.Count!=0&&Nodes.TryGetValue(key,out var item)&&
         item.Provider==null&&!item.BuiltIn&&!item.Group ? Static+key : key;
 
     internal string? RestoreKey(string saved,Node? group=null)
     {
+        saved=Unwrap(saved);
         bool Allowed(string k)=>group==null||group.Members.Contains(k,StringComparer.Ordinal);
         if(saved.StartsWith(Static,StringComparison.Ordinal))
         {
@@ -32,8 +43,12 @@ internal sealed partial record Catalog
     }
     internal static bool Qualified(string value)=>value.StartsWith('⟦');
     internal static string Missing(string value)=>Qualified(value)?value:Unknown+value;
-    internal bool IsHeld(Node n,Profile p)=>n.Now=="REJECT"&&p.Selection.TryGetValue(n.Name,out var pin)&&
-        pin!="REJECT"&&RestoreKey(pin,n)==null&&(Providers.Count>0||Qualified(pin)||n.Automatic);
+    internal bool IsHeld(Node n,Profile p)
+    {
+        if(n.Now!="REJECT"||!p.Selection.TryGetValue(n.Name,out var pin)||pin=="REJECT")return false;
+        string? resolved=RestoreKey(pin,n);
+        return ChangedType(pin,resolved)||resolved==null&&(Providers.Count>0||Qualified(pin)||n.Automatic);
+    }
     internal bool NeedsChoice(Profile p)=>Nodes.Values.Any(n=>n.Group&&IsHeld(n,p));
 
     internal Profile BindSources(Profile profile)
@@ -57,7 +72,7 @@ internal static partial class Configuration
     internal static void CheckLegacy(Profile p,Preferences prefs,bool service)
     {
         var catalog=Build(p,prefs).Catalog;
-        if(catalog.Providers.Count>0||p.Selection.Values.Any(Catalog.Qualified))
+        if(catalog.Providers.Count>0||p.Selection.Values.Any(name=>Catalog.Qualified(name)||catalog.DirectAlias(name)))
             throw LegacyError(service);
         if(prefs.Mode==Routing.Global)CheckLegacyGlobal(catalog,service);
     }

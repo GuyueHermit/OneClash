@@ -210,7 +210,7 @@ internal sealed partial class MainShell
             var options=commands.Where(x=>x.Name.Contains(q,StringComparison.OrdinalIgnoreCase)).ToList();
             if(q.Length>0 && C.Catalog.PreferredGroup(C.Prefs.Mode) is {} group && C.Catalog.Nodes.TryGetValue(group,out var g)&&g.Selectable)
                 options.AddRange(g.Members.Where(n=>n.Contains(q,StringComparison.OrdinalIgnoreCase)).Take(12)
-                    .Select(n=>(n,"nodes","切换节点",(Action)(()=>Run(t=>C.Choose(group,n,t),"正在切换节点")))));
+                    .Select(n=>(n,"nodes","切换节点",(Action)(()=>SelectNode(group,n)))));
             foreach(var option in options.Take(30))
             {
                 var active=first==null;

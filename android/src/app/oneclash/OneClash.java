@@ -282,21 +282,27 @@ public final class OneClash extends Application {
             throw failure;
         }
     }
-    void choose(String group,String name)throws Exception{
+    void choose(String group,String name)throws Exception{choose(group,name,false);}
+    void choose(String group,String name,boolean grant)throws Exception{
         Profile p=copy(state.activeId);
         Config.Index catalog=index();
         Config.Node n=catalog==null?null:catalog.nodes.get(group);
         if(n==null||!n.selectable()||(name.isEmpty()?!n.automatic:!n.members.contains(name)))throw new Problem("此分组不支持该操作");
         // Undo to the previous pin, or to automatic selection. The current
         // winner may be transient and must not become a new manual override.
+        if(grant!=catalog.directAlias(name))throw new Problem("节点的直连类型已变化，请重新选择并确认");
+        boolean held=catalog.held(n,p.selected);
         String saved=p.selected.get(group);
         String resolved=catalog.restore(saved,n);
         String prior=n.automatic?(resolved==null?"":resolved):n.now;
         Store.State next=new Store.State(state);
-        if(name.isEmpty())p.selected.remove(group);else p.selected.put(group,catalog.storeKey(name));
+        if(name.isEmpty())p.selected.remove(group);else p.selected.put(group,(grant?Config.Index.GRANT:"")+catalog.storeKey(name));
         p.index=Config.index(p);next.put(p,true);
         Engine e=connected;
-        liveChange(next,e,()->e.select(group,name),()->e.select(group,prior));
+        liveChange(next,e,()->e.select(group,name,grant),()->{
+            if(held){e.restoreMissing(group,saved);return;}
+            e.select(group,prior,saved==null||saved.startsWith(Config.Index.GRANT));
+        });
     }
     void mode(String mode)throws Exception{
         if(!Arrays.asList("rule","global","direct").contains(mode))throw new Problem("代理模式无效");

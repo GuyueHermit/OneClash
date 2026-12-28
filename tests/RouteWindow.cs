@@ -11,7 +11,7 @@ internal static partial class Program
     // One socket per ID. No OS proxy inheritance, connection pool or HTTP retry.
     static async Task<bool> RouteRequest(int port,LocalServer direct,string id,string suffix="")
     {
-        using var limit=new CancellationTokenSource(3500);
+        using var limit=new CancellationTokenSource(suffix=="/hold"?12000:3500);
         try
         {
             using var socket=new TcpClient();
@@ -72,18 +72,32 @@ internal static partial class Program
             var prior=RouteRequest(prefs.Port,direct,"old","/hold");
             for(int i=0;i<100&&!b.Seen.Contains("old/hold");i++)await Task.Delay(10);
             int requests=feed.SubscriptionRequests;
+            if(variant=="timer")feed.FeedPause=325;
             feed.Body=RouteFeed(a,b,"A");
             async Task Update()
             {
                 if(variant!="timer"){await client.RefreshProvider(source,false);return;}
-                for(int i=0;i<120&&feed.SubscriptionRequests<=requests;i++)await Task.Delay(50);
-                if(feed.SubscriptionRequests<=requests)throw new Exception("provider timer did not fire");
-                await Task.Delay(150);
+                // A request arriving at the fixture says nothing about when
+                // the core has replaced its adapter list. Observe only the
+                // membership transition. Verify the UI and actual dials below.
+                using var deadline=new CancellationTokenSource(6000);
+                while(!deadline.IsCancellationRequested)
+                {
+                    if(Volatile.Read(ref feed.SubscriptionRequests)>requests)
+                    {
+                        var live=await client.Runtime!.Observe(deadline.Token);
+                        var fromFeed=live.Nodes.Values.Where(n=>n.Provider==source).Select(n=>n.RawName).ToArray();
+                        if(fromFeed.Contains("A")&&!fromFeed.Contains("B"))return;
+                    }
+                    await Task.Delay(35);
+                }
+                throw new Exception("timer never applied the replacement provider");
             }
             var update=Update();
             for(int i=0;i<12;i++){await Send("during"+i);await Task.Delay(10);}
+            for(int i=0;!update.IsCompleted;i++){await Send("waiting"+i);await Task.Delay(20);}
             await update;
-            if(variant=="timer")await client.Poll(false);
+            if(variant=="timer"){feed.FeedPause=0;await client.Poll(false);}
             if(!client.Catalog.NeedsChoice(client.Active!))errors.Add(variant+" missing indication");
             for(int i=0;i<5;i++)await Send("removed"+i);
             b.Hold.TrySetResult(true);
@@ -115,8 +129,10 @@ internal static partial class Program
                 !a.Seen.Contains("reselected")||!a.Seen.Contains("reload")||!a.Seen.Contains("restart")||
                 !a.Seen.Contains("global-again")||!direct.Seen.Contains("rule")||
                 (members.Length!=0&&!direct.Seen.Contains("explicit"))||
-                direct.Seen.Any(id=>id is not ("rule" or "explicit")))errors.Add(variant);
+                direct.Seen.Any(id=>id is not ("rule" or "explicit"))||
+                a.Seen.Concat(b.Seen).Any(id=>id.StartsWith("removed")||id.StartsWith("empty")))errors.Add(variant);
         }
+        await ReplacedType(root);
         await StartupWindows(root);
         await PipeWindows(root);
         Expect(errors.Count==0,"new flows never inherit DIRECT after provider replacement · "+string.Join(", ",errors));

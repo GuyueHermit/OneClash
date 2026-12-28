@@ -116,6 +116,17 @@ final class MobileRegression {
             update(0);
             check(waitFor(()->app.index().nodes.get("Main").members.contains(b),9000)&&
                 "verified 18902".equals(call("vpn/back")),"P0 original source returns");
+            update(5);
+            check("BLOCKED".equals(call("vpn/changed-type")),"P0 replaced B changed to direct");
+            serial(()->app.service.networkChanged());
+            check(app.index().needsChoice(app.state.active())&&"BLOCKED".equals(call("vpn/changed-type-restart")),
+                "P0 direct alias remains blocked and visible after restart");
+            boolean rejected=false;
+            try{serial(()->app.choose("Main",b));}catch(Problem expected){rejected=true;}
+            check(rejected,"P0 direct alias needs separate user confirmation");
+            update(0);
+            check(waitFor(()->!app.index().needsChoice(app.state.active()),9000)&&
+                "verified 18902".equals(call("vpn/back-as-proxy")),"P0 B restores service as a proxy");
             int fullBefore=app.connected.fullReads;
             String a=key(app.index(),"A");
             serial(()->app.choose("GLOBAL","Stable"));
