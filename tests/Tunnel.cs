@@ -20,11 +20,13 @@ internal static partial class Program
             TunService.CompatibleHost("1.3.0.0")&&TunService.CompatibleHost(ProductInfo.Version+".0")&&!TunService.CompatibleHost("1.0.0.0")&&!TunService.CompatibleHost(null),
             "the interface upgrade keeps compatible TUN services without reinstalling");
         Expect(TunService.SupportsIdleExit("1.3.0.0")&&TunService.SupportsIdleExit("1.3.1.0")&&
-            TunService.SupportsIdleExit("1.3.2.0")&&TunService.SupportsIdleExit("1.3.3.0")&&TunService.SupportsIdleExit(ProductInfo.Version+".0")
+            TunService.SupportsIdleExit("1.3.2.0")&&TunService.SupportsIdleExit("1.3.3.0")&&TunService.SupportsIdleExit("1.3.4.0")&&TunService.SupportsIdleExit(ProductInfo.Version+".0")
             &&!TunService.SupportsIdleExit("1.2.6.0")&&!TunService.SupportsIdleExit("9.9.9.0")&&!TunService.SupportsIdleExit(null),
             "hotfixes reuse known 1.3.x hosts without sending exit-idle to legacy or unknown services");
         var legacy=new TunService.HostStatus("1.1.0.0",4,false);
         var recent=new TunService.HostStatus("1.3.1.0",1,false);
+        var previous=new TunService.HostStatus("1.3.4.0",4,false);
+        var latest=new TunService.HostStatus(ProductInfo.Version+".0",4,false);
         var unknown=new TunService.HostStatus("C:\\private-token",0,true);
         Expect(legacy.Supported&&legacy.LegacyGeo&&!legacy.Modern&&legacy.Summary=="服务 1.1.0 · 运行中"&&
             !legacy.Summary.Contains("已连接"),"diagnostics distinguish the helper process from a connected VPN");
@@ -32,6 +34,10 @@ internal static partial class Program
             (recent with{State=3}).Summary.Contains("正在停止"),"on-demand host reports idle and transition states");
         Expect(!unknown.Supported&&unknown.Summary.Contains("已禁用")&&!unknown.Summary.Contains("private"),
             "diagnostics redact unexpected host metadata and flag a disabled service");
+        Expect(previous.ReadsAddressPolicy&&previous.Modern&&previous.UpdateAvailable&&!previous.HasUdpIsolation&&
+            legacy.UpdateAvailable&&!legacy.ReadsAddressPolicy&&!unknown.UpdateAvailable&&
+            latest.ReadsAddressPolicy&&!latest.UpdateAvailable&&latest.HasUdpIsolation,
+            "only known old services need the optional UDP upgrade, while 1.3.4 keeps its native address policy");
         Expect(TunService.AccountAllowed(sid)&&!TunService.AccountAllowed(new SecurityIdentifier(WellKnownSidType.WorldSid,null)),
             "installation accepts the user SID and rejects Everyone");
         var damage=new RawSecurityDescriptor("D:(A;;GA;;;SY)(A;;GA;;;BA)");
@@ -244,6 +250,9 @@ internal static partial class Program
         await Reject(()=>app.Customize(settings,ct),"unavailable service reports a failed switch");
         Expect(app.Connected&&app.Proxy.OwnsCurrent()&&app.Prefs.Transport==Transport.SystemProxy&&app.Runtime is CoreSession,
             "a failed switch restores the previous running proxy");
+        var desktop=app.Runtime;
+        await app.UpdateTunnel(desktop,ct,()=>Task.CompletedTask);
+        Expect(app.Runtime==desktop&&app.Connected&&app.Proxy.OwnsCurrent(),"service maintenance leaves a desktop proxy running");
         fail=false;
         await app.Customize(settings,ct);
         Expect(app.Connected&&app.Runtime is TunSession&&!app.Proxy.Active&&fake.Read()==original&&app.Prefs.Transport==Transport.Tun,
@@ -257,6 +266,25 @@ internal static partial class Program
         await app.Connect(ct);
         Expect(app.Runtime is TunSession&&app.Connected&&!app.Proxy.Active&&app.Prefs.Transport==Transport.Tun,
             "one connect action reuses the installed service after disconnect");
+        var running=app.Runtime;
+        await Reject(()=>app.UpdateTunnel(desktop,ct,()=>throw new Exception("stale confirmation")),"a stale update confirmation cannot switch a newer session");
+        Expect(app.Runtime==running&&app.Connected,"a stale service action leaves the current lease alone");
+        await app.UpdateTunnel(running,ct,()=>
+        {
+            Expect(!app.Connected&&app.Runtime==null&&WindowsIntegration.PortAvailable(settings.Port),
+                "the service installer runs only after relinquishing the old tunnel");
+            return Task.CompletedTask;
+        });
+        Expect(app.Runtime is TunSession&&app.Runtime!=running&&app.Connected&&app.Catalog.CurrentNode(Routing.Rule)=="节点 B",
+            "confirmed service upgrade reconnects with the same selected node");
+        await Reject(()=>app.UpdateTunnel(app.Runtime,ct,()=>throw new UserError("declined")),"declined elevation is reported");
+        Expect(app.Connected&&app.Catalog.CurrentNode(Routing.Rule)=="节点 B","a declined UAC prompt recovers the old session");
+        Task? disconnect=null;
+        int before=launches;
+        await app.UpdateTunnel(app.Runtime,ct,()=>{disconnect=app.Disconnect();return Task.CompletedTask;});
+        await disconnect!;
+        Expect(app.Runtime==null&&launches==before,"a newer stop request wins over resuming after maintenance");
+        await app.Connect(ct);
         await app.Customize(proxy,ct);
         await Task.WhenAll(servingTasks).WaitAsync(TimeSpan.FromSeconds(6),ct);
         Expect(app.Runtime is CoreSession&&app.Proxy.OwnsCurrent()&&app.Prefs.Transport==Transport.SystemProxy&&

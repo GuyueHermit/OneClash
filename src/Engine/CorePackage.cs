@@ -20,12 +20,12 @@ internal sealed class CorePackage(Vault vault)
     private string PathFor(string version)=>IsVersion(version)
         ? Path.Combine(vault.Root,"versions",version,"mihomo.exe") : throw new UserError("内核版本信息无效。");
     public string Version {get; private set;} = ProductInfo.CoreVersion;
-    public string PathToExe {get; private set;} = Path.Combine(vault.Root,"versions",ProductInfo.CoreVersion,"mihomo.exe");
+    public string PathToExe {get; private set;} = Path.Combine(vault.Root,"versions",ProductInfo.CoreFolder,"mihomo.exe");
     string _digest = ProductInfo.CoreSha256;
 
     public void Choose(InstalledCore? upgrade)
     {
-        PathToExe=PathFor(upgrade?.Version??ProductInfo.CoreVersion);
+        PathToExe=upgrade==null?Path.Combine(vault.Root,"versions",ProductInfo.CoreFolder,"mihomo.exe"):PathFor(upgrade.Version);
         Version=upgrade?.Version ?? ProductInfo.CoreVersion;
         _digest=upgrade?.Digest ?? ProductInfo.CoreSha256;
     }

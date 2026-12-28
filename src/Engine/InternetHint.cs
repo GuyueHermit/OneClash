@@ -46,7 +46,7 @@ internal static class InternetHint
         if(routes.V4&&routes.V6)
         {
             if((mask&internet4)!=0&&(mask&internet6)==0&&(mask&local6)!=0)return new(true,false);
-            if((mask&internet6)!=0&&(mask&internet4)==0&&(mask&local4)!=0)return new(false,true);
+            if((mask&internet6)!=0&&(mask&internet4)==0&&(mask&local4)!=0)return new(false,true){LocalV4=true};
         }
         return routes;
     }

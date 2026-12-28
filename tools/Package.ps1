@@ -15,7 +15,7 @@ if ($SourceArchive) {
     $temp = $archive + '.' + [Guid]::NewGuid().ToString('N') + '.part'
     $entries = @('README.md','THIRD-PARTY.md','.gitignore','global.json','assets/Sketches.xml','assets/mark.png','assets/mark_idle.png','assets/mark_linking.png','assets/OneClash.ico','assets/Idle.ico','assets/Linking.ico','assets/breeze.png','assets/mascot.png')
     $entries += 'assets/masters/OneClash.png','assets/masters/Idle.png','assets/masters/Linking.png'
-    $entries += 'vendor/geodata.json','vendor/update-key.txt','tests/OneVPN.example.yaml','tools/OneClash-Check.cmd','docs/windows-startup.md'
+    $entries += 'vendor/geodata.json','vendor/update-key.txt','tests/OneVPN.example.yaml','tests/mihomo/udp_test.go','tools/OneClash-Check.cmd','docs/windows-startup.md'
     foreach ($folder in @('src','tests','tools','vendor','android','docs')) {
         if (!(Test-Path -LiteralPath (Join-Path $project $folder))) { continue }
         foreach ($file in (Get-ChildItem -LiteralPath (Join-Path $project $folder) -File -Recurse)) {
@@ -37,7 +37,12 @@ if ($SourceArchive) {
     [IO.File]::Move($temp,$archive,$true)
     $files += $name
     $coreSource = 'mihomo-v1.19.36-source.zip'
-    if ([IO.File]::Exists((Join-Path $output $coreSource))) { $files += $coreSource }
+    $upstream=Join-Path $project "artifacts\$coreSource"
+    if((Get-FileHash -LiteralPath $upstream).Hash -ne 'fad45cd58fb5f1633daada332d7441a2f8235f7ae0183261ca80acadd2297f1c'){
+        throw 'Unexpected upstream source archive.'
+    }
+    [IO.File]::Copy($upstream,(Join-Path $output $coreSource),$true)
+    $files += $coreSource
 }
 $hashes = foreach ($entry in $files) {
     $digest = (Get-FileHash -LiteralPath (Join-Path $output $entry) -Algorithm SHA256).Hash.ToLowerInvariant()

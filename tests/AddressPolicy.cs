@@ -21,7 +21,8 @@ internal static partial class Program
             IPAddress.Parse("169.254.55.11"),IPAddress.Parse("fe80::444")],[hop4,hop6]).Known&&
             TunHealth.Candidate("OneClash")&&TunHealth.Candidate("OneClash #3")&&!TunHealth.Candidate("OneClash Wi-Fi"),
             "ignore capture adapters and link-local source addresses");
-        Expect(InternetHint.WithConnectivity(dual,0x240)==v4&&InternetHint.WithConnectivity(dual,0x420)==v6&&
+        var limited4=InternetHint.WithConnectivity(dual,0x420);
+        Expect(InternetHint.WithConnectivity(dual,0x240)==v4&&limited4==(v6 with{LocalV4=true})&&
             InternetHint.WithConnectivity(dual,0x440)==dual&&InternetHint.WithConnectivity(dual,0)==dual&&
             InternetHint.WithConnectivity(dual,3)==dual,
             "consider a confirmed internet connection over a local-only route without relying on failed Windows checks");
@@ -82,8 +83,19 @@ internal static partial class Program
         Expect(saved.Settings.Ipv6&&saved.Active!.Body==p.Body&&saved.Active.Selection["OneVPN"]=="Naive HTTPS",
             "a saved manual switch migrates without changing the stored profile or selection");
         var changes=new LinkChanges();
+        var pinned=fixture.Replace("ipv6: true","ipv6: false");
+        Expect(!changes.NeedsReload(pinned,true,v4,dual)&&!changes.NeedsReload(pinned,true,dual,limited4)&&
+            !changes.NeedsReload(pinned,true,limited4,v4)&&changes.NeedsReload(pinned,true,limited4,v6),
+            "NCSI changes on a physical dual network do not disrupt an IPv4 subscription, true IPv6 roaming still works");
+        Expect(changes.NeedsReload(fixture,true,v4,dual)&&changes.NeedsReload(fixture,true,default,dual)&&
+            !changes.NeedsReload(fixture,false,default,dual)&&!changes.NeedsReload(fixture,true,dual,v6)&&
+            changes.NeedsReload(source.Body,true,v6,dual)&&!changes.NeedsReload(pinned,true,dual,v4),
+            "compare effective DNS, TUN pool and bootstrap across mode and subscription changes");
         Expect(!changes.Observe(0,v4,dual)&&!changes.Due(2000)&&!changes.Observe(3000,v4,default)&&
             !changes.Observe(10000,v4,v6)&&changes.Observe(13000,v4,v6)&&!changes.Due(14000)&&
-            !changes.Observe(45000,v6,v6),"debounce roaming and never reload on status noise");
+            changes.Due(19000),"debounce roaming but keep the normal cadence after an equivalent change");
+        changes.BackOff(19000);
+        Expect(!changes.Due(48000)&&changes.Due(49000)&&!changes.Observe(49000,v6,v6),
+            "only a failed reload needs the long retry delay");
     }
 }

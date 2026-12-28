@@ -90,7 +90,9 @@ internal sealed partial class MainShell
         var modes=Segment(Modes,prefs.Mode,SelectMode,42);
         var access=AccessSwitch();
         var net=IBtn("adjust","网络设置",()=>SettingsTab("网络"),"Muted",27,17).M(right:-3);
-        var heading=Columns("* auto",Heading("接入方式","plug"),net);
+        var update=prefs.Transport==Transport.Tun&&!_preview&&TunService.InspectHost().UpdateAvailable
+            ?Btn("更新服务",UpdateServiceDialog,style:"link",height:27,inset:5):null;
+        var heading=Columns("* auto",Heading("接入方式","plug"),HStack(update,net));
         var port=Click(Columns("auto * auto",Icon("terminal",16,"Muted").M(right:9),
             T("127.0.0.1:"+prefs.Port,13,"Sub"),Icon("copy",16,"Muted").M(left:6)),
             ()=>Copy("http://127.0.0.1:"+prefs.Port,"已复制 HTTP 代理地址"),height:31,padding:Pad(2),tip:"复制 HTTP 代理地址  ·  SOCKS5 也使用此端口");

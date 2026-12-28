@@ -140,12 +140,12 @@ try{
     foreach($target in $variants.Keys){
         if(($Abi -notcontains 'universal') -and ($Abi -notcontains $target)){continue}
         $data=$variants[$target]
-        & (Join-Path $PSScriptRoot 'Build-MobileEngine.ps1') -Abi $target -BootstrapSdk:$BootstrapSdk
+        & (Join-Path $PSScriptRoot 'Build-Mihomo.ps1') -Target $target -BootstrapSdk:$BootstrapSdk
         $lib=Join-Path $build "lib\$target"
         [void][IO.Directory]::CreateDirectory($lib)
         Invoke-AndroidTool $clang @("--target=$data",'-fPIC','-Oz','-shared','-Werror','-Wall','-Wl,-s,-z,max-page-size=16384,-z,relro,-z,now',
             '-o',"$lib\libbridge.so","$root\native\bridge.c")
-        Copy-Item -LiteralPath "$ca\core-1.19.36-$target" -Destination "$lib\libmihomo.so"
+        Copy-Item -LiteralPath "$project\.cache\mihomo\core-$target" -Destination "$lib\libmihomo.so"
     }
     $env:OC_APKSIGN=[Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($secret),$null,'CurrentUser'))
     if(!$Release -and !(Test-Path -LiteralPath $store)){

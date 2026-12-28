@@ -51,7 +51,8 @@ internal static class Configuration
         p.Check(); prefs.Validate();
         var source=ShareLinks.Parse(p.Body);
         var addresses=network??AddressPolicy.Inspect();
-        var policy=addresses.Resolve(source);
+        bool tun=!probe && prefs.Transport==Transport.Tun;
+        var policy=AddressRules.Read(source).Plan(addresses,tun);
         var result=new Mapping();
         // Imports cannot set listeners, management/tunnel ports, file paths, scripts or UI updates.
         foreach(string key in PermittedKeys)
@@ -149,11 +150,10 @@ internal static class Configuration
             result.Set("skip-auth-prefixes",Strings(["127.0.0.1/32","::1/128"]));
             result.Set("lan-allowed-ips",Strings(["127.0.0.0/8","10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","::1/128","fc00::/7"]));
         }
-        bool tun=!probe && prefs.Transport==Transport.Tun;
         result.Set("tun",new Mapping{{"enable",B(tun)},{"stack",S(prefs.TunStack)},{"device",S(TunHealth.Device)},
             {"auto-route",B(true)},{"auto-detect-interface",B(true)},{"strict-route",B(prefs.StrictRoute)},
             {"dns-hijack",Strings(["any:53","tcp://any:53"])},{"mtu",N(prefs.Mtu)}});
-        addresses.Adapt(result,tun,policy.Dns);
+        policy.Apply(result);
         var dns=result.Map("dns")??new Mapping();
         RemoveKeys(dns,"listen","ipv6");
         dns.Set("ipv6",B(policy.Dns));

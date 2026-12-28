@@ -32,15 +32,28 @@ internal sealed class SessionChecks
 internal sealed class LinkChanges
 {
     AddressPolicy _pending;
+    WeakReference<string>? _source;
+    AddressRules _rules;
     long _next;
     public bool Due(long now)=>now>=_next;
+    public void BackOff(long now){_next=now+30000;_pending=default;}
     public void Reset(long now){_next=now+6000;_pending=default;}
+    internal bool NeedsReload(string body,bool tun,AddressPolicy current,AddressPolicy observed)
+    {
+        // Only called by the single-flight poll after debouncing. Do not
+        // keep a subscription alive or reparse it on every link check.
+        if(_source==null||!_source.TryGetTarget(out var prior)||!ReferenceEquals(body,prior))
+        {
+            _rules=AddressRules.Read(ShareLinks.Parse(body));
+            _source=new(body);
+        }
+        return _rules.Plan(current,tun)!=_rules.Plan(observed,tun);
+    }
     public bool Observe(long now,AddressPolicy current,AddressPolicy observed)
     {
         if(!observed.Known||observed==current){Reset(now);return false;}
         if(observed!=_pending){_pending=observed;_next=now+2500;return false;}
-        _pending=default;
-        _next=now+30000;
+        Reset(now);
         return true;
     }
 }
@@ -48,12 +61,20 @@ internal sealed class LinkChanges
 internal sealed partial class Client
 {
     readonly LinkChanges _links=new();
+    internal int LinkReloads {get;private set;}
+    internal bool SkippedLinkReload {get;private set;}
 
     async Task CheckLinks(IEngineSession session,int revision,Func<bool> stale)
     {
         if(Testing||!_links.Due(Environment.TickCount64))return;
         var observed=await Task.Run(AddressPolicy.Inspect,_close.Token);
         if(stale()||Testing||!_links.Observe(Environment.TickCount64,session.Catalog.Addresses,observed))return;
+        if(Active is not {} active)return;
+        var current=session.Catalog.Addresses;
+        bool tun=Prefs.Transport==Transport.Tun;
+        bool reload=await Task.Run(()=>_links.NeedsReload(active.Body,tun,current,observed),_close.Token);
+        if(stale()||Testing)return;
+        if(!reload){SkippedLinkReload=true;return;}
         int stop=Volatile.Read(ref _stopIntent);
         await Exclusive(async token=>
         {
@@ -62,6 +83,7 @@ internal sealed partial class Client
             if(Proxy.Active&&!Proxy.OwnsCurrent())return;
             try
             {
+                LinkReloads++;
                 await session.Reload(profile,Prefs,token);
                 Catalog=session.Catalog;
                 Log.Add("网络变化后已重新应用当前订阅的地址策略。");
@@ -69,6 +91,7 @@ internal sealed partial class Client
             }
             catch(Exception e) when(e is not OutOfMemoryException && !token.IsCancellationRequested)
             {
+                _links.BackOff(Environment.TickCount64);
                 _checks.Suspect(Environment.TickCount64);
                 Log.Add("网络协议调整失败，稍后重新检查。","warning");
             }

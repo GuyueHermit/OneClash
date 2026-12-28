@@ -10,6 +10,10 @@ namespace OneClash.Engine;
 // as the gate for reaching an unrelated destination.
 internal readonly record struct AddressPolicy(bool V4,bool V6)
 {
+    // Windows may mark a physical IPv4 gateway as local-only once a TUN
+    // takes the default route. This is different from not having IPv4.
+    internal bool LocalV4 {get;init;}
+    internal bool OnlyV6=>V6&&!V4&&!LocalV4;
     internal bool Known=>V4||V6;
     internal bool AllowV6=>V6||!Known;
     internal string Description=>(V4,V6) switch {
@@ -61,37 +65,60 @@ internal readonly record struct AddressPolicy(bool V4,bool V6)
             v6&&gateways.Any(ip=>Valid(ip)&&ip.AddressFamily==AddressFamily.InterNetworkV6));
     }
 
+    internal (string Body,bool Ipv6) ForOlderService(string body)
+    {
+        // v1 hosts generate their own config from the original subscription.
+        // Change only the in-memory input and keep the existing pipe schema.
+        var source=ShareLinks.Parse(body);
+        var plan=AddressRules.Read(source).Plan(this,true);
+        if(!plan.Apply(source))return (body,plan.Dns);
+        var adapted=source.ToYaml();
+        return (Encoding.UTF8.GetByteCount(adapted)<=SubscriptionSource.Limit?adapted:body,plan.Dns);
+    }
+}
+
+// Compare the values actually sent to Mihomo, not the raw NCSI flags.
+// Reapplying an identical config suspends new flows and reopens providers.
+internal readonly record struct AddressRules(bool Allow6,bool AllowDns6,bool NeedsPool,bool NeedsBootstrap)
+{
     static bool Disabled(Mapping? map)=>map?.Children.Any(kv=>
         kv.Key.Str().Equals("ipv6",StringComparison.OrdinalIgnoreCase)&&
         kv.Value.Str().Trim().ToLowerInvariant() is "false" or "no" or "off" or "0")==true;
 
-    // A provider can explicitly advertise an IPv4-only exit. Do not issue
-    // AAAA requests there just because the local router advertises IPv6.
-    // Keep the only available uplink on v6-only networks.
-    internal (bool Outbound,bool Dns) Resolve(Mapping source)
+    internal static AddressRules Read(Mapping source)
     {
-        if(V6&&!V4)return (true,true);
-        bool allow=AllowV6&&!Disabled(source);
-        return (allow,allow&&!Disabled(source.Map("dns")));
+        var dns=source.Map("dns");
+        return new(!Disabled(source),!Disabled(dns),
+            (dns?.Text("enhanced-mode") is null or "" or "fake-ip")&&dns?.Get("fake-ip-range6")==null,
+            dns?.Get("default-nameserver")==null);
     }
+    internal AddressPlan Plan(AddressPolicy network,bool tun)
+    {
+        bool outbound=network.OnlyV6||network.AllowV6&&Allow6;
+        bool dns=outbound&&(network.OnlyV6||AllowDns6);
+        return new(outbound,dns,dns&&tun&&network.V6&&NeedsPool,network.OnlyV6&&NeedsBootstrap);
+    }
+}
 
+internal readonly record struct AddressPlan(bool Outbound,bool Dns,bool AddPool,bool SystemBootstrap)
+{
     // Without a v6 pool Mihomo's Fake-IP middleware gives an empty answer
     // to every AAAA query, even if the DNS and egress switches are enabled.
-    internal bool Adapt(Mapping source,bool tun,bool allowDns6)
+    internal bool Apply(Mapping source)
     {
         var dns=source.Map("dns")??new Mapping();
         bool changed=false;
-        if(!allowDns6)
+        if(!Dns)
         {
             foreach(var k in dns.Children.Keys.Where(k=>k.Str().Equals("fake-ip-range6",StringComparison.OrdinalIgnoreCase)).ToList())
                 changed|=dns.Children.Remove(k);
         }
-        else if(tun&&V6&&(dns.Text("enhanced-mode") is "" or "fake-ip")&&dns.Get("fake-ip-range6")==null)
+        else if(AddPool)
         {
             dns.Set("fake-ip-range6",S("fdfe:dcba:9876::1/64"));
             changed=true;
         }
-        if(V6&&!V4&&dns.Get("default-nameserver")==null)
+        if(SystemBootstrap)
         {
             // The core's built-in bootstrap list consists entirely of v4
             // literals. Use the link's resolver for bootstrap on a v6-only link.
@@ -100,16 +127,5 @@ internal readonly record struct AddressPolicy(bool V4,bool V6)
         }
         if(changed)source.Set("dns",dns);
         return changed;
-    }
-
-    internal (string Body,bool Ipv6) ForOlderService(string body)
-    {
-        // v1 hosts generate their own config from the original subscription.
-        // Change only the in-memory input and keep the existing pipe schema.
-        var source=ShareLinks.Parse(body);
-        bool allow=Resolve(source).Dns;
-        if(!Adapt(source,true,allow))return (body,allow);
-        var adapted=source.ToYaml();
-        return (Encoding.UTF8.GetByteCount(adapted)<=SubscriptionSource.Limit?adapted:body,allow);
     }
 }

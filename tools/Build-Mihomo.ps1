@@ -1,0 +1,154 @@
+#requires -Version 7.2
+# Build from one pinned upstream archive for Windows and Android. Go overlays
+# keep the original tree intact. The complete changes are in this script.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][ValidateSet('win-x64','win-arm64','arm64-v8a','armeabi-v7a','x86_64')][string]$Target,
+    [switch]$BootstrapSdk,
+    [switch]$Check
+)
+$ErrorActionPreference='Stop'
+Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'BuildScratch.ps1')
+$project=Split-Path -Parent $PSScriptRoot
+$cache=Join-Path $project '.cache\mihomo'
+$version='1.19.36'
+$source=Join-Path $project "artifacts\mihomo-v$version-source.zip"
+$desktop=$Target.StartsWith('win-')
+$spec=@{
+    'win-x64'=@('amd64','amd64-v1')
+    'win-arm64'=@('arm64','arm64')
+    'arm64-v8a'=@('arm64','aarch64-linux-android28')
+    'armeabi-v7a'=@('arm','armv7a-linux-androideabi28')
+    'x86_64'=@('amd64','x86_64-linux-android28')
+}[$Target]
+
+function Get-OneClashEngineAsset([string]$uri,[string]$file,[string]$digest){
+    if(!(Test-Path -LiteralPath $file)){
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($file))
+        $part=Join-Path $stage ([IO.Path]::GetFileName($file))
+        & curl.exe -fLsS --retry 4 --proto '=https' --proto-redir '=https' --output $part $uri
+        if($LASTEXITCODE -or (Get-FileHash -LiteralPath $part).Hash -ne $digest){throw "Unable to verify $file"}
+        [IO.File]::Move($part,$file)
+    }
+    if((Get-FileHash -LiteralPath $file).Hash -ne $digest){throw "Unexpected SHA-256 for $file"}
+}
+
+function New-OneClashUdpOverlay([string]$Module,[string]$Stage){
+    $target=Join-Path $Module 'tunnel\tunnel.go'
+    if((Get-FileHash -LiteralPath $target).Hash -ne '9248F1E12B2DB0ABD17BABCAF82A0B8333D76F44021ECABC62A41BD3C0B87771'){
+        throw 'Recheck the UDP session patch against the pinned Mihomo source.'
+    }
+    $original=[IO.File]::ReadAllText($target)
+    $anchor='if err := preHandleMetadata(metadata.Clone()); err != nil { // precheck without modify metadata'
+    $replacement=@'
+	key := packet.Key()
+	// OneClash 2026-12-28 (GPL-3.0): a single UDP source can contact
+	// several HTTPS origins. A slow lookup on one must not block the
+	// other origins or reuse their first Fake-IP reply mapping.
+	// Keep endpoint-independent NAT for ordinary datagrams.
+	if (metadata.Type == C.TUN || metadata.Type == C.SOCKS5) &&
+		metadata.DstPort == 443 && checked.DNSMode == C.DNSFakeIP && metadata.DstIP.IsValid() {
+		key += "|fake443|" + metadata.DstIP.String()
+	}
+'@
+    $key="`tkey := packet.Key()"
+    if($original.Split($key,[StringSplitOptions]::None).Count -ne 2 -or !$original.Contains($anchor)){
+        throw 'Unexpected Mihomo UDP dispatch.'
+    }
+    $patched=$original.Replace($anchor,"checked := metadata.Clone()`n`tif err := preHandleMetadata(checked); err != nil {").Replace($key,$replacement.Replace("`r`n","`n"))
+    $dest=Join-Path $Stage 'tunnel-oneclash.go'
+    [IO.File]::WriteAllText($dest,$patched)
+    return @{$target=$dest}
+}
+
+function Add-OneClashAndroidOverlay([hashtable]$Mapping,[string]$Module,[string]$Stage){
+    $target=Join-Path $Module 'listener\sing_tun\server_android.go'
+    $original=[IO.File]::ReadAllText($target)
+    $anchor='func (l *Listener) buildAndroidRules(tunOptions *tun.Options) error {'
+    $replacement=@'
+func (l *Listener) buildAndroidRules(tunOptions *tun.Options) error {
+    // OneClash modification, 2026-12-28. VpnService has already established
+    // the device and excluded the client UID. No root package list is needed.
+    if tunOptions.FileDescriptor > 0 && !tunOptions.AutoRoute {
+        return nil
+    }
+'@
+    if(!$original.Contains($anchor)){throw 'Unexpected Mihomo Android source'}
+    $changed=Join-Path $Stage 'server_android.go'
+    [IO.File]::WriteAllText($changed,$original.Replace($anchor,$replacement))
+    $Mapping[$target]=$changed
+}
+
+$stage=New-OneClashBuildStage
+$prior=@{}
+try {
+    [void][IO.Directory]::CreateDirectory($cache)
+    if((Get-Item -LiteralPath $cache -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Unexpected engine cache link'}
+    if($BootstrapSdk){
+        Get-OneClashEngineAsset 'https://go.dev/dl/go1.26.12.windows-amd64.zip' "$cache\go.zip" '9c7ccefaccc9865cc5493fb02f6eddc053d45acbc6e86f30ab6c400613d7fcf4'
+        if(!(Test-Path -LiteralPath "$cache\go\bin\go.exe")){[IO.Compression.ZipFile]::ExtractToDirectory("$cache\go.zip",$cache)}
+    }
+    $go=Join-Path $cache 'go\bin\go.exe'
+    if(!(Test-Path -LiteralPath $go)){throw 'Run the build with -BootstrapSdk first.'}
+    Get-OneClashEngineAsset "https://codeload.github.com/MetaCubeX/mihomo/zip/refs/tags/v$version" $source 'fad45cd58fb5f1633daada332d7441a2f8235f7ae0183261ca80acadd2297f1c'
+    [IO.Compression.ZipFile]::ExtractToDirectory($source,$stage)
+    $module=Join-Path $stage "mihomo-$version"
+    $mapping=New-OneClashUdpOverlay $module $stage
+    $envs=@{GOROOT="$cache\go";GOPATH="$cache\go-path";GOCACHE="$cache\go-cache";GOTOOLCHAIN='local';GOENV='off';GOWORK='off';
+        GOOS='windows';GOARCH=$spec[0];GOAMD64='v1';GOARM64='v8.0';GOEXPERIMENT='';CGO_ENABLED='0';
+        GOPROXY='https://proxy.golang.org';GOSUMDB='sum.golang.org';GOFLAGS='-mod=readonly';PATH="$cache\go\bin;$env:PATH";GOTMPDIR=$stage}
+    $ld="-X github.com/metacubex/mihomo/constant.Version=v$version -X github.com/metacubex/mihomo/constant.BuildTime=OneClash-UDP1 -w -s -buildid="
+    if(!$desktop){
+        Add-OneClashAndroidOverlay $mapping $module $stage
+        $cc=Join-Path $project '.cache\android\ndk\android-ndk-r30\toolchains\llvm\prebuilt\windows-x86_64\bin\clang.exe'
+        $envs.GOOS='android'
+        $envs.GOARM='7'
+        $envs.CGO_ENABLED='1'
+        $envs.CC='"'+$cc+'" --target='+$spec[1]
+        $ld+=' -extldflags=-Wl,-z,max-page-size=16384'
+    }
+    $overlay=Join-Path $stage 'overlay.json'
+    [IO.File]::WriteAllText($overlay,(@{Replace=$mapping}|ConvertTo-Json -Compress))
+    foreach($k in $envs.Keys){$prior[$k]=[Environment]::GetEnvironmentVariable($k);[Environment]::SetEnvironmentVariable($k,$envs[$k])}
+    $binary=Join-Path $stage 'mihomo.exe'
+    Push-Location -LiteralPath $module
+    try {
+        if($Check){
+            if($Target -ne 'win-x64'){throw 'Run the in-memory TUN check with the native Windows x64 build.'}
+            $testOverlay=Join-Path $stage 'test-overlay.json'
+            $tests=$mapping.Clone()
+            $tests[(Join-Path $module 'tunnel\oneclash_test.go')]=Join-Path $project 'tests\mihomo\udp_test.go'
+            [IO.File]::WriteAllText($testOverlay,(@{Replace=$tests}|ConvertTo-Json -Compress))
+            & $go test -p 6 -buildvcs=false -trimpath -overlay $testOverlay -tags with_gvisor -v -count=1 -run '^TestOneClashUDP$' ./tunnel
+            if($LASTEXITCODE -ne 0){throw 'Mihomo TUN datagram test failed.'}
+        }
+        & $go build -p 6 -buildvcs=false -trimpath -overlay $overlay -tags with_gvisor -ldflags $ld -o $binary .
+        if($LASTEXITCODE -ne 0){throw "Mihomo build failed for $Target"}
+    } finally {Pop-Location}
+    $digest=(Get-FileHash -LiteralPath $binary).Hash
+    if($desktop){
+        $pins=[IO.File]::ReadAllText("$project\src\Engine\Models.cs")
+        if($pins -notmatch ('CoreAsset="'+$spec[1]+'";\s*public const string CoreSha256\s*=\s*"'+$digest+'"')){
+            throw "Unexpected $Target Mihomo executable SHA-256: $digest"
+        }
+        $out=Join-Path $stage "$Target.zip"
+        $zip=[IO.Compression.ZipFile]::Open($out,[IO.Compression.ZipArchiveMode]::Create)
+        try {
+            $entry=$zip.CreateEntry("mihomo-windows-$($spec[1]).exe")
+            $entry.LastWriteTime=[DateTimeOffset]::new(2026,12,28,0,0,0,[TimeSpan]::Zero)
+            $inputFile=[IO.File]::OpenRead($binary)
+            try {
+                $outputFile=$entry.Open()
+                try {$inputFile.CopyTo($outputFile)} finally {$outputFile.Dispose()}
+            } finally {$inputFile.Dispose()}
+        } finally {$zip.Dispose()}
+        [IO.File]::Move($out,"$cache\$Target.zip",$true)
+    } else {
+        [IO.File]::Move($binary,"$cache\core-$Target",$true)
+    }
+    "Mihomo v$version · OneClash-UDP1 · $Target · $digest"
+} finally {
+    foreach($k in $prior.Keys){[Environment]::SetEnvironmentVariable($k,$prior[$k])}
+    Remove-OneClashBuildStage $stage
+}

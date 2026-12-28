@@ -42,7 +42,7 @@ internal static partial class TunService
     public static bool Conflict=>RegisteredPath is {} path && !path.Equals(ImagePath(Sid),StringComparison.OrdinalIgnoreCase);
     // Desktop startup changes still use the v1 pipe. Embedded
     // Mihomo build and ACLs are unchanged. Do not force a service reinstall.
-    internal static bool SupportsIdleExit(string? version)=>version==ProductInfo.Version+".0"||version is "1.3.0.0" or "1.3.1.0" or "1.3.2.0" or "1.3.3.0";
+    internal static bool SupportsIdleExit(string? version)=>version==ProductInfo.Version+".0"||version is "1.3.0.0" or "1.3.1.0" or "1.3.2.0" or "1.3.3.0" or "1.3.4.0";
     internal static bool CompatibleHost(string? version)=>SupportsIdleExit(version)||version is "1.1.0.0" or "1.2.0.0" or "1.2.1.0" or "1.2.2.0" or "1.2.3.0" or "1.2.4.0" or "1.2.5.0" or "1.2.6.0";
     internal static bool CurrentHost
     {
@@ -58,7 +58,9 @@ internal static partial class TunService
     {
         internal bool Supported=>CompatibleHost(FileVersion);
         internal bool Modern=>SupportsIdleExit(FileVersion);
-        internal bool ReadsAddressPolicy=>FileVersion==ProductInfo.Version+".0";
+        internal bool HasUdpIsolation=>FileVersion==ProductInfo.Version+".0";
+        internal bool ReadsAddressPolicy=>HasUdpIsolation||FileVersion=="1.3.4.0";
+        internal bool UpdateAvailable=>Supported&&!HasUdpIsolation;
         internal bool LegacyGeo=>Supported&&Version.TryParse(FileVersion,out var v)&&v<new Version(1,2,6,0);
         internal string Summary
         {
@@ -175,7 +177,9 @@ internal static partial class TunService
     {
         await TunProtocol.Write(pipe,new TunRequest("version"),token);
         var result=await TunProtocol.Read<TunReply>(pipe,token);
-        if(result.Error!=null||result.Answers is not [var host,ProductInfo.CoreVersion]||!CompatibleHost(host+".0"))
+        // Post-install verification must acknowledge the new worker itself.
+        // Normal connects may still use a compatible, older installation.
+        if(result.Error!=null||result.Answers is not [ProductInfo.Version,ProductInfo.CoreVersion])
             throw new UserError("虚拟网卡服务版本不匹配，请在网络设置中修复。");
     }
     static async Task CheckInstalled()

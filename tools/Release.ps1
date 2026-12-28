@@ -39,6 +39,23 @@ if((Get-FileHash -LiteralPath $artifacts[$upstream]).Hash -ne 'fad45cd58fb5f1633
     throw 'Unexpected upstream source archive.'
 }
 $artifacts['THIRD-PARTY.md']="$root\THIRD-PARTY.md"
+$notices=[IO.File]::ReadAllLines($artifacts['THIRD-PARTY.md'])
+function Test-OneClashBundledCore([string]$label,[IO.Compression.ZipArchive]$archive,[string]$path){
+    $entries=@($archive.Entries | Where-Object FullName -CEQ $path)
+    if($entries.Count -ne 1){throw "Unexpected number of $path entries for $label"}
+    $stream=$entries[0].Open()
+    try{$digest=(Get-FileHash -InputStream $stream).Hash}finally{$stream.Dispose()}
+    $rows=@($notices | Where-Object { $_.StartsWith("| $label 内核 | ") })
+    if($rows.Count -ne 1 -or $rows[0] -notmatch $digest){throw "Incorrect published core digest for $label"}
+}
+foreach($arch in 'x64','arm64'){
+    $archive=[IO.Compression.ZipFile]::OpenRead("$root\.cache\mihomo\win-$arch.zip")
+    try{
+        $cpu=if($arch -eq 'x64'){'amd64-v1'}else{'arm64'}
+        $label=if($arch -eq 'x64'){'Windows x64'}else{'Windows ARM64'}
+        Test-OneClashBundledCore $label $archive "mihomo-windows-$cpu.exe"
+    }finally{$archive.Dispose()}
+}
 $artifacts['OneClash-Check.cmd']=Join-Path $dir 'OneClash-Check.cmd'
 $manifest='OneClash-update.json'
 $summary='SHA256SUMS.txt'
@@ -88,11 +105,14 @@ $metadata=foreach($entry in $files.GetEnumerator()){
             throw "Unexpected application or version: $path"
         }
         $libs=($badging | Where-Object {$_ -like 'native-code:*'}) -join ' '
-        foreach($abi in 'arm64-v8a','armeabi-v7a','x86_64'){
-            if($libs.Contains("'$abi'") -ne ($entry.Key.EndsWith('-universal.apk') -or $entry.Key.EndsWith("-$abi.apk"))){
-                throw "Unexpected ABI in $path"
+        $archive=[IO.Compression.ZipFile]::OpenRead($path)
+        try{
+            foreach($abi in 'arm64-v8a','armeabi-v7a','x86_64'){
+                $included=$entry.Key.EndsWith('-universal.apk') -or $entry.Key.EndsWith("-$abi.apk")
+                if($libs.Contains("'$abi'") -ne $included){throw "Unexpected ABI in $path"}
+                if($included){Test-OneClashBundledCore "Android $abi" $archive "lib/$abi/libmihomo.so"}
             }
-        }
+        }finally{$archive.Dispose()}
     }
     $out=Join-Path $dest $entry.Key
     [IO.File]::Copy($path,$out,$true)

@@ -114,6 +114,7 @@ internal sealed partial class Client : IAsyncDisposable
     {
         Traffic=Traffic.Zero;History.Clear();_lastStats=DateTimeOffset.Now;_lastCatalog=_lastProxyCheck=default;
         _checks.Restart(Environment.TickCount64);
+        LinkReloads=0;SkippedLinkReload=false;
         _links.Reset(Environment.TickCount64);
     }
     async Task StartInternal(Profile p,Preferences settings,bool probe,CancellationToken ct,ProxyValues? expectedProxy=null)
@@ -211,6 +212,34 @@ internal sealed partial class Client : IAsyncDisposable
         Interlocked.Increment(ref _stopIntent);
         _recovery?.Cancel();
         return Exclusive(async _=>{await StopInternal();});
+    }
+    // Only the explicit service-update confirmation can request a brief
+    // interruption. A stale dialog must never take down a newer connection.
+    internal Task UpdateTunnel(IEngineSession? expected,CancellationToken ct,Func<Task>? simulate=null)
+    {
+        int intent=Volatile.Read(ref _stopIntent);
+        return Exclusive(async token=>
+        {
+            if(_sandbox!=(simulate!=null))throw new InvalidOperationException();
+            if(Testing||Recovering||Runtime!=expected||intent!=Volatile.Read(ref _stopIntent))
+                throw new UserError("连接状态已变化或正在测速，请稍后重试。");
+            var resume=Connected&&Prefs.Transport==Transport.Tun?Active:null;
+            if(resume!=null)await StopInternal();
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                if(simulate!=null)await simulate();
+                else await TunService.Manage(false);
+            }
+            finally
+            {
+                // Also recover after a declined UAC prompt, but always respect
+                // a newer disconnect, cancellation or application shutdown.
+                if(resume!=null&&!token.IsCancellationRequested&&!_stopping&&intent==Volatile.Read(ref _stopIntent))
+                    await StartInternal(resume,Prefs,false,token);
+            }
+            token.ThrowIfCancellationRequested();
+        },ct);
     }
     public Task Restart(CancellationToken ct=default)=>Exclusive(async token=>
     {

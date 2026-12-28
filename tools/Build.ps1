@@ -74,7 +74,7 @@ try {
         throw 'Use -BootstrapSdk or install the .NET 10.0.405 SDK for Windows x64.'
     }
     & (Join-Path $PSScriptRoot 'GeoData.ps1') -PackWindows
-    Get-VerifiedAsset 'https://github.com/MetaCubeX/mihomo/releases/download/v1.19.36/mihomo-windows-amd64-v1-v1.19.36.zip' (Join-Path $project 'vendor\mihomo.zip') 'A8D1ED596CF647BCC6075A4B277C75B5A11335E4C8D894EFC3D663C412F99DA1'
+    & (Join-Path $PSScriptRoot 'Build-Mihomo.ps1') -Target win-x64 -BootstrapSdk:$BootstrapSdk -Check:($FullCheck -or $Test)
     if ($Test -or $FullCheck -or $Screens) {
         Invoke-OneClashDotNet @('build','tests','-c','Release','-p:RestoreLockedMode=true')
         if ($Test -or $FullCheck) {
@@ -99,7 +99,7 @@ try {
     Initialize-OneClashWizard
     Publish-OneClash 'win-x64'
     if ($Arm64) {
-        Get-VerifiedAsset 'https://github.com/MetaCubeX/mihomo/releases/download/v1.19.36/mihomo-windows-arm64-v1.19.36.zip' (Join-Path $project 'vendor\mihomo-arm64.zip') '814bfafc43d5d5ddc51b7cf9d8c97f8a083a84b8ba9aab1a002d6ca4a69a96ed'
+        & (Join-Path $PSScriptRoot 'Build-Mihomo.ps1') -Target win-arm64 -BootstrapSdk:$BootstrapSdk
         Publish-OneClash 'win-arm64'
     }
     & (Join-Path $PSScriptRoot 'Package.ps1') -SourceArchive:$SourceArchive -Arm64:$Arm64

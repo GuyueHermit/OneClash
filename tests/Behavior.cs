@@ -100,6 +100,7 @@ internal static partial class Program
             await Reject(()=>app.Refresh(profile.Id,true),"invalid remote update reported");
             Expect(app.Active!.Error.Length>0 && old!.Body==app.Active.Body && app.Connected, "failed subscription leaves good version running");
             var report=await LocalReport.Inspect(app,false,Ct);
+            Expect(report.Text.Contains("本次连接尝试重载 0 次"),"network diagnostics count only automatic link reload attempts");
             Expect(report.Text.Contains("上次更新失败")&&report.Text.Contains("存在冲突")&&report.Text.Contains("认证正常")&&
                 !new[]{app.Active!.Title,app.Active.Url,"never-print-me","127.0.0.1","标准 B","example.org","503",vault.Root}.Any(report.Text.Contains),
                 "diagnostics contain actionable statuses but no subscription, error detail, endpoint, label, rule or path");

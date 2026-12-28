@@ -45,7 +45,7 @@ internal sealed record LocalReport(List<ReportItem> Items,bool PortConflict)
         bool installed=TunService.Installed,admin=WindowsIntegration.IsAdministrator;
         var host=TunService.InspectHost();
         string state=installed?host.Summary+(host.Disabled?"，请检查系统限制或修复服务":
-            !host.Supported?"，请修复服务":!host.Modern?"，断开后点「修复」可升级退出清理":""):
+            !host.Supported?"，请修复服务":host.UpdateAvailable?"，更新服务可修复网页请求排队":" · UDP1"):
             TunService.Conflict?"同名服务归属不符或无法读取":
             admin?"未安装服务，当前具备管理员权限":"尚未安装按需服务";
         Item("虚拟网卡服务",settings.Transport==Transport.Tun?
@@ -64,7 +64,7 @@ internal sealed record LocalReport(List<ReportItem> Items,bool PortConflict)
             if(client.LastTunnelIssue is {} error)Item("上次网卡启动",false,error);
         }
         Item("全局快捷键",keysOk,keysOk switch {true=>"已注册",false=>"存在冲突或注册失败，请在设置中调整",null=>"未启用"});
-        try {await client.Package.Verify(ct);Item("Mihomo",true,core+"  ·  SHA-256 一致");}
+        try {await client.Package.Verify(ct);Item("Mihomo",true,"桌面 "+(client.State.Upgrade==null?ProductInfo.CoreBuild:core)+"  ·  SHA-256 一致");}
         catch(Exception e) when(!ct.IsCancellationRequested&&e is not OutOfMemoryException)
         {Item("Mihomo",false,"无法校验内核，建议修复安装");}
         if(profile==null)Item("当前配置",false,"尚未导入配置");
@@ -85,6 +85,7 @@ internal sealed record LocalReport(List<ReportItem> Items,bool PortConflict)
         }
         if(session!=null)
         {
+            Item("网络切换",null,$"本次连接尝试重载 {client.LinkReloads} 次"+(client.SkippedLinkReload?" · 已跳过相同配置":""));
             try {await session.Stats(false,ct);Item("本地控制器",true,"认证正常");}
             catch(Exception e) when(!ct.IsCancellationRequested&&e is not OutOfMemoryException)
             {Item("本地控制器",false,"未能读取状态，请检查内核运行情况");}

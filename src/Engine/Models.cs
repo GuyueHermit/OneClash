@@ -4,14 +4,18 @@ namespace OneClash.Engine;
 
 internal static class ProductInfo
 {
-    public const string Version = "1.3.4";
+    public const string Version = "1.3.5";
     public const string CoreVersion = "v1.19.36";
+    // The packaged build and an official upstream binary may have the
+    // same base version. Never overwrite one with the other during updates.
+    public const string CoreFolder = CoreVersion+"-oneclash-udp1";
+    public const string CoreBuild = CoreVersion+" · OneClash UDP1";
 #if ONECLASH_ARM64
     public const string Platform="ARM64", Rid="win-arm64", CoreArch="arm64", CoreAsset="arm64";
-    public const string CoreSha256="F1BA16DAB497F398C0117555EAFFCE0F63AEE952353FA731EBEE71C7F82572FD";
+    public const string CoreSha256="EDC089FFE6CCDB10D2D8680A3A0502551AFEC9821CC4814B3CED58437DBCA0DC";
 #else
     public const string Platform="x64", Rid="win-x64", CoreArch="amd64", CoreAsset="amd64-v1";
-    public const string CoreSha256 = "2F36BA5C4168001334F949A3017A6BAED7A31DAFE106A0D5AC3F492EB1CEBCAD";
+    public const string CoreSha256 = "DD13951CE64F3ABEF05AA97B04D60D739434EB90020179DFE014B4D38A67F748";
 #endif
     public const string ReleaseApi = "https://api.github.com/repos/MetaCubeX/mihomo/releases/latest";
     public const string DefaultTestUrl = "https://www.gstatic.com/generate_204";

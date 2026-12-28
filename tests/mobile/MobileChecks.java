@@ -464,9 +464,16 @@ public final class MobileChecks extends Activity {
             ok(!app.store.profileDir(example).exists(),"clean private cache under Android's user storage alias");
             ok(example.index.nodes.get("稳定优先").members.subList(0,2).equals(Arrays.asList("Naive HTTPS","Naive QUIC")),
                 "OneVPN fallback tries both Naive transports before other nodes");
-            if(app.state.profiles.isEmpty())serial(()->app.add("OneVPN",origin+"a","",true,0));
+            if(!getPackageName().equals("app.oneclash.sandbox"))throw new AssertionError();
             for(Profile p:app.state.profiles)if(!p.url.startsWith(origin))throw new IllegalStateException("fixture profiles only");
             if(app.service!=null){app.service.requestStop();waitFor(()->app.service==null,15);}
+            // A cancelled run can leave the A -> C revision staged. In the
+            // disposable test APK start with fresh loopback fixtures so that
+            // measuring A never silently tests an entry that no longer exists.
+            serial(()->{
+                for(Profile stale:new ArrayList<>(app.state.profiles))app.remove(stale.id);
+                app.add("OneVPN",origin+"a","",true,0);
+            });
             ok(app.statusMark()==R.drawable.mark_idle,"offline logo E");
             String first=app.state.profiles.get(0).id;
             String name="手动选择",b="回环节点 B";
@@ -483,6 +490,7 @@ public final class MobileChecks extends Activity {
             waitFor(()->app.online(),55);
             ok(app.statusMark()==R.drawable.mark,"active tunnel uses logo F");
             Engine old=app.connected;
+            ok(old.index.nodes.containsKey("回环节点 A"),"measurement fixture A exists after a previous interrupted run");
             ok(old.index.selected(app.state.mode).equals(b),"selected B after reloading encrypted state");
             storageChecks(name,b,old);
             serial(()->app.rules(other,Collections.singletonList("DOMAIN,isolated.example,REJECT")));

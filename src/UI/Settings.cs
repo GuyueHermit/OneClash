@@ -102,7 +102,7 @@ internal sealed partial class MainShell
                 Add(PanelCard(
                     Setting("软件更新","OneClash "+ClientUpdate.Label+" · GitHub 稳定版 · 下载前验证签名",Btn("检查软件更新",CheckClientUpdates,"download","primary")),
                     Setting("Mihomo  "+C.Package.Version,$"桌面内核 · Windows {ProductInfo.Platform} · SHA-256 文件校验",Btn("检查内核更新",CheckUpdates,"refresh")),
-                    Setting("随附内核  "+ProductInfo.CoreVersion,"修复网卡服务时使用随附内核，更新桌面内核不会更改已安装的服务。",C.State.Upgrade==null?Badge("当前使用","Accent","Selected"):Btn("切回随附版",()=>Run(t=>C.SwitchCore(null,t),"正在切换内核","已切回随附版"))),
+                    Setting("随附内核  "+ProductInfo.CoreBuild,"虚拟网卡服务独立更新，可在「网络」中查看服务版本。",C.State.Upgrade==null?Badge("桌面使用中","Accent","Selected"):Btn("切回随附版",()=>Run(t=>C.SwitchCore(null,t),"正在切换内核","已切回随附版"))),
                     Setting("运行诊断","检查网络、端口、权限与配置，可复制脱敏摘要。",Btn("运行检查",Diagnostics,"wave")),
                     Setting("重启内核","重新加载当前配置，现有连接会断开。",Btn("重启",()=>{if(!C.Connected){Notify("当前尚未连接");return;}Run(C.Restart,"正在重启内核","内核已重新启动");},"power"))));
                 Add(PanelCard(
@@ -187,14 +187,23 @@ internal sealed partial class MainShell
         bool installed=TunService.Installed;
         var host=TunService.InspectHost();
         string tip=!installed?"首次安装需授权，之后可直接连接，无需重启应用。":
-            host.Summary+"。"+(host.Disabled?"请检查系统限制，或点「修复」恢复按需启动。":
+            host.Summary+"。"+(host.UpdateAvailable?"更新服务以修复网页请求排队，保留当前订阅和节点。":
+            host.Disabled?"请检查系统限制，或点「修复」恢复按需启动。":
             !host.Supported?"请点「修复」更新服务。":
-            host.LegacyGeo?"断开后点「修复」可更新网卡检测、退出清理与离线 GEO 支持。":
-            !host.Modern?"断开后点「修复」可升级网卡检测与退出清理。":
-            "按需启动，断开后可短暂待机。托盘退出时会请求结束空闲服务。");
+            "已包含 UDP1 修复。服务按需启动，托盘退出时会请求结束空闲服务。");
         return Setting("虚拟网卡服务",tip,HStack(
-            Btn(installed?"修复":"安装服务",()=>ServiceDialog(false),installed?null:"shield",installed?"outline":"soft"),
+            host.UpdateAvailable?Btn("更新服务",UpdateServiceDialog,"shield","soft"):
+                Btn(installed?"修复":"安装服务",()=>ServiceDialog(false),installed?null:"shield",installed?"outline":"soft"),
             installed?Btn("卸载",()=>ServiceDialog(true),style:"ghost").M(left:5):null));
+    }
+    void UpdateServiceDialog()
+    {
+        if(!TunService.InspectHost().UpdateAvailable){Page(false);return;}
+        var session=C.Runtime;
+        bool resume=C.Connected&&C.Prefs.Transport==Transport.Tun;
+        Ask("更新虚拟网卡服务","本次更新修复了部分网页请求因其他域名解析慢而排队的问题。"+
+            "Windows 将请求一次管理员授权。"+(resume?"虚拟网卡会短暂断开，完成后将用当前节点重新连接。":"保留订阅、节点选择和设置。"),
+            resume?"更新并重连":"更新服务",()=>Run(ct=>C.UpdateTunnel(session,ct),"正在更新虚拟网卡服务","虚拟网卡服务已更新"));
     }
     internal static (string Title,string Text,string Accept) ServicePrompt(bool installed,bool remove,bool connect)
     {
@@ -288,11 +297,13 @@ internal sealed partial class MainShell
                 data.Children.Add(Columns("auto 116 *",mark.M(right:11),T(row.Test,13,"Ink",true),
                     P(row.Detail,12.8,"Sub")).M(0,5,0,5));
             }
+            var host=TunService.InspectHost();
             bool repair=C.Runtime is not TunSession&&TunService.Installed&&!TunService.Conflict&&
-                (C.LastTunnelIssue!=null||C.Prefs.Transport==Transport.Tun&&(!TunService.CurrentHost||TunService.InspectHost().Disabled));
+                (C.LastTunnelIssue!=null||C.Prefs.Transport==Transport.Tun&&(!host.Supported||host.Disabled));
             Modal("运行诊断",data,()=>Copy(result.Text,"已复制诊断摘要"),"复制摘要",525,
                 subtitle:"仅检查本机。摘要不含地址、节点名称、订阅链接和日志。",
                 leftFooter:result.PortConflict?Btn("调整端口",()=>{Dismiss();PortDialog();},"settings","soft"):
+                    host.UpdateAvailable?Btn("更新服务",()=>{Dismiss();UpdateServiceDialog();},"shield","soft"):
                     repair?Btn("修复服务",()=>{Dismiss();ServiceDialog(false);},"shield","soft"):null);
         },"正在检查本机状态");
     }

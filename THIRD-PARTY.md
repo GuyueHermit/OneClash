@@ -2,25 +2,27 @@
 
 ## Mihomo v1.19.36
 
-OneClash 将 MetaCubeX 发布的原始内核压缩包嵌入桌面客户端。校验、解包后，Mihomo 作为独立子进程运行。OneClash 使用标准输入传递配置并通过回环地址的 [REST API](https://wiki.metacubex.one/api/) 管理进程。Windows 版本使用上游二进制文件。Android 版使用同版本源码和下述适配。
+OneClash 1.3.5 在 Windows 和 Android 上均从 MetaCubeX 的 v1.19.36 源码构建随附内核，标识为 `OneClash-UDP1`。Mihomo 作为独立子进程运行。OneClash 通过标准输入传递配置，使用回环地址的 [REST API](https://wiki.metacubex.one/api/) 管理进程。Windows 用户手动更新桌面内核时下载的是上游发布的版本，虚拟网卡服务仍使用随附版本。
 
-- [官方发布页](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.36) · [Windows amd64-v1 原始压缩包](https://github.com/MetaCubeX/mihomo/releases/download/v1.19.36/mihomo-windows-amd64-v1-v1.19.36.zip)
-- [GPL 第 3 版全文](vendor/LICENSE-mihomo.txt) · [对应版本源码与构建文件](https://github.com/MetaCubeX/mihomo/tree/v1.19.36) · [官方源码存档](https://codeload.github.com/MetaCubeX/mihomo/zip/refs/tags/v1.19.36)
-- 发布目录提供同版本 [Mihomo 源码副本](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.0/mihomo-v1.19.36-source.zip)，依赖见其中的 `go.mod` 和 `go.sum`。单独下载 OneClash 客户端源码时可使用上面的官方存档。
+- [官方发布页](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.36) · [上游代码](https://github.com/MetaCubeX/mihomo/tree/v1.19.36) · [GPL 第 3 版全文](vendor/LICENSE-mihomo.txt)
+- 本次发布提供未经修改的 [Mihomo 源码存档](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.5/mihomo-v1.19.36-source.zip)，依赖见其中的 `go.mod` 和 `go.sum`。也可从[上游下载](https://codeload.github.com/MetaCubeX/mihomo/zip/refs/tags/v1.19.36)。
+- [完整修改与构建脚本](tools/Build-Mihomo.ps1)和[内核测试](tests/mihomo/udp_test.go)随 [OneClash 源码](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.5/OneClash-1.3.5-source.zip)提供。所有对 Mihomo 的修改与内核一同按 GPL 第 3 版分发。许可也包含在应用内。
+
+### 2026-12-28 的修改
+
+- `tunnel/tunnel.go` 对虚拟网卡及 SOCKS5 入口发往 Fake IP 的 UDP 443 数据报，在原有 NAT 键中加入虚拟目标地址。隔离不同地址的解析队列和回包映射。同一目标仍顺序发送，其他流量沿用原有逻辑。
+- Android 另在 `listener/sing_tun/server_android.go` 的 `buildAndroidRules` 增加条件判断。Android VpnService 已提供有效文件描述符且关闭内核自动路由时，由系统 VPN 负责应用排除和路由配置，跳过需要系统权限的包列表读取。
+
+按 [README 中的构建步骤](README.md#从源码构建)运行脚本。脚本校验源存档，通过 Go overlay 应用上述修改。使用 Go 1.26.12、`-trimpath`、`-buildvcs=false` 和 `with_gvisor` 标签，Windows 关闭 CGO，Android 启用 CGO 并使用 NDK r30。下表为原始压缩包和本次各平台随附内核的 SHA-256。
 
 | 文件 | SHA-256 |
 | --- | --- |
-| Windows x64 官方 ZIP | `a8d1ed596cf647bcc6075a4b277c75b5a11335e4c8d894efc3d663c412f99da1` |
-| Windows x64 内核 | `2f36ba5c4168001334f949a3017a6baed7a31dafe106a0d5ac3f492eb1cebcad` |
-| [Windows ARM64 官方 ZIP](https://github.com/MetaCubeX/mihomo/releases/download/v1.19.36/mihomo-windows-arm64-v1.19.36.zip) | `814bfafc43d5d5ddc51b7cf9d8c97f8a083a84b8ba9aab1a002d6ca4a69a96ed` |
-| Windows ARM64 内核 | `f1ba16dab497f398c0117555eaffce0f63aee952353fa731ebee71c7f82572fd` |
 | 上游源码 ZIP | `fad45cd58fb5f1633daada332d7441a2f8235f7ae0183261ca80acadd2297f1c` |
-
-### Android 版 Mihomo 的修改
-
-2026-12-28，OneClash 在 `listener/sing_tun/server_android.go` 的 `buildAndroidRules` 增加了条件判断。当 Android VpnService 已提供有效文件描述符且关闭内核自动路由时，由系统 VPN 负责应用排除和路由配置，跳过需要系统权限的包列表读取。该修改与 Mihomo 一样按 GPL 第 3 版分发。
-
-[完整适配与构建脚本](tools/Build-MobileEngine.ps1) 使用 Go 1.26.12、Android NDK r30、CGO、`with_gvisor` 和 Go overlay 生成三个架构的独立进程。原始源码保持不变。使用上表的源码压缩包和 [OneClash 对应版本源码](https://github.com/GuyueHermit/OneClash/tree/v1.3.0) 即可查看并重新构建。APK 内含 `LICENSE-mihomo.txt`。
+| Windows x64 内核 | `dd13951ce64f3abef05aa97b04d60d739434eb90020179dfe014b4d38a67f748` |
+| Windows ARM64 内核 | `edc089ffe6ccdb10d2d8680a3a0502551afec9821cc4814b3ced58437dbca0dc` |
+| Android arm64-v8a 内核 | `236f19f3a6e9782720315ad722633c9f44f8493774653de6ccb3d1b66c8e7fe8` |
+| Android armeabi-v7a 内核 | `f22bcd972fd633be31f66397df9687da262cc52854d3f8bf8ca4499aa679dd85` |
+| Android x86_64 内核 | `0a9234904dbb1ae1522ece832cf6841230873b9b71dfe6fd5ccbd95348ae1b67` |
 
 ## GeoIP、GeoSite 与 ASN 数据
 
