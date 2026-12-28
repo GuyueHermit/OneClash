@@ -178,7 +178,7 @@ internal sealed partial class Client
                 else
                 {
                     // Never write health samples into the live core's URLTest or fallback groups.
-                    temp=Path.Combine(Path.GetTempPath(),"OneClash-check-"+Guid.NewGuid().ToString("N"));
+                    temp=Bootstrap.CheckDirectory();
                     session=isolated=await CoreSession.Start(Package,new Vault(temp),new Journal(),Active!,Prefs,true,token,measurement:true);
                 }
                 owner=Runtime;

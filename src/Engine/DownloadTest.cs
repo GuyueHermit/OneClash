@@ -50,7 +50,7 @@ internal static class DownloadTest
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(45));
         var ct=timeout.Token;
-        string dir=Path.GetFullPath(Path.Combine(Path.GetTempPath(),"OneClash-check-"+Guid.NewGuid().ToString("N")));
+        string dir=Bootstrap.CheckDirectory();
         try
         {
             var vault=new Vault(dir);

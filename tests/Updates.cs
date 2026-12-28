@@ -34,8 +34,9 @@ internal static partial class Program
         var pub=Convert.ToBase64String(key.ExportSubjectPublicKeyInfo());
         byte[] Sign(string version="2.0.0",bool bad=false,string variant=ClientUpdate.Variant)
         {
+            var suffix=variant.EndsWith("-compat")?"zip":"exe";
             var data=JsonSerializer.SerializeToUtf8Bytes(new{version,notes="测试",files=new[]{
-                new{name=$"OneClash-{version}-{variant}.exe",sha256=digest,size=content.Length}}});
+                new{name=$"OneClash-{version}-{variant}.{suffix}",sha256=digest,size=content.Length}}});
             byte[] signature=key.SignData(data,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1);
             if(bad)signature[0]^=1;
             return JsonSerializer.SerializeToUtf8Bytes(new{payload=data,signature});
@@ -45,6 +46,12 @@ internal static partial class Program
             "signed release selects the right architecture and fixed download host");
         Expect(!ClientUpdate.Parse(Sign(ProductInfo.Version),pub).Newer&&!ClientUpdate.Parse(Sign("0.9.0"),pub).Newer,
             "updates never downgrade the client");
+        foreach(string type in new[]{"win-x64-compat","win-arm64-compat"})
+        {
+            var zip=ClientUpdate.Parse(Sign(variant:type),pub,type);
+            Expect(zip.Newer&&zip.Asset.Name=="OneClash-2.0.0-"+type+".zip","compatibility installs stay on signed "+type+" ZIP updates");
+            await Reject(()=>Task.FromResult(ClientUpdate.Parse(Sign(variant:"win-x64-standalone"),pub,type)),"no switch back to a self-extracting EXE");
+        }
         await Reject(()=>Task.FromResult(ClientUpdate.Parse(Sign(bad:true),pub)),"reject changed signatures");
         await Reject(()=>Task.FromResult(ClientUpdate.Parse(Sign())),"production key rejects other publishers");
         await Reject(()=>Task.FromResult(ClientUpdate.Parse(Sign("../2.0.0"),pub)),"reject malformed tag even when signed");
@@ -68,7 +75,7 @@ internal static partial class Program
     {
         var release=file==null?await ClientUpdate.Latest(Ct):ClientUpdate.Parse(File.ReadAllBytes(file));
         Expect(release.Version==ProductInfo.Version&&!release.Newer,"published manifest validates with embedded production public key");
-        foreach(string variant in new[]{"win-x64","win-x64-standalone","win-arm64-standalone"})
+        foreach(string variant in new[]{"win-x64","win-x64-standalone","win-arm64-standalone","win-x64-compat","win-arm64-compat"})
         {
             var selected=ClientUpdate.Parse(release.Envelope,null,variant);
             using var http=new HttpClient{Timeout=TimeSpan.FromMinutes(6)};

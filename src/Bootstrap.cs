@@ -20,13 +20,40 @@ internal static class Bootstrap
             try {VerifyDistribution().GetAwaiter().GetResult();return 0;}
             catch {return 22;}
         }
+        DesktopStartup.Probe=args is ["--check-startup"];
+        try
+        {
+            DesktopStartup.At(LaunchStep.Runtime);
+#if ONECLASH_COMPAT
+            FolderBundle.CheckRuntime(AppContext.BaseDirectory);
+#endif
+            DesktopStartup.At(LaunchStep.Wpf);
+            return RunDesktop();
+        }
+        catch(Exception error){return DesktopStartup.Failed(error);}
+    }
+
+    // Keep WPF out of the entry point's JIT dependencies so even an early
+    // presentation failure can be reported with the native Windows dialog.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static int RunDesktop()
+    {
+#if ONECLASH_COMPAT
+        // Also isolates display driver failures on machines with hybrid graphics.
+        System.Windows.Media.RenderOptions.ProcessRenderMode=System.Windows.Interop.RenderMode.SoftwareOnly;
+#endif
         var app=new App();
+        DesktopStartup.At(LaunchStep.Resources);
         app.InitializeComponent();
         return app.Run();
     }
+
+    // Keep the temporary Mihomo working directory independent from the .NET
+    // apphost extraction path and from redirected or unavailable %TEMP%.
+    internal static string CheckDirectory()=>Path.Combine(Vault.LocalData,"OneClash-check-"+Guid.NewGuid().ToString("N"));
     internal static async Task VerifyDistribution()
     {
-        var root=Path.GetFullPath(Path.Combine(Path.GetTempPath(),"OneClash-check-"+Guid.NewGuid().ToString("N")));
+        var root=CheckDirectory();
         try
         {
             var vault=new Vault(root);
@@ -51,8 +78,12 @@ internal static class Bootstrap
     internal static void CleanupTemp(string path)
     {
         var root=Path.GetFullPath(path);
-        if(!string.Equals(Path.GetDirectoryName(root),Path.TrimEndingDirectorySeparator(Path.GetTempPath()),StringComparison.OrdinalIgnoreCase) ||
-           !Regex.IsMatch(Path.GetFileName(root),"^OneClash-(test|check)-[0-9a-f]{32}$")) throw new ArgumentException("Unexpected temporary path.");
+        string leaf=Path.GetFileName(root);
+        if(!Regex.IsMatch(leaf,@"\AOneClash-(test|check)-[0-9a-f]{32}\z"))throw new ArgumentException("Unexpected temporary path.");
+        var allowed=leaf.StartsWith("OneClash-test-",StringComparison.Ordinal)?Path.GetTempPath():Vault.LocalData;
+        if(!string.Equals(Path.GetDirectoryName(root),Path.TrimEndingDirectorySeparator(allowed),StringComparison.OrdinalIgnoreCase) ||
+           (Directory.Exists(root)&&File.GetAttributes(root).HasFlag(FileAttributes.ReparsePoint)))
+            throw new ArgumentException("Unexpected temporary path.");
         // Windows may keep an image section mapped briefly after a process has exited.
         for(int retry=0;Directory.Exists(root);retry++)
         {

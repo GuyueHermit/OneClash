@@ -8,15 +8,15 @@ $project = Split-Path -Parent $PSScriptRoot
 $version = ([xml](Get-Content -LiteralPath (Join-Path $project 'src\OneClash.csproj') -Raw)).Project.PropertyGroup.Version
 $output = Join-Path $project "artifacts\$version"
 $files = @('win-x64/OneClash.exe')
-if ($Standalone) { $files += 'self-contained/OneClash.exe' }
-if ($Arm64) { $files += 'win-arm64/OneClash.exe' }
+if ($Standalone) { $files += 'self-contained/OneClash.exe',"OneClash-$version-win-x64-compat.zip" }
+if ($Arm64) { $files += 'win-arm64/OneClash.exe',"OneClash-$version-win-arm64-compat.zip" }
 if ($SourceArchive) {
     $name = "OneClash-$version-source.zip"
     $archive = Join-Path $output $name
     $temp = $archive + '.' + [Guid]::NewGuid().ToString('N') + '.part'
     $entries = @('README.md','THIRD-PARTY.md','.gitignore','global.json','assets/Sketches.xml','assets/mark.png','assets/OneClash.ico','assets/Idle.ico','assets/Linking.ico','assets/breeze.png','assets/mascot.png')
     $entries += 'assets/masters/OneClash.png','assets/masters/Idle.png','assets/masters/Linking.png'
-    $entries += 'vendor/update-key.txt','tests/OneVPN.example.yaml'
+    $entries += 'vendor/update-key.txt','tests/OneVPN.example.yaml','tools/OneClash-Check.cmd','docs/windows-startup.md'
     foreach ($folder in @('src','tests','tools','vendor','android','docs')) {
         if (!(Test-Path -LiteralPath (Join-Path $project $folder))) { continue }
         foreach ($file in (Get-ChildItem -LiteralPath (Join-Path $project $folder) -File -Recurse)) {

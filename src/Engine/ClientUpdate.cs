@@ -15,7 +15,10 @@ internal static class ClientUpdate
 {
     internal const string Repository="https://github.com/GuyueHermit/OneClash";
     internal const string Manifest="OneClash-update.json";
-#if ONECLASH_STANDALONE
+#if ONECLASH_COMPAT
+    internal const string Variant=ProductInfo.Rid+"-compat";
+    internal const string Label="兼容版";
+#elif ONECLASH_STANDALONE
     internal const string Variant=ProductInfo.Rid+"-standalone";
     internal const string Label="独立版";
 #else
@@ -51,7 +54,8 @@ internal static class ClientUpdate
                 throw new InvalidDataException();
             var notes=data.GetProperty("notes").GetString()!;
             if(notes.Length>4096)throw new InvalidDataException();
-            var name=$"OneClash-{version}-{variant}.exe";
+            string extension=variant is "win-x64-compat" or "win-arm64-compat"?"zip":"exe";
+            var name=$"OneClash-{version}-{variant}.{extension}";
             var file=data.GetProperty("files").EnumerateArray().Single(f=>f.GetProperty("name").GetString()==name);
             var asset=new UpdateFile(name,file.GetProperty("size").GetInt64(),file.GetProperty("sha256").GetString()!);
             if(asset.Size is <1 or >314572800||!Regex.IsMatch(asset.Sha256,@"\A[0-9a-fA-F]{64}\z"))throw new InvalidDataException();
@@ -136,7 +140,14 @@ internal static class ClientUpdate
         var nonce=Guid.NewGuid().ToString("N");
         using var ready=new EventWaitHandle(false,EventResetMode.ManualReset,Prefix+nonce);
         using var approval=new EventWaitHandle(false,EventResetMode.ManualReset,Prefix+nonce+".apply");
-        var start=new ProcessStartInfo(file){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(file)!,
+        string executable=file;
+        if(FolderBundle.Enabled)
+        {
+            var readyDir=Path.Combine(Path.GetDirectoryName(file)!,"ready-"+nonce);
+            await Task.Run(()=>FolderBundle.Unpack(input,readyDir),ct).ConfigureAwait(false);
+            executable=Path.Combine(readyDir,FolderBundle.MainName);
+        }
+        var start=new ProcessStartInfo(executable){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(executable)!,
             ArgumentList={"--apply-update",Environment.ProcessId.ToString(),nonce,resume?"resume":"show"}};
         ct.ThrowIfCancellationRequested();
         using var process=Process.Start(start)??throw new UserError("无法启动更新程序。");
@@ -150,19 +161,54 @@ internal static class ClientUpdate
         ct.ThrowIfCancellationRequested();
         approval.Set();
     }
-    internal static void Replace(string stage,string target,Action<string> launch)
+    internal static void Replace(string stage,string target,Action<string> launch) =>
+        ReplaceAll([(stage,target)],()=>launch(target));
+
+    // All files are staged on the destination volume. If a file is locked or
+    // the new host cannot start, restore earlier files in reverse order.
+    internal static void ReplaceAll(IEnumerable<(string Stage,string Target)> files,Action launch)
     {
-        var previous=target+"."+Guid.NewGuid().ToString("N")+".previous";
-        File.Replace(stage,target,previous);
-        try {launch(target);}
-        catch {File.Replace(previous,target,null);throw;}
-        try{File.Delete(previous);}catch(IOException){}catch(UnauthorizedAccessException){}
+        var backups=new Stack<(string Path,string Target)>();
+        try
+        {
+            foreach(var (stage,target) in files)
+            {
+                if(File.GetAttributes(target).HasFlag(FileAttributes.ReparsePoint))throw new IOException();
+                string previous=target+"."+Guid.NewGuid().ToString("N")+".previous";
+                File.Replace(stage,target,previous);
+                backups.Push((previous,target));
+            }
+            launch();
+        }
+        catch
+        {
+            foreach(var (path,dest) in backups)
+            {
+                try {File.Replace(path,dest,null);}
+                catch(IOException){}catch(UnauthorizedAccessException){} // Keep the recovery file.
+            }
+            throw;
+        }
+        foreach(var (path,_) in backups)
+            try{File.Delete(path);}catch(IOException){}catch(UnauthorizedAccessException){}
     }
+
+    static async Task VerifyWindow(string file)
+    {
+        using var process=Process.Start(new ProcessStartInfo(file)
+            {UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(file)!,ArgumentList={"--check-startup"}})
+            ??throw new IOException();
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(22));
+        try{await process.WaitForExitAsync(timeout.Token);}
+        catch(OperationCanceledException){if(!process.HasExited)process.Kill();throw;}
+        if(process.ExitCode!=0)throw new InvalidDataException();
+    }
+
     // Run inside the verified new executable. Derive the destination from a
     // live OneClash desktop process, never a path supplied on the command line.
     internal static async Task<int> Apply(int pid,string nonce,string mode)
     {
-        string? stage=null;
+        var pending=new List<(string Stage,string Target,string Sha)>();
         bool committed=false;
         try
         {
@@ -178,25 +224,48 @@ internal static class ClientUpdate
                 !Path.GetExtension(target).Equals(".exe",StringComparison.OrdinalIgnoreCase)||
                 Path.GetFileName(target).Equals("OneClash.Tunnel.exe",StringComparison.OrdinalIgnoreCase)||
                 File.GetAttributes(target).HasFlag(FileAttributes.ReparsePoint))return 23;
-            string manifest=Path.Combine(Path.GetDirectoryName(file)!,Manifest);
+            var source=Path.GetDirectoryName(file)!;
+            var folder=Path.GetDirectoryName(target)!;
+            if(FolderBundle.Enabled&&(Path.GetFileName(source)!="ready-"+nonce||Path.GetFileName(file)!=FolderBundle.MainName||
+                old.FileDescription!=FolderBundle.Description))return 23;
+            string packageDir=FolderBundle.Enabled?Path.GetDirectoryName(source)!:source;
+            string manifest=Path.Combine(packageDir,Manifest);
             if(new FileInfo(manifest).Length>Limit)return 23;
             var release=Parse(await File.ReadAllBytesAsync(manifest));
-            if(release.Version!=ProductInfo.Version||Path.GetFileName(file)!=release.Asset.Name)return 23;
-            var candidate=target+"."+nonce+".new";
-            File.Copy(file,candidate,false);
-            stage=candidate;
-            await using(var stream=File.OpenRead(stage))await Verify(stream,release.Asset,CancellationToken.None);
+            if(release.Version!=ProductInfo.Version)return 23;
+            if(!FolderBundle.Enabled&&Path.GetFileName(file)!=release.Asset.Name)return 23;
+            var package=Path.Combine(packageDir,release.Asset.Name);
+            await using var signed=File.OpenRead(package);
+            await Verify(signed,release.Asset,CancellationToken.None);
+            IReadOnlyDictionary<string,string> expected=FolderBundle.Enabled?FolderBundle.Digests(signed):
+                new Dictionary<string,string>{{FolderBundle.MainName,release.Asset.Sha256.ToUpperInvariant()}};
+            if(FolderBundle.Enabled)FolderBundle.CheckRuntime(source);
+
+            foreach(var (name,sha) in expected)
+            {
+                bool main=name==FolderBundle.MainName;
+                string from=main?file:Path.Combine(source,name);
+                string destination=main?target:Path.Combine(folder,name);
+                if(FolderBundle.Hash(from)!=sha)return 23;
+                if(!main&&FolderBundle.Hash(destination)==sha)continue;
+                string staged=destination+"."+nonce+".new";
+                File.Copy(from,staged,false);
+                pending.Add((staged,destination,sha));
+                if(FolderBundle.Hash(staged)!=sha)return 23;
+            }
             await Bootstrap.VerifyDistribution();
+            await VerifyWindow(file);
             ready.Set();
             if(!approval.WaitOne(5000)||!parent.WaitForExit(45000))return 24;
             committed=true;
-            if(FileVersionInfo.GetVersionInfo(target).FileVersion!=old.FileVersion)return 24;
-            await using(var stream=File.OpenRead(stage))await Verify(stream,release.Asset,CancellationToken.None);
-            Replace(stage,target,path=>
+            if(FileVersionInfo.GetVersionInfo(target).FileVersion!=old.FileVersion)throw new IOException();
+            foreach(var row in pending)if(FolderBundle.Hash(row.Stage)!=row.Sha)throw new InvalidDataException();
+            ReplaceAll(pending.Select(p=>(p.Stage,p.Target)),()=>
             {
-                using var launched=Process.Start(new ProcessStartInfo(path)
-                    {UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(path)!,ArgumentList={"--updated",mode}})
+                using var launched=Process.Start(new ProcessStartInfo(target)
+                    {UseShellExecute=false,WorkingDirectory=folder,ArgumentList={"--updated",mode}})
                     ??throw new IOException();
+                if(launched.WaitForExit(1500)&&launched.ExitCode!=0)throw new IOException();
             });
             return 0;
         }
@@ -205,6 +274,6 @@ internal static class ClientUpdate
             if(committed)MessageBox.Show("无法替换程序，请从下载目录打开已校验的新版。订阅和设置已保留。","OneClash",MessageBoxButton.OK,MessageBoxImage.Warning);
             return 25;
         }
-        finally{if(stage!=null)try{File.Delete(stage);}catch{}}
+        finally{foreach(var row in pending)try{File.Delete(row.Stage);}catch{}}
     }
 }

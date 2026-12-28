@@ -71,6 +71,20 @@ internal sealed partial class MainShell
         if(_exiting)return;
         if(!Dispatcher.CheckAccess()){Dispatcher.BeginInvoke(DispatcherPriority.Normal,SyncStatus);return;}
         var state=Status;
+        if(!_artUnavailable)
+        {
+            try { UpdateTaskbar(state); }
+            catch(Exception error) when(!DesktopStartup.Probe && error is not OutOfMemoryException)
+            {
+                _artUnavailable=true;
+                C.Log.Add("任务栏图标不可用，已保留窗口标题。","warning");
+            }
+        }
+        UpdateNotification(state);
+    }
+    bool _artUnavailable;
+    void UpdateTaskbar(LinkState state)
+    {
         var icon=StatusArt.WindowIcon(state);
         if(!ReferenceEquals(Icon,icon))
         {
@@ -78,13 +92,17 @@ internal sealed partial class MainShell
             TaskbarItemInfo??=new TaskbarItemInfo();
             TaskbarItemInfo.Overlay=StatusArt.Badge(state);
         }
+    }
+    void UpdateNotification(LinkState state)
+    {
         string label=state switch {
             LinkState.Online=>Client.Describe(C.Prefs.Transport)+" · "+Ui.RouteName(C.Prefs.Mode),
             LinkState.Linking=>C.Recovering?"重连中":"连接中",
             _=>C.Testing?"未连接 · 测速中":"未连接"
         };
         string title="OneClash · "+label;
-        if(TaskbarItemInfo.Description!=title)TaskbarItemInfo.Description=title;
+        if(!_artUnavailable&&TaskbarItemInfo!=null&&TaskbarItemInfo.Description!=title)TaskbarItemInfo.Description=title;
+        if(_artUnavailable&&Title!=title)Title=title;
         if(_tray==null)return;
         int pixels=Forms.SystemInformation.SmallIconSize.Width;
         if(_trayState!=state||pixels!=_trayPixels)

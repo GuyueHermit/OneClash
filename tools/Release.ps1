@@ -19,6 +19,10 @@ $files=[ordered]@{}
 $files[$prefix+'win-x64.exe']="$dir\win-x64\OneClash.exe"
 $files[$prefix+'win-x64-standalone.exe']="$dir\self-contained\OneClash.exe"
 $files[$prefix+'win-arm64-standalone.exe']="$dir\win-arm64\OneClash.exe"
+foreach($rid in 'win-x64','win-arm64'){
+    $archive=$prefix+$rid+'-compat.zip'
+    $files[$archive]=Join-Path $dir $archive
+}
 foreach($abi in 'arm64-v8a','armeabi-v7a','x86_64','universal'){
     $name=$prefix+"android-$abi.apk"
     $files[$name]="$dir\android\$name"
@@ -31,6 +35,7 @@ if((Get-FileHash -LiteralPath $artifacts[$upstream]).Hash -ne 'fad45cd58fb5f1633
     throw 'Unexpected upstream source archive.'
 }
 $artifacts['THIRD-PARTY.md']="$root\THIRD-PARTY.md"
+$artifacts['OneClash-Check.cmd']=Join-Path $dir 'OneClash-Check.cmd'
 $manifest='OneClash-update.json'
 $summary='SHA256SUMS.txt'
 $allowed=@($files.Keys)+@($artifacts.Keys)+@($manifest,$summary)
@@ -55,6 +60,21 @@ $metadata=foreach($entry in $files.GetEnumerator()){
             $machine=if($entry.Key.Contains('arm64')){0xaa64}else{0x8664}
             if($rd.ReadUInt32() -ne 0x4550 -or $rd.ReadUInt16() -ne $machine){throw "Unexpected architecture of $path"}
         }finally{$in.Dispose()}
+    }elseif($entry.Key.EndsWith('-compat.zip')){
+        $rid=if($entry.Key.Contains('arm64')){'win-arm64'}else{'win-x64'}
+        $folder="$dir\$rid-compat"
+        $verify=[IO.Compression.ZipFile]::OpenRead($path)
+        try{
+            $expected=(Get-ChildItem -LiteralPath $folder -File).Name
+            if(Compare-Object $expected @($verify.Entries.FullName) -CaseSensitive){throw "Unexpected entries in $path"}
+            foreach($item in $verify.Entries){
+                $stream=$item.Open()
+                try{$hash=(Get-FileHash -InputStream $stream).Hash}finally{$stream.Dispose()}
+                if($hash -ne (Get-FileHash -LiteralPath (Join-Path $folder $item.Name)).Hash){throw 'Compatibility file changed'}
+            }
+            $info=[Diagnostics.FileVersionInfo]::GetVersionInfo("$folder\OneClash.exe")
+            if($info.FileVersion -ne "$version.0" -or $info.FileDescription -cne 'OneClash · Windows 兼容版'){throw 'Incorrect ZIP build'}
+        }finally{$verify.Dispose()}
     }else{
         $result=& $java -jar "$bt\lib\apksigner.jar" verify --print-certs $path
         if($LASTEXITCODE){throw "Unverified APK: $path"}
@@ -80,6 +100,13 @@ if($certificate -ne '9b61162d659a3110f9039d02af8b30d345ee44719f9aad26b66bee0b5d9
     throw 'Unexpected APK certificate. Verify the publisher identity.'
 }
 "APK signing certificate SHA-256 $certificate"
+$cmd=[IO.File]::ReadAllText("$root\tools\OneClash-Check.cmd").Replace([string][char]13,'')
+$lookup=foreach($entry in $metadata){
+    if($entry.name.EndsWith('.exe')){"'$($entry.name)'='$($entry.sha256)'"}
+}
+$cmd=$cmd.Replace('$known=@{',('$known=@{'+($lookup -join ';')+';'))
+if($cmd.Length -gt 7900){throw 'Diagnostic command length would exceed cmd.exe limit'}
+[IO.File]::WriteAllText($artifacts['OneClash-Check.cmd'],$cmd.Replace([string][char]10,([string][char]13+[char]10)))
 $feed=[ordered]@{version=$version;notes=$Notes;files=@($metadata)}
 $payload=[Text.Encoding]::UTF8.GetBytes(($feed | ConvertTo-Json -Depth 6 -Compress))
 $rsa=[Security.Cryptography.RSA]::Create()

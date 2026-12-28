@@ -69,6 +69,13 @@ internal static partial class Program
                 CheckTunnel(vault).GetAwaiter().GetResult();
                 Console.WriteLine($"PASS {passed} service checks");return 0;
             }
+            CheckDesktop(vault);
+            if(args is ["--desktop"])
+            {
+                CheckUpdates(vault).GetAwaiter().GetResult();
+                Console.WriteLine($"PASS {passed} launch and update checks");
+                return 0;
+            }
             Check(vault).GetAwaiter().GetResult();
             CheckClient(vault).GetAwaiter().GetResult();
             CheckFormats(vault).GetAwaiter().GetResult();

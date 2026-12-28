@@ -16,12 +16,15 @@
     <Company>OneClash</Company>
     <Product>OneClash</Product>
     <Description>OneClash · Mihomo 桌面客户端</Description>
-    <Version>1.2.3</Version>
+    <Version>1.2.4</Version>
     <!-- Rebuilding a source archive, including inside a different checkout,
          must not change the public version or embed a parent repository URL. -->
     <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <DefineConstants Condition="'$(SelfContained)' == 'true'">$(DefineConstants);ONECLASH_STANDALONE</DefineConstants>
+    <DefineConstants Condition="'$(OneClashCompatibility)' == 'true'">$(DefineConstants);ONECLASH_COMPAT</DefineConstants>
+    <Description Condition="'$(OneClashCompatibility)' == 'true'">OneClash · Windows 兼容版</Description>
+    <AssemblyTitle Condition="'$(OneClashCompatibility)' == 'true'">OneClash · Windows 兼容版</AssemblyTitle>
     <AssemblyName>OneClash</AssemblyName>
     <StartupObject>OneClash.Bootstrap</StartupObject>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
@@ -30,6 +33,11 @@
     <DebugType>embedded</DebugType>
     <NuGetAudit>true</NuGetAudit>
   </PropertyGroup>
+  <Target Name="CheckCompatibilityDistribution" BeforeTargets="PrepareForBuild"
+          Condition="'$(OneClashCompatibility)' == 'true'">
+    <Error Condition="'$(PublishSingleFile)' != 'true' Or '$(SelfContained)' != 'true' Or '$(IncludeNativeLibrariesForSelfExtract)' == 'true'"
+           Text="The compatibility package needs the self-contained app with Windows Desktop native libraries alongside it." />
+  </Target>
   <ItemGroup>
     <PackageReference Include="YamlDotNet" Version="18.1.2" />
     <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.16" />

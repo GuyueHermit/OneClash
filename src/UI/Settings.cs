@@ -50,7 +50,7 @@ internal sealed partial class MainShell
                     ()=>Run(_=>C.RepairStartup(),success:"开机启动项已更新"),"refresh","soft"))));
                 Add(PanelCard(
                     ToggleSetting("开机自启","登录 Windows 时自动运行 OneClash。",prefs.Autostart,v=>prefs with {Autostart=v}),
-                    ToggleSetting("静默启动","启动时隐藏主窗口，点击托盘图标可重新打开。",prefs.Silent,v=>prefs with{Silent=v}),
+                    ToggleSetting("静默启动","登录时收进托盘，手动双击程序仍显示主窗口。",prefs.Silent,v=>prefs with{Silent=v}),
                     ToggleSetting("启动后自动连接","使用当前配置连接。静默启动前请先安装所需的虚拟网卡服务。",prefs.AutoConnect,v=>prefs with{AutoConnect=v}),
                     ToggleSetting("关闭时最小化到托盘","保持后台连接和订阅更新。可从托盘菜单彻底退出。",prefs.KeepInTray,v=>prefs with{KeepInTray=v})));
                 Add(PanelCard(

@@ -5,7 +5,16 @@ namespace OneClash.Engine;
 
 internal sealed class Vault
 {
-    public static string DefaultDirectory => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OneClash");
+    public static string LocalData
+    {
+        get
+        {
+            string parent=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if(!Path.IsPathFullyQualified(parent))throw new UserError("无法定位 Windows 当前用户的本地应用数据目录。");
+            return parent;
+        }
+    }
+    public static string DefaultDirectory => Path.Combine(LocalData, "OneClash");
     public string Root { get; }
     public string Data { get; }
     public string CrashRecord => Path.Combine(Root, "proxy-restore.dat");

@@ -48,6 +48,7 @@ function Invoke-OneClashTests([string[]]$Options) {
     $results | Tee-Object -FilePath $report -Append
     if ($status -ne 0) { throw "Tests failed, exit $status" }
 }
+. (Join-Path $PSScriptRoot 'WindowsPackages.ps1')
 function Publish-OneClash([bool]$Portable) {
     $target = if ($Portable) { 'self-contained' } else { 'win-x64' }
     $folder = Join-Path $output $target
@@ -56,11 +57,7 @@ function Publish-OneClash([bool]$Portable) {
     if ($Portable) { $options += @('-p:IncludeNativeLibrariesForSelfExtract=true','-p:EnableCompressionInSingleFile=true') }
     Invoke-OneClashDotNet $options
     $file = Join-Path $folder 'OneClash.exe'
-    $process = Start-Process -FilePath $file -WorkingDirectory $folder -ArgumentList '--check-engine' -Wait -PassThru -WindowStyle Hidden
-    if ($process.ExitCode -ne 0) { throw "Self-check failed for $file. Exit $($process.ExitCode)" }
-    $message = "PASS $target/OneClash.exe --check-engine ($((Get-Item -LiteralPath $file).Length) bytes)"
-    if ($Test -or $FullCheck) { Add-Content -LiteralPath $report -Encoding utf8 -Value $message }
-    $message
+    Test-OneClashDesktop $file "$target/OneClash.exe"
 }
 
 Push-Location -LiteralPath $project
@@ -105,7 +102,7 @@ try {
         }
     }
     Publish-OneClash $false
-    if ($Standalone) { Publish-OneClash $true }
+    if ($Standalone) { Publish-OneClash $true; Publish-OneClashCompatibility 'win-x64' }
     if ($Arm64) {
         Get-VerifiedAsset 'https://github.com/MetaCubeX/mihomo/releases/download/v1.19.36/mihomo-windows-arm64-v1.19.36.zip' (Join-Path $project 'vendor\mihomo-arm64.zip') '814bfafc43d5d5ddc51b7cf9d8c97f8a083a84b8ba9aab1a002d6ca4a69a96ed'
         $arm = Join-Path $output 'win-arm64'
@@ -120,6 +117,7 @@ try {
             if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne 0xaa64) { throw 'Wrong ARM64 PE header' }
         } finally { $stream.Dispose() }
         if ($Test -or $FullCheck) { Add-Content -LiteralPath $report -Value 'PASS Windows ARM64 cross-publish and PE architecture check (not executed on ARM hardware)' }
+        Publish-OneClashCompatibility 'win-arm64'
     }
     & (Join-Path $PSScriptRoot 'Package.ps1') -SourceArchive:$SourceArchive -Standalone:$Standalone -Arm64:$Arm64
 } finally {

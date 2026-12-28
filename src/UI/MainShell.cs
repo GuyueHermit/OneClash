@@ -25,7 +25,8 @@ internal sealed partial class MainShell : Window
     readonly Grid _busy=new(){Visibility=Visibility.Collapsed};
     CancellationTokenSource? _operation;
     Section _current;
-    bool _exiting,_renderPending,_ready;
+    bool _exiting,_renderPending,_ready,_watchingTheme;
+    internal bool TrayReady=>_tray is {Visible:true,Icon:not null};
     string _settingsTab="常规";
     int _interval=60;
     Action? _tick;
@@ -52,6 +53,9 @@ internal sealed partial class MainShell : Window
         TextOptions.SetTextFormattingMode(this,TextFormattingMode.Ideal);
         TextOptions.SetTextRenderingMode(this,TextRenderingMode.Auto);
         double workWidth=SystemParameters.WorkArea.Width,workHeight=SystemParameters.WorkArea.Height;
+        // Shell replacement or a display change during sign-in can briefly return an empty work area.
+        if(workWidth<64)workWidth=Math.Max(640,SystemParameters.PrimaryScreenWidth);
+        if(workHeight<64)workHeight=Math.Max(480,SystemParameters.PrimaryScreenHeight);
         MinWidth=preview?840:Math.Min(870,workWidth-12);MinHeight=preview?550:Math.Min(586,workHeight-12);
         Width=preview?1140:Math.Clamp(workWidth-64,MinWidth,1140);
         Height=preview?744:Math.Clamp(workHeight-56,MinHeight,744);
@@ -96,8 +100,16 @@ internal sealed partial class MainShell : Window
             catch(Exception e){C.Log.Add(Journal.Friendly(e),"warning");}
         };
         _maintenance.Tick+=async (_,_)=>await C.Maintenance();
-        SystemEvents.UserPreferenceChanged+=ThemeChanged;
-        SetupTray().Visible=true;
+        try {SystemEvents.UserPreferenceChanged+=ThemeChanged;_watchingTheme=true;}
+        catch(Exception ex) when(ex is InvalidOperationException or System.Runtime.InteropServices.ExternalException)
+        { C.Log.Add("无法订阅 Windows 外观变化，仍可手动切换主题。","warning"); }
+        DesktopStartup.At(LaunchStep.Tray);
+        try { SetupTray().Visible=!DesktopStartup.Probe; }
+        catch(Exception error) when(!DesktopStartup.Probe && error is not OutOfMemoryException)
+        {
+            DisposeTray();
+            C.Log.Add("系统托盘不可用，本次将保留主窗口。","warning");
+        }
     }
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
     static extern int DwmSetWindowAttribute(IntPtr hwnd,int attr,ref int value,int size);
@@ -274,20 +286,25 @@ internal sealed partial class MainShell : Window
     {
         if(_exiting)return;
         e.Cancel=true;
-        if(C.Prefs.KeepInTray)Hide();else Quit();
+        if(C.Prefs.KeepInTray&&TrayReady)Hide();else Quit();
     }
     internal void EmergencyClose()
     {
         _exiting=true;
+        StopEvents();
         try { if(C.Proxy.Active)C.Proxy.Restore(); } catch { }
         DisposeTray();
+    }
+    void StopEvents()
+    {
+        if(_watchingTheme){SystemEvents.UserPreferenceChanged-=ThemeChanged;_watchingTheme=false;}
+        _timer.Stop();_maintenance.Stop();_toastTimer.Stop();
     }
     async void Quit()
     {
         if(_exiting)return;
         _exiting=true;
-        SystemEvents.UserPreferenceChanged-=ThemeChanged;
-        _timer.Stop();_maintenance.Stop();_toastTimer.Stop();
+        StopEvents();
         _operation?.Cancel();
         try { await C.DisposeAsync(); }
         catch(Exception e){MessageBox.Show(Journal.Friendly(e),"OneClash",MessageBoxButton.OK,MessageBoxImage.Warning);}

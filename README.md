@@ -2,7 +2,7 @@
 
 中文代理客户端，支持 Windows 和 Android 手机、平板。基于 [Mihomo v1.19.36](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.36)。第一次打开时保持未连接，请添加自己的可信订阅。
 
-[下载 1.2.3](https://github.com/GuyueHermit/OneClash/releases/tag/v1.2.3) · [最新稳定版](https://github.com/GuyueHermit/OneClash/releases/latest) · [OneVPN 服务端](https://github.com/GuyueHermit/OneVPN) · [第三方组件及对应源码](THIRD-PARTY.md)
+[下载 1.2.4](https://github.com/GuyueHermit/OneClash/releases/tag/v1.2.4) · [最新稳定版](https://github.com/GuyueHermit/OneClash/releases/latest) · [OneVPN 服务端](https://github.com/GuyueHermit/OneVPN) · [第三方组件及对应源码](THIRD-PARTY.md)
 
 ![Windows 实时流量与接入方式](docs/desktop.png)
 
@@ -16,14 +16,16 @@ Windows 任务栏和通知区域会一起显示连接状态。断开时是灰蓝
 
 ## 下载
 
+**Windows 双击后没有窗口？** 请选 [x64 兼容版 ZIP](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.4/OneClash-1.2.4-win-x64-compat.zip) 或 [ARM64 兼容版 ZIP](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.4/OneClash-1.2.4-win-arm64-compat.zip)，右键“全部解压”，打开文件夹内的 `OneClash.exe`。详见[启动检查与错误码](docs/windows-startup.md)。
+
 | 设备 | 选择一个文件 |
 | --- | --- |
-| Windows x64，Intel / AMD | [独立版，包含运行库](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.3/OneClash-1.2.3-win-x64-standalone.exe) · [轻量版，需要 .NET 10 桌面运行时](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.3/OneClash-1.2.3-win-x64.exe) |
-| Windows ARM64 | [独立版，包含运行库](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.3/OneClash-1.2.3-win-arm64-standalone.exe) |
-| Android 9 及以上，不确定处理器型号 | [通用 APK](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.3/OneClash-1.2.3-android-universal.apk) |
-| Android 分架构包 | [ARM64](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.3/OneClash-1.2.3-android-arm64-v8a.apk) · [ARMv7](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.3/OneClash-1.2.3-android-armeabi-v7a.apk) · [x86_64](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.3/OneClash-1.2.3-android-x86_64.apk) |
+| Windows x64，Intel / AMD | [独立版，包含运行库](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.4/OneClash-1.2.4-win-x64-standalone.exe) · [轻量版，需要 .NET 10 桌面运行时](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.4/OneClash-1.2.4-win-x64.exe) |
+| Windows ARM64 | [独立版，包含运行库](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.4/OneClash-1.2.4-win-arm64-standalone.exe) |
+| Android 9 及以上，不确定处理器型号 | [通用 APK](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.4/OneClash-1.2.4-android-universal.apk) |
+| Android 分架构包 | [ARM64](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.4/OneClash-1.2.4-android-arm64-v8a.apk) · [ARMv7](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.4/OneClash-1.2.4-android-armeabi-v7a.apk) · [x86_64](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.4/OneClash-1.2.4-android-x86_64.apk) |
 
-Windows 客户端为单文件，下载到固定的可写目录，直接双击运行。轻量版用 [x64 .NET 10 桌面运行时](https://dotnet.microsoft.com/zh-cn/download/dotnet/10.0)。发布的 EXE 未做 Authenticode 签名，下载后可用 `Get-FileHash` 对照 [SHA-256 清单](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.3/SHA256SUMS.txt)。安卓安装时请核对应用名称和来源，官方 APK 签名证书的 SHA-256 指纹为 `9b61162d659a3110f9039d02af8b30d345ee44719f9aad26b66bee0b5d928f5f`。
+Windows 独立版是包含运行库的单文件。兼容版也包含运行库，直接从程序目录加载窗口组件，使用软件绘制。请将程序放在固定、可写的目录，并保留兼容版的 DLL 文件。轻量版用 [x64 .NET 10 桌面运行时](https://dotnet.microsoft.com/zh-cn/download/dotnet/10.0)。发布的 EXE 未做 Authenticode 签名，下载后可用 `Get-FileHash` 对照 [SHA-256 清单](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.4/SHA256SUMS.txt)。安卓安装时请核对应用名称和来源，官方 APK 签名证书的 SHA-256 指纹为 `9b61162d659a3110f9039d02af8b30d345ee44719f9aad26b66bee0b5d928f5f`。
 
 ## 导入并连接
 
@@ -47,7 +49,7 @@ Windows 客户端为单文件，下载到固定的可写目录，直接双击运
 ## 软件更新
 
 - **从 Windows 1.1.0 更新**时，在托盘中完全退出旧版，打开下载的新版。原有订阅和设置沿用，兼容 1.1.0 虚拟网卡服务。已开启开机自启且路径变更时，到「设置 → 常规」点「使用当前版本」。
-- **从 1.2.0 起**，Windows 到「设置 → 内核与关于 → 检查软件更新」，安卓到「设置 → 检查软件更新」。发现新版本后可在应用内下载并确认安装。Windows 先自检、再替换原文件并重启，更新时连接会短暂中断。安卓由系统安装器完成确认。桌面「检查内核更新」单独管理 Mihomo。
+- **从 1.2.0 起**，Windows 到「设置 → 内核与关于 → 检查软件更新」，安卓到「设置 → 检查软件更新」。发现新版本后可在应用内下载并确认安装。Windows 在替换文件前检查新版的窗口和内核。兼容版会继续获取兼容版 ZIP，自动更新对应文件，更新时连接会短暂中断。安卓由系统安装器完成确认。桌面「检查内核更新」单独管理 Mihomo。
 - 检查更新从 GitHub 稳定发布读取签名清单。客户端以内置公钥验证 RSA-SHA256 签名，按系统和架构核对文件名、长度与 SHA-256。安卓还检查包名、版本和 APK 签名。下载过程中请保持网络可用。
 
 ## Windows 使用
@@ -71,7 +73,7 @@ Windows 首次运行会为当前用户注册 `oneclash://install-config`。在�
 
 接入方式决定哪些应用进入内核。代理模式决定流量进入内核后的去向。「规则」按规则匹配，「全局」使用 GLOBAL 组，「直连」直接访问目标。实际的加密方式、出口和可用范围由节点协议、订阅和路由决定。连接状态表示本机内核与所选接入方式已就绪。请通过节点测试或具体应用检查网络可用性。
 
-「设置 → 常规」可分别打开开机自启、静默启动、启动后自动连接和异常重连。静默启动会直接进入托盘，再次运行可唤回窗口。开机自启使用当前用户的登录启动项。静默自动连接前，请先完成虚拟网卡服务的安装。权限不足时会暂缓连接。
+「设置 → 常规」可分别打开开机自启、静默启动、启动后自动连接和异常重连。静默启动用于登录时直接进入托盘，手动双击仍会显示窗口。开机自启使用当前用户的登录启动项。静默自动连接前，请先完成虚拟网卡服务的安装。权限不足时会暂缓连接。
 
 ## 虚拟网卡服务
 
@@ -129,7 +131,7 @@ Windows 首次运行会为当前用户注册 `oneclash://install-config`。在�
 .\tools\Build-Android.ps1 -BootstrapSdk
 ```
 
-- 输出在 `artifacts\1.2.3`。Android 原生界面使用 Java，JNI 负责传递 VpnService 的文件描述符，Mihomo 作为子进程运行。开发版使用本地生成的测试签名，不能覆盖官方 APK。
+- 输出在 `artifacts\1.2.4`。Android 原生界面使用 Java，JNI 负责传递 VpnService 的文件描述符，Mihomo 作为子进程运行。开发版使用本地生成的测试签名，不能覆盖官方 APK。
 - `tools/Build-MobileEngine.ps1` 中的 Go overlay 是安卓内核相对上游的改动。详细来源、构建选项和许可见[第三方声明](THIRD-PARTY.md)。Windows 直接使用上游压缩包。
 - 发行方使用 `Build-Android.ps1 -Release` 和 `Release.ps1 -Notes '…'` 构建签名文件。私钥不在仓库或源码包中。分支若需独立发布，请替换更新仓库、验证公钥、应用标识和签名身份。
 - 桌面测试使用真实 Mihomo 和本机回环服务。WinINet 只读，代理写入使用测试替身。TUN 测试使用真实命名管道和回环代理替身，无需注册服务或更改操作系统路由。Windows ARM64 经过交叉构建与 PE 校验，尚未在 ARM 电脑上运行。
