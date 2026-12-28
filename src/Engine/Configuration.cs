@@ -7,6 +7,9 @@ namespace OneClash.Engine;
 
 internal sealed record Catalog(Dictionary<string,Node> Nodes, List<Policy> Rules, List<string> Providers, List<string> RuleSets, int Skipped)
 {
+    // Runtime metadata only. Do not change the on-wire service catalog.
+    internal AddressPolicy Addresses { get; init; }
+    internal string AddressSummary { get; init; }="";
     public static Catalog Empty=>new([],[],[],[],0);
     public int Count=>Nodes.Values.Count(n=>!n.Group&&!n.BuiltIn);
     public string? Primary => Nodes.Values.FirstOrDefault(n=>n.Group && n.Selectable && !n.Hidden && n.Name!="GLOBAL")?.Name
@@ -35,6 +38,7 @@ internal sealed record RuleBook(IReadOnlyList<Policy> Rules,IReadOnlyList<string
         .Concat(c.Nodes.Values.Where(n=>!n.Group&&!n.BuiltIn&&n.Provider==null).Take(300).Select(n=>n.Name)).ToArray());
 }
 internal sealed record BuiltConfig(string Yaml,Catalog Catalog);
+
 internal static class Configuration
 {
     private static readonly string[] PermittedKeys = ["proxies","proxy-groups","proxy-providers","rules","rule-providers",
@@ -42,10 +46,12 @@ internal static class Configuration
         "keep-alive-interval","keep-alive-idle","disable-keep-alive","find-process-mode"];
     private static readonly string[] Reserved = ["DIRECT","REJECT","REJECT-DROP","PASS","PASS-RULE","COMPATIBLE"];
 
-    public static BuiltConfig Build(Profile p, Preferences prefs, int apiPort=0, string secret="", bool probe=false, bool measurement=false)
+    public static BuiltConfig Build(Profile p, Preferences prefs, int apiPort=0, string secret="", bool probe=false, bool measurement=false,AddressPolicy? network=null)
     {
         p.Check(); prefs.Validate();
         var source=ShareLinks.Parse(p.Body);
+        var addresses=network??AddressPolicy.Inspect();
+        var policy=addresses.Resolve(source);
         var result=new Mapping();
         // Imports cannot set listeners, management/tunnel ports, file paths, scripts or UI updates.
         foreach(string key in PermittedKeys)
@@ -121,7 +127,7 @@ internal static class Configuration
         result.Set("rules",merged);
         result.Set("mode",S(prefs.Mode.ToString().ToLowerInvariant()));
         result.Set("log-level",S(prefs.Level));
-        result.Set("ipv6",B(prefs.Ipv6));
+        result.Set("ipv6",B(policy.Outbound));
         result.Set("tcp-concurrent",B(prefs.TcpConcurrent));
         result.Set("find-process-mode",S(prefs.IdentifyProcesses&&!probe?"always":"strict"));
         result.Set("unified-delay",B(prefs.UnifiedDelay));
@@ -147,9 +153,10 @@ internal static class Configuration
         result.Set("tun",new Mapping{{"enable",B(tun)},{"stack",S(prefs.TunStack)},{"device",S(TunHealth.Device)},
             {"auto-route",B(true)},{"auto-detect-interface",B(true)},{"strict-route",B(prefs.StrictRoute)},
             {"dns-hijack",Strings(["any:53","tcp://any:53"])},{"mtu",N(prefs.Mtu)}});
+        addresses.Adapt(result,tun,policy.Dns);
         var dns=result.Map("dns")??new Mapping();
-        RemoveKeys(dns,"listen");
-        dns.Set("ipv6",B(prefs.Ipv6));
+        RemoveKeys(dns,"listen","ipv6");
+        dns.Set("ipv6",B(policy.Dns));
         var custom=prefs.DnsServers.Split(['\r','\n'],StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
         if(custom.Length>0)
         {
@@ -177,7 +184,10 @@ internal static class Configuration
             result.Set("sniffer",sniff);
         }
         int.TryParse(source.Text("x-oneclash-skipped"),out int skipped);
-        return new(result.ToYaml(),new(nodes,policies,sources,ruleSets.Children.Keys.Select(x=>x.Str()).ToList(),skipped));
+        string summary=addresses.AllowV6&&!policy.Outbound?"自动 · 订阅使用 IPv4 出口":
+            policy.Outbound&&!policy.Dns?"自动 · 订阅仅返回 IPv4 解析结果":addresses.Description;
+        return new(result.ToYaml(),new(nodes,policies,sources,ruleSets.Children.Keys.Select(x=>x.Str()).ToList(),skipped)
+            {Addresses=addresses,AddressSummary=summary});
     }
     // A nameserver-policy may reference a provider in a *mapping key*.
     // fake-ip-filter and sniffer lists use scalar values instead.

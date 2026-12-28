@@ -15,6 +15,7 @@ import static app.oneclash.Util.*;
 
 final class Engine implements AutoCloseable {
     final int port;
+    final NetworkPath path;
     private final String secret;
     private final int pid;
     private int status=-2;
@@ -29,7 +30,8 @@ final class Engine implements AutoCloseable {
         if(check)port=0;
         else try(ServerSocket reserve=new ServerSocket(0,1,InetAddress.getByName("127.0.0.1"))){port=reserve.getLocalPort();}
         secret=nonce();index=p.index;
-        String configText=Config.build(p,prefs,port,secret,tunnel!=null);
+        path=NetworkPath.detect(c);
+        String configText=Config.build(p,prefs,port,secret,tunnel!=null,path);
         OfflineGeo.ensure(c,dir,configText);
         byte[] data=bytes(configText);
         File bin=new File(c.getApplicationInfo().nativeLibraryDir,"libmihomo.so");

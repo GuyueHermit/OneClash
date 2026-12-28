@@ -45,7 +45,7 @@ internal static class TunHealth
         return Rejected;
     }
 
-    static bool Candidate(string name)
+    internal static bool Candidate(string name)
     {
         if(name.Equals(Device,StringComparison.OrdinalIgnoreCase))return true;
         if(!name.StartsWith(Device+" ",StringComparison.OrdinalIgnoreCase))return false;

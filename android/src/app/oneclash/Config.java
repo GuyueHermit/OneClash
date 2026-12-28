@@ -22,6 +22,7 @@ final class Config {
     static final class Index {
         final LinkedHashMap<String,Node> nodes=new LinkedHashMap<>();
         final List<String> groups=new ArrayList<>(),rules=new ArrayList<>(),sets=new ArrayList<>();
+        boolean ipv4Exit,ipv4Dns;
         int count;
         String primary(){
             for(String g:groups)if(!"GLOBAL".equals(g)&&nodes.get(g).manual&&!nodes.get(g).hidden)return g;
@@ -100,9 +101,17 @@ final class Config {
             provider.put("type",type);
         }
     }
+    static boolean disabled(JSONObject settings){
+        if(settings!=null)for(String key:names(settings))if("ipv6".equalsIgnoreCase(key)){
+            String flag=settings.optString(key).trim().toLowerCase(Locale.ROOT);
+            if("false".equals(flag)||"0".equals(flag)||"no".equals(flag)||"off".equals(flag))return true;
+        }
+        return false;
+    }
     static JSONObject base(Profile profile)throws Exception{
         JSONObject source=parse(profile.body),out=new JSONObject();
         for(String key:KEYS)if(!source.isNull(key))out.put(key,source.get(key));
+        out.put("ipv6",!disabled(source));
         JSONObject prov=out.optJSONObject("proxy-providers");
         providers(prov,true);providers(out.optJSONObject("rule-providers"),false);
         JSONArray proxies=out.optJSONArray("proxies"),groups=out.optJSONArray("proxy-groups");
@@ -127,6 +136,8 @@ final class Config {
     }
     static Index index(Profile p)throws Exception{
         JSONObject data=base(p);Index result=new Index();
+        result.ipv4Exit=disabled(data);
+        result.ipv4Dns=disabled(data.optJSONObject("dns"));
         result.sets.addAll(names(data.optJSONObject("rule-providers")));
         result.rules.addAll(strings(data.optJSONArray("rules")));
         for(String key:Arrays.asList("proxy-groups","proxies")){
@@ -149,6 +160,7 @@ final class Config {
     }
     static Index live(Index source,JSONObject proxies){
         Index result=new Index();
+        result.ipv4Exit=source.ipv4Exit;result.ipv4Dns=source.ipv4Dns;
         result.rules.addAll(source.rules);result.sets.addAll(source.sets);
         Set<String> ordered=new LinkedHashSet<>(source.nodes.keySet());ordered.addAll(names(proxies));
         for(String name:ordered){
@@ -160,21 +172,28 @@ final class Config {
         }
         return result;
     }
-    static String build(Profile p,Store.State settings,int port,String secret,boolean tun)throws Exception{
+    static String build(Profile p,Store.State settings,int port,String secret,boolean tun,NetworkPath path)throws Exception{
         JSONObject out=base(p);
         JSONArray rules=new JSONArray(p.rules);
         for(String item:strings(out.optJSONArray("rules")))rules.put(item);
         out.put("rules",rules);out.put("mode",settings.mode);out.put("log-level","info");
-        out.put("ipv6",settings.ipv6);out.put("allow-lan",false);out.put("mixed-port",0);
+        boolean ipv6=path.allow6()&&(!disabled(out)||path==NetworkPath.IPV6);
+        out.put("ipv6",ipv6);out.put("allow-lan",false);out.put("mixed-port",0);
         out.put("tcp-concurrent",true);out.put("find-process-mode","off");
         out.put("profile",object("store-selected",false,"store-fake-ip",false));
         if(port>0){out.put("external-controller","127.0.0.1:"+port);out.put("secret",secret);}
         // VpnService owns routes and DNS. Neither the subscription nor the
         // probe can request another device, listener or controller.
         JSONObject dns=out.optJSONObject("dns");if(dns==null)dns=new JSONObject();
+        boolean dns6=ipv6&&(!disabled(dns)||path==NetworkPath.IPV6);
         remove(dns,"listen","enable","ipv6");
-        dns.put("enable",true);dns.put("ipv6",settings.ipv6);
+        dns.put("enable",true);dns.put("ipv6",dns6);
         if(!dns.has("enhanced-mode"))dns.put("enhanced-mode","fake-ip");
+        if(!dns6)remove(dns,"fake-ip-range6");
+        else if(tun&&path!=NetworkPath.UNKNOWN&&"fake-ip".equals(dns.optString("enhanced-mode"))&&dns.isNull("fake-ip-range6"))
+            dns.put("fake-ip-range6","fdfe:dcba:9876::1/64");
+        if(path==NetworkPath.IPV6&&dns.isNull("default-nameserver"))
+            dns.put("default-nameserver",new JSONArray().put("system"));
         if(!dns.has("nameserver"))dns.put("nameserver",new JSONArray(Arrays.asList("https://dns.alidns.com/dns-query","https://doh.pub/dns-query")));
         out.put("dns",dns);
         if(tun){

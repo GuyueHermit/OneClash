@@ -287,9 +287,8 @@ public final class OneClash extends Application {
         String prior=state.mode;
         liveChange(next,e,()->e.mode(mode),()->e.mode(prior));
     }
-    void prefs(boolean v6,String theme,String url)throws Exception{
-        if(v6!=state.ipv6&&connected!=null)throw new Problem("修改 IPv6 前请先断开");
-        secure(url);Store.State next=new Store.State(state);next.ipv6=v6;next.theme=theme;next.test=url;save(next);
+    void prefs(String theme,String url)throws Exception{
+        secure(url);Store.State next=new Store.State(state);next.theme=theme;next.test=url;save(next);
     }
     synchronized void measure(List<String> names){
         if(testing||names.isEmpty()||state.active()==null)return;
@@ -350,9 +349,21 @@ public final class OneClash extends Application {
             }finally{if(pendingLoss==e)pendingLoss=null;}
         });
     }
+    private NetworkPath.Changes paths=new NetworkPath.Changes();
+    private void checkNetwork(Engine e){
+        long now=SystemClock.elapsedRealtime();
+        if(testing||!paths.due(now))return;
+        NetworkPath sample=NetworkPath.detect(this);
+        if(!paths.observe(now,e.path,sample))return;
+        serial.execute(()->{
+            Tunnel t=service;
+            if(connected!=e||t==null||t.stopping()||testing||!e.alive()||NetworkPath.detect(this)!=sample)return;
+            t.networkChanged();
+        });
+    }
     private void sample(){
         Engine e=connected;
-        if(watching!=e){watching=e;readiness=new Readiness();}
+        if(watching!=e){watching=e;readiness=new Readiness();paths=new NetworkPath.Changes();}
         if(e==null||pendingLoss==e)return;
         if(!e.alive()){lost(e);return;}
         if(readiness.due(SystemClock.elapsedRealtime())){
@@ -361,6 +372,7 @@ public final class OneClash extends Application {
             if(readiness.observe(SystemClock.elapsedRealtime(),ok)){lost(e);return;}
             if(!ok)return;
         }
+        checkNetwork(e);
         if(screen==null)return;
         try{
             JSONObject data=e.stats();

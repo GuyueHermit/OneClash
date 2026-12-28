@@ -9,8 +9,15 @@ namespace OneClash.Engine;
 // controller tokens, HTTP request URLs or command lines are accepted as operations.
 internal sealed record TunnelInput(string Body, Dictionary<string,string> Selection, List<OverrideRule> Overrides, Preferences Settings)
 {
-    public static TunnelInput From(Profile p,Preferences prefs)=>new(p.Body,p.Selection,p.Overrides,
-        prefs with {LanPassword=prefs.AllowLan?prefs.LanPassword:"",Autostart=false,Silent=false,AutoConnect=false});
+    internal AddressPolicy Addresses { get; init; }
+    public static TunnelInput From(Profile p,Preferences prefs,bool readsAddressPolicy=false,AddressPolicy? network=null)
+    {
+        var policy=network??AddressPolicy.Inspect();
+        var (body,allow)=readsAddressPolicy?(p.Body,policy.AllowV6):policy.ForOlderService(p.Body);
+        return new(body,p.Selection,p.Overrides,
+            prefs with {Ipv6=allow,LanPassword=prefs.AllowLan?prefs.LanPassword:"",Autostart=false,Silent=false,AutoConnect=false})
+            {Addresses=policy};
+    }
     public Profile AsProfile()
     {
         if(Settings.Transport!=Transport.Tun||!Enum.IsDefined(Settings.Mode))
@@ -69,7 +76,7 @@ internal static class TunProtocol
 internal sealed class TunSession : IEngineSession
 {
     readonly NamedPipeClientStream _pipe;
-    bool _checkHealth;
+    bool _checkHealth,_readsAddressPolicy;
     readonly Journal _log;
     readonly SemaphoreSlim _turn=new(1,1);
     readonly CancellationTokenSource _lifetime=new();
@@ -83,10 +90,13 @@ internal sealed class TunSession : IEngineSession
 
     public static async Task<TunSession> Connect(Journal log,Profile p,Preferences settings,CancellationToken ct)
     {
+        // Resolve legacy settings before opening the service's time-limited pipe.
+        bool native=TunService.InspectHost().ReadsAddressPolicy;
+        var input=await Task.Run(()=>TunnelInput.From(p,settings,native),ct).ConfigureAwait(false);
         async Task<TunSession> OpenSession()
         {
             var pipe=await TunService.Open(ct).ConfigureAwait(false);
-            return await Start(pipe,log,p,settings,ct).ConfigureAwait(false);
+            return await Start(pipe,log,p,settings,ct,input,native).ConfigureAwait(false);
         }
         try{return await TunHealth.Connect(OpenSession,log,ct).ConfigureAwait(false);}
         catch(UserError ex) when(OfflineGeo.DownloadFailed(ex.Message))
@@ -94,16 +104,19 @@ internal sealed class TunSession : IEngineSession
             throw new UserError("旧版虚拟网卡服务未能获取规则库。请到「设置 → 网络」修复服务一次以启用离线规则库。");
         }
     }
-    internal static async Task<TunSession> Start(NamedPipeClientStream pipe,Journal log,Profile p,Preferences settings,CancellationToken ct)
+    internal static async Task<TunSession> Start(NamedPipeClientStream pipe,Journal log,Profile p,Preferences settings,CancellationToken ct,
+        TunnelInput? prepared=null,bool readsAddressPolicy=false)
     {
         var session=new TunSession(pipe,log);
         try
         {
-            var ready=await session.Call(new("start",TunnelInput.From(p,settings)),ct);
+            session._readsAddressPolicy=readsAddressPolicy;
+            var input=prepared??TunnelInput.From(p,settings,readsAddressPolicy);
+            var ready=await session.Call(new("start",input),ct);
             if(ready.Pid<=0||ready.Nodes==null)throw new UserError("虚拟网卡服务没有返回内核状态。");
             session.ProcessId=ready.Pid;
             session._checkHealth=ready.Answers is ["health-v1"];
-            session.Catalog=ready.Nodes;
+            session.Catalog=ready.Nodes with {Addresses=input.Addresses};
             return session;
         }
         catch {session.ClosePipe();throw;}
@@ -169,8 +182,9 @@ internal sealed class TunSession : IEngineSession
         =>Transact(request,ct).WaitAsync(ct);
     public async Task Reload(Profile profile,Preferences settings,CancellationToken ct)
     {
-        var data=await Call(new("reload",TunnelInput.From(profile,settings)),ct);
-        Catalog=data.Nodes??throw new InvalidDataException();
+        var input=await Task.Run(()=>TunnelInput.From(profile,settings,_readsAddressPolicy),ct).ConfigureAwait(false);
+        var data=await Call(new("reload",input),ct).ConfigureAwait(false);
+        Catalog=(data.Nodes??throw new InvalidDataException()) with {Addresses=input.Addresses};
     }
     public Task ChangeMode(Routing mode,CancellationToken ct)=>Call(new("mode",Mode:mode),ct);
     public Task Select(string group,string name,CancellationToken ct)=>Call(new("select",Name:group,Value:name),ct);
@@ -179,7 +193,7 @@ internal sealed class TunSession : IEngineSession
     public Task Flush(bool fake,CancellationToken ct)=>Call(new("flush",Flag:fake),ct);
     public Task UpdateGeo(CancellationToken ct)=>Call(new("geo"),ct);
     public async Task<string[]> Resolve(string host,CancellationToken ct)=>(await Call(new("dns",Name:host),ct)).Answers??[];
-    public async Task<Catalog> Nodes(CancellationToken ct)=>Catalog=(await Call(new("nodes"),ct)).Nodes??throw new InvalidDataException();
+    public async Task<Catalog> Nodes(CancellationToken ct)=>Catalog=((await Call(new("nodes"),ct)).Nodes??throw new InvalidDataException()) with {Addresses=Catalog.Addresses};
     public async Task<bool> Healthy(int port,CancellationToken ct)
     {
         if(!_checkHealth)

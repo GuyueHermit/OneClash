@@ -67,7 +67,7 @@ internal sealed class Vault
     {
         var state=Read<ClientState>(path);
         CheckStructure(state);
-        return state;
+        return state with {Settings=state.Settings with {Ipv6=true}};
     }
 
     // Keep compatibility with earlier schemas. Missing members receive the record

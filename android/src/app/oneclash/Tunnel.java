@@ -77,7 +77,9 @@ public final class Tunnel extends VpnService {
                 Builder b=new Builder().setSession("OneClash").setMtu(1500).setConfigureIntent(mainIntent())
                     .addAddress("198.18.0.1",30).addRoute("0.0.0.0",0).addDnsServer("198.18.0.2")
                     .addDisallowedApplication(getPackageName()).setBlocking(false);
-                if(s.ipv6)b.addAddress("fdfe:dcba:9876::1",126).addRoute("::",0);
+                // Keep both capture routes on the same VPN descriptor as Wi-Fi
+                // and mobile networks change. Outbound families are independent.
+                b.addAddress("fdfe:dcba:9876::1",126).addRoute("::",0);
                 if(Build.VERSION.SDK_INT>=29)b.setMetered(false);
                 device=b.establish();
                 if(device==null)throw new Problem("未获得系统 VPN 授权");
@@ -144,6 +146,15 @@ public final class Tunnel extends VpnService {
                 if(recoveryAttempts<3)scheduleRecovery(request);else giveUp();
             }
         }),delay,java.util.concurrent.TimeUnit.SECONDS);
+    }
+    void networkChanged(){
+        if(closing||app.service!=this||app.connected==null)return;
+        try{
+            restart(app.state);
+            app.record("网络协议已自动调整");updateNotice();app.change();
+        }catch(Exception e){
+            if(!closing&&app.connected==null)scheduleRecovery(++generation);
+        }
     }
     void restart(Store.State s)throws Exception{
         if(device==null||closing)throw new Problem("VPN 已关闭");

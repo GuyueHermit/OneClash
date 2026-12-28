@@ -21,7 +21,7 @@ internal sealed partial class Client
         bool restart=old.Transport!=settings.Transport || old.AllowLan!=settings.AllowLan || old.Port!=settings.Port ||
             (old.Transport==Transport.SystemProxy && old.Bypass!=settings.Bypass) || old.LanUser!=settings.LanUser ||
             old.LanPassword!=settings.LanPassword;
-        bool reload=restart || settings.Ipv6!=old.Ipv6 || settings.DnsServers!=old.DnsServers ||
+        bool reload=restart || settings.DnsServers!=old.DnsServers ||
             settings.TcpConcurrent!=old.TcpConcurrent || settings.IdentifyProcesses!=old.IdentifyProcesses ||
             settings.Sniff!=old.Sniff || settings.StrictRoute!=old.StrictRoute ||
             settings.TunStack!=old.TunStack || settings.UnifiedDelay!=old.UnifiedDelay || settings.Mtu!=old.Mtu ||
@@ -267,6 +267,8 @@ internal sealed partial class Client
                 }
             }
             if(!await CheckSession(session,revision,Stale)||Stale())return;
+            await CheckLinks(session,revision,Stale);
+            if(Stale())return;
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(_close.Token);
             timeout.CancelAfter(TimeSpan.FromSeconds(4));
             readingStats=true;

@@ -2,7 +2,7 @@
 
 中文代理客户端，支持 Windows 和 Android 手机、平板。基于 [Mihomo v1.19.36](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.36)。第一次打开时保持未连接，请添加自己的可信订阅。
 
-[下载 1.3.3](https://github.com/GuyueHermit/OneClash/releases/tag/v1.3.3) · [最新稳定版](https://github.com/GuyueHermit/OneClash/releases/latest) · [OneVPN 服务端](https://github.com/GuyueHermit/OneVPN) · [第三方组件及对应源码](THIRD-PARTY.md)
+[下载 1.3.4](https://github.com/GuyueHermit/OneClash/releases/tag/v1.3.4) · [最新稳定版](https://github.com/GuyueHermit/OneClash/releases/latest) · [OneVPN 服务端](https://github.com/GuyueHermit/OneVPN) · [第三方组件及对应源码](THIRD-PARTY.md)
 
 ![Windows 实时流量与接入方式](docs/desktop.png)
 
@@ -20,12 +20,12 @@ Windows 任务栏、托盘和窗口内的图标会同步切换。断开时是淡
 
 | 设备 | 选择一个文件 |
 | --- | --- |
-| Windows x64，Intel / AMD | [x64 安装包，含运行库](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.3/OneClash-1.3.3-win-x64-setup.exe) |
-| Windows ARM64 | [ARM64 安装包，含运行库](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.3/OneClash-1.3.3-win-arm64-setup.exe) |
-| Android 9 及以上，不确定处理器型号 | [通用 APK](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.3/OneClash-1.3.3-android-universal.apk) |
-| Android 分架构包 | [ARM64](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.3/OneClash-1.3.3-android-arm64-v8a.apk) · [ARMv7](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.3/OneClash-1.3.3-android-armeabi-v7a.apk) · [x86_64](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.3/OneClash-1.3.3-android-x86_64.apk) |
+| Windows x64，Intel / AMD | [x64 安装包，含运行库](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.4/OneClash-1.3.4-win-x64-setup.exe) |
+| Windows ARM64 | [ARM64 安装包，含运行库](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.4/OneClash-1.3.4-win-arm64-setup.exe) |
+| Android 9 及以上，不确定处理器型号 | [通用 APK](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.4/OneClash-1.3.4-android-universal.apk) |
+| Android 分架构包 | [ARM64](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.4/OneClash-1.3.4-android-arm64-v8a.apk) · [ARMv7](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.4/OneClash-1.3.4-android-armeabi-v7a.apk) · [x86_64](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.4/OneClash-1.3.4-android-x86_64.apk) |
 
-Windows 10 和 11 安装到 `%LOCALAPPDATA%\Programs\OneClash\app`。安装后可移动或删除下载的安装包，请保留程序目录中的文件。GitHub 中 `-standalone.exe`、`-win-x64.exe` 和 `-compat.zip` 是为旧版更新保留的文件名，对应架构的安装程序内容完全相同。发布的 EXE 未做 Authenticode 签名，下载后可用 `Get-FileHash` 对照 [SHA-256 清单](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.3/SHA256SUMS.txt)。安卓安装时请核对应用名称和来源，官方 APK 签名证书的 SHA-256 指纹为 `9b61162d659a3110f9039d02af8b30d345ee44719f9aad26b66bee0b5d928f5f`。
+Windows 10 和 11 安装到 `%LOCALAPPDATA%\Programs\OneClash\app`。安装后可移动或删除下载的安装包，请保留程序目录中的文件。GitHub 中 `-standalone.exe`、`-win-x64.exe` 和 `-compat.zip` 是为旧版更新保留的文件名，对应架构的安装程序内容完全相同。发布的 EXE 未做 Authenticode 签名，下载后可用 `Get-FileHash` 对照 [SHA-256 清单](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.4/SHA256SUMS.txt)。安卓安装时请核对应用名称和来源，官方 APK 签名证书的 SHA-256 指纹为 `9b61162d659a3110f9039d02af8b30d345ee44719f9aad26b66bee0b5d928f5f`。
 
 ## 导入并连接
 
@@ -62,6 +62,14 @@ Windows 10 和 11 安装到 `%LOCALAPPDATA%\Programs\OneClash\app`。安装后�
 首次使用相关规则时，客户端在校验、连接和测速前从内置资源准备数据，写入前核对 SHA-256。Windows 保留已有的可用数据库。若网络设置提示已安装旧版虚拟网卡服务，可先断开，在「设置 → 网络」点一次「修复」，使服务也能独立准备这些数据。系统代理和本地端口无需此操作。
 
 下载订阅正文、首次加载服务商指定的 [HTTP 节点集合](https://wiki.metacubex.one/config/proxy-providers/)或[规则集合](https://wiki.metacubex.one/config/rule-providers/)以及在线更新仍需要网络。内核可能在连接时才加载集合，缓存可用时可以复用。订阅能导入不代表其中每个节点都能连接。若提示 `not found rule-set`，请检查引用和定义的名称是否一致。若服务商要求私有分类或额外文件，请向其索取包含完整规则且兼容 Mihomo 的配置。
+
+## IPv4 和 IPv6 自动选择
+
+Windows 和 Android 从 1.3.4 起按实际网络自动选择，不再读取旧版手动 IPv6 开关。客户端会在连接、重载和网络变化后检查底层路由，排除自己的 VPN。Windows 还会参考底层网卡已有的联网状态，避免把只有局域网连接的协议当作可用的互联网出口。IPv4 可用且订阅明确指定 IPv4 出口时，不再用旧开关强制开启 IPv6。订阅支持双栈且网络具备 IPv6 路由时，虚拟网卡的 Fake IP 模式也能应答 AAAA 查询。仅有 IPv6 路由时，保留使用该网络的能力。
+
+默认开启 [Mihomo 的 TCP 并发](https://wiki.metacubex.one/config/general/#tcp)。内核直连或连接域名节点时，使用解析结果中先连通的地址。订阅原文、手选节点和系统网卡设置保持不变。在「运行诊断」可以看到当前识别到的网络协议。网络切换后，客户端会等路由稳定再调整，已有连接可能需要重建。
+
+自动选择需要存在可达的地址。纯 IPv6 网络访问只有 IPv4 地址的节点需要网络提供相应的转换服务。由代理服务器解析的目标域名仍取决于服务器的出口和解析能力。
 
 ## 软件更新
 
@@ -170,7 +178,7 @@ Windows 从托盘或「设置 → 内核与关于 → 运行检查」进入，An
 ```
 
 - 两端构建脚本使用 `tools/GeoData.ps1` 下载固定版本的四份数据库并核对哈希值。源码包包含清单、下载脚本和许可。已有校验通过的缓存时将直接复用。
-- 输出在 `artifacts\1.3.3`。Android 原生界面使用 Java，JNI 负责传递 VpnService 的文件描述符，Mihomo 作为子进程运行。开发版使用本地生成的测试签名，不能覆盖官方 APK。新开发密钥存于 `%LOCALAPPDATA%\OneClash-Development`。若 `.cache\android` 中已有旧开发密钥，会优先沿用，清理缓存前请妥善保存该密钥和对应的密码文件。
+- 输出在 `artifacts\1.3.4`。Android 原生界面使用 Java，JNI 负责传递 VpnService 的文件描述符，Mihomo 作为子进程运行。开发版使用本地生成的测试签名，不能覆盖官方 APK。新开发密钥存于 `%LOCALAPPDATA%\OneClash-Development`。若 `.cache\android` 中已有旧开发密钥，会优先沿用，清理缓存前请妥善保存该密钥和对应的密码文件。
 - `tools/Build-MobileEngine.ps1` 中的 Go overlay 是安卓内核相对上游的改动。详细来源、构建选项和许可见[第三方声明](THIRD-PARTY.md)。Windows 直接使用上游压缩包。
 - 发行方使用 `Build-Android.ps1 -Release` 和 `Release.ps1 -Notes '…'` 构建签名文件。私钥不在仓库或源码包中。分支若需独立发布，请替换更新仓库、验证公钥、应用标识和签名身份。
 - `-FullCheck` 另编译隔离安装向导，验证安装、迁移、回滚与卸载，全程不写入真实安装目录和启动项。桌面测试使用真实 Mihomo 和本机回环服务。WinINet 只读，代理写入使用测试替身。TUN 测试使用真实命名管道和回环代理替身，无需注册服务或更改操作系统路由。Windows ARM64 经过交叉构建与 PE 校验，尚未在 ARM 电脑上运行。

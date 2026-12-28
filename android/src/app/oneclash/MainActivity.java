@@ -269,14 +269,14 @@ public final class MainActivity extends Activity implements OneClash.Events {
             ui.add(top,ui.click(button,dialogs::flows,"活动连接"),42,42);
             FrameLayout theme=new FrameLayout(this);
             theme.addView(ui.symbol(ui.dark?"sun":"moon",ui.sub),new FrameLayout.LayoutParams(ui.dp(21),ui.dp(21),Gravity.CENTER));
-            ui.add(top,ui.click(theme,()->setPrefs(app.state.ipv6,ui.dark?"light":"dark",app.state.test),"切换明暗主题"),42,42);
+            ui.add(top,ui.click(theme,()->setPrefs(ui.dark?"light":"dark",app.state.test),"切换明暗主题"),42,42);
         }else if(page==2)ui.add(top,ui.button("＋ 添加订阅",true,()->dialogs.addProfile(0)),WRAP,40);
         else if(page==3&&app.state.active()!=null)ui.add(top,ui.button("＋ 添加规则",true,()->dialogs.rule(pages.ruleOwner(),-1)),WRAP,40);
         else if(page==4)ui.add(top,ui.chip("v"+version(this),ui.accent,ui.mint),WRAP,WRAP);
         else if(page==1&&app.state.active()!=null)ui.add(top,ui.button(app.testing?"停止测速":"批量测速",!app.testing,()->pages.batch()),WRAP,40);
         return top;
     }
-    void setPrefs(boolean ipv6,String theme,String test){app.task("正在保存设置",()->app.prefs(ipv6,theme,test),"");}
+    void setPrefs(String theme,String test){app.task("正在保存设置",()->app.prefs(theme,test),"");}
     void render(boolean keep){
         if(isFinishing()||isDestroyed())return;
         int y=keep&&scroll!=null?scroll.getScrollY():0;

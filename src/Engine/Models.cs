@@ -4,7 +4,7 @@ namespace OneClash.Engine;
 
 internal static class ProductInfo
 {
-    public const string Version = "1.3.3";
+    public const string Version = "1.3.4";
     public const string CoreVersion = "v1.19.36";
 #if ONECLASH_ARM64
     public const string Platform="ARM64", Rid="win-arm64", CoreArch="arm64", CoreAsset="arm64";
@@ -40,6 +40,7 @@ internal sealed record Preferences
     public bool AllowLan { get; init; }
     public string LanUser { get; init; } = "oneclash";
     public string LanPassword { get; init; } = "";
+    // Kept on the v1 pipe for existing tunnel services. Never a user policy.
     public bool Ipv6 { get; init; } = true;
     public bool TcpConcurrent { get; init; } = true;
     public bool IdentifyProcesses { get; init; } = true;

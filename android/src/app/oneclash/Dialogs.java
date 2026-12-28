@@ -158,7 +158,7 @@ final class Dialogs {
         dialog("测速地址",v,"保存",()->{
             String value=link.getText().toString().trim();
             try{secure(value);}catch(Exception e){link.setError(problem(e));return;}
-            dismiss();a.setPrefs(app.state.ipv6,app.state.theme,value);
+            dismiss();a.setPrefs(app.state.theme,value);
         });
     }
     void system(String action,boolean detail){

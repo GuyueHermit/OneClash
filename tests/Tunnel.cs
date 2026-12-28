@@ -20,7 +20,7 @@ internal static partial class Program
             TunService.CompatibleHost("1.3.0.0")&&TunService.CompatibleHost(ProductInfo.Version+".0")&&!TunService.CompatibleHost("1.0.0.0")&&!TunService.CompatibleHost(null),
             "the interface upgrade keeps compatible TUN services without reinstalling");
         Expect(TunService.SupportsIdleExit("1.3.0.0")&&TunService.SupportsIdleExit("1.3.1.0")&&
-            TunService.SupportsIdleExit("1.3.2.0")&&TunService.SupportsIdleExit(ProductInfo.Version+".0")
+            TunService.SupportsIdleExit("1.3.2.0")&&TunService.SupportsIdleExit("1.3.3.0")&&TunService.SupportsIdleExit(ProductInfo.Version+".0")
             &&!TunService.SupportsIdleExit("1.2.6.0")&&!TunService.SupportsIdleExit("9.9.9.0")&&!TunService.SupportsIdleExit(null),
             "hotfixes reuse known 1.3.x hosts without sending exit-idle to legacy or unknown services");
         var legacy=new TunService.HostStatus("1.1.0.0",4,false);

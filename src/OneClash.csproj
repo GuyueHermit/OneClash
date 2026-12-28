@@ -16,7 +16,7 @@
     <Company>OneClash</Company>
     <Product>OneClash</Product>
     <Description>OneClash · Mihomo 桌面客户端</Description>
-    <Version>1.3.3</Version>
+    <Version>1.3.4</Version>
     <!-- Rebuilding a source archive, including inside a different checkout,
          must not change the public version or embed a parent repository URL. -->
     <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>

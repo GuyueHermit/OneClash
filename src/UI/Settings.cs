@@ -75,7 +75,7 @@ internal sealed partial class MainShell
                     ServiceRow(),
                     Setting("TUN 虚拟网卡","配置协议栈、MTU 与严格路由。",Btn("网卡选项",TunDialog,"shield")),
                     ToggleSetting("通过系统代理更新订阅","使用 Windows 代理访问订阅地址。关闭时独立请求。",prefs.UpdateViaProxy,v=>prefs with{UpdateViaProxy=v}),
-                    ToggleSetting("IPv6","允许解析并连接 IPv6 地址。",prefs.Ipv6,v=>prefs with{Ipv6=v}),
+                    Setting("网络协议","根据当前网络自动使用 IPv4 或 IPv6，保留所选节点。",T("自动",13.6,"Accent",true)),
                     ToggleSetting("TCP 并发","同时尝试目标域名的多个 IP 地址，缩短建连等待时间。",prefs.TcpConcurrent,v=>prefs with{TcpConcurrent=v}),
                     ToggleSetting("识别连接进程","在连接页显示进程名。关闭后仅在规则需要时查询。",prefs.IdentifyProcesses,v=>prefs with{IdentifyProcesses=v}),
                     ToggleSetting("强制域名嗅探","为 HTTP、TLS 和 QUIC 开启嗅探。关闭后沿用订阅。",prefs.Sniff,v=>prefs with{Sniff=v})));

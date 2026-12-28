@@ -429,6 +429,31 @@ public final class MobileChecks extends Activity {
             Profile example=new Profile();
             example.title="Example";example.body=Util.asset(app,"OneVPN.example.yaml");
             example.selected.put("OneVPN","Trojan TLS");
+            Profile restricted=new Profile(example);
+            restricted.body=restricted.body.replace("ipv6: true","ipv6: false");
+            for(NetworkPath link:NetworkPath.values()){
+                Profile source=example;
+                org.json.JSONObject cfg=new org.json.JSONObject(Config.build(source,app.state,0,"",true,link));
+                org.json.JSONObject dns=cfg.getJSONObject("dns");
+                ok(cfg.getBoolean("ipv6")==link.allow6()&&dns.getBoolean("ipv6")==link.allow6()&&
+                    cfg.getBoolean("tcp-concurrent")&&dns.has("fake-ip-range6")==(link==NetworkPath.IPV6||link==NetworkPath.DUAL)
+                    &&dns.getJSONArray("default-nameserver").length()==2
+                    &&dns.has("nameserver-policy")&&source.selected.get("OneVPN").equals("Trojan TLS"),
+                    "automatic address policy retains private DNS rules and node "+link);
+            }
+            org.json.JSONObject exit4=new org.json.JSONObject(Config.build(restricted,app.state,0,"",true,NetworkPath.DUAL));
+            org.json.JSONObject only6=new org.json.JSONObject(Config.build(restricted,app.state,0,"",true,NetworkPath.IPV6));
+            ok(!exit4.getBoolean("ipv6")&&!exit4.getJSONObject("dns").getBoolean("ipv6")&&
+                !exit4.getJSONObject("dns").has("fake-ip-range6")&&only6.getBoolean("ipv6")&&
+                only6.getJSONObject("dns").has("fake-ip-range6")&&Config.index(restricted).ipv4Exit,
+                "OneVPN v4 exit overrides a dual LAN while a v6-only uplink remains allowed");
+            NetworkPath.Changes paths=new NetworkPath.Changes();
+            ok(!paths.observe(1,NetworkPath.IPV4,NetworkPath.IPV6)&&!paths.due(500)&&
+                !paths.observe(3001,NetworkPath.IPV4,NetworkPath.UNKNOWN)&&
+                !paths.observe(15000,NetworkPath.IPV4,NetworkPath.DUAL)&&
+                paths.observe(19000,NetworkPath.IPV4,NetworkPath.DUAL)&&!paths.due(20000),
+                "ignore a transient route and accept a stable family change");
+            ok(!app.state.json().has("ipv6"),"old manual IPv6 preference is no longer persisted");
             Engine.validate(app,example,app.state);
             ok(example.index.count==5&&example.index.sets.size()==6&&example.index.nodes.containsKey("Naive QUIC"),
                 "OneVPN recommended profile with six rule providers");
@@ -447,7 +472,7 @@ public final class MobileChecks extends Activity {
             String name="手动选择",b="回环节点 B";
             serial(()->{
                 app.use(first);
-                app.prefs(true,"light",origin+"delay");
+                app.prefs("light",origin+"delay");
                 app.choose(name,b);
                 if(app.state.profiles.size()<2)app.add("测试订阅 B",origin+"b","",false,0);
             });
@@ -523,7 +548,7 @@ public final class MobileChecks extends Activity {
             ok(app.service==null&&app.connected==null&&app.statusMark()==R.drawable.mark_idle,
                 "manual stop restores E and prevents reconnect");
             resumeAndRollback(first,name,b);
-            serial(()->{app.use(other);app.use(first);app.prefs(true,"light",Util.TEST_URL);});
+            serial(()->{app.use(other);app.use(first);app.prefs("light",Util.TEST_URL);});
             ok(app.state.active().index.sets.contains("onevpn-domestic")&&app.state.active().rules.isEmpty(),"switching twice restores A rules");
             ok(app.getSystemService(android.app.job.JobScheduler.class).getPendingJob(RefreshJob.ID)==null,
                 "disabling all refresh schedules removes the pending wakeup");

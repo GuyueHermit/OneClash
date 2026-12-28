@@ -49,8 +49,7 @@ final class Subscriptions {
                 call.check();
                 app.onControl(()->{
                     Profile live=app.state.profile(id);
-                    if(!current(original,live,automatic,call)||!live.rules.equals(original.rules)||
-                        app.state.ipv6!=snapshot.ipv6){
+                    if(!current(original,live,automatic,call)||!live.rules.equals(original.rules)){
                         if(!automatic&&!call.stopped())app.notice("配置已变化，本次更新已跳过");
                         return;
                     }

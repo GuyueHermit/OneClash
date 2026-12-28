@@ -114,6 +114,7 @@ internal sealed partial class Client : IAsyncDisposable
     {
         Traffic=Traffic.Zero;History.Clear();_lastStats=DateTimeOffset.Now;_lastCatalog=_lastProxyCheck=default;
         _checks.Restart(Environment.TickCount64);
+        _links.Reset(Environment.TickCount64);
     }
     async Task StartInternal(Profile p,Preferences settings,bool probe,CancellationToken ct,ProxyValues? expectedProxy=null)
     {

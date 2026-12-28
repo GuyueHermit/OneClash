@@ -28,14 +28,60 @@ internal sealed class SessionChecks
     }
 }
 
+// Ignore one-off observations during roaming, DHCP renewals and TUN setup.
+internal sealed class LinkChanges
+{
+    AddressPolicy _pending;
+    long _next;
+    public bool Due(long now)=>now>=_next;
+    public void Reset(long now){_next=now+6000;_pending=default;}
+    public bool Observe(long now,AddressPolicy current,AddressPolicy observed)
+    {
+        if(!observed.Known||observed==current){Reset(now);return false;}
+        if(observed!=_pending){_pending=observed;_next=now+2500;return false;}
+        _pending=default;
+        _next=now+30000;
+        return true;
+    }
+}
+
 internal sealed partial class Client
 {
+    readonly LinkChanges _links=new();
+
+    async Task CheckLinks(IEngineSession session,int revision,Func<bool> stale)
+    {
+        if(Testing||!_links.Due(Environment.TickCount64))return;
+        var observed=await Task.Run(AddressPolicy.Inspect,_close.Token);
+        if(stale()||Testing||!_links.Observe(Environment.TickCount64,session.Catalog.Addresses,observed))return;
+        int stop=Volatile.Read(ref _stopIntent);
+        await Exclusive(async token=>
+        {
+            if(Runtime!=session||_revision!=unchecked(revision+1)||_stopping||Testing||Active is not {} profile||
+                stop!=Volatile.Read(ref _stopIntent)||!session.Alive)return;
+            if(Proxy.Active&&!Proxy.OwnsCurrent())return;
+            try
+            {
+                await session.Reload(profile,Prefs,token);
+                Catalog=session.Catalog;
+                Log.Add("网络变化后已重新应用当前订阅的地址策略。");
+                _links.Reset(Environment.TickCount64);
+            }
+            catch(Exception e) when(e is not OutOfMemoryException && !token.IsCancellationRequested)
+            {
+                _checks.Suspect(Environment.TickCount64);
+                Log.Add("网络协议调整失败，稍后重新检查。","warning");
+            }
+        });
+    }
+
     readonly SessionChecks _checks=new();
     int _resumeGeneration;
     internal void Resumed()
     {
         if(_stopping||!Connected)return;
         Interlocked.Increment(ref _resumeGeneration);
+        _links.Reset(Environment.TickCount64);
         _checks.Restart(Environment.TickCount64,true);
         _lastProxyCheck=default;
         _lastCatalog=default;

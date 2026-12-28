@@ -18,9 +18,8 @@ final class Store {
     static final class State {
         final ArrayList<Profile> profiles=new ArrayList<>();
         String activeId="",mode="rule",test=TEST_URL,theme="system";
-        boolean ipv6=true;
         State(){}
-        State(State s){profiles.addAll(s.profiles);activeId=s.activeId;mode=s.mode;test=s.test;theme=s.theme;ipv6=s.ipv6;}
+        State(State s){profiles.addAll(s.profiles);activeId=s.activeId;mode=s.mode;test=s.test;theme=s.theme;}
         Profile profile(String id){for(Profile p:profiles)if(p.id.equals(id))return p;return null;}
         Profile active(){return profile(activeId);}
         void put(Profile p,boolean use){
@@ -31,7 +30,7 @@ final class Store {
         JSONObject json(){
             JSONArray list=new JSONArray();
             for(Profile p:profiles)list.put(p.encode());
-            return object("profiles",list,"active",activeId,"mode",mode,"ipv6",ipv6,"test",test,"theme",theme);
+            return object("profiles",list,"active",activeId,"mode",mode,"test",test,"theme",theme);
         }
     }
     private final Context context;
@@ -72,7 +71,7 @@ final class Store {
         cipher.init(Cipher.DECRYPT_MODE,key(false),new GCMParameterSpec(128,raw,0,12));
         byte[] packed=cipher.doFinal(raw,12,raw.length-12);
         JSONObject data=new JSONObject(text(read(new GZIPInputStream(new ByteArrayInputStream(packed)),28*1024*1024)));
-        state.mode=data.optString("mode","rule");state.activeId=data.optString("active");state.ipv6=data.optBoolean("ipv6",true);
+        state.mode=data.optString("mode","rule");state.activeId=data.optString("active");
         state.test=data.optString("test",TEST_URL);state.theme=data.optString("theme","system");
         JSONArray list=data.getJSONArray("profiles");
         for(int i=0;i<list.length();i++){

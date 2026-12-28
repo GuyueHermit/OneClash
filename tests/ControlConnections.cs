@@ -108,11 +108,33 @@ internal static partial class Program
             listener.Start();
             var port=((IPEndPoint)listener.LocalEndpoint).Port;
             var request=direct.GetStringAsync($"http://[::1]:{port}/",ct);
-            using var client=await listener.AcceptTcpClientAsync(ct);
-            using var input=new StreamReader(client.GetStream());
-            while(await input.ReadLineAsync(ct) is {Length:>0}){}
-            await client.GetStream().WriteAsync("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nv6"u8.ToArray(),ct);
-            Expect(await request=="v6","IPv6 literals connect to the selected endpoint");
+            var accept=listener.AcceptTcpClientAsync(ct).AsTask();
+            if(await Task.WhenAny(accept,request)==request&&request.IsFaulted)
+            {
+                // A strict IPv4 VPN can deny ::1 even when Winsock reports
+                // IPv6 support. Check against a plain socket to the same port.
+                bool denied=false;
+                using var control=new TcpClient(AddressFamily.InterNetworkV6);
+                try{await control.ConnectAsync(IPAddress.IPv6Loopback,port,ct);}
+                catch(SocketException e) when(e.SocketErrorCode==SocketError.AccessDenied){denied=true;}
+                try{await request;throw new Exception("failed request unexpectedly succeeded");}
+                catch(HttpRequestException e) when(denied&&e.GetBaseException() is SocketException{SocketErrorCode:SocketError.AccessDenied})
+                {
+                    Expect(!accept.IsCompleted,"IPv6-only literal reports the same OS access denial without trying an unrelated IPv4 address");
+                }
+                listener.Stop();
+                try{using var unexpected=await accept;throw new Exception("unexpected IPv6 connection");}
+                catch(SocketException) when(denied){}
+                catch(ObjectDisposedException) when(denied){}
+            }
+            else
+            {
+                using var client=await accept;
+                using var input=new StreamReader(client.GetStream());
+                while(await input.ReadLineAsync(ct) is {Length:>0}){}
+                await client.GetStream().WriteAsync("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nv6"u8.ToArray(),ct);
+                Expect(await request=="v6","IPv6 literals connect to the selected endpoint");
+            }
         }
 
         // HTTPS must still use CONNECT to the configured proxy. Its refusal

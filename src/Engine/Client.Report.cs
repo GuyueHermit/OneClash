@@ -76,8 +76,9 @@ internal sealed record LocalReport(List<ReportItem> Items,bool PortConflict)
             Item("当前配置",issue==null,issue??(profile.Remote?"远程订阅":"本地配置"));
             try
             {
-                await CoreSession.Validate(client.Package,client.Vault,profile,settings,ct);
+                var validated=await CoreSession.Validate(client.Package,client.Vault,profile,settings,ct);
                 Item("配置检查",true,"Mihomo 校验通过");
+                Item("网络协议",null,validated.AddressSummary);
             }
             catch(Exception e) when(!ct.IsCancellationRequested&&e is not OutOfMemoryException)
             { Item("配置检查",false,"未能通过校验，请检查订阅与自定义规则"); }

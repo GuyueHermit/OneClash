@@ -16,7 +16,15 @@ final class LocalReport {
         Store.State state=app.state;
         out.append("\n连接    ").append(app.online()?"已连接":app.service!=null?"状态切换中":"未连接");
         out.append("  ·  ").append("global".equals(state.mode)?"全局":"direct".equals(state.mode)?"直连":"规则");
-        out.append(state.ipv6?"  ·  IPv6 已启用":"  ·  IPv6 已关闭");
+        NetworkPath network=NetworkPath.detect(app);
+        Profile p=state.active();
+        Config.Index index=p==null?null:p.index;
+        String policy=network.describe();
+        if(network.allow6()&&network!=NetworkPath.IPV6&&index!=null){
+            if(index.ipv4Exit)policy="自动 · 订阅使用 IPv4 出口";
+            else if(index.ipv4Dns)policy="自动 · 订阅仅返回 IPv4 解析结果";
+        }
+        out.append("\n网络协议    ").append(policy);
         try{
             ConnectivityManager cm=app.getSystemService(ConnectivityManager.class);
             NetworkCapabilities caps=cm.getNetworkCapabilities(cm.getActiveNetwork());
@@ -31,7 +39,6 @@ final class LocalReport {
             boolean enabled=app.getSystemService(NotificationManager.class).areNotificationsEnabled();
             out.append("\n连接通知    ").append(enabled?"已允许":"通知权限未开启");
         }catch(RuntimeException ignored){}
-        Profile p=state.active();
         out.append("\n当前配置    ").append(p==null?"尚未添加":p.index==null?"需要修复":p.expired()?"订阅已过期":
             p.exhausted()?"流量已用完":p.failures>0?"上次更新失败":p.staged?"更新待生效":p.remote()?"远程订阅":"本地配置");
         return out.toString();
