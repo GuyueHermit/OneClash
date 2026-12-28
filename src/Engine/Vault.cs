@@ -32,28 +32,74 @@ internal sealed class Vault
 #if !ONECLASH_TUNNEL
     public ClientState Load()
     {
-        if (!File.Exists(Data) && !File.Exists(Data+".bak")) return new();
-        try { return Read<ClientState>(Data); }
-        catch(Exception e)
+        Recovered=false;
+        try { return ReadState(Data); }
+        catch(Exception original) when (original is FileNotFoundException || Damaged(original))
         {
+            // A sharing violation, access failure or transient I/O error is not evidence of
+            // corruption. Never switch to an older profile just because a file is locked.
+            ClientState backup;
+            try { backup=ReadState(Data+".bak"); }
+            catch(FileNotFoundException) when(original is FileNotFoundException){return new();}
+            catch(Exception e) when (e is FileNotFoundException || Damaged(e))
+            {
+                throw new UserError("配置无法读取或解密。请使用保存配置时的 Windows 账号启动 OneClash。原始文件已保留。",original);
+            }
+            catch(Exception e) when (e is IOException or UnauthorizedAccessException){throw Unavailable(e);}
             try
             {
-                var backup=Read<ClientState>(Data+".bak");
-                if (File.Exists(Data)) File.Move(Data,Data+".failed-"+DateTime.UtcNow.Ticks);
+                if(original is not FileNotFoundException)
+                    File.Move(Data,Data+".failed-"+DateTime.UtcNow.Ticks);
+                // Retain the working backup until a new primary has been durably written.
+                Write(Data,backup);
                 Recovered=true;
                 return backup;
             }
-            catch { throw new UserError("无法解密本机数据。请使用保存配置时的 Windows 账号启动 OneClash。原始文件已保留。", e); }
+            catch(Exception e) when(e is IOException or UnauthorizedAccessException){throw Unavailable(e);}
+        }
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException){throw Unavailable(e);}
+    }
+
+    static UserError Unavailable(Exception e)=>new("配置暂时无法读写。请确认文件未被占用，并检查磁盘空间和访问权限。",e);
+    static bool Damaged(Exception e)=>e is InvalidDataException or EndOfStreamException or CryptographicException or JsonException;
+
+    static ClientState ReadState(string path)
+    {
+        var state=Read<ClientState>(path);
+        CheckStructure(state);
+        return state;
+    }
+
+    // Keep compatibility with earlier schemas. Missing members receive the record
+    // defaults, but an explicit null or ambiguous identity cannot be used safely.
+    static void CheckStructure(ClientState state)
+    {
+        if(state.Settings is not {Bypass:not null,LanUser:not null,LanPassword:not null,DnsServers:not null,
+            TunStack:not null,TestUrl:not null,Level:not null} || state.Shortcuts==null || state.Profiles==null ||
+            state.Upgrade is {Version:null} or {Digest:null})
+            throw new InvalidDataException("设置内容不完整。");
+        var ids=new HashSet<string>(StringComparer.Ordinal);
+        foreach(var p in state.Profiles)
+        {
+            if(p==null || string.IsNullOrEmpty(p.Id) || !ids.Add(p.Id) || p.Title==null || p.Body==null ||
+                p.Url==null || p.Previous==null || p.Quota==null || p.UserAgent==null || p.ETag==null ||
+                p.Error==null || p.Selection==null || p.Selection.Values.Any(v=>v==null) ||
+                p.Stars==null || p.Stars.Any(v=>v==null) || p.Overrides==null ||
+                p.Overrides.Any(r=>r is not {Type:not null,Match:not null,Target:not null}))
+                throw new InvalidDataException("订阅内容不完整或编号重复。");
         }
     }
 
-    public void Save(ClientState state, bool dropBackup=false)
+    public void Save(ClientState state,bool dropBackup=false)
     {
-        Write(Data,state,true);
-        if(dropBackup && File.Exists(Data+".bak")) File.Delete(Data+".bak");
+        CheckStructure(state);
+        try { Write(Data,state,!dropBackup,dropBackup); }
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException){throw Unavailable(e);}
     }
 
-    public static void Write<T>(string file,T obj,bool backup=false)
+    public static void Write<T>(string file,T obj,bool backup=false)=>Write(file,obj,backup,false);
+
+    static void Write<T>(string file,T obj,bool backup,bool discardBackup)
     {
         using var packed=new MemoryStream();
         using(var gzip=new GZipStream(packed,CompressionLevel.Fastest,true))
@@ -67,6 +113,9 @@ internal sealed class Vault
                 fs.Write(bytes);
                 fs.Flush(true);
             }
+            // A locked old backup must fail the deletion before committing the new
+            // primary, so a failed delete cannot silently diverge from the UI state.
+            if(discardBackup) File.Delete(file+".bak");
             if(File.Exists(file)) File.Replace(temp,file,backup ? file+".bak" : null);
             else File.Move(temp,file);
         }

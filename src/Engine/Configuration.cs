@@ -144,7 +144,7 @@ internal static class Configuration
             result.Set("lan-allowed-ips",Strings(["127.0.0.0/8","10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","::1/128","fc00::/7"]));
         }
         bool tun=!probe && prefs.Transport==Transport.Tun;
-        result.Set("tun",new Mapping{{"enable",B(tun)},{"stack",S(prefs.TunStack)},{"device",S("OneClash")},
+        result.Set("tun",new Mapping{{"enable",B(tun)},{"stack",S(prefs.TunStack)},{"device",S(TunHealth.Device)},
             {"auto-route",B(true)},{"auto-detect-interface",B(true)},{"strict-route",B(prefs.StrictRoute)},
             {"dns-hijack",Strings(["any:53","tcp://any:53"])},{"mtu",N(prefs.Mtu)}});
         var dns=result.Map("dns")??new Mapping();

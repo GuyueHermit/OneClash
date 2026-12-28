@@ -42,6 +42,7 @@ internal static partial class Program
             """) with {Url="https://subscription.invalid/never-send-this",Previous="never-send-previous",Selection=new(){{"手动","节点 B"}}};
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(65));
         var ct=limit.Token;
+        await CheckTunStartup(sid,ct);
         var start=TunnelInput.From(profile,settings);
         await Reject(()=>Task.Run(()=>(start with{Settings=settings with{Transport=Transport.Local}}).AsProfile()),"service rejects a non-TUN launch");
         await Reject(()=>Task.Run(()=>(start with{Settings=settings with{TunStack="bogus"}}).AsProfile()),"service enforces the allowed tunnel stacks");
@@ -83,7 +84,9 @@ internal static partial class Program
             async Task Accept()
             {
                 await listener.WaitForConnectionAsync(ct);
-                await TunBroker.Serve(listener,sid,LocalOnly,ct);
+                bool idle=false;
+                await TunBroker.Serve(listener,sid,LocalOnly,ct,()=>idle=true);
+                Expect(!idle,"disconnect or pipe loss does not signal desktop quit");
                 listener.Disconnect();
             }
             var handling=Accept();
@@ -92,11 +95,19 @@ internal static partial class Program
             Expect(TunService.IsPeer(pipe,(uint)Environment.ProcessId)&&!TunService.IsPeer(pipe,uint.MaxValue),"named pipe verifies the actual server PID");
             await using var client=await TunSession.Start(pipe,new Journal(),profile,settings,ct);
             Expect(client.Alive&&client.Catalog.CurrentNode(Routing.Rule)=="节点 B","independent service session restores user selection");
+            Expect(await client.Healthy(settings.Port,ct),"authenticated service health probe checks the isolated controller and its listener");
             if(iteration==0)
             {
+                using(var second=TunService.NewPipe(name))
+                {
+                    bool blocked=false;
+                    try{await second.ConnectAsync(150,ct);}catch(TimeoutException){blocked=true;}
+                    Expect(blocked&&client.Alive,"idle shutdown cannot take over a live service pipe");
+                }
                 await client.Select("手动","节点 A",ct);
                 Expect((await client.Nodes(ct)).CurrentNode(Routing.Rule)=="节点 A","service supports explicit proxy switching");
                 await Reject(()=>client.Select("手动","不存在",ct),"unknown proxy denied without dropping service session");
+                await Reject(()=>client.Select("手动","",ct),"manual group cannot be cleared through the tunnel protocol");
                 await client.ChangeMode(Routing.Global,ct);
                 await client.ChangeMode(Routing.Rule,ct);
                 using var http=new HttpClient(new SocketsHttpHandler{Proxy=new WebProxy("http://127.0.0.1:"+settings.Port),UseProxy=true});

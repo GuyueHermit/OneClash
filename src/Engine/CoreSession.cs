@@ -1,6 +1,5 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using System.Net.NetworkInformation;
 using System.Security.Cryptography;
 
 namespace OneClash.Engine;
@@ -27,6 +26,7 @@ internal sealed class CoreSession : IEngineSession
     bool _tun;
     int _closed;
     string _lastError="";
+    volatile string? _tunFailure;
     public Catalog Catalog { get;private set; }
     public int ApiPort { get; }
     public int ProcessId=>_process.Id;
@@ -121,6 +121,7 @@ internal sealed class CoreSession : IEngineSession
             throw new UserError($"端口 {prefs.Port} 已被占用。请在设置中更改混合端口。");
         if(!probe && prefs.Transport==Transport.Tun && !WindowsIntegration.IsAdministrator)
             throw new UserError("虚拟网卡服务尚未就绪，请前往设置中的网络页安装服务。");
+        if(!probe&&prefs.Transport==Transport.Tun)await TunHealth.WaitForRelease(ct);
         await pkg.Verify(ct);
         int port;
         do { port=WindowsIntegration.FreePort(); } while(port==prefs.Port);
@@ -156,34 +157,57 @@ internal sealed class CoreSession : IEngineSession
             s.Contains("level=warning")?"warning":s.Contains("level=debug")?"debug":"info";
         string line=Extract(s.Replace(_secret,"•••",StringComparison.Ordinal));
         if(OfflineGeo.DownloadFailed(line))line="加载 IP 或域名规则库失败，请检查本地数据目录和可用空间。";
-        if(level=="error")_lastError=line;
+        if(level=="error")
+        {
+            _lastError=line;
+            if(_tun&&TunHealth.CoreFailure(line) is {} hint)_tunFailure=hint;
+        }
         _log.Add(line,level);
     }
 
     async Task WaitReady(Preferences prefs,CancellationToken ct)
     {
-        var start=Stopwatch.StartNew();
-        bool apiFound=false;
+        Stopwatch? apiClock=null,tunClock=null;
+        bool apiFound=false,retried=false;
         while(!ct.IsCancellationRequested)
         {
-            if(_process.HasExited) throw new UserError((_probe?"测速内核未能启动。":"内核已退出。")+_lastError);
-            if(!apiFound) apiFound=WindowsIntegration.OwnsPort(ApiPort,_process.Id);
+            if(_process.HasExited)throw new UserError(_tunFailure??((_probe?"测速内核未能启动。":"内核已退出。")+_lastError));
+            if(!apiFound)apiFound=WindowsIntegration.OwnsPort(ApiPort,_process.Id);
             if(apiFound)
             {
                 try
                 {
                     var cfg=await Get("configs",ct);
                     if(_probe) { if(cfg.Num("mixed-port")!=0) throw new UserError("测速环境异常，已停止内核。"); return; }
-                    bool tunOk=!_tun || (cfg.Get("tun").Get("enable").ValueKind==JsonValueKind.True &&
-                        NetworkInterface.GetAllNetworkInterfaces().Any(n=>n.Name=="OneClash"&& n.OperationalStatus==OperationalStatus.Up));
-                    if(cfg.Num("mixed-port")==prefs.Port && WindowsIntegration.OwnsPort(prefs.Port,_process.Id) && tunOk) return;
-                    if(start.Elapsed>TimeSpan.FromSeconds(12))
-                        throw new UserError(tunOk ? "内核未能监听混合端口，请更换端口。"+_lastError :
-                            "虚拟网卡未能启动，请确认有管理员权限并检查网卡冲突。"+_lastError);
+                    apiClock??=Stopwatch.StartNew();
+                    if(cfg.Num("mixed-port")!=prefs.Port||!WindowsIntegration.OwnsPort(prefs.Port,_process.Id))
+                    {
+                        if(apiClock.Elapsed>TimeSpan.FromSeconds(12))
+                            throw new UserError("内核未能监听混合端口，请检查端口设置。"+_lastError);
+                    }
+                    else if(!_tun)return;
+                    else
+                    {
+                        tunClock??=Stopwatch.StartNew();
+                        var tun=cfg.Get("tun");
+                        bool enabled=tun.Get("enable").ValueKind==JsonValueKind.True;
+                        var step=TunHealth.Decide(enabled,TunHealth.Inspect(enabled?tun:default),_tunFailure,tunClock.Elapsed,retried);
+                        if(step==TunStep.Ready)return;
+                        if(step==TunStep.Retry)
+                        {
+                            // Mihomo records enable=false after a failed open. Reuse
+                            // this authenticated controller, never a second core.
+                            retried=true;
+                            _log.Add("虚拟网卡暂未启用，正在重试一次。","warning");
+                            _tunFailure=null;
+                            await Send(HttpMethod.Patch,"configs",new{tun=new{enable=true}},ct);
+                            tunClock.Restart();
+                        }
+                    }
                 }
                 catch(HttpRequestException) { }
             }
-            await Task.Delay(apiFound?150:65,ct);
+            await Task.Delay(apiFound?180:65,ct);
         }
         ct.ThrowIfCancellationRequested();
     }
@@ -195,6 +219,7 @@ internal sealed class CoreSession : IEngineSession
         ct=timeout.Token;
         var config=await Task.Run(()=>Configuration.Build(profile,prefs,ApiPort,_secret,_probe),ct);
         await OfflineGeo.Ensure(_process.StartInfo.WorkingDirectory,config.Yaml,ct);
+        _tunFailure=null;
         await Send(HttpMethod.Put,"configs?force=true",new{payload=config.Yaml},ct);
         _tun=!_probe&&prefs.Transport==Transport.Tun;
         Catalog=config.Catalog;
@@ -297,6 +322,18 @@ internal sealed class CoreSession : IEngineSession
             if(parsed.TryGetValue(name,out var item))ordered.Add(name,item);
         foreach(var kv in parsed)ordered.TryAdd(kv.Key,kv.Value);
         return Catalog=Catalog with { Nodes=ordered };
+    }
+
+    public async Task<bool> Healthy(int port,CancellationToken ct)
+    {
+        if(!Alive||_probe)return false;
+        var cfg=await Get("configs",ct);
+        if(cfg.Num("mixed-port")!=port||!WindowsIntegration.OwnsPort(port,_process.Id))return false;
+        if(!_tun)return true;
+        var tun=cfg.Get("tun");
+        if(tun.Get("enable").ValueKind!=JsonValueKind.True)return false;
+        // Failure to enumerate Windows interfaces alone is not proof of loss.
+        return TunHealth.Inspect(tun) is TunLink.Ready or TunLink.Unavailable;
     }
 
     public async Task<Traffic> Stats(bool details,CancellationToken ct)

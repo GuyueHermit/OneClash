@@ -75,13 +75,19 @@ internal sealed class LocalServer : IDisposable
             if(line.Contains("/delay")){await Task.Delay(22);status="204 No Content";content="";}
             if(line.Contains("/slow"))await Task.Delay(2400);
             if(line.Contains("/bad"))content="<html>Error</html>";
-            if(line.Contains("/payload"))content=new string('z',1024*1024);
+            if(line.Contains("/payload")||line.Contains("/paced-payload"))content=new string('z',1024*1024);
             if(line.Contains("/chunk/") && int.TryParse(line.Split("/chunk/")[1].Split(' ')[0],out var length))
                 content=new string('a',Math.Clamp(length,0,2*1024*1024));
             if(Unavailable&&line.Contains("/subscription")){status="503 Service Unavailable";content="offline";}
             var bytes=Encoding.UTF8.GetBytes(content);
             await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 "+status+"\r\nContent-Length: "+bytes.Length+"\r\n"+extra+"Connection: close\r\n\r\n"));
-            await stream.WriteAsync(bytes);
+            if(line.Contains("/paced-payload"))
+            {
+                await stream.WriteAsync(bytes.AsMemory(0,32768));
+                await Task.Delay(1250);
+                await stream.WriteAsync(bytes.AsMemory(32768));
+            }
+            else await stream.WriteAsync(bytes);
         }
         catch(Exception) { }
     }

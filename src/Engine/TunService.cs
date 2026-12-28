@@ -37,6 +37,14 @@ internal static partial class TunService
     // Desktop startup changes still use the v1 pipe. Embedded
     // Mihomo build and ACLs are unchanged. Do not force a service reinstall.
     internal static bool CompatibleHost(string? version)=>version==ProductInfo.Version+".0"||version is "1.1.0.0" or "1.2.0.0" or "1.2.1.0" or "1.2.2.0" or "1.2.3.0" or "1.2.4.0" or "1.2.5.0" or "1.2.6.0";
+    internal static bool CurrentHost
+    {
+        get
+        {
+            try{return Installed&&FileVersionInfo.GetVersionInfo(Binary).FileVersion==ProductInfo.Version+".0";}
+            catch{return false;}
+        }
+    }
     public static bool LegacyGeo
     {
         get
@@ -119,6 +127,40 @@ internal static partial class TunService
         { throw new UserError("虚拟网卡服务已安装，但通信检查失败。请在网络设置中修复。",e); }
     }
 
+    internal static async Task<bool> RequestIdleExit(Stream pipe,CancellationToken ct)
+    {
+        await TunProtocol.Write(pipe,new TunRequest("exit-idle"),ct).ConfigureAwait(false);
+        var reply=await TunProtocol.Read<TunReply>(pipe,ct).ConfigureAwait(false);
+        return reply.Error==null&&reply.Answers is ["stopping"];
+    }
+
+    // Quit is not disconnect: do not leave a warm idle worker in Task Manager.
+    // Query only. Never start a stopped service or terminate a process by name.
+    internal static async Task StopIfIdle()
+    {
+        if(!CurrentHost)return;
+        try
+        {
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            using var manager=OpenSCManagerW(null,null,1);manager.Check();
+            using var service=OpenServiceW(manager,Name,4);service.Check();
+            var state=Status(service);
+            if(state.State!=4||state.Pid==0)return;
+            using(var pipe=NewPipe(Channel))
+            {
+                await pipe.ConnectAsync(600,timeout.Token).ConfigureAwait(false);
+                if(Status(service).Pid!=state.Pid||!IsPeer(pipe,state.Pid))return;
+                if(!await RequestIdleExit(pipe,timeout.Token).ConfigureAwait(false))return;
+            }
+            while(Status(service) is {State:4} current&&current.Pid==state.Pid)
+                await Task.Delay(60,timeout.Token).ConfigureAwait(false);
+        }
+        catch(Exception ex) when(ex is not OutOfMemoryException)
+        {
+            // If busy or already stopped, the idle timer remains the fallback.
+        }
+    }
+
     public static async Task<NamedPipeClientStream> Open(CancellationToken cancel)
     {
         if(!Ready)throw new UserError("请先安装或更新虚拟网卡服务。");
@@ -158,7 +200,11 @@ internal static partial class TunService
             }
         }
         catch(OperationCanceledException) when(!cancel.IsCancellationRequested)
-        { throw new UserError("虚拟网卡服务正在使用或启动超时，请稍后重试。"); }
+        { throw new UserError(TunHealth.ServiceBusy); }
+        catch(Win32Exception ex) when(ex.NativeErrorCode==1058)
+        { throw new UserError(TunHealth.Disabled,ex); }
+        catch(Win32Exception ex) when(ex.NativeErrorCode==5)
+        { throw new UserError(TunHealth.Permission,ex); }
         catch(Exception ex) when(ex is Win32Exception or UnauthorizedAccessException or IOException)
         { throw new UserError("无法访问虚拟网卡服务，请在网络设置中检查或修复服务。",ex); }
     }
@@ -192,15 +238,17 @@ internal sealed class TunnelHost(SecurityIdentifier account) : ServiceBase
                 using var pipe=TunBroker.Listen(TunService.Channel,account);
                 using(var idle=CancellationTokenSource.CreateLinkedTokenSource(stop))
                 {
-                    idle.CancelAfter(TimeSpan.FromSeconds(45));
+                    idle.CancelAfter(TimeSpan.FromSeconds(15));
                     await pipe.WaitForConnectionAsync(idle.Token);
                 }
+                bool endIdle=false;
                 try
                 {
                     await TunBroker.Serve(pipe,account,
-                        (log,p,prefs,ct)=>CoreSession.Start(core,vault,log,p,prefs,false,ct),stop);
+                        (log,p,prefs,ct)=>CoreSession.Start(core,vault,log,p,prefs,false,ct),stop,()=>endIdle=true);
                 }
                 catch(Exception e) when(e is UnauthorizedAccessException or InvalidOperationException or Win32Exception or IOException){}
+                if(endIdle)break;
             }
         }
         catch(OperationCanceledException){}

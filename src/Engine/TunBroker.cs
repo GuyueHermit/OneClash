@@ -32,11 +32,12 @@ internal static class TunBroker
 
     internal delegate Task<CoreSession> Factory(Journal log,Profile p,Preferences prefs,CancellationToken ct);
 
-    internal static async Task Serve(NamedPipeServerStream pipe,SecurityIdentifier owner,Factory launch,CancellationToken stop)
+    internal static async Task Serve(NamedPipeServerStream pipe,SecurityIdentifier owner,Factory launch,CancellationToken stop,Action? endIdle=null)
     {
         using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(stop);
         var ct=lifetime.Token;
         CoreSession? active=null;
+        int activePort=0;
         var log=new Journal();
         Task<TunRequest>? next=null;
         void Lost(IEngineSession _)
@@ -58,9 +59,10 @@ internal static class TunBroker
             {
                 var profile=input.AsProfile();
                 active=await launch(log,profile,input.Settings,ct);
+                activePort=input.Settings.Port;
                 active.Exited+=Lost;
                 if(!active.Alive)throw new UserError("虚拟网卡内核未能启动。");
-                return new(active.ProcessId,active.Catalog);
+                return new(active.ProcessId,active.Catalog,Answers:["health-v1"]);
             }
             var engine=active??throw new UserError("请先建立虚拟网卡连接。");
             switch(command.Action)
@@ -68,14 +70,21 @@ internal static class TunBroker
                 case "reload" when input!=null:
                     var profile=input.AsProfile();
                     await engine.Reload(profile,input.Settings,ct);
+                    activePort=input.Settings.Port;
                     return new(engine.ProcessId,engine.Catalog);
                 case "nodes":
                     return new(Nodes:await engine.Nodes(ct));
+                case "health":
+                    using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct))
+                    {
+                        timeout.CancelAfter(TimeSpan.FromSeconds(3));
+                        return new(Answers:[await engine.Healthy(activePort,timeout.Token)?"ready":"unavailable"]);
+                    }
                 case "stats":
                     return new(Traffic:await engine.Stats(command.Flag,ct));
                 case "select" when command.Name!=null && command.Value!=null:
                     if(!engine.Catalog.Nodes.TryGetValue(command.Name,out var group)||!group.Selectable||
-                        string.IsNullOrWhiteSpace(command.Value)||!group.Members.Contains(command.Value))
+                        (command.Value.Length==0 ? !group.Automatic : string.IsNullOrWhiteSpace(command.Value)||!group.Members.Contains(command.Value)))
                         throw new UserError("节点不属于当前策略组。");
                     await engine.Select(command.Name,command.Value,ct);break;
                 case "mode" when Enum.IsDefined(command.Mode):
@@ -104,6 +113,14 @@ internal static class TunBroker
             // Impersonation identifies the writer of the last pipe message. No operations
             // or filesystem access take place under the impersonated token.
             if(!VerifyOwner(pipe,owner))return;
+            // Available only as the first, owner-authenticated message of an
+            // idle lease. It cannot interrupt an active connection.
+            if(request==new TunRequest("exit-idle")&&endIdle!=null)
+            {
+                endIdle();
+                await TunProtocol.Write(pipe,new TunReply(Answers:["stopping"]),first.Token);
+                return;
+            }
             // This handshake proves the installed service can answer the desktop
             // without starting Mihomo, sending a profile or changing routing.
             if(request==new TunRequest("version"))

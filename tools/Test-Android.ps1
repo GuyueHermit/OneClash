@@ -58,8 +58,10 @@ try{
         $testPid=Invoke-TestDevice shell pidof app.oneclash.sandbox
         if(!$testPid){throw 'The test process quit early.'}
         $lines=Invoke-TestDevice logcat -d --pid $testPid.Trim() -s OneClashQA:I AndroidRuntime:E
-        if($lines -match 'SUCCESS \d+ Android checks'){$lines;return}
-        if($lines -match 'FAILED|FATAL EXCEPTION'){$lines;throw 'Android test failure'}
+        # A passing negative test may describe a "failed write" in its name.
+        # Only trust explicit terminal records, and give failures precedence.
+        if($lines -cmatch 'OneClashQA\s*:\s*FAILED\b|AndroidRuntime\s*:\s*FATAL EXCEPTION\b'){$lines;throw 'Android test failure'}
+        if($lines -cmatch 'OneClashQA\s*:\s*SUCCESS [1-9]\d* Android checks\s*$'){$lines;return}
     }while([datetime]::UtcNow -lt $end)
     throw 'Android test timed out.'
 }finally{

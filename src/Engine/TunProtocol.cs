@@ -69,6 +69,7 @@ internal static class TunProtocol
 internal sealed class TunSession : IEngineSession
 {
     readonly NamedPipeClientStream _pipe;
+    bool _checkHealth;
     readonly Journal _log;
     readonly SemaphoreSlim _turn=new(1,1);
     readonly CancellationTokenSource _lifetime=new();
@@ -82,8 +83,12 @@ internal sealed class TunSession : IEngineSession
 
     public static async Task<TunSession> Connect(Journal log,Profile p,Preferences settings,CancellationToken ct)
     {
-        var pipe=await TunService.Open(ct);
-        try{return await Start(pipe,log,p,settings,ct);}
+        async Task<TunSession> OpenSession()
+        {
+            var pipe=await TunService.Open(ct).ConfigureAwait(false);
+            return await Start(pipe,log,p,settings,ct).ConfigureAwait(false);
+        }
+        try{return await TunHealth.Connect(OpenSession,log,ct).ConfigureAwait(false);}
         catch(UserError ex) when(OfflineGeo.DownloadFailed(ex.Message))
         {
             throw new UserError("旧版虚拟网卡服务未能获取规则库。请到「设置 → 网络」修复服务一次以启用离线规则库。");
@@ -97,6 +102,7 @@ internal sealed class TunSession : IEngineSession
             var ready=await session.Call(new("start",TunnelInput.From(p,settings)),ct);
             if(ready.Pid<=0||ready.Nodes==null)throw new UserError("虚拟网卡服务没有返回内核状态。");
             session.ProcessId=ready.Pid;
+            session._checkHealth=ready.Answers is ["health-v1"];
             session.Catalog=ready.Nodes;
             return session;
         }
@@ -174,6 +180,16 @@ internal sealed class TunSession : IEngineSession
     public Task UpdateGeo(CancellationToken ct)=>Call(new("geo"),ct);
     public async Task<string[]> Resolve(string host,CancellationToken ct)=>(await Call(new("dns",Name:host),ct)).Answers??[];
     public async Task<Catalog> Nodes(CancellationToken ct)=>Catalog=(await Call(new("nodes"),ct)).Nodes??throw new InvalidDataException();
+    public async Task<bool> Healthy(int port,CancellationToken ct)
+    {
+        if(!_checkHealth)
+        {
+            // Hosts before 1.3 understand "stats" but not the new verb.
+            await Stats(false,ct);
+            return WindowsIntegration.OwnsPort(port,ProcessId);
+        }
+        return (await Call(new("health"),ct)).Answers is ["ready"];
+    }
     public async Task<Traffic> Stats(bool details,CancellationToken ct)=>(await Call(new("stats",Flag:details),ct)).Traffic??throw new InvalidDataException();
 
     public async ValueTask DisposeAsync()

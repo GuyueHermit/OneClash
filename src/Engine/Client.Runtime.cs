@@ -27,6 +27,9 @@ internal sealed partial class Client
             settings.TunStack!=old.TunStack || settings.UnifiedDelay!=old.UnifiedDelay || settings.Mtu!=old.Mtu ||
             settings.TestUrl!=old.TestUrl || settings.Level!=old.Level || settings.AutoGeo!=old.AutoGeo;
         bool wasConnected=Connected, attempted=false;
+        var priorProxy=wasConnected && old.Transport==Transport.SystemProxy ? Proxy.Previous : null;
+        var expectedProxy=wasConnected && restart && settings.Transport==Transport.SystemProxy
+            ? priorProxy??Proxy.Current() : null;
         if(settings.Transport==Transport.Tun && wasConnected && NeedsTunnelSetup)
             throw new UserError("请先在设置中安装虚拟网卡服务。");
         if(restart && wasConnected && settings.Port!=old.Port && !WindowsIntegration.PortAvailable(settings.Port,settings.AllowLan))
@@ -39,9 +42,11 @@ internal sealed partial class Client
             {
                 if(restart)
                 {
+                    if(priorProxy!=null && settings.Transport==Transport.SystemProxy && !Proxy.OwnsCurrent())
+                        throw new UserError("其他应用已更改系统代理。请先断开，再确认新的接入设置。");
                     attempted=true;
                     await StopInternal();
-                    await StartInternal(Active,settings,false,token);
+                    await StartInternal(Active,settings,false,token,expectedProxy);
                 }
                 else if(reload)
                 {
@@ -67,7 +72,7 @@ internal sealed partial class Client
             if(wasConnected && attempted && Active!=null)
             {
                 if(restart)await StopInternal();
-                await Rollback(Active,old);
+                await Rollback(Active,old,priorProxy);
             }
             throw;
         }
@@ -105,15 +110,31 @@ internal sealed partial class Client
         var after=p with {Selection=selection};
         if(Runtime is {Alive:true} session)
         {
-            await session.Select(group,name,token);
+            token.ThrowIfCancellationRequested();
             try
             {
-                Catalog=await session.Nodes(token);
+                // Cancellation may arrive after the controller accepted a switch.
+                await session.Select(group,name,token);
+                var updated=await session.Nodes(token);
                 await Save(State.Put(after));
+                Catalog=updated;
             }
             catch
             {
-                try { await session.Select(group,g.Now,CancellationToken.None); Catalog=await session.Nodes(CancellationToken.None); } catch {}
+                try
+                {
+                    using var undo=new CancellationTokenSource(TimeSpan.FromSeconds(8));
+                    // Restore automatic groups to their policy, not a frozen snapshot
+                    // of whichever member happened to be active before the switch.
+                    var prior=g.Automatic?p.Selection.GetValueOrDefault(group,""):g.Now;
+                    await session.Select(group,prior,undo.Token);
+                    Catalog=await session.Nodes(undo.Token);
+                }
+                catch
+                {
+                    if(session.Probe)await StopInternal();
+                    else await Rollback(p,Prefs,Proxy.Previous);
+                }
                 throw;
             }
             if(Prefs.DisconnectOnSwitch&&Connected)
@@ -226,12 +247,13 @@ internal sealed partial class Client
         if(_stopping||_polling||!Connected||Changing)return;
         var session=Runtime!;
         int revision=Volatile.Read(ref _revision);
-        bool Stale()=>_stopping||Runtime!=session||Changing||revision!=Volatile.Read(ref _revision);
+        int resumed=Volatile.Read(ref _resumeGeneration);
+        bool Stale()=>_stopping||Runtime!=session||Changing||revision!=Volatile.Read(ref _revision)||
+            resumed!=Volatile.Read(ref _resumeGeneration);
+        bool readingStats=false;
         _polling=true;
         try
         {
-            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(_close.Token);
-            timeout.CancelAfter(TimeSpan.FromSeconds(4));
             // Ownership is independent of successful traffic/catalog reads.
             if(Proxy.Active && DateTimeOffset.Now-_lastProxyCheck>=TimeSpan.FromSeconds(5))
             {
@@ -244,7 +266,12 @@ internal sealed partial class Client
                     return;
                 }
             }
+            if(!await CheckSession(session,revision,Stale)||Stale())return;
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(_close.Token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(4));
+            readingStats=true;
             var snapshot=await session.Stats(details,timeout.Token);
+            readingStats=false;
             if(Stale())return;
             var now=DateTimeOffset.Now;
             var seconds=Math.Max(.25,(now-_lastStats).TotalSeconds);
@@ -260,8 +287,11 @@ internal sealed partial class Client
             }
             if(!_stopping)Tick?.Invoke();
         }
-        catch(Exception e) when(e is OperationCanceledException or ObjectDisposedException or HttpRequestException or UserError)
-        { if(!_stopping && Runtime==session && e is not OperationCanceledException) Log.Add("状态读取失败 · "+Journal.Friendly(e),"warning"); }
+        catch(Exception e) when(e is OperationCanceledException or ObjectDisposedException or HttpRequestException or UserError or IOException or JsonException)
+        {
+            if(!Stale()&&readingStats)_checks.Suspect(Environment.TickCount64);
+            if(!Stale()&&e is not OperationCanceledException)Log.Add("状态读取失败 · "+Journal.Friendly(e),"warning");
+        }
         finally { _polling=false; }
     }
 }

@@ -63,10 +63,11 @@ final class Store {
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
         return kg.generateKey();
     }
-    State load()throws Exception{
+    synchronized State load()throws Exception{
         State state=new State();
         if(!file.getBaseFile().exists()&&!new File(file.getBaseFile()+".bak").exists())return state;
         byte[] raw=read(file.openRead(),32*1024*1024);
+        if(raw.length<28)throw new Problem("本机配置不完整，已保留原始数据");
         Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.DECRYPT_MODE,key(false),new GCMParameterSpec(128,raw,0,12));
         byte[] packed=cipher.doFinal(raw,12,raw.length-12);
@@ -76,12 +77,13 @@ final class Store {
         JSONArray list=data.getJSONArray("profiles");
         for(int i=0;i<list.length();i++){
             Profile p=new Profile(list.getJSONObject(i));
+            if(state.profile(p.id)!=null)throw new Problem("配置编号重复，已保留原始数据");
             try{p.index=Config.index(p);}catch(Exception ignored){}
             state.profiles.add(p);
         }
         return state;
     }
-    void save(State s)throws Exception{
+    synchronized void save(State s)throws Exception{
         byte[] plain=bytes(s.json().toString());
         if(plain.length>28*1024*1024)throw new Problem("本机配置总量过大，请先移除不用的订阅");
         ByteArrayOutputStream buf=new ByteArrayOutputStream();
@@ -89,9 +91,22 @@ final class Store {
         Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE,key(true));
         byte[] sealed=cipher.doFinal(buf.toByteArray());
-        if(cipher.getIV().length!=12)throw new IOException();
+        byte[] iv=cipher.getIV();
+        if(iv.length!=12)throw new IOException();
         FileOutputStream out=file.startWrite();
-        try{out.write(cipher.getIV());out.write(sealed);file.finishWrite(out);}
+        try{
+            out.write(iv);out.write(sealed);
+            out.flush();out.getFD().sync();
+            file.finishWrite(out);
+        }
         catch(Exception e){file.failWrite(out);throw e;}
+        // AtomicFile.finishWrite returns void. Confirm it published this record,
+        // not a previous revision restored by the platform after a rename failed.
+        try(FileInputStream committed=file.openRead()){
+            byte[] start=new byte[iv.length];
+            new DataInputStream(committed).readFully(start);
+            if(!Arrays.equals(iv,start)||committed.getChannel().size()!=iv.length+sealed.length)
+                throw new Problem("配置未能写入，请检查存储空间后重试");
+        }
     }
 }

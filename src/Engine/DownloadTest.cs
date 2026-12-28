@@ -5,7 +5,8 @@ using Sequence=YamlDotNet.RepresentationModel.YamlSequenceNode;
 
 namespace OneClash.Engine;
 
-internal sealed record Transfer(long Bytes,TimeSpan Elapsed)
+internal sealed record ResponseComparison(int? Before,int? During,int Samples,int Attempts);
+internal sealed record Transfer(long Bytes,TimeSpan Elapsed,ResponseComparison? Responses=null)
 {
     public double BytesPerSecond=>Bytes/Math.Max(.001,Elapsed.TotalSeconds);
 }
@@ -42,7 +43,43 @@ internal static class DownloadTest
         return (new Profile{Title="下载测速",Body=target.ToYaml(),Selection=new(){{id,node.Name}}},id);
     }
 
-    public static async Task<Transfer> Run(CorePackage package,Preferences settings,Profile profile,Node node,string address,CancellationToken token)
+    // Time HTTP response headers over a separate connection on the same tested
+    // node. A failing probe must never discard a valid throughput result.
+    static async Task<int?> Response(HttpClient http,Uri url,CancellationToken ct)
+    {
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        try
+        {
+            using var request=new HttpRequestMessage(HttpMethod.Get,url);
+            request.Headers.ConnectionClose=true;
+            request.Headers.CacheControl=new CacheControlHeaderValue{NoStore=true,NoCache=true};
+            request.Headers.UserAgent.ParseAdd("OneClash/"+ProductInfo.Version);
+            var watch=Stopwatch.StartNew();
+            using var response=await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token).ConfigureAwait(false);
+            return response.IsSuccessStatusCode?Math.Max(1,(int)watch.ElapsedMilliseconds):null;
+        }
+        catch(OperationCanceledException) when(!ct.IsCancellationRequested){return null;}
+        catch(HttpRequestException){return null;}
+    }
+    static async Task<ResponseComparison> During(HttpClient http,Uri url,int baseline,Task finished,CancellationToken ct)
+    {
+        int attempts=0;
+        var readings=new List<int>();
+        for(int index=0;index<3;index++)
+        {
+            // No samples for transfers which finish before the first interval.
+            await Task.WhenAny(finished,Task.Delay(index==0?100:250,ct)).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if(finished.IsCompleted)break;
+            attempts++;
+            if(await Response(http,url,ct).ConfigureAwait(false) is int ms)readings.Add(ms);
+        }
+        readings.Sort();
+        int? median=readings.Count switch{0=>null,2=>(readings[0]+readings[1]+1)/2,_=>readings[readings.Count/2]};
+        return new(baseline,median,readings.Count,attempts);
+    }
+    public static async Task<Transfer> Run(CorePackage package,Preferences settings,Profile profile,Node node,string address,CancellationToken token,bool compare=false)
     {
         var uri=SubscriptionSource.CheckUrl(address,"测速文件地址");
         var plan=await Task.Run(()=>Route(profile,node),token);
@@ -62,6 +99,15 @@ internal static class DownloadTest
                 UseCookies=false,AllowAutoRedirect=false,AutomaticDecompression=DecompressionMethods.None,
                 ConnectTimeout=TimeSpan.FromSeconds(12),MaxResponseDrainSize=0
             });
+            var check=compare?SubscriptionSource.CheckUrl(settings.TestUrl,"测速地址"):null;
+            int? baseline=null;
+            if(check!=null)
+            {
+                // Warm up the node's outer connection so the first handshake
+                // does not bias the pre-download reading.
+                if(await Response(http,check,ct) is int first)
+                    baseline=await Response(http,check,ct)??first;
+            }
             using var get=new HttpRequestMessage(HttpMethod.Get,uri);
             get.Headers.CacheControl=new CacheControlHeaderValue{NoStore=true,NoCache=true};
             get.Headers.UserAgent.ParseAdd("OneClash/"+ProductInfo.Version);
@@ -72,16 +118,30 @@ internal static class DownloadTest
             await using var input=await response.Content.ReadAsStreamAsync(ct);
             var buffer=new byte[65536];
             int transferred=0;
+            var finished=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task<ResponseComparison>? sample=null;
             var watch=Stopwatch.StartNew();
-            while(transferred<Limit)
+            ResponseComparison? comparison=compare?new(baseline,null,0,0):null;
+            try
             {
-                var n=await input.ReadAsync(buffer.AsMemory(0,Math.Min(Limit-transferred,buffer.Length)),ct);
-                if(n==0)break;
-                transferred+=n;
+                while(transferred<Limit)
+                {
+                    var n=await input.ReadAsync(buffer.AsMemory(0,Math.Min(Limit-transferred,buffer.Length)),ct).ConfigureAwait(false);
+                    if(n==0)break;
+                    transferred+=n;
+                    if(sample==null&&baseline.HasValue&&check!=null)
+                        sample=During(http,check,baseline.Value,finished.Task,ct);
+                }
             }
-            watch.Stop();
+            finally
+            {
+                watch.Stop();
+                finished.TrySetResult();
+                if(sample!=null)comparison=await sample.ConfigureAwait(false);
+            }
+            ct.ThrowIfCancellationRequested();
             if(transferred<128*1024)throw new UserError("下载内容不足 128 KB，无法可靠测速。");
-            return new(transferred,watch.Elapsed);
+            return new(transferred,watch.Elapsed,comparison);
         }
         catch(OperationCanceledException) when(!token.IsCancellationRequested){throw new UserError("下载测速超时，请检查节点或测试地址。");}
         finally { await Task.Run(()=>Bootstrap.CleanupTemp(dir)); }

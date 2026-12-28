@@ -44,7 +44,22 @@ internal sealed record LocalReport(List<ReportItem> Items,bool PortConflict)
         }
         bool service=TunService.Ready;
         bool admin=WindowsIntegration.IsAdministrator;
-        Item("虚拟网卡",settings.Transport==Transport.Tun?service||admin:null,service?"按需服务可用":admin?"具备管理员权限":"尚未安装按需服务");
+        string state=service?(TunService.CurrentHost?"已安装按需服务":"旧版服务可用，断开后可在网络设置中点「修复」升级"):
+            admin?"具备管理员权限":"尚未安装按需服务";
+        Item("虚拟网卡",settings.Transport==Transport.Tun?service||admin:null,state);
+        if(settings.Transport==Transport.Tun||client.LastTunnelIssue!=null)
+        {
+            var link=TunHealth.Inspect();
+            bool usingTun=session!=null&&settings.Transport==Transport.Tun;
+            Item("网卡状态",usingTun?link==TunLink.Ready:null,link switch
+            {
+                TunLink.Ready=>usingTun?"已启用":"仍有活动网卡，请等待释放",
+                TunLink.Absent=>usingTun?"未检测到对应网卡":"未启用",
+                TunLink.Pending=>"网卡尚未就绪",
+                _=>"无法读取网卡状态"
+            });
+            if(client.LastTunnelIssue is {} error)Item("上次网卡启动",false,error);
+        }
         Item("全局快捷键",keysOk,keysOk switch {true=>"已注册",false=>"存在冲突或注册失败，请在设置中调整",null=>"未启用"});
         try {await client.Package.Verify(ct);Item("Mihomo",true,core+"  ·  SHA-256 一致");}
         catch(Exception e) when(!ct.IsCancellationRequested&&e is not OutOfMemoryException)

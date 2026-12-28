@@ -13,6 +13,7 @@ internal sealed partial class Client : IAsyncDisposable
     public IEngineSession? Runtime {get;private set;}
     public bool Connected=>Runtime is {Probe:false,Alive:true};
     public bool Connecting {get;private set;}
+    internal string? LastTunnelIssue {get;private set;}
     public bool Probing=>Runtime is {Probe:true,Alive:true};
     public DateTimeOffset? StartedAt {get;private set;}
     public bool Changing=>_gate.CurrentCount==0;
@@ -47,7 +48,7 @@ internal sealed partial class Client : IAsyncDisposable
     DateTimeOffset _probeUsed,_lastStats,_lastCatalog,_lastProxyCheck;
     int _revision;
     CancellationTokenSource? _test;
-    int _failures;
+    int _failures,_stopIntent;
     CancellationTokenSource? _recovery;
     public bool Recovering=>_recovery!=null;
     bool _stopping, _polling, _maintaining;
@@ -112,6 +113,7 @@ internal sealed partial class Client : IAsyncDisposable
     void ResetStats()
     {
         Traffic=Traffic.Zero;History.Clear();_lastStats=DateTimeOffset.Now;_lastCatalog=_lastProxyCheck=default;
+        _checks.Restart(Environment.TickCount64);
     }
     async Task StartInternal(Profile p,Preferences settings,bool probe,CancellationToken ct,ProxyValues? expectedProxy=null)
     {
@@ -122,6 +124,12 @@ internal sealed partial class Client : IAsyncDisposable
         {
             Changed?.Invoke();
             await OpenCore(p,settings,false,ct,expectedProxy);
+            if(settings.Transport==Transport.Tun)LastTunnelIssue=null;
+        }
+        catch(UserError e) when(settings.Transport==Transport.Tun)
+        {
+            LastTunnelIssue=TunHealth.Summary(e.Message);
+            throw;
         }
         finally {Connecting=false;}
     }
@@ -199,6 +207,7 @@ internal sealed partial class Client : IAsyncDisposable
     },ct);
     public Task Disconnect()
     {
+        Interlocked.Increment(ref _stopIntent);
         _recovery?.Cancel();
         return Exclusive(async _=>{await StopInternal();});
     }
@@ -214,14 +223,16 @@ internal sealed partial class Client : IAsyncDisposable
         if(_ui!=null)_ui.Post(state=>{_=HandleExit(session);},null);
         else _=Task.Run(()=>HandleExit(session));
     }
-    async Task HandleExit(IEngineSession session)
+    async Task HandleExit(IEngineSession session,int? stalledRevision=null)
     {
         if(_stopping)return;
+        var intent=Volatile.Read(ref _stopIntent);
         try
         {
             await Exclusive(async ct=>
             {
                 if(Runtime!=session||_stopping)return;
+                if(stalledRevision is {} saved&&(_revision!=unchecked(saved+1)||Testing))return;
                 var reconnect=!session.Probe && Prefs.Reconnect && Active!=null;
                 var expectedProxy=Proxy.Previous;
                 if(Proxy.Active)
@@ -231,11 +242,14 @@ internal sealed partial class Client : IAsyncDisposable
                 if(StartedAt!=null && DateTimeOffset.Now-StartedAt>TimeSpan.FromMinutes(3))_failures=0;
                 await StopInternal();
                 if(session.Probe)return;
-                Log.Add("Mihomo 意外退出。","error");
+                string reason=stalledRevision.HasValue?"本机内核或网络接入连续三次检查异常":"Mihomo 意外退出";
+                Log.Add(reason+"。","error");
+                if(intent!=Volatile.Read(ref _stopIntent)||_stopping)return;
                 if(reconnect && _failures<3)
                 {
                     using var retry=CancellationTokenSource.CreateLinkedTokenSource(ct);
                     _recovery=retry;
+                    if(intent!=Volatile.Read(ref _stopIntent))retry.Cancel();
                     Changed?.Invoke();
                     try
                     {
@@ -265,7 +279,7 @@ internal sealed partial class Client : IAsyncDisposable
                     catch(OperationCanceledException) when(retry.IsCancellationRequested) {}
                     finally { _recovery=null; }
                 }
-                else Alert?.Invoke("内核意外退出，已停止连接。",true);
+                else Alert?.Invoke(reason+"，已停止连接。",true);
             });
         }
         catch(Exception e)
@@ -320,6 +334,7 @@ internal sealed partial class Client : IAsyncDisposable
         if(runtimeChange || prior==null || prior.Body!=p.Body || prior.Overrides!=p.Overrides)
             parsed=await CoreSession.Validate(Package,Vault,p,Prefs,ct);
         var before=Active;
+        var priorProxy=Proxy.Previous;
         var next=State.Put(p,activate);
         bool reloaded=false;
         try
@@ -339,7 +354,7 @@ internal sealed partial class Client : IAsyncDisposable
         }
         catch
         {
-            if(reloaded && before!=null) await Rollback(before,Prefs);
+            if(reloaded && before!=null) await Rollback(before,Prefs,priorProxy);
             throw;
         }
         if(parsed!=null)IndexProfile(p.Id,parsed);
@@ -351,7 +366,7 @@ internal sealed partial class Client : IAsyncDisposable
         if(parsed is {Skipped:>0}) Alert?.Invoke($"有 {parsed.Skipped} 个不支持的分享链接已跳过。",true);
         Log.Add(prior==null?"配置已导入并通过校验。":activate?"已切换配置。":"配置已保存。");
     }
-    async Task Rollback(Profile prior,Preferences prefs)
+    async Task Rollback(Profile prior,Preferences prefs,ProxyValues? expectedProxy)
     {
         try
         {
@@ -364,7 +379,7 @@ internal sealed partial class Client : IAsyncDisposable
             else
             {
                 await StopInternal();
-                await StartInternal(prior,prefs,false,timeout.Token);
+                await StartInternal(prior,prefs,false,timeout.Token,expectedProxy);
             }
             Log.Add("已恢复原有运行配置。","warning");
         }
@@ -386,6 +401,7 @@ internal sealed partial class Client : IAsyncDisposable
             Catalog=replacement;Latencies.Clear();
         }
         else await Save(next,true);
+        _storageRetry.TryRemove(id,out _);
         Counts.Remove(id);
         _ruleBooks.Remove(id);
         Log.Add("已删除配置。");
@@ -399,7 +415,7 @@ internal sealed partial class Client : IAsyncDisposable
         {
             if(Probing && !Testing && DateTimeOffset.Now-_probeUsed>TimeSpan.FromSeconds(75))
                 await Exclusive(async _=>{ if(Probing&&!Testing)await StopInternal(); });
-            var due=State.Profiles.Where(p=>p.NextUpdate<=DateTimeOffset.Now).Select(p=>p.Id).ToArray();
+            var due=State.Profiles.Where(p=>p.NextUpdate<=DateTimeOffset.Now&&RetryAllowed(p.Id)).Select(p=>p.Id).ToArray();
             if(due.Length>0)await RefreshMany(due,false,null,_close.Token);
         }
         catch(Exception e){if(!_stopping)Log.Add(Journal.Friendly(e),"warning");}

@@ -172,6 +172,12 @@ final class Engine implements AutoCloseable {
         try{return get("/proxies/"+Uri.encode(name)+"/delay?timeout=6000&url="+Uri.encode(address),8500).getInt("delay");}
         catch(Exception e){return -1;}
     }
+    // Authenticated localhost only. A WAN outage or slow provider is not a
+    // reason to replace a working VPN descriptor or the selected node.
+    boolean ready(){
+        try{return alive()&&get("/configs",2000).getJSONObject("tun").optBoolean("enable");}
+        catch(Exception error){return false;}
+    }
     JSONObject stats()throws Exception{return get("/connections",3000);}
     void closeConnection(String id)throws Exception{request("DELETE","/connections"+(id.isEmpty()?"":"/"+Uri.encode(id)),null,4000);}
     @Override public void close(){

@@ -17,4 +17,5 @@ internal interface IEngineSession : IAsyncDisposable
     Task<string[]> Resolve(string host,CancellationToken ct);
     Task<Catalog> Nodes(CancellationToken ct);
     Task<Traffic> Stats(bool details,CancellationToken ct);
+    Task<bool> Healthy(int port,CancellationToken ct);
 }

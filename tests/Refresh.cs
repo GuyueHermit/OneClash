@@ -1,3 +1,4 @@
+using System.IO;
 using OneClash.Engine;
 
 namespace OneClash.Tests;
@@ -68,5 +69,18 @@ internal static partial class Program
         Expect(summary==new RefreshSummary(0,1,1,1)&&done==3&&app.Runtime?.ProcessId==pid,
             "batch deduplicates and counts failures, skipped profiles and unchanged bodies separately");
         await app.Delete(second.Id);
+
+        using var storage=new LocalServer{Body=good.Body};
+        await app.Edit(good.Id,p=>p with{Url=storage.Url+"/subscription",Updated=DateTimeOffset.Now.AddDays(-2),UpdateMinutes=15});
+        using(File.Open(app.Vault.Data,FileMode.Open,FileAccess.Read,FileShare.None))
+        {
+            await app.Maintenance();
+            await app.Maintenance();
+            Expect(storage.SubscriptionRequests==1 && app.Active!.Body==good.Body && app.Runtime?.ProcessId==pid,
+                "locked storage prevents a refresh loop without tearing down the active profile");
+        }
+        Expect(await app.Refresh(good.Id,true)==RefreshOutcome.Unchanged && storage.SubscriptionRequests==2 &&
+            app.Active!.NextUpdate>DateTimeOffset.Now,"manual refresh bypasses a storage retry delay after the lock is released");
+        await app.Edit(good.Id,p=>p with{Url=good.Url});
     }
 }

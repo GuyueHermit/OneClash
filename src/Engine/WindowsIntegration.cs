@@ -220,12 +220,13 @@ internal sealed class ProxyLease(Vault vault,IProxyBackend backend,bool watch)
     }
     public void Apply(int port,string bypass,ProxyValues? expected=null)
     {
-        if(File.Exists(vault.CrashRecord)) Restore();
+        if(Active||File.Exists(vault.CrashRecord)) Restore();
         var before=backend.Read();
         if(expected!=null && before!=expected)throw new ProxyChangedException();
         var desired=new ProxyValues(3,"127.0.0.1:"+port,bypass,"");
-        _id=Guid.NewGuid().ToString("N");
-        Vault.Write(vault.CrashRecord,new Snapshot(before,desired,_id));
+        var id=Guid.NewGuid().ToString("N");
+        Vault.Write(vault.CrashRecord,new Snapshot(before,desired,id));
+        _id=id;Previous=before;_applied=desired;
         try
         {
             if(watch)
@@ -243,7 +244,7 @@ internal sealed class ProxyLease(Vault vault,IProxyBackend backend,bool watch)
                 if(actual.Server==desired.Server) backend.Set(before);
                 throw new UserError("代理设置已被 Windows 策略或其他应用接管。");
             }
-            _applied=actual;Previous=before;
+            _applied=actual;
             if(actual!=desired) Vault.Write(vault.CrashRecord,new Snapshot(before,actual,_id));
         }
         catch { Restore();throw; }
@@ -255,19 +256,39 @@ internal sealed class ProxyLease(Vault vault,IProxyBackend backend,bool watch)
         using var mutex=new Mutex(false,@"Local\OneClash.ProxyRestore."+WindowsIdentity.GetCurrent().User?.Value);
         try { if(!mutex.WaitOne(TimeSpan.FromSeconds(5))) throw new UserError("代理恢复助手忙，请稍后重试。"); }
         catch(AbandonedMutexException) { }
+        bool complete=false;
         try
         {
-            if(!File.Exists(vault.CrashRecord)) return false;
-            var record=Vault.Read<Snapshot>(vault.CrashRecord);
-            if(requiredId!=null && record.Id!=requiredId) return false;
+            // A running client also knows the values it actually applied. A deleted or
+            // locked crash file must not leave Windows pointing to a stopped local port.
+            Snapshot? live=_id!=null && Previous!=null && _applied!=null ? new(Previous,_applied,_id) : null;
+            Snapshot? disk=null;
+            bool readable=true;
+            try { disk=Vault.Read<Snapshot>(vault.CrashRecord); }
+            catch(FileNotFoundException){ }
+            catch(Exception e) when(live!=null && e is IOException or UnauthorizedAccessException){readable=false;}
+            catch(Exception e) when(live!=null && e is InvalidDataException or JsonException or System.Security.Cryptography.CryptographicException){ }
+            // A later session owns the file, even if both happened to use the same port.
+            if(disk!=null && live!=null && disk.Id!=live.Id){complete=true;return false;}
+            var record=live??disk;
+            if(record==null || (requiredId!=null && record.Id!=requiredId))return false;
             bool ours=Matches(backend.Read(),record.Applied);
-            if(ours) backend.Set(record.Before);
-            File.Delete(vault.CrashRecord);
+            if(ours)backend.Set(record.Before);
+            complete=true;
+            if(readable)
+            {
+                try { File.Delete(vault.CrashRecord); }
+                catch(Exception e) when(e is IOException or UnauthorizedAccessException){ }
+            }
             return ours;
         }
         finally
         {
-            _stop?.Set();_stop?.Dispose();_stop=null;_id=null;_applied=null;Previous=null;
+            // If WinINet failed, keep both snapshots and the guard for another attempt.
+            if(complete)
+            {
+                _stop?.Set();_stop?.Dispose();_stop=null;_id=null;_applied=null;Previous=null;
+            }
             mutex.ReleaseMutex();
         }
     }
@@ -284,7 +305,13 @@ internal sealed class ProxyLease(Vault vault,IProxyBackend backend,bool watch)
         catch(ArgumentException) { }
         catch(WaitHandleCannotBeOpenedException) { }
         var vault=new Vault(Vault.DefaultDirectory);
-        if(File.Exists(vault.CrashRecord)) new ProxyLease(vault,new InternetOptions(),false).Restore(id);
+        var lease=new ProxyLease(vault,new InternetOptions(),false);
+        for(int retry=0; ;retry++)
+        {
+            try { lease.Restore(id);return; }
+            catch(Exception e) when(retry<3 && e is IOException or UserError or UnauthorizedAccessException)
+            { Thread.Sleep(250*(retry+1)); }
+        }
     }
 }
 #endif

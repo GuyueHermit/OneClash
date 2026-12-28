@@ -178,19 +178,34 @@ internal sealed partial class MainShell
     {
         if(C.Active is not {} p)return;
         var endpoint=EditBox(DownloadTest.DefaultAddress);
+        bool compare=false;
         var layout=VStack(Label("下载测试文件"),endpoint,
-            P("通过此节点读取最多 5 MiB 的响应内容，会使用订阅流量。测试使用临时本地端口，结束后自动释放。",12.7,"Sub").M(top:12));
+            P("通过此节点下载最多 5 MiB，会使用订阅流量。不会切换当前节点。",12.7,"Sub").M(top:12),
+            Setting("对比下载时的响应","向设置里的测速地址额外请求最多 5 次，比较下载前和下载中的网页响应时间。",
+                Switch(false,v=>compare=v,"对比下载时的响应")));
         if(C.Connected&&C.Prefs.Transport==Transport.Tun)
             layout.Children.Add(P("TUN 正在运行，系统路由可能影响本次测速结果。",12.5,"Warn").M(top:8));
         void Start()
         {
             Run(async token=>
             {
-                var result=await DownloadTest.Run(C.Package,C.Prefs,p,node,endpoint.Text.Trim(),token);
+                var result=await DownloadTest.Run(C.Package,C.Prefs,p,node,endpoint.Text.Trim(),token,compare);
                 _rates[(p.Id,node.Name)]=result;
                 var readout=VStack(T(Size(result.BytesPerSecond,true),27,"Accent",true),
                     P($"已接收 {Size(result.Bytes)}，正文传输耗时 {result.Elapsed.TotalSeconds:0.000} 秒。",13,"Sub").M(top:12),
                     P("结果是本次单连接样本的平均下载速度，未计入握手时间。",12.5,"Muted").M(top:6));
+                if(result.Responses is {} times)
+                {
+                    static string TimeLabel(int? ms)=>ms is int value?value+" ms":"—";
+                    FrameworkElement Timing(string label,int? value)=>VStack(
+                        T(label,12.5,"Muted"),T(TimeLabel(value),18,"Ink",true).M(top:4));
+                    readout.Children.Add(Columns("* *",Timing("下载前",times.Before),Timing("下载中",times.During)).M(top:20));
+                    var hint=times.Before==null?"测速地址未能正常响应，已保留下载结果。":
+                        times.Attempts==0?"本次下载很快结束，未取得下载中的响应时间。":
+                        times.Samples==0?"下载时请求超时或未成功，请重试。":
+                        $"从发出请求到收到响应头。下载中取 {times.Samples} 次成功请求的中位数。";
+                    readout.Children.Add(P(hint,12.5,"Muted").M(top:9));
+                }
                 Modal("下载测速结果",readout,width:440,subtitle:node.Name);
                 if(_current==Section.Nodes)Page(false);
             },"正在测试下载速度");

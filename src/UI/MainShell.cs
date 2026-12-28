@@ -25,7 +25,7 @@ internal sealed partial class MainShell : Window
     readonly Grid _busy=new(){Visibility=Visibility.Collapsed};
     CancellationTokenSource? _operation;
     Section _current;
-    bool _exiting,_renderPending,_ready,_watchingTheme;
+    bool _exiting,_renderPending,_ready,_watchingTheme,_watchingPower;
     long _lastHiddenPoll;
     internal bool TrayReady=>_tray is {Visible:true,Icon:not null};
     string _settingsTab="常规";
@@ -105,6 +105,9 @@ internal sealed partial class MainShell : Window
             catch(Exception e){C.Log.Add(Journal.Friendly(e),"warning");}
         };
         _maintenance.Tick+=async (_,_)=>await C.Maintenance();
+        try {SystemEvents.PowerModeChanged+=PowerChanged;_watchingPower=true;}
+        catch(Exception e) when(e is InvalidOperationException or System.Runtime.InteropServices.ExternalException)
+        { C.Log.Add("系统电源事件不可用，将继续定期检查连接。","warning"); }
         try {SystemEvents.UserPreferenceChanged+=ThemeChanged;_watchingTheme=true;}
         catch(Exception ex) when(ex is InvalidOperationException or System.Runtime.InteropServices.ExternalException)
         { C.Log.Add("无法订阅 Windows 外观变化，仍可手动切换主题。","warning"); }
@@ -301,8 +304,14 @@ internal sealed partial class MainShell : Window
         try { if(C.Proxy.Active)C.Proxy.Restore(); } catch { }
         DisposeTray();
     }
+    void PowerChanged(object sender,PowerModeChangedEventArgs args)
+    {
+        if(args.Mode==PowerModes.Resume&&!Dispatcher.HasShutdownStarted)
+            Dispatcher.BeginInvoke(()=>{if(_ready&&!_exiting)C.Resumed();});
+    }
     void StopEvents()
     {
+        if(_watchingPower){SystemEvents.PowerModeChanged-=PowerChanged;_watchingPower=false;}
         _globalKeys?.Dispose();_globalKeys=null;
         if(_watchingTheme){SystemEvents.UserPreferenceChanged-=ThemeChanged;_watchingTheme=false;}
         _timer.Stop();_maintenance.Stop();_toastTimer.Stop();
@@ -317,6 +326,7 @@ internal sealed partial class MainShell : Window
         try { await C.DisposeAsync(); }
         catch(Exception e){MessageBox.Show(Journal.Friendly(e),"OneClash",MessageBoxButton.OK,MessageBoxImage.Warning);}
         DisposeTray();
+        await TunService.StopIfIdle();
         Application.Current.Shutdown();
     }
 }

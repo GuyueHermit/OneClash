@@ -158,14 +158,21 @@ internal static partial class Program
         Press("导入");await Until(()=>client.Active!=null && !Has("订阅地址"));
         Expect(client.Active!.Title=="本机回环测试" && client.Catalog.Count==2,"WPF remote import drives Mihomo validation");
         s.Go(Section.Home);
+        var install=MainShell.ServicePrompt(false,false,true);
+        var repair=MainShell.ServicePrompt(true,false,true);
+        Expect(install.Accept=="安装并连接"&&install.Title.StartsWith("安装")&&repair.Accept=="修复并连接"&&
+            repair.Title.StartsWith("修复")&&repair.Text.Contains("退出清理"),"service prompts distinguish initial installation and repair");
+        Expect(MainShell.ServicePrompt(true,false,false).Accept=="修复"&&MainShell.ServicePrompt(true,true,false).Accept=="卸载",
+            "service maintenance actions do not promise to start a connection");
+        string serviceAction=TunService.Installed?repair.Accept:install.Accept;
         if(!TunService.Conflict)
         {
             await SetTransport("虚拟网卡",Transport.Tun);
             Press("开始连接");
-            Layout();Expect(Has("安装并连接"),"first TUN connection previews the service installation");
+            Layout();Expect(Has(serviceAction),"first TUN connection previews the service installation");
             Capture("35-service");
             Press("取消");Layout();
-            Expect(!Has("安装并连接")&&!client.Connected&&fake.Read()==original,"cancelling setup leaves the network untouched");
+            Expect(!Has(serviceAction)&&!client.Connected&&fake.Read()==original,"cancelling setup leaves the network untouched");
             await SetTransport("本地端口",Transport.Local);
         }
         bool trayClosed=false;
@@ -195,6 +202,22 @@ internal static partial class Program
         Expect(client.Catalog.CurrentNode(Routing.Rule)=="回环测试 B","node card saves selection");
         Layout();
         Expect(!Has("选最快")&&!Has("恢复自动"),"node view exposes measurements and manual selection only");
+        Press("单节点下载测速");Layout();
+        var compare=Children<CheckBox>(visual).Single(x=>Visible(x)&&AutomationProperties.GetName(x)=="对比下载时的响应");
+        Expect(compare.IsChecked==false,"loaded responsiveness measurement is opt-in");
+        compare.IsChecked=true;compare.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+        var fileBox=Children<TextBox>(visual).Single(x=>Visible(x)&&x.Text==DownloadTest.DefaultAddress);
+        fileBox.Text="http://measurement.invalid/paced-payload";
+        Layout();
+        var firstCharacter=fileBox.GetRectFromCharacterIndex(0);
+        Expect(!firstCharacter.IsEmpty&&firstCharacter.Left is >4 and <21&&firstCharacter.Top>=3&&
+            firstCharacter.Bottom<=fileBox.ActualHeight-3,"single-line inputs have room for the entire text line");
+        Capture("37-compare");
+        Press("开始测试");await Until(()=>Has("下载测速结果"));
+        Expect(Has("下载前")&&Has("下载中")&&Texts().Any(t=>t.Text.Contains("3 次成功"))&&
+            client.Catalog.CurrentNode(Routing.Rule)=="回环测试 B","loaded test shows samples without changing selected node");
+        Capture("38-compared");
+        s.HandleKey(new(Key.Escape));Layout();
         Press("批量测速");await Until(()=>!client.Testing&&client.Tested==2);
         Expect(client.Latencies.Count==2&&client.Latencies.Values.All(v=>v>0),"batch test action contacts both local upstreams");
         Expect(client.Probing&&!linking&&s.Status==LinkState.Idle&&NativeWindowPixels(s,0).SequenceEqual(idleSmall),
@@ -221,7 +244,7 @@ internal static partial class Program
             await Until(()=>client.Prefs.Transport==Transport.SystemProxy&&client.Proxy.Active);
             s.Go(Section.Home);Layout();
             var pid=client.Runtime!.ProcessId;
-            Press("虚拟网卡");Layout();Expect(Has("安装并连接"),"switching from a running proxy asks before installing a service");
+            Press("虚拟网卡");Layout();Expect(Has(serviceAction),"switching from a running proxy asks before installing a service");
             Press("取消");Layout();
             Expect(client.Connected&&client.Runtime.ProcessId==pid&&client.Proxy.OwnsCurrent()&&client.Prefs.Transport==Transport.SystemProxy,
                 "cancelling installation while connected preserves the running system proxy");

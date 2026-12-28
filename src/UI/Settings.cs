@@ -186,21 +186,30 @@ internal sealed partial class MainShell
             return Setting("虚拟网卡服务","已有其他账户或程序的同名服务，请联系该电脑的管理员。",Badge("不可用","Bad","Rose"));
         bool installed=TunService.Installed,ready=TunService.Ready;
         string tip=ready&&TunService.LegacyGeo?"已安装旧版服务。需要离线 GEO 规则库时，断开后点「修复」升级一次。":
+            ready&&!TunService.CurrentHost?"旧版服务可用。断开后点「修复」可升级网卡检测与退出清理。":
             ready?"已安装 · Mihomo "+ProductInfo.CoreVersion+" · 连接时按需启动，无需重启应用。":
             installed?"服务需要更新，修复后即可使用。":"首次安装需授权，之后可直接连接，无需重启应用。";
         return Setting("虚拟网卡服务",tip,HStack(
             Btn(installed?"修复":"安装服务",()=>ServiceDialog(false),installed?null:"shield",installed?"outline":"soft"),
             installed?Btn("卸载",()=>ServiceDialog(true),style:"ghost").M(left:5):null));
     }
+    internal static (string Title,string Text,string Accept) ServicePrompt(bool installed,bool remove,bool connect)
+    {
+        if(remove)return ("卸载虚拟网卡服务","将请求 Windows 管理员授权，移除服务及其专用缓存。订阅、收藏和应用设置都会保留。","卸载");
+        string action=installed?"修复":"安装";
+        string text=installed
+            ?"Windows 将请求一次管理员授权，用当前版本修复虚拟网卡服务，更新网卡检测和退出清理。保留订阅、收藏和应用设置。"
+            :"Windows 将请求一次管理员授权，把 OneClash 服务安装到 Program Files。服务绑定当前账户，使用随附的 Mihomo "+ProductInfo.CoreVersion+"。";
+        text+="服务按需启动，日常连接无需重复授权或重启。";
+        if(connect)text+="完成后将接管网络路由与 DNS。";
+        return (action+"虚拟网卡服务",text,action+(connect?"并连接":""));
+    }
     void ServiceDialog(bool remove,Func<CancellationToken,Task>? after=null)
     {
-        if(C.Runtime is TunSession){Notify("请先断开当前虚拟网卡连接。");return;}
+        if(C.Runtime is TunSession || C.Connected&&C.Prefs.Transport==Transport.Tun){Notify("请先断开当前虚拟网卡连接。");return;}
         if(TunService.Conflict){Notify("同名服务由其他账户或程序管理。",true);return;}
-        string title=remove?"卸载虚拟网卡服务":TunService.Installed?"修复虚拟网卡服务":"安装虚拟网卡服务";
-        string text=remove?"将请求 Windows 管理员授权，移除服务及其专用缓存。订阅、收藏和应用设置都会保留。":
-            "Windows 将请求一次管理员授权，把 OneClash 服务安装到 Program Files。服务只在需要虚拟网卡时运行，绑定当前账户，使用随附的 Mihomo "+ProductInfo.CoreVersion+"。之后可直接连接，也可在网络设置中卸载。";
-        if(after!=null)text+=" 授权成功后将接管网络路由与 DNS。";
-        Ask(title,text,remove?"卸载":after!=null?"安装并连接":"继续",()=>
+        var prompt=ServicePrompt(TunService.Installed,remove,after!=null);
+        Ask(prompt.Title,prompt.Text,prompt.Accept,()=>
         {
             Run(async ct=>
             {
@@ -276,9 +285,12 @@ internal sealed partial class MainShell
                 data.Children.Add(Columns("auto 116 *",mark.M(right:11),T(row.Test,13,"Ink",true),
                     P(row.Detail,12.8,"Sub")).M(0,5,0,5));
             }
+            bool repair=C.Runtime is not TunSession&&TunService.Installed&&!TunService.Conflict&&
+                (C.LastTunnelIssue!=null||C.Prefs.Transport==Transport.Tun&&!TunService.CurrentHost);
             Modal("运行诊断",data,()=>Copy(result.Text,"已复制诊断摘要"),"复制摘要",525,
                 subtitle:"仅检查本机。摘要不含地址、节点名称、订阅链接和日志。",
-                leftFooter:result.PortConflict?Btn("调整端口",()=>{Dismiss();PortDialog();},"settings","soft"):null);
+                leftFooter:result.PortConflict?Btn("调整端口",()=>{Dismiss();PortDialog();},"settings","soft"):
+                    repair?Btn("修复服务",()=>{Dismiss();ServiceDialog(false);},"shield","soft"):null);
         },"正在检查本机状态");
     }
     void CheckUpdates()

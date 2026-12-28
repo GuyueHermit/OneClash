@@ -72,7 +72,10 @@ public final class OneClash extends Application {
                 RefreshJob.schedule(this);loading=false;working="";change();
             }catch(Exception e){error="无法打开加密配置，已保留原始数据";failed=true;loading=false;working="";change();}
         });
-        watch.scheduleWithFixedDelay(this::sample,1000,1000,TimeUnit.MILLISECONDS);
+        watch.scheduleWithFixedDelay(()->{
+            // An unchecked exception otherwise suppresses every future tick.
+            try{sample();}catch(RuntimeException problem){record("本次状态读取失败，将在下一轮重试");}
+        },1000,1000,TimeUnit.MILLISECONDS);
     }
     void record(String message){
         log.add(new java.text.SimpleDateFormat("HH:mm:ss",Locale.ROOT).format(new Date())+"   "+message);
@@ -196,22 +199,39 @@ public final class OneClash extends Application {
         if(!p.favorites.remove(name))p.favorites.add(name);
         Store.State next=new Store.State(state);next.put(p,false);save(next);
     }
+    private void liveChange(Store.State next,Engine current,Task apply,Task undo)throws Exception{
+        if(current==null){save(next);return;}
+        // A transport timeout can arrive after the controller accepted a change.
+        // Commit only with durable storage, or restore the previous session choice.
+        try{apply.run();save(next);}
+        catch(Exception failure){
+            if(connected==current){
+                try{undo.run();}
+                catch(Exception ignored){
+                    Tunnel owner=service;
+                    if(owner!=null)owner.engineLost(current);
+                }
+            }
+            throw failure;
+        }
+    }
     void choose(String group,String name)throws Exception{
         Profile p=copy(state.activeId);
-        Config.Node n=index().nodes.get(group);
+        Config.Index catalog=index();
+        Config.Node n=catalog==null?null:catalog.nodes.get(group);
         if(n==null||!n.manual||!n.members.contains(name))throw new Problem("请在手动选择组中选择节点");
         String prior=n.now;
         Store.State next=new Store.State(state);
         p.selected.put(group,name);p.index=Config.index(p);next.put(p,true);
         Engine e=connected;
-        if(e!=null)e.select(group,name);
-        try{save(next);}catch(Exception err){if(e!=null)e.select(group,prior);throw err;}
+        liveChange(next,e,()->e.select(group,name),()->e.select(group,prior));
     }
     void mode(String mode)throws Exception{
         if(!Arrays.asList("rule","global","direct").contains(mode))throw new Problem("代理模式无效");
         Store.State next=new Store.State(state);next.mode=mode;
-        if(connected!=null)connected.mode(mode);
-        try{save(next);}catch(Exception e){if(connected!=null)connected.mode(state.mode);throw e;}
+        Engine e=connected;
+        String prior=state.mode;
+        liveChange(next,e,()->e.mode(mode),()->e.mode(prior));
     }
     void prefs(boolean v6,String theme,String url)throws Exception{
         if(v6!=state.ipv6&&connected!=null)throw new Problem("修改 IPv6 前请先断开");
@@ -252,14 +272,40 @@ public final class OneClash extends Application {
         rx=tx=0;flows=new JSONArray();connected=next;
     }
     synchronized List<long[]> samples(){return new ArrayList<>(history);}
+    // Uses the existing monitor thread, without wake locks or external traffic.
+    static final class Readiness {
+        long next,last;
+        int failures;
+        boolean due(long now){return now>=next;}
+        boolean observe(long now,boolean ok){
+            if(ok||now-last>45000)failures=0;
+            last=now;next=now+(ok?30000:4000);
+            return !ok&&++failures>=3;
+        }
+    }
+    private Engine watching;
+    private Readiness readiness=new Readiness();
+    private volatile Engine pendingLoss;
+    private void lost(Engine e){
+        if(pendingLoss==e)return;
+        pendingLoss=e;
+        serial.execute(()->{
+            try{
+                Tunnel t=service;
+                if(connected==e&&t!=null&&!t.stopping())t.engineLost(e);
+            }finally{if(pendingLoss==e)pendingLoss=null;}
+        });
+    }
     private void sample(){
         Engine e=connected;
-        if(e==null)return;
-        if(!e.alive()){
-            serial.execute(()->{
-                if(connected==e&&service!=null)service.engineLost(e);
-            });
-            return;
+        if(watching!=e){watching=e;readiness=new Readiness();}
+        if(e==null||pendingLoss==e)return;
+        if(!e.alive()){lost(e);return;}
+        if(readiness.due(SystemClock.elapsedRealtime())){
+            boolean ok=e.ready();
+            if(connected!=e)return;
+            if(readiness.observe(SystemClock.elapsedRealtime(),ok)){lost(e);return;}
+            if(!ok)return;
         }
         if(screen==null)return;
         try{
@@ -276,6 +322,9 @@ public final class OneClash extends Application {
                 history.addLast(new long[]{rx,tx});if(history.size()>60)history.removeFirst();
             }
             tick();
-        }catch(Exception ignored){}
+        }catch(Exception ignored){
+            if(connected==e&&readiness.failures==0)
+                readiness.next=Math.min(readiness.next,SystemClock.elapsedRealtime()+2000);
+        }
     }
 }

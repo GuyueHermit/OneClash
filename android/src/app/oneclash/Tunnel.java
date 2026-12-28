@@ -41,8 +41,12 @@ public final class Tunnel extends VpnService {
         if(!alwaysOn())builder.addAction(new Notification.Action.Builder(null,"断开",stop).build());
         return builder.build();
     }
-    void updateNotice(){
-        if(!closing)getSystemService(NotificationManager.class).notify(ID,build("VPN 已连接 · 轻触管理连接"));
+    void updateNotice(){updateNotice("VPN 已连接 · 轻触管理连接");}
+    private void updateNotice(String text){
+        // A vendor notification failure must not roll back a saved profile
+        // or interrupt a healthy foreground VPN.
+        try{if(!closing)getSystemService(NotificationManager.class).notify(ID,build(text));}
+        catch(RuntimeException denied){app.record("无法更新 VPN 通知，请检查系统通知权限");}
     }
     @Override public int onStartCommand(Intent intent,int flags,int id){
         String action=intent==null?null:intent.getAction();
@@ -58,7 +62,11 @@ public final class Tunnel extends VpnService {
         }
         closing=false;app.service=this;wanted(true);
         if(recovery||systemStarted)app.record("系统正在恢复 VPN 服务");
-        startForeground(ID,build("正在连接…"));
+        try{startForeground(ID,build("正在连接…"));}
+        catch(RuntimeException denied){
+            app.error="系统未允许启动 VPN 前台服务，请从 OneClash 主界面重新连接";
+            app.notice(app.error);stopEngine();return START_NOT_STICKY;
+        }
         app.phase="正在连接";app.change();
         app.serial.execute(()->{
             try{
@@ -124,7 +132,7 @@ public final class Tunnel extends VpnService {
         if(closing||generation!=request||app.service!=this)return;
         int delay=1<<recoveryAttempts++;
         app.phase="正在恢复";app.record("内核中断，正在重试 "+recoveryAttempts+" / 3");app.change();
-        getSystemService(NotificationManager.class).notify(ID,build("正在恢复 VPN · "+recoveryAttempts+" / 3"));
+        updateNotice("正在恢复 VPN · "+recoveryAttempts+" / 3");
         app.watch.schedule(()->app.serial.execute(()->{
             if(closing||generation!=request||app.service!=this)return;
             if(prepare(this)!=null){stopEngine();return;}

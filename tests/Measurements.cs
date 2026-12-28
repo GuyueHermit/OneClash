@@ -71,6 +71,15 @@ internal static partial class Program
             Expect(client.Tested==2&&client.Latencies.Values.All(v=>v>0),"batch measurement succeeds with a rule-set referenced by DNS");
             var result=await DownloadTest.Run(client.Package,prefs,profile,client.Catalog.Nodes["A"],"http://measurement.invalid/payload",ct);
             Expect(result.Bytes==1048576&&nodeA.LastRequest?.Contains("/payload")==true,"download is sent to A only");
+            Expect(result.Responses==null,"ordinary download does not probe an additional endpoint");
+            var compared=await DownloadTest.Run(client.Package,prefs with{TestUrl="http://measurement.invalid/delay"},
+                profile,client.Catalog.Nodes["A"],"http://measurement.invalid/paced-payload",ct,true);
+            Expect(compared.Bytes==1048576&&compared.Responses is {Before:>0,During:>0,Samples:3,Attempts:3},
+                "loaded HTTP response measurement keeps the full payload and counts three in-flight samples");
+            var skipped=await DownloadTest.Run(client.Package,prefs with{TestUrl="http://measurement.invalid/redirect-page"},
+                profile,client.Catalog.Nodes["A"],"http://measurement.invalid/payload",ct,true);
+            Expect(skipped.Bytes==1048576&&skipped.Responses is {Before:null,During:null,Samples:0,Attempts:0},
+                "redirected response probe is not followed and does not fail the independent speed test");
             var live=await client.Runtime.Nodes(ct);
             Expect(client.Connected&&client.Runtime.ProcessId==pid&&client.Proxy.OwnsCurrent()&&!ongoing.IsCompleted,
                 "no restart, loss of the system proxy, or interruption of B during testing");

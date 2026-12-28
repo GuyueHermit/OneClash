@@ -22,6 +22,10 @@ internal sealed partial class Client
     readonly record struct RefreshResult(RefreshOutcome Outcome,string Error="");
     readonly ConcurrentDictionary<string,TaskCompletionSource<RefreshResult>> _refreshing=new();
     readonly SemaphoreSlim _downloads=new(3,3);
+    // A write failure can prevent even the failure timestamp being persisted.
+    // Avoid fetching the same body on every 25 s maintenance tick in that case.
+    readonly ConcurrentDictionary<string,long> _storageRetry=new();
+    bool RetryAllowed(string id)=>!_storageRetry.TryGetValue(id,out var until)||Environment.TickCount64>=until;
     public bool Refreshing(string id)=>_refreshing.ContainsKey(id);
 
     // The timer, tray and profile page can ask for the same update. Share one
@@ -29,6 +33,7 @@ internal sealed partial class Client
     public async Task<RefreshOutcome> Refresh(string id,bool manual,CancellationToken ct=default)
     {
         ct.ThrowIfCancellationRequested();
+        if(!manual && !RetryAllowed(id))return RefreshOutcome.Skipped;
         using var linked=CancellationTokenSource.CreateLinkedTokenSource(ct,_close.Token);
         var source=new TaskCompletionSource<RefreshResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var flight=_refreshing.GetOrAdd(id,source);
@@ -38,7 +43,12 @@ internal sealed partial class Client
             {
                 Changed?.Invoke();
                 await _downloads.WaitAsync(linked.Token);
-                try { source.TrySetResult(await RefreshOne(id,manual,linked.Token)); }
+                try
+                {
+                    var completed=await RefreshOne(id,manual,linked.Token);
+                    if(completed.Outcome!=RefreshOutcome.Skipped)_storageRetry.TryRemove(id,out _);
+                    source.TrySetResult(completed);
+                }
                 finally { _downloads.Release(); }
             }
             catch(OperationCanceledException) when(linked.IsCancellationRequested)
@@ -48,6 +58,7 @@ internal sealed partial class Client
             }
             catch(Exception e)
             {
+                if(!_stopping&&State.Profiles.Any(p=>p.Id==id))_storageRetry[id]=Environment.TickCount64+300_000;
                 var msg=Journal.Friendly(e);
                 Log.Add("订阅更新失败 · "+msg,"warning");
                 source.TrySetResult(new(RefreshOutcome.Failed,msg));

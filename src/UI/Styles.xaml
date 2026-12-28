@@ -59,7 +59,9 @@
             <Setter.Value>
                 <ControlTemplate TargetType="Control">
                     <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="9">
-                        <ScrollViewer x:Name="PART_ContentHost" Focusable="False" Margin="{TemplateBinding Padding}"/>
+                        <!-- TextBoxBase applies Padding to its editing presenter. A
+                             second margin here clips glyphs and offsets search inputs. -->
+                        <ScrollViewer x:Name="PART_ContentHost" Focusable="False"/>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsKeyboardFocusWithin" Value="True">

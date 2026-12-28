@@ -27,7 +27,12 @@ internal static partial class Program
     {
         public ProxyValues Current=new(13,"saved.proxy:1234","<local>","https://local.invalid/pac");
         public ProxyValues Read()=>Current;
-        public void Set(ProxyValues v)=>Current=v;
+        public bool RejectWrites;
+        public void Set(ProxyValues v)
+        {
+            if(RejectWrites)throw new UserError("测试中模拟 Windows 暂时拒绝代理写入。");
+            Current=v;
+        }
     }
     [STAThread]
     static int Main(string[] args)
@@ -149,6 +154,8 @@ internal static partial class Program
             "TUN config strips case aliases of imported listener and provider path controls");
         Expect(built.Yaml.Contains("mixed-port: 0") && built.Yaml.Contains("127.0.0.1:18231"),"probe config binds no inbound");
         var state=new ClientState{ Settings=prefs }.Put(sample);
+        await CheckDurability(vault,state);
+        await CheckProxyRecovery(vault,port);
         vault.Save(state);
         var decoded=vault.Load();
         Expect(decoded.Active?.Body==content&&!Encoding.UTF8.GetString(File.ReadAllBytes(vault.Data)).Contains("proxy-groups"),"DPAPI vault round trip");

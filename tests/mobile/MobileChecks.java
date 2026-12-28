@@ -43,6 +43,31 @@ public final class MobileChecks extends Activity {
         super.onActivityResult(req,result,data);
         if(result==RESULT_OK)runChecks();else finish();
     }
+    void storageChecks(String name,String previous,Engine live)throws Exception{
+        serial(()->{
+            Store original=app.store;
+            java.io.File block=java.io.File.createTempFile("storage-", ".block",getCacheDir());
+            try{
+                app.store=new Store(new ContextWrapper(app){
+                    @Override public java.io.File getNoBackupFilesDir(){return block;}
+                });
+                try{app.choose(name,"回环节点 A");throw new AssertionError("choice write should fail");}
+                catch(java.io.IOException expected){}
+                ok(app.connected==live && previous.equals(live.index.selected("rule")) &&
+                    previous.equals(app.state.active().selected.get(name)) &&
+                    previous.equals(live.get("/proxies/"+android.net.Uri.encode(name),2500).optString("now")),
+                    "failed storage write rolls back a live Android node switch");
+                try{app.mode("global");throw new AssertionError("mode write should fail");}
+                catch(java.io.IOException expected){}
+                ok(app.connected==live && "rule".equals(app.state.mode) &&
+                    "rule".equals(live.get("/configs",2500).optString("mode")),
+                    "failed storage write rolls back a live Android routing change");
+            }finally{app.store=original;block.delete();}
+            Store.State saved=app.store.load();
+            ok("rule".equals(saved.mode)&&previous.equals(saved.active().selected.get(name)),
+                "failed Android edits keep the prior encrypted settings intact");
+        });
+    }
     void geoChecks()throws Exception{
         // No real subscription credentials or internet destination is used.
         Profile p=new Profile();
@@ -287,6 +312,7 @@ public final class MobileChecks extends Activity {
             ok(app.statusMark()==R.drawable.mark,"active tunnel uses logo F");
             Engine old=app.connected;
             ok(old.index.selected(app.state.mode).equals(b),"selected B after reloading encrypted state");
+            storageChecks(name,b,old);
             serial(()->app.rules(other,Collections.singletonList("DOMAIN,isolated.example,REJECT")));
             ok(old==app.connected&&app.state.active().rules.isEmpty()&&app.state.profile(other).rules.size()==1,
                 "inactive rule edit does not reconnect or affect subscription A");
@@ -327,6 +353,24 @@ public final class MobileChecks extends Activity {
             ok(app.connected.index.selected("rule").equals(b),"foreground VPN recovers child failure with the same choice");
             ok(app.since==started&&app.down>=8888&&app.up>=555&&app.state.active().staged&&
                 app.connected.index.nodes.containsKey("回环节点 A"),"recovery preserves timer, totals and current revision while an update is pending");
+            OneClash.Readiness w=new OneClash.Readiness();
+            ok(w.due(0)&&!w.observe(0,false)&&!w.due(3900)&&w.due(4000)&&!w.observe(4000,true)&&w.failures==0,
+                "mobile health checks tolerate a transient local timeout");
+            ok(!w.observe(34000,false)&&!w.observe(38000,false)&&!w.observe(100000,false)&&w.failures==1&&
+                !w.observe(104000,false)&&w.observe(108000,false),"wake gaps reset failures and three local misses are required");
+            // Exercise a still-alive child which loses its inbound. Only the
+            // test APK's own emulator session can be targeted here.
+            if(!getPackageName().equals("app.oneclash.sandbox"))throw new AssertionError();
+            Engine running=app.connected;
+            Tunnel owner=app.service;
+            ok(running.ready(),"restarted engine confirms TUN via its authenticated API");
+            java.lang.reflect.Method request=Engine.class.getDeclaredMethod("request",String.class,String.class,org.json.JSONObject.class,int.class);
+            request.setAccessible(true);
+            request.invoke(running,"PATCH","/configs",Util.object("tun",Util.object("enable",false)),3500);
+            ok(running.alive()&&!running.ready(),"simulate live controller with a disabled Android TUN");
+            waitFor(()->app.connected!=running&&app.online(),70);
+            ok(app.connected.ready()&&app.service==owner&&app.since==started&&app.connected.index.selected("rule").equals(b)&&
+                app.state.active().staged,"mobile health check recovers the interface without replacing the service, timer or node");
             app.service.requestStop();
             waitFor(()->app.service==null&&app.connected==null,10);Thread.sleep(3200);
             ok(app.service==null&&app.connected==null&&app.statusMark()==R.drawable.mark_idle,

@@ -47,6 +47,12 @@ internal static partial class Program
             await app.Connect();
             Expect(app.Connected&&app.Catalog.CurrentNode(Routing.Rule)=="标准 B","offline choice applied at connect");
             int mainPid=app.Runtime!.ProcessId;
+            using(File.Open(vault.Data,FileMode.Open,FileAccess.Read,FileShare.None))
+                await Reject(()=>app.Choose(group,"标准 A"),"a failed choice write reports a storage error");
+            Expect(app.Runtime.ProcessId==mainPid && app.Active!.Selection[group]=="标准 B" &&
+                (await app.Runtime.Nodes(Ct)).CurrentNode(Routing.Rule)=="标准 B" &&
+                app.Catalog.CurrentNode(Routing.Rule)=="标准 B" && vault.Load().Active!.Selection[group]=="标准 B",
+                "choice rollback restores the same node in the live core, UI and storage");
             var samplingBefore=(await app.Runtime.Nodes(Ct)).Nodes["标准 A"].Delay;
             await app.TestNodes(["标准 A"]);
             var afterTest=await app.Runtime.Nodes(Ct);
@@ -105,6 +111,7 @@ internal static partial class Program
             Expect(app.Prefs.Port==port&&app.Connected,"conflict does not tear down live core");
             await app.Poll(true);
             Expect(app.History.Count>0,"real traffic snapshot stored");
+            await CheckWake(app,port);
             var id=app.Runtime!.ProcessId;
             using(var child=Process.GetProcessById(id))child.Kill();
             var watch=Stopwatch.StartNew();
@@ -140,6 +147,10 @@ internal static partial class Program
                 "an external change during the reconnect delay prevents proxy takeover");
             await app.Connect();
             internet.Set(new ProxyValues(3,"replacement.invalid:1234","localhost",""));
+            await Reject(()=>app.Customize(app.Prefs with{Bypass="localhost"}),
+                "a pending port or bypass change cannot reclaim another application's system proxy");
+            Expect(internet.Read().Server=="replacement.invalid:1234" && app.Connected,
+                "external proxy is untouched before the next ownership check");
             await app.Poll(false);
             Expect(!app.Connected&&internet.Read().Server=="replacement.invalid:1234","external proxy takeover is respected");
             Expect(!Directory.EnumerateFiles(vault.EngineFolder,"*.yaml",SearchOption.AllDirectories).Any(),"no plaintext runtime YAML created");
