@@ -1,4 +1,5 @@
-// Convert the square master paintings into the app's native Windows resources.
+// Regenerate the app's primary marks or package external square master paintings.
+// Usage: dotnet run --project tools/Art -- --draw assets
 // Usage: dotnet run --project tools/Art -- <artwork> <output directory>
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -49,7 +50,14 @@ static void Pack(string path,Bitmap symbol)
 }
 foreach(string name in new[]{"OneClash","Idle","Linking"})
 {
-    using var symbol=new Bitmap(Path.Combine(args[0],name+".png"));
+    var masters=args[0]=="--draw"?Path.Combine(assets,"masters"):args[0];
+    if(args[0]=="--draw")
+    {
+        Directory.CreateDirectory(masters);
+        using var art=SmallMark.Draw(name,1254);
+        art.Save(Path.Combine(masters,name+".png"),ImageFormat.Png);
+    }
+    using var symbol=new Bitmap(Path.Combine(masters,name+".png"));
     Pack(Path.Combine(assets,name+".ico"),symbol);
     if(name=="OneClash")File.WriteAllBytes(Path.Combine(assets,"mark.png"),Scale(symbol,256));
 }

@@ -1,114 +1,146 @@
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 
-// One pixel on the smallest tray icon is two design units. These independent
-// pen paths give the eyes and cheeks more room than the detailed desktop art.
+// The three faces share a single silhouette. The coordinates in the 1254-unit
+// drawing keep the eyes 284 units apart with their centers at the same height.
+// Only stroke weight and the smallest highlights vary at notification sizes.
 internal static class SmallMark
 {
     internal static Bitmap Draw(string state,int size)
     {
-        var bitmap=new Bitmap(256,256,PixelFormat.Format32bppArgb);
+        int pixels=size<=28?512:1254;
+        var bitmap=new Bitmap(pixels,pixels,PixelFormat.Format32bppArgb);
         using var g=Graphics.FromImage(bitmap);
         g.SmoothingMode=SmoothingMode.AntiAlias;
-        g.ScaleTransform(8,8);
-        bool idle=state=="Idle", waiting=state=="Linking", tiny=size<=20;
-        string ink="#102644",paper="#FFF8E8",coral="#FF7665";
-        string hair=idle?"#93A4DD":waiting?"#FFBD49":"#00C8BC";
-        string light=idle?"#D5D7FF":waiting?"#FFF4A3":"#A7FFDA";
-        const string gold="#FFE17E";
+        g.ScaleTransform(pixels/1254f,pixels/1254f);
+        bool idle=state=="Idle", waiting=state=="Linking", small=size<=28;
+        string ink=idle?"#202D49":waiting?"#293042":"#023940";
+        string hair=idle?"#94A6CD":waiting?"#FFBE56":"#32D1C7";
+        string trim=idle?"#D57289":"#F94D87";
+        const string paper="#FFF5E9", pink="#FF758F";
+        float edge=small?42:28;
         static SolidBrush Paint(string hex)=>new(ColorTranslator.FromHtml(hex));
         static Pen Line(string hex,float weight)=>new(ColorTranslator.FromHtml(hex),weight){
             StartCap=LineCap.Round,EndCap=LineCap.Round,LineJoin=LineJoin.Round};
-        void Shape(GraphicsPath path,string color,float outline=1.1f)
+        void Fill(GraphicsPath path,string color,float width=0)
         {
-            using var fill=Paint(color);
-            g.FillPath(fill,path);
-            if(outline>0){using var pen=Line(ink,outline);g.DrawPath(pen,path);}
+            using var brush=Paint(color);
+            g.FillPath(brush,path);
+            if(width>0){using var stroke=Line(ink,width);g.DrawPath(stroke,path);}
             path.Dispose();
         }
         void Oval(float x,float y,float w,float h,string color)
         {
-            using var fill=Paint(color);
-            g.FillEllipse(fill,x-w/2,y-h/2,w,h);
+            using var brush=Paint(color);
+            g.FillEllipse(brush,x-w/2,y-h/2,w,h);
         }
-        void Stroke(string color,float w,params PointF[] points)
+        void Pair(Action draw)
         {
-            using var p=Line(color,w);
-            g.DrawLines(p,points);
+            draw();
+            var saved=g.Save();
+            g.TranslateTransform(1254,0);g.ScaleTransform(-1,1);
+            draw();g.Restore(saved);
         }
-        void Arc(string color,float w,PointF a,PointF b,PointF c,PointF d)
-        {
-            using var p=Line(color,w);
-            g.DrawBezier(p,a,b,c,d);
-        }
-        void Sides(Action<bool> draw)
-        {
-            draw(false);
-            var save=g.Save();
-            g.TranslateTransform(32,0);g.ScaleTransform(-1,1);
-            draw(true);g.Restore(save);
-        }
-        Sides(_=>{
-            var tail=new GraphicsPath();
-            tail.AddBezier(8,6,3,-1,-6,31,12,30);
-            tail.AddBezier(12,30,4,25,5,17,10,11);
-            tail.CloseFigure();
-            Shape(tail,hair);
-            if(!tiny)Arc(light,1,new(3,13),new(3,12),new(4,10),new(4.5f,9));
-            Arc(ink,2.2f,new(11,2),new(13,1),new(15,2),new(16,5));
+
+        // Paired curls, rectangular clips and the two ear cups.
+        Pair(()=>{
+            var curl=new GraphicsPath();
+            curl.AddBezier(255,344,100,348,27,542,38,742);
+            curl.AddBezier(38,742,48,983,161,1170,341,1152);
+            curl.AddBezier(341,1152,402,1147,425,1081,392,1046);
+            curl.AddBezier(392,1046,387,1041,378,1042,375,1050);
+            curl.AddBezier(375,1050,351,1094,275,1085,275,971);
+            curl.AddBezier(275,971,275,806,393,667,386,488);
+            curl.CloseFigure();Fill(curl,hair,edge);
+            var clip=new GraphicsPath();
+            clip.AddBezier(253,245,260,230,273,223,292,228);
+            clip.AddLine(292,228,373,249);
+            clip.AddBezier(373,249,395,255,403,276,392,303);
+            clip.AddLine(392,303,251,612);
+            clip.AddLine(251,612,153,531);
+            clip.AddBezier(153,531,141,519,141,504,149,487);
+            clip.CloseFigure();Fill(clip,ink);
+            var stripe=new GraphicsPath();
+            stripe.AddPolygon([new Point(297,261),new Point(350,274),new Point(231,550),new Point(186,518)]);
+            Fill(stripe,trim);
+            var ear=new GraphicsPath();
+            ear.AddBezier(258,661,217,685,217,871,264,915);
+            ear.AddBezier(264,915,288,939,384,934,424,914);
+            ear.AddLine(424,914,436,691);
+            ear.CloseFigure();Fill(ear,ink);
+            var accent=new GraphicsPath();
+            accent.AddBezier(270,733,266,813,276,883,297,890);
+            accent.AddLine(297,890,358,891);
+            accent.AddLine(358,891,327,741);
+            accent.CloseFigure();Fill(accent,trim);
         });
+
         var face=new GraphicsPath();
-        face.AddEllipse(5.35f,6,21.3f,22);
-        Shape(face,paper,1.4f);
+        face.AddBezier(344,781,344,625,433,417,627,417);
+        face.AddBezier(627,417,821,417,910,625,910,781);
+        face.AddBezier(910,781,910,949,787,1048,627,1048);
+        face.AddBezier(627,1048,467,1048,344,949,344,781);
+        face.CloseFigure();Fill(face,paper,edge+5);
+
+        // Keep the hair and top curl in one continuous hand-inked contour.
         var fringe=new GraphicsPath();
-        fringe.AddBezier(5,20,2,8,9,4,16,4);
-        fringe.AddBezier(16,4,26,3,27.8f,11,27,19.5f);
-        fringe.AddLine(27,19.5f,24.8f,14);
-        fringe.AddBezier(24.8f,14,22,14,19.5f,11,18,10);
-        fringe.AddLine(18,10,18,16);
-        fringe.AddBezier(18,16,15,15,13.7f,12,13,10);
-        fringe.AddBezier(13,10,10,14,9,14,8,14);
-        fringe.CloseFigure();
-        Shape(fringe,hair,1.1f);
-        Sides(_=>{
-            Stroke(ink,3.9f,new(7.1f,9.4f),new(9.4f,4));
-            Stroke(coral,1.8f,new(7.1f,9.4f),new(9.4f,4));
+        fringe.AddBezier(504,284,393,230,487,94,614,90);
+        fringe.AddBezier(614,90,677,87,708,112,711,135);
+        fringe.AddBezier(711,135,714,147,706,152,695,151);
+        fringe.AddBezier(695,151,591,139,546,222,599,261);
+        fringe.AddBezier(599,261,855,240,1006,456,1014,668);
+        fringe.AddBezier(1014,668,1017,755,1004,818,958,803);
+        fringe.AddBezier(958,803,875,773,761,661,711,526);
+        fringe.AddBezier(711,526,686,594,673,680,683,751);
+        fringe.AddBezier(683,751,685,772,677,777,662,775);
+        fringe.AddBezier(662,775,599,763,515,649,504,508);
+        fringe.AddBezier(504,508,421,609,362,739,373,809);
+        fringe.AddBezier(373,809,377,829,369,835,349,830);
+        fringe.AddBezier(349,830,254,804,218,755,228,638);
+        fringe.AddBezier(228,638,255,456,365,325,504,284);
+        fringe.CloseFigure();Fill(fringe,hair,edge);
+
+        Pair(()=>{
+            if(idle)
+            {
+                using var p=Line(ink,small?62:33);
+                g.DrawBezier(p,430,779,444,842,530,842,540,779);
+            }
+            else if(waiting)
+            {
+                using var p=Line(ink,small?55:34);
+                g.DrawLines(p,new Point[]{new(443,735),new(533,782),new(443,831)});
+            }
+            else Oval(485,783,small?127:105,small?173:150,ink);
+            Oval(443,883,small?86:79,small?48:43,pink);
         });
-        if(!tiny)
-        {
-            Arc(light,1.15f,new(11.7f,8),new(12.5f,7),new(13.7f,6.8f),new(14.2f,6.7f));
-            Sides(_=>Stroke(coral,1.2f,new(8.3f,21.4f),new(9.5f,21.1f)));
-        }
         if(idle)
         {
-            Oval(22.2f,10,4.9f,4.9f,ink);
-            Oval(22.2f,10,3.6f,3.6f,gold);
-            Oval(21.1f,9.1f,3.3f,3.3f,hair);
-            Sides(_=>Arc(ink,tiny?2.1f:1.65f,new(9.1f,17.6f),new(10.2f,19.9f),new(12.2f,19.9f),new(13.3f,17.7f)));
-            Arc(ink,1.2f,new(14.7f,22.2f),new(15.5f,23),new(16.3f,23),new(17.2f,22.2f));
+            using var mouth=Line(ink,small?36:18);
+            g.DrawBezier(mouth,589,902,604,927,650,927,665,902);
         }
         else if(waiting)
         {
-            Stroke("#E54423",1.75f,new(22,7.5f),new(20.6f,10.1f),new(23.4f,9.8f),new(21.6f,12.4f));
-            Sides(_=>Stroke(ink,1.85f,new(9.7f,16.4f),new(13,18.3f),new(9.7f,20.3f)));
-            Oval(16,22.6f,2.5f,2.5f,ink);
+            Oval(627,912,small?91:69,small?97:76,pink);
         }
         else
         {
-            var star=new GraphicsPath();
-            star.AddPolygon(new PointF[]{new(22,7.1f),new(23,8.8f),new(25,9),new(23.4f,10.5f),new(23.7f,12.4f),
-                new(22,11.5f),new(20.3f,12.4f),new(20.6f,10.5f),new(19,9),new(21,8.8f)});
-            Shape(star,gold,.65f);
-            Sides(_=>{
-                Oval(11.7f,18.25f,3.3f,5.5f,ink);
-                if(!tiny)Oval(12,17,1.35f,1.55f,"#FFFFFF");
-            });
-            var mouth=new GraphicsPath();
-            mouth.AddBezier(13.9f,21.3f,14.3f,25.4f,17.8f,25.4f,18.1f,21.3f);
-            mouth.CloseFigure();Shape(mouth,coral,.85f);
+            if(size>16)
+            {
+                int dot=small?50:35;
+                Oval(493,744,dot,dot,"#FFFFFF");
+                Oval(777,744,dot,dot,"#FFFFFF");
+            }
+            var smile=new GraphicsPath();
+            smile.AddBezier(568,886,566,877,571,873,581,873);
+            smile.AddLine(581,873,673,873);
+            smile.AddBezier(673,873,683,873,688,877,686,886);
+            smile.AddBezier(686,886,672,977,582,977,568,886);
+            smile.CloseFigure();Fill(smile,pink);
         }
-        Arc(ink,1.4f,new(5.8f,20),new(6,23),new(8.7f,24.4f),new(10.4f,24.2f));
-        Oval(10.7f,24.2f,3.4f,2.1f,ink);
+        using var boom=Line(ink,small?44:25);
+        g.DrawBezier(boom,341,849,343,918,401,947,491,939);
+        Oval(500,937,86,small?60:55,ink);
         return bitmap;
     }
 }

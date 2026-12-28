@@ -34,9 +34,9 @@ internal static partial class TunService
     }
     public static bool Installed=>string.Equals(RegisteredPath,ImagePath(Sid),StringComparison.OrdinalIgnoreCase);
     public static bool Conflict=>RegisteredPath is {} path && !path.Equals(ImagePath(Sid),StringComparison.OrdinalIgnoreCase);
-    // The 1.2.2 artwork refresh still uses the v1 pipe. Embedded
+    // The icon refresh still uses the v1 pipe. Embedded
     // Mihomo build and ACLs are unchanged. Do not force a service reinstall.
-    internal static bool CompatibleHost(string? version)=>version==ProductInfo.Version+".0"||version is "1.1.0.0" or "1.2.0.0" or "1.2.1.0";
+    internal static bool CompatibleHost(string? version)=>version==ProductInfo.Version+".0"||version is "1.1.0.0" or "1.2.0.0" or "1.2.1.0" or "1.2.2.0";
     public static bool Ready
     {
         get
