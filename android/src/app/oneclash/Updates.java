@@ -27,6 +27,10 @@ final class Updates {
             this.envelope=envelope;
             version=v;notes=n;name=f;hash=sha;size=length;
         }
+        boolean matches(Pending local){
+            return local!=null&&version.equals(local.release.version)&&hash.equalsIgnoreCase(local.release.hash)
+                &&local.file.isFile()&&local.file.length()==size;
+        }
         boolean newer(Context c){return code(version)>code(Util.version(c));}
         String currentNotice(Context c){
             String current=Util.version(c);
@@ -139,7 +143,7 @@ final class Updates {
         File part=File.createTempFile("oc-update-",".part.apk",app.getCacheDir());
         try{
             UpdateTransfer.receive(offset->open(url,"OneClash-Android",true,offset,null,call),
-                part,release.size,call,pct->{app.downloadPercent=pct;app.tick();});
+                part,release.size,call,(count,retry)->app.transferProgress(count,release.size,retry));
             check(app,release,part);call.check();
             replace(part,f);remember(app,release);
             return f;

@@ -127,13 +127,12 @@ public final class MainActivity extends Activity implements OneClash.Events {
         if(foreground)Toast.makeText(this,message,Toast.LENGTH_SHORT).show();
     }
     @Override public void checked(Updates.Release release){
-        if(!foreground)return;
+        if(!foreground||app.offer!=release||app.download!=null||app.installing)return;
         if(page!=4||dialogs.visible!=null&&dialogs.visible.isShowing()){
             notice("发现 OneClash "+release.version+"，可在设置中查看");return;
         }
         Updates.Pending local=app.pending;
-        if(local!=null&&release.version.equals(local.release.version)&&
-            release.hash.equalsIgnoreCase(local.release.hash)&&local.file.isFile()){
+        if(release.matches(local)){
             ready(local);return;
         }
         dialogs.confirm("发现 OneClash "+release.version,release.notes+"\n\n签名已验证 · "+size(release.size),"下载更新",()->{
@@ -302,11 +301,17 @@ public final class MainActivity extends Activity implements OneClash.Events {
         // Keep the cancel action reachable even with Settings scrolled to the bottom.
         Util.Request transfer=app.download;
         Updates.Pending update=app.pending;
+        Updates.Release offer=app.offer;
         downloadInfo=null;
         if(transfer!=null){
             LinearLayout bar=ui.col();ui.pad(bar,margin,0,margin,10);
             downloadInfo=ui.chip(app.downloadStatus(),ui.accent,ui.mint);
-            ui.add(bar,ui.click(downloadInfo,()->app.stopUpdate(transfer),app.downloadPercent<0?"取消检查更新":"取消下载更新"),MATCH,40);
+            ui.add(bar,ui.click(downloadInfo,()->app.stopUpdate(transfer),app.checkingUpdate?"取消检查更新":"取消下载更新"),MATCH,40);
+            ui.put(content,bar,0);
+        }else if(page==4&&offer!=null&&!app.installing&&!offer.matches(update)){
+            LinearLayout bar=ui.col();ui.pad(bar,margin,0,margin,10);
+            TextView view=ui.chip("发现新版  "+offer.version+"    ·    查看更新",ui.accent,ui.mint);
+            ui.add(bar,ui.click(view,()->checked(offer),"查看更新"),MATCH,40);
             ui.put(content,bar,0);
         }else if(page==4&&update!=null&&!app.installing&&update.file.isFile()){
             LinearLayout bar=ui.col();ui.pad(bar,margin,0,margin,10);

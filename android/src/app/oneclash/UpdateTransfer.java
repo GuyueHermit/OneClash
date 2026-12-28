@@ -2,7 +2,6 @@ package app.oneclash;
 
 import java.io.*;
 import java.net.HttpURLConnection;
-import java.util.function.IntConsumer;
 import javax.net.ssl.SSLHandshakeException;
 import javax.net.ssl.SSLPeerUnverifiedException;
 import static app.oneclash.Util.*;
@@ -40,12 +39,17 @@ final class UpdateTransfer {
             for(int i=0;i<(4<<attempt);i++){call.check();Thread.sleep(100);}
         }
     }
-    static void receive(Source source,File temp,long expected,Request call,IntConsumer progress)throws Exception{
+    interface Progress {void report(long received,int retry);}
+    static String status(long count,long total,int retry){
+        if(retry>0)return "正在重试 "+retry+"/3  ·  已下载 "+size(count);
+        if(count>=total)return "正在校验更新包";
+        return "下载 "+(count*100/total)+"%  ·  "+size(count)+" / "+size(total);
+    }
+    static void receive(Source source,File temp,long expected,Request call,Progress progress)throws Exception{
         if(expected<1||expected>200L*1024*1024)throw new Problem("文件大小异常");
         try(RandomAccessFile output=new RandomAccessFile(temp,"rw")){
             output.setLength(0);
             byte[] buffer=new byte[65536];
-            int last=-1;
             for(int attempt=0;;attempt++){
                 call.check();
                 long offset=output.length();
@@ -62,6 +66,8 @@ final class UpdateTransfer {
                     long length=c.getContentLengthLong();
                     if(length>=0&&length!=expected-offset)throw new Problem("更新包长度不符");
                     output.seek(offset);
+                    progress.report(offset,0);
+                    long last=0;
                     try(InputStream input=c.getInputStream()){
                         for(int n;(n=input.read(buffer))!=-1;){
                             call.check();
@@ -69,8 +75,10 @@ final class UpdateTransfer {
                             try{output.write(buffer,0,n);}
                             catch(IOException e){throw new Problem("无法保存更新，请检查可用空间");}
                             offset+=n;
-                            int pct=(int)Math.min(99,offset*100/expected);
-                            if(pct!=last){last=pct;progress.accept(pct);}
+                            long now=System.nanoTime();
+                            if(last==0||now-last>=500_000_000L||offset==expected){
+                                last=now;progress.report(offset,0);
+                            }
                         }
                     }
                     if(offset!=expected)throw new EOFException();
@@ -79,6 +87,7 @@ final class UpdateTransfer {
                 catch(IOException e){
                     call.check();
                     if(attempt>=3||output.length()>=expected)throw new Problem("下载中断，请检查网络后重试");
+                    progress.report(output.length(),attempt+1);
                 }finally{if(c!=null)c.disconnect();}
                 for(int i=0;i<(5<<attempt);i++){call.check();Thread.sleep(100);}
             }

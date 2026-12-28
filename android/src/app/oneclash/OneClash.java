@@ -44,34 +44,51 @@ public final class OneClash extends Application {
     volatile Updates.Pending pending;
     volatile boolean restoring=true,installing;
     volatile Request download;
-    volatile int downloadPercent;
+    volatile boolean checkingUpdate;
+    volatile String transferText="";
+    // A verified offer belongs to this application session, not a particular
+    // Activity. A rotation or a trip to another app must not discard it.
+    volatile Updates.Release offer;
+    void rememberOffer(Updates.Release release){
+        offer=release.newer(this)?release:null;
+    }
+    void transferProgress(long count,long size,int retry){
+        transferText=UpdateTransfer.status(count,size,retry);
+        tick();
+    }
     private final ExecutorService updater=Executors.newSingleThreadExecutor();
     synchronized void checkUpdate(){
         if(installing){notice("更新包正在交给系统安装");return;}
-        if(download!=null){notice(downloadPercent<0?"正在检查更新":"已经在下载更新");return;}
-        Request request=new Request();downloadPercent=-1;download=request;change();
+        if(download!=null){notice(checkingUpdate?"正在检查更新":"已经在下载更新");return;}
+        Request request=new Request();checkingUpdate=true;download=request;change();
         updater.execute(()->{
             ScheduledFuture<?> deadline=watch.schedule(request::stop,45,TimeUnit.SECONDS);
+            Updates.Release release;
             try{
-                Updates.Release release=Updates.latest(this,request);
+                release=Updates.latest(this,request);
                 request.check();
-                if(!release.newer(this))notice(release.currentNotice(this));
-                else main.post(()->{if(screen!=null&&!request.stopped())screen.checked(release);});
+                rememberOffer(release);
+                if(offer==null)notice(release.currentNotice(this));
             }catch(Exception e){
                 notice(!request.stopped()?problem(e):deadline.isDone()?"检查更新超时，请检查网络后重试":"已取消检查更新");
+                return;
             }finally{deadline.cancel(false);download=null;change();}
+            main.post(()->{
+                if(screen!=null&&offer==release&&download==null&&!request.stopped())screen.checked(release);
+            });
         });
     }
     synchronized void getUpdate(Updates.Release release){
         if(installing||download!=null){notice("正在处理上一项更新");return;}
-        Request request=new Request();downloadPercent=0;download=request;change();
+        if(offer!=release){notice("更新信息已改变，请返回设置查看");return;}
+        Request request=new Request();checkingUpdate=false;transferText="正在准备下载";download=request;change();
         updater.execute(()->{
             try{
                 File file=Updates.download(this,release,request);
                 // Once the verified file replaces the old one, publish both
                 // fields together, even if a late tap cancelled the dialog.
                 Updates.Pending update=new Updates.Pending(release,file);
-                pending=update;
+                pending=update;offer=null;
                 main.post(()->{if(screen!=null&&pending==update&&!request.stopped())screen.ready(update);});
             }catch(Exception e){notice(request.stopped()?"已取消下载":problem(e));}
             finally{download=null;change();}
@@ -93,8 +110,9 @@ public final class OneClash extends Application {
     void stopUpdate(Request request){if(request!=null&&download==request){request.stop();tick();}}
     String downloadStatus(){
         Request request=download;
-        if(request!=null&&downloadPercent<0)return request.stopped()?"正在取消检查…":"正在检查软件更新    ·    点此取消";
-        return request==null?"":request.stopped()?"正在取消下载…":"正在下载更新  "+downloadPercent+"%    ·    点此取消";
+        if(request==null)return "";
+        if(checkingUpdate)return request.stopped()?"正在取消检查…":"正在检查软件更新    ·    点此取消";
+        return request.stopped()?"正在取消下载…":transferText+"   ·   取消";
     }
     @Override public void onCreate(){
         super.onCreate();store=new Store(this);

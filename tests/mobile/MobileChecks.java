@@ -204,23 +204,36 @@ public final class MobileChecks extends Activity {
         }finally{metadata.delete();apk.delete();temp.delete();dir.delete();}
     }
     private void transferChecks()throws Exception{
+        ok(UpdateTransfer.status(6,16,1).contains("1/3")&&UpdateTransfer.status(6,16,1).contains("6 B")
+            &&UpdateTransfer.status(6,16,0).contains("37%")&&UpdateTransfer.status(16,16,0).contains("校验"),
+            "update progress distinguishes a retry, a transfer and verification");
+        Updates.Release next=new Updates.Release("99.0.0","","next.apk","123",16);
+        app.rememberOffer(next);
+        ok(app.offer==next&&!next.matches(null),"new release is retained while the activity is absent");
+        app.rememberOffer(new Updates.Release(Util.version(app),"","current.apk","123",16));
+        ok(app.offer==null,"a verified current release clears an obsolete offer");
         java.io.File part=java.io.File.createTempFile("receive-",".part",app.getCacheDir());
         try{
             for(String variant:new String[]{"resume","restart","mismatch"}){
                 Util.Request request=new Util.Request();
                 List<Long> offsets=new ArrayList<>();boolean rejected=false;
+                List<String> reports=new ArrayList<>();
                 try{
                     UpdateTransfer.receive(offset->{
                         offsets.add(offset);
                         return Util.open(origin+"download-"+variant,"OneClash-Tests",false,offset,null,request);
-                    },part,16,request,p->{});
+                    },part,16,request,(count,retry)->reports.add(count+":"+retry));
                 }catch(Util.Problem e){rejected=e.getMessage().contains("续传范围");}
                 ok(offsets.equals(Arrays.asList(0L,6L))&&("mismatch".equals(variant)?rejected:
                     !rejected&&Util.text(java.nio.file.Files.readAllBytes(part.toPath())).equals("0123456789abcdef")),
                     "verified transfer offsets and content on "+variant);
+                int retry=reports.indexOf("6:1");
+                ok(retry>=0&&(rejected?reports.size()==retry+1:
+                    reports.get(retry+1).equals("restart".equals(variant)?"0:0":"6:0")&&reports.get(reports.size()-1).equals("16:0")),
+                    "retry progress follows the actual saved offset on "+variant);
             }
             Util.Request stop=new Util.Request();stop.stop();
-            try{UpdateTransfer.receive(offset->{throw new AssertionError("request after cancel");},part,16,stop,p->{});
+            try{UpdateTransfer.receive(offset->{throw new AssertionError("request after cancel");},part,16,stop,(count,retry)->{});
                 throw new AssertionError("cancel ignored");}
             catch(java.io.InterruptedIOException expected){ok(true,"cancelled update opens no additional connection");}
         }finally{part.delete();}

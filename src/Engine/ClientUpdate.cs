@@ -18,7 +18,7 @@ internal static partial class ClientUpdate
     internal const string Variant=ProductInfo.Rid+"-setup";
     internal const string Label="安装版";
     internal const int Limit=65536;
-    static readonly HttpClient Http=new(new SocketsHttpHandler{UseCookies=false,MaxAutomaticRedirections=5,
+    static readonly HttpClient Http=new(new SocketsHttpHandler{ConnectCallback=ControlConnection.Open,UseCookies=false,MaxAutomaticRedirections=5,
         ConnectTimeout=TimeSpan.FromSeconds(18),PooledConnectionLifetime=TimeSpan.FromMinutes(3)})
     {Timeout=TimeSpan.FromSeconds(40),DefaultRequestHeaders={ {"User-Agent","OneClash/"+ProductInfo.Version} }};
     internal static string PublicKey()

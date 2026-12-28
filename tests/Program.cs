@@ -80,6 +80,7 @@ internal static partial class Program
                 CheckTunnel(vault).GetAwaiter().GetResult();
                 Console.WriteLine($"PASS {passed} service checks");return 0;
             }
+            CheckControlConnections().GetAwaiter().GetResult();
             CheckDesktop(vault);
             if(args is ["--desktop"])
             {

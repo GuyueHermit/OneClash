@@ -8,7 +8,7 @@ internal static class SubscriptionSource
     private static readonly HttpClient Direct = NewClient(false);
     private static readonly HttpClient SystemClient = NewClient(true);
     private static HttpClient NewClient(bool useProxy) => new(new SocketsHttpHandler{
-        UseProxy=useProxy, AllowAutoRedirect=true, MaxAutomaticRedirections=5, UseCookies=false,
+        ConnectCallback=ControlConnection.Open, UseProxy=useProxy, AllowAutoRedirect=true, MaxAutomaticRedirections=5, UseCookies=false,
         AutomaticDecompression=DecompressionMethods.All, ConnectTimeout=TimeSpan.FromSeconds(12),
         PooledConnectionLifetime=TimeSpan.FromMinutes(2)
     }) { Timeout=TimeSpan.FromSeconds(40),MaxResponseContentBufferSize=Limit };

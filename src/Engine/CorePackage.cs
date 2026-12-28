@@ -61,7 +61,7 @@ internal sealed class CorePackage(Vault vault)
 
     static HttpClient GitHub()
     {
-        var http=new HttpClient(new SocketsHttpHandler{UseCookies=false,ConnectTimeout=TimeSpan.FromSeconds(15),AutomaticDecompression=DecompressionMethods.All})
+        var http=new HttpClient(new SocketsHttpHandler{ConnectCallback=ControlConnection.Open,UseCookies=false,ConnectTimeout=TimeSpan.FromSeconds(15),AutomaticDecompression=DecompressionMethods.All})
             { Timeout=TimeSpan.FromMinutes(5),MaxResponseContentBufferSize=3*1024*1024 };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("OneClash/"+ProductInfo.Version);
         return http;
