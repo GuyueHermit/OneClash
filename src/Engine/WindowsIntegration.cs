@@ -200,6 +200,8 @@ internal sealed class InternetOptions : IProxyBackend
     }
 }
 
+internal sealed class ProxyChangedException() : Exception("系统代理已在其他应用中修改，已取消连接并保留当前设置。");
+
 internal sealed class ProxyLease(Vault vault,IProxyBackend backend,bool watch)
 {
     private sealed record Snapshot(ProxyValues Before, ProxyValues Applied, string Id);
@@ -208,15 +210,19 @@ internal sealed class ProxyLease(Vault vault,IProxyBackend backend,bool watch)
     static string GuardEvent(string id)=>@"Local\OneClash.Proxy."+id;
     public bool Active => _id!=null;
     ProxyValues? _applied;
+    public ProxyValues? Previous { get; private set; }
     public bool OwnsCurrent()=>_applied!=null && Matches(backend.Read(),_applied);
-    public bool HasExternalProxy
+    public ProxyValues Current()=>backend.Read();
+    public bool HasExternalProxy=>(Current().Flags&6)!=0;
+    public void CheckUnchanged(ProxyValues? expected)
     {
-        get { var state=backend.Read(); return (state.Flags & 6)!=0; }
+        if(expected!=null && backend.Read()!=expected)throw new ProxyChangedException();
     }
-    public void Apply(int port,string bypass)
+    public void Apply(int port,string bypass,ProxyValues? expected=null)
     {
         if(File.Exists(vault.CrashRecord)) Restore();
         var before=backend.Read();
+        if(expected!=null && before!=expected)throw new ProxyChangedException();
         var desired=new ProxyValues(3,"127.0.0.1:"+port,bypass,"");
         _id=Guid.NewGuid().ToString("N");
         Vault.Write(vault.CrashRecord,new Snapshot(before,desired,_id));
@@ -229,6 +235,7 @@ internal sealed class ProxyLease(Vault vault,IProxyBackend backend,bool watch)
                     Arguments=$"--proxy-guard {Environment.ProcessId} {_id}",UseShellExecute=false,CreateNoWindow=true
                 }) ?? throw new UserError("无法启动系统代理恢复助手。");
             }
+            CheckUnchanged(expected);
             backend.Set(desired);
             var actual=backend.Read();
             if(!actual.Enabled || actual.Server!=desired.Server || (actual.Flags&12)!=0)
@@ -236,7 +243,7 @@ internal sealed class ProxyLease(Vault vault,IProxyBackend backend,bool watch)
                 if(actual.Server==desired.Server) backend.Set(before);
                 throw new UserError("代理设置已被 Windows 策略或其他应用接管。");
             }
-            _applied=actual;
+            _applied=actual;Previous=before;
             if(actual!=desired) Vault.Write(vault.CrashRecord,new Snapshot(before,actual,_id));
         }
         catch { Restore();throw; }
@@ -260,7 +267,7 @@ internal sealed class ProxyLease(Vault vault,IProxyBackend backend,bool watch)
         }
         finally
         {
-            _stop?.Set();_stop?.Dispose();_stop=null;_id=null;_applied=null;
+            _stop?.Set();_stop?.Dispose();_stop=null;_id=null;_applied=null;Previous=null;
             mutex.ReleaseMutex();
         }
     }

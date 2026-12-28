@@ -14,22 +14,22 @@ internal static class ShortcutMap
 {
     const string Common="常用操作",Nav="页面导航",More="代理与工具";
     internal static readonly ShortcutSpec[] Specs=[
-        new(ShortcutAction.Palette,"快捷操作",Common,new(Key.K,ModifierKeys.Control)),
-        new(ShortcutAction.Toggle,"连接或断开",Common,new(Key.T,ModifierKeys.Control)),
-        new(ShortcutAction.Add,"添加订阅",Common,new(Key.N,ModifierKeys.Control)),
-        new(ShortcutAction.Import,"导入本地文件",Common,new(Key.O,ModifierKeys.Control)),
-        new(ShortcutAction.Test,"批量测速",Common,new(Key.F5),Section.Nodes),
-        new(ShortcutAction.Refresh,"更新全部订阅",Common,new(Key.F5),Section.Profiles),
-        new(ShortcutAction.Cancel,"关闭弹窗或取消任务",Common,new(Key.Escape)),
-        new(ShortcutAction.Quit,"完全退出",Common,new(Key.Q,ModifierKeys.Control)),
-        new(ShortcutAction.Home,"概览",Nav,new(Key.D1,ModifierKeys.Control)),
-        new(ShortcutAction.Nodes,"代理节点",Nav,new(Key.D2,ModifierKeys.Control)),
-        new(ShortcutAction.Profiles,"订阅管理",Nav,new(Key.D3,ModifierKeys.Control)),
-        new(ShortcutAction.Flows,"连接",Nav,new(Key.D4,ModifierKeys.Control)),
-        new(ShortcutAction.Rules,"规则",Nav,new(Key.D5,ModifierKeys.Control)),
-        new(ShortcutAction.Logs,"日志",Nav,new(Key.D6,ModifierKeys.Control)),
-        new(ShortcutAction.Settings,"设置",Nav,new(Key.D7,ModifierKeys.Control)),
-        new(ShortcutAction.AlternateSettings,"设置 · 备用快捷键",Nav,new(Key.OemComma,ModifierKeys.Control)),
+        new(ShortcutAction.Toggle,"连接或断开",Common,new(Key.V,Alt,true)),
+        new(ShortcutAction.Palette,"快捷操作",Common),
+        new(ShortcutAction.Add,"添加订阅",Common),
+        new(ShortcutAction.Import,"导入本地文件",Common),
+        new(ShortcutAction.Test,"批量测速",Common,OnlyIn:Section.Nodes),
+        new(ShortcutAction.Refresh,"更新全部订阅",Common,OnlyIn:Section.Profiles),
+        new(ShortcutAction.Cancel,"关闭弹窗或取消任务",Common),
+        new(ShortcutAction.Quit,"完全退出",Common),
+        new(ShortcutAction.Home,"概览",Nav),
+        new(ShortcutAction.Nodes,"代理节点",Nav),
+        new(ShortcutAction.Profiles,"订阅管理",Nav),
+        new(ShortcutAction.Flows,"连接",Nav),
+        new(ShortcutAction.Rules,"规则",Nav),
+        new(ShortcutAction.Logs,"日志",Nav),
+        new(ShortcutAction.Settings,"设置",Nav),
+        new(ShortcutAction.AlternateSettings,"设置 · 备用快捷键",Nav),
         new(ShortcutAction.Rule,"规则模式",More),
         new(ShortcutAction.Global,"全局模式",More),
         new(ShortcutAction.Direct,"直连模式",More),
@@ -50,13 +50,21 @@ internal static class ShortcutMap
     {
         Transport.SystemProxy=>ShortcutAction.SystemProxy,Transport.Tun=>ShortcutAction.Tun,_=>ShortcutAction.Local
     };
-    internal static ShortcutKey Lookup(IReadOnlyDictionary<string,ShortcutKey> table,ShortcutAction action)=>
-        table.TryGetValue(action.ToString(),out var value)?value:Definitions[action].Default;
+    internal static ShortcutKey Lookup(IReadOnlyDictionary<string,ShortcutKey> table,ShortcutAction action)
+    {
+        if(table.TryGetValue(action.ToString(),out var value))return value;
+        var fallback=Definitions[action].Default;
+        // A pre-global profile may already use Alt+V for another command.
+        if(fallback.Key!=Key.None&&table.Values.Any(other=>SameChord(other,fallback)))return default;
+        return fallback;
+    }
+    internal static bool SameChord(ShortcutKey a,ShortcutKey b)=>a.Key==b.Key&&a.Modifiers==b.Modifiers;
     internal static bool IsModifier(Key key)=>key is Key.LeftAlt or Key.RightAlt or Key.LeftCtrl or Key.RightCtrl
         or Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin;
     internal static bool Valid(ShortcutKey input,ShortcutAction action)
     {
-        var (k,m)=input;
+        var (k,m,global)=input;
+        if(global&&k is Key.F12 or Key.Escape)return false;
         if((m&~(ModifierKeys.Control|Shift|Alt))!=0)return false;
         if(k==Key.Escape)return action==ShortcutAction.Cancel&&m==None;
         if(m==Alt&&k==Key.F4)return false;
@@ -73,7 +81,7 @@ internal static class ShortcutMap
     }
     internal static string Label(ShortcutKey binding)
     {
-        var (key,mods)=binding;
+        var (key,mods,_)=binding;
         if(key==Key.None)return "";
         var parts=new List<string>(4);
         if(mods.HasFlag(ModifierKeys.Control))parts.Add("Ctrl");
@@ -91,13 +99,23 @@ internal static class ShortcutMap
     {
         if(key.Key==Key.None)return null;
         var page=Definitions[command].OnlyIn;
-        return Specs.FirstOrDefault(s=>s.Action!=command&&(s.OnlyIn==null||page==null||s.OnlyIn==page)&&Lookup(table,s.Action)==key);
+        foreach(var spec in Specs)
+        {
+            if(spec.Action==command)continue;
+            var other=Lookup(table,spec.Action);
+            if(SameChord(other,key)&&(other.Global||key.Global||spec.OnlyIn==null||page==null||spec.OnlyIn==page))return spec;
+        }
+        return null;
     }
     internal static ShortcutAction? Resolve(IReadOnlyDictionary<string,ShortcutKey> table,ShortcutKey key,Section page)
     {
         if(key.Key==Key.None||IsModifier(key.Key))return null;
         foreach(var item in Specs)
-            if((item.OnlyIn==null||item.OnlyIn==page)&&Lookup(table,item.Action)==key&&Valid(key,item.Action))return item.Action;
+        {
+            var binding=Lookup(table,item.Action);
+            if((binding.Global||item.OnlyIn==null||item.OnlyIn==page)&&SameChord(binding,key)&&Valid(binding,item.Action))
+                return item.Action;
+        }
         return null;
     }
 }

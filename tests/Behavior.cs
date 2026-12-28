@@ -42,6 +42,8 @@ internal static partial class Program
             Expect(app.Active!.Selection[group]=="标准 B"&&app.Active.Stars.Contains("标准 B"),"offline group selection and favorite");
             await app.TestNodes(["标准 A","标准 B"]);
             Expect(app.Tested==2&&app.Latencies.Values.All(d=>d>0)&&app.Probing&&internet.Read()==original,"batch latency tests leave network untouched");
+            await Reject(()=>app.ConnectAutomatically(),"silent start does not replace another application’s proxy or PAC");
+            Expect(internet.Read()==original&&!app.Connected,"deferred auto-connect leaves the system backend unchanged");
             await app.Connect();
             Expect(app.Connected&&app.Catalog.CurrentNode(Routing.Rule)=="标准 B","offline choice applied at connect");
             int mainPid=app.Runtime!.ProcessId;
@@ -91,6 +93,11 @@ internal static partial class Program
             server.Body="proxies:\n  - name: missing-type";
             await Reject(()=>app.Refresh(profile.Id,true),"invalid remote update reported");
             Expect(app.Active!.Error.Length>0 && old!.Body==app.Active.Body && app.Connected, "failed subscription leaves good version running");
+            var report=await LocalReport.Inspect(app,false,Ct);
+            Expect(report.Text.Contains("上次更新失败")&&report.Text.Contains("存在冲突")&&report.Text.Contains("认证正常")&&
+                !new[]{app.Active!.Title,app.Active.Url,"never-print-me","127.0.0.1","标准 B","example.org","503",vault.Root}.Any(report.Text.Contains),
+                "diagnostics contain actionable statuses but no subscription, error detail, endpoint, label, rule or path");
+            await CheckRefresh(app,server,old!,liveId);
             Expect(!app.Log.Read().Any(x=>x.Message.Contains("never-print-me")),"subscription secrets not logged");
             await app.Customize(app.Prefs with{Transport=Transport.Local});
             Expect(app.Connected&&internet.Read()==original,"switch to local transport restores previous proxy");
@@ -122,6 +129,15 @@ internal static partial class Program
             await app.Merge(backup);
             Expect(app.Active?.Id!=profile.Id&&app.Active!.Stars.Contains("标准 B")&&app.Active.Overrides.Count==1&&app.Active.Selection[group]=="标准 B","merge restores favorites and policies with fresh profile ID");
             await app.Customize(app.Prefs with{Transport=Transport.SystemProxy,TestUrl=server.Url+"/delay"});
+            await app.Connect();
+            using(var child=Process.GetProcessById(app.Runtime!.ProcessId))child.Kill();
+            watch.Restart();
+            while(!app.Recovering&&watch.Elapsed<TimeSpan.FromSeconds(7))await Task.Delay(20);
+            Expect(app.Recovering&&internet.Read()==original,"recovery restores the original proxy before retrying");
+            internet.Set(new ProxyValues(3,"claimed.invalid:2345","localhost",""));
+            while(app.Recovering&&watch.Elapsed<TimeSpan.FromSeconds(10))await Task.Delay(40);
+            Expect(!app.Connected&&!app.Recovering&&internet.Read().Server=="claimed.invalid:2345"&&!File.Exists(vault.CrashRecord),
+                "an external change during the reconnect delay prevents proxy takeover");
             await app.Connect();
             internet.Set(new ProxyValues(3,"replacement.invalid:1234","localhost",""));
             await app.Poll(false);

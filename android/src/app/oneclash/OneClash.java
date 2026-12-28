@@ -14,7 +14,15 @@ public final class OneClash extends Application {
         void changed();void tick();void notice(String text);void checked(Updates.Release r);void ready(Updates.Release r,File file);
     }
     final Handler main=new Handler(Looper.getMainLooper());
-    final ExecutorService serial=Executors.newSingleThreadExecutor();
+    private volatile Thread control;
+    final ExecutorService serial=Executors.newSingleThreadExecutor(r->control=new Thread(r,"OneClash-control"));
+    final ExecutorService network=Executors.newFixedThreadPool(2);
+    final Subscriptions subscriptions=new Subscriptions(this);
+    void onControl(Task command)throws Exception{
+        if(Thread.currentThread()==control){command.run();return;}
+        try{serial.submit(()->{command.run();return true;}).get();}
+        catch(ExecutionException e){if(e.getCause() instanceof Exception)throw (Exception)e.getCause();throw e;}
+    }
     final ExecutorService measurements=Executors.newSingleThreadExecutor();
     final ScheduledExecutorService watch=Executors.newSingleThreadScheduledExecutor();
     final ConcurrentHashMap<String,Integer> latency=new ConcurrentHashMap<>();
@@ -29,18 +37,40 @@ public final class OneClash extends Application {
     volatile boolean testing,stopTesting;
     volatile Events screen;
     volatile long since,down,up,rx,tx,lastSample;
+    private long baseDown,baseUp;
     volatile JSONArray flows=new JSONArray();
-    volatile boolean failed;
+    volatile boolean failed,loading=true;
+    QuickTile listening;
     volatile Updates.Release available;
     volatile File packageFile;
-    volatile boolean cancelled;
+    volatile Request download;
+    volatile int downloadPercent;
+    private final ExecutorService updater=Executors.newSingleThreadExecutor();
+    synchronized void getUpdate(Updates.Release release){
+        if(download!=null){notice("已经在下载更新");return;}
+        Request request=new Request();download=request;downloadPercent=0;
+        available=null;packageFile=null;change();
+        updater.execute(()->{
+            try{
+                File file=Updates.download(this,release,request);
+                request.check();packageFile=file;available=release;
+                main.post(()->{if(screen!=null)screen.ready(release,file);});
+            }catch(Exception e){notice(request.stopped()?"已取消下载":problem(e));}
+            finally{download=null;change();}
+        });
+    }
+    void stopUpdate(){Request request=download;if(request!=null){request.stop();tick();}}
+    String downloadStatus(){
+        Request request=download;
+        return request==null?"":request.stopped()?"正在取消下载…":"正在下载更新  "+downloadPercent+"%    ·    点此取消";
+    }
     @Override public void onCreate(){
         super.onCreate();store=new Store(this);
         serial.execute(()->{
             try{
                 state=store.load();record("本机配置已就绪");
-                RefreshJob.schedule(this);working="";change();
-            }catch(Exception e){error="无法打开加密配置，已保留原始数据";failed=true;working="";change();}
+                RefreshJob.schedule(this);loading=false;working="";change();
+            }catch(Exception e){error="无法打开加密配置，已保留原始数据";failed=true;loading=false;working="";change();}
         });
         watch.scheduleWithFixedDelay(this::sample,1000,1000,TimeUnit.MILLISECONDS);
     }
@@ -49,12 +79,17 @@ public final class OneClash extends Application {
         if(log.size()>180)log.remove(0);
     }
     void notice(String s){if(s.isEmpty())return;record(s);main.post(()->{if(screen!=null)screen.notice(s);});}
-    void change(){main.post(()->{if(screen!=null)screen.changed();});}
+    void change(){main.post(()->{
+        if(listening!=null)listening.showStatus();
+        if(screen!=null)screen.changed();
+    });}
     void tick(){main.post(()->{if(screen!=null)screen.tick();});}
-    synchronized boolean task(String title,Task t,String success){
+    boolean task(String title,Task t,String success){return submit(serial,title,t,success);}
+    boolean remote(String title,Task t,String success){return submit(network,title,t,success);}
+    private synchronized boolean submit(Executor executor,String title,Task t,String success){
         if(failed||!working.isEmpty()){notice(failed?error:"正在处理上一项操作");return false;}
         working=title;error="";change();
-        serial.execute(()->{
+        executor.execute(()->{
             try{t.run();notice(success);}
             catch(Exception e){error=problem(e);notice(error);}
             finally{working="";change();}
@@ -92,43 +127,54 @@ public final class OneClash extends Application {
         }
         save(next);
     }
+    private void checkUnique(Profile p)throws Problem{
+        if(p.remote())for(Profile other:state.profiles)if(!other.id.equals(p.id)&&other.url.equals(p.url))
+            throw new Problem("此订阅已存在，请直接更新");
+    }
     void add(String title,String link,String yaml,boolean active,int hours)throws Exception{
         if(state.profiles.size()>=40)throw new Problem("最多可保存 40 份订阅");
-        Profile p=new Profile();p.url=link.trim();p.hours=hours;
+        Profile p=new Profile();p.url=link.trim();p.hours=hours;checkUnique(p);
         p.title=title.trim().isEmpty()?(p.remote()?secure(p.url).getHost():"本地配置 "+(state.profiles.size()+1)):title.trim();
         if(p.title.length()>70)throw new Problem("名称过长");
-        p.body=p.remote()?subscription(p.url):yaml.trim();p.refreshed=System.currentTimeMillis();
-        Store.State next=new Store.State(state);next.put(p,active);
-        try{Engine.validate(this,p,next);commit(next,next.active()==p);}
-        catch(Exception e){try{store.clearCache(p);}catch(IOException ignored){}throw e;}
-    }
-    void refresh(String id,boolean background)throws Exception{
-        Profile p=copy(id);
-        if(!p.remote()||(background&&connected!=null&&id.equals(state.activeId)))return;
-        String value=subscription(p.url);
-        boolean changed=!p.body.equals(value);
-        p.body=value;p.refreshed=System.currentTimeMillis();
-        if(changed)Engine.validate(this,p,state);
-        Store.State next=new Store.State(state);next.put(p,false);
-        commit(next,changed&&p.id.equals(state.activeId));
-    }
-    void updateDue(){
-        if(failed)return;
-        for(Profile item:state.profiles)if(item.due()){
-            try{refresh(item.id,true);}
-            catch(Exception e){record("订阅自动更新失败，保留上次有效配置");}
-        }
-        change();
+        p.body=p.remote()?subscription(p,false,new Request()):yaml.trim();p.refreshed=System.currentTimeMillis();
+        Engine.preflight(this,p,state,new Request());
+        onControl(()->{
+            if(state.profiles.size()>=40)throw new Problem("最多可保存 40 份订阅");
+            checkUnique(p);
+            Store.State next=new Store.State(state);next.put(p,active);
+            try{commit(next,next.active()==p);}
+            catch(Exception e){try{store.clearCache(p);}catch(IOException ignored){}throw e;}
+        });
     }
     void edit(String id,String title,String link,int hours)throws Exception{
-        Profile p=copy(id);if(title.trim().isEmpty()||title.length()>70)throw new Problem("请填写订阅名称");
-        p.title=title.trim();p.hours=hours;boolean changed=p.remote()&&!p.url.equals(link.trim());
-        if(changed){p.url=link.trim();p.body=subscription(p.url);p.refreshed=System.currentTimeMillis();Engine.validate(this,p,state);}
-        Store.State next=new Store.State(state);next.put(p,false);commit(next,changed&&id.equals(state.activeId));
+        Profile original=copy(id);
+        if(title.trim().isEmpty()||title.length()>70)throw new Problem("请填写订阅名称");
+        Profile p=new Profile(original);
+        boolean changed=p.remote()&&!p.url.equals(link.trim());
+        if(changed){
+            p.url=link.trim();checkUnique(p);p.used=p.total=p.expires=0;
+            p.body=subscription(p,false,new Request());p.refreshed=System.currentTimeMillis();
+            p.staged=false;p.alternate="";p.issue="";p.failures=0;p.lastAttempt=p.refreshed;
+            Engine.preflight(this,p,state,new Request());
+        }
+        onControl(()->{
+            Profile live=copy(id);
+            if(changed&&(!original.sameSource(live)||!p.rules.equals(live.rules)))throw new Problem("编辑期间订阅已更新，请重新打开");
+            Profile fresh=changed?p:live;
+            if(changed){
+                checkUnique(fresh);
+                fresh.selected.clear();fresh.selected.putAll(live.selected);
+                fresh.favorites.clear();fresh.favorites.addAll(live.favorites);
+                fresh.index=Config.index(fresh);
+            }
+            fresh.title=title.trim();fresh.hours=hours;
+            Store.State next=new Store.State(state);next.put(fresh,false);commit(next,changed&&id.equals(state.activeId));
+        });
     }
     void use(String id)throws Exception{
         if(id.equals(state.activeId))return;
         Store.State next=new Store.State(state);Profile p=copy(id);
+        if(p.staged)p.swap();
         Engine.validate(this,p,next);next.put(p,true);commit(next,true);
     }
     void remove(String id)throws Exception{
@@ -196,8 +242,14 @@ public final class OneClash extends Application {
         });
     }
     synchronized void resetTraffic(){
-        since=SystemClock.elapsedRealtime();lastSample=since;down=up=rx=tx=0;
+        since=SystemClock.elapsedRealtime();lastSample=since;baseDown=baseUp=down=up=rx=tx=0;
         history.clear();flows=new JSONArray();
+    }
+    synchronized void continueTraffic(Engine next){
+        // A new Mihomo child reports counters from zero, even if the VPN
+        // descriptor and the connection timer have never stopped.
+        baseDown=down;baseUp=up;lastSample=SystemClock.elapsedRealtime();
+        rx=tx=0;flows=new JSONArray();connected=next;
     }
     synchronized List<long[]> samples(){return new ArrayList<>(history);}
     private void sample(){
@@ -215,11 +267,12 @@ public final class OneClash extends Application {
             long now=SystemClock.elapsedRealtime(),d=data.optLong("downloadTotal"),u=data.optLong("uploadTotal");
             synchronized(this){
                 if(connected!=e)return;
+                d+=baseDown;u+=baseUp;
                 long elapsed=Math.max(1,now-lastSample);
                 rx=Math.max(0,d-down)*1000/elapsed;tx=Math.max(0,u-up)*1000/elapsed;
                 down=d;up=u;lastSample=now;
                 flows=data.optJSONArray("connections");if(flows==null)flows=new JSONArray();
-                if(elapsed>4500)history.clear();
+                if(elapsed>4500){history.clear();rx=tx=0;}
                 history.addLast(new long[]{rx,tx});if(history.size()>60)history.removeFirst();
             }
             tick();

@@ -1,0 +1,98 @@
+package app.oneclash;
+
+import android.app.PendingIntent;
+import android.app.StatusBarManager;
+import android.content.*;
+import android.graphics.drawable.Icon;
+import android.net.VpnService;
+import android.os.Build;
+import android.service.quicksettings.Tile;
+import android.service.quicksettings.TileService;
+import android.widget.Toast;
+
+/** The tile exposes only connection state. No profile or node names on the lock screen. */
+public final class QuickTile extends TileService {
+    static boolean added(Context app){return app.getSharedPreferences("tile",MODE_PRIVATE).getBoolean("added",false);}
+    private void remember(boolean value){
+        getSharedPreferences("tile",MODE_PRIVATE).edit().putBoolean("added",value).apply();
+        ((OneClash)getApplication()).change();
+    }
+    @Override public void onTileAdded(){super.onTileAdded();remember(true);}
+    @Override public void onTileRemoved(){remember(false);super.onTileRemoved();}
+    static void add(MainActivity activity){
+        if(Build.VERSION.SDK_INT>=33)try{
+            StatusBarManager manager=activity.getSystemService(StatusBarManager.class);
+            if(manager!=null){
+                manager.requestAddTileService(new ComponentName(activity,QuickTile.class),"OneClash",
+                    Icon.createWithResource(activity,R.drawable.status),activity.getMainExecutor(),result->{
+                        if(activity.isDestroyed())return;
+                        if(result==StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED||
+                           result==StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED){
+                            activity.getSharedPreferences("tile",MODE_PRIVATE).edit().putBoolean("added",true).apply();
+                            activity.app.change();
+                            activity.notice(result==StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED?"已添加快捷开关":"已在快捷设置中");
+                        }else if(result!=StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED)guide(activity);
+                    });
+                return;
+            }
+        }catch(RuntimeException ignored){}
+        guide(activity);
+    }
+    private static void guide(MainActivity activity){
+        activity.dialogs.text("添加快捷开关","下拉展开系统快捷设置，点编辑，把 OneClash 拖到常用开关。首次使用需要允许系统 VPN 请求。部分平板的控制中心不支持第三方开关。");
+    }
+    // In standard mode System UI binds us while the panel is visible.
+    // Subscribe for that entire interval: a VPN start completes asynchronously.
+    @Override public void onStartListening(){
+        super.onStartListening();((OneClash)getApplication()).listening=this;showStatus();
+    }
+    private void release(){
+        OneClash app=(OneClash)getApplication();
+        if(app.listening==this)app.listening=null;
+    }
+    @Override public void onStopListening(){release();super.onStopListening();}
+    @Override public void onDestroy(){release();super.onDestroy();}
+    void showStatus(){
+        OneClash app=(OneClash)getApplication();
+        Tile tile=getQsTile();if(tile==null)return;
+        Tunnel service=app.service;
+        String text=service!=null?app.phase:app.failed?"请打开应用":app.loading?"读取配置中":app.state.active()==null?"请添加订阅":"未连接";
+        tile.setLabel("OneClash");
+        tile.setContentDescription("OneClash，"+text);
+        if(Build.VERSION.SDK_INT>=29)tile.setSubtitle(text);
+        if(Build.VERSION.SDK_INT>=30)tile.setStateDescription(text);
+        tile.setState(service!=null&&service.stopping()?Tile.STATE_UNAVAILABLE:
+            service==null?Tile.STATE_INACTIVE:Tile.STATE_ACTIVE);
+        try{tile.updateTile();}catch(RuntimeException ignored){release();}
+    }
+    @Override public void onClick(){
+        super.onClick();
+        if(isLocked()){unlockAndRun(this::toggle);return;}
+        toggle();
+    }
+    private void toggle(){
+        OneClash app=(OneClash)getApplication();
+        Tunnel service=app.service;
+        if(service!=null){
+            if(service.alwaysOn()){open(MainActivity.class);return;}
+            if(!service.stopping())service.requestStop();
+            return;
+        }
+        if(app.loading){open(TileConnect.class);return;}
+        if(app.failed||app.state.active()==null){open(MainActivity.class);return;}
+        try{
+            if(VpnService.prepare(this)!=null){open(TileConnect.class);return;}
+            startForegroundService(new Intent(this,Tunnel.class).setAction(Tunnel.START));
+        }catch(RuntimeException unavailable){open(TileConnect.class);}
+    }
+    private void open(Class<?> type){
+        Intent intent=new Intent(this,type).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        try{
+            if(Build.VERSION.SDK_INT>=34)startActivityAndCollapse(PendingIntent.getActivity(this,17,intent,
+                PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT));
+            else startActivityAndCollapse(intent);
+        }catch(RuntimeException e){
+            Toast.makeText(this,"请打开 OneClash 完成 VPN 授权",Toast.LENGTH_SHORT).show();
+        }
+    }
+}

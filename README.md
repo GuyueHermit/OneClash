@@ -2,7 +2,7 @@
 
 中文代理客户端，支持 Windows 和 Android 手机、平板。基于 [Mihomo v1.19.36](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.36)。第一次打开时保持未连接，请添加自己的可信订阅。
 
-[下载 1.2.6](https://github.com/GuyueHermit/OneClash/releases/tag/v1.2.6) · [最新稳定版](https://github.com/GuyueHermit/OneClash/releases/latest) · [OneVPN 服务端](https://github.com/GuyueHermit/OneVPN) · [第三方组件及对应源码](THIRD-PARTY.md)
+[下载 1.3.0](https://github.com/GuyueHermit/OneClash/releases/tag/v1.3.0) · [最新稳定版](https://github.com/GuyueHermit/OneClash/releases/latest) · [OneVPN 服务端](https://github.com/GuyueHermit/OneVPN) · [第三方组件及对应源码](THIRD-PARTY.md)
 
 ![Windows 实时流量与接入方式](docs/desktop.png)
 
@@ -20,16 +20,16 @@ Windows 任务栏、托盘和窗口内的图标会同步切换。断开时是淡
 
 | 设备 | 选择一个文件 |
 | --- | --- |
-| Windows x64，Intel / AMD | [x64 安装包，含运行库](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.6/OneClash-1.2.6-win-x64-setup.exe) |
-| Windows ARM64 | [ARM64 安装包，含运行库](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.6/OneClash-1.2.6-win-arm64-setup.exe) |
-| Android 9 及以上，不确定处理器型号 | [通用 APK](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.6/OneClash-1.2.6-android-universal.apk) |
-| Android 分架构包 | [ARM64](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.6/OneClash-1.2.6-android-arm64-v8a.apk) · [ARMv7](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.6/OneClash-1.2.6-android-armeabi-v7a.apk) · [x86_64](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.6/OneClash-1.2.6-android-x86_64.apk) |
+| Windows x64，Intel / AMD | [x64 安装包，含运行库](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.0/OneClash-1.3.0-win-x64-setup.exe) |
+| Windows ARM64 | [ARM64 安装包，含运行库](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.0/OneClash-1.3.0-win-arm64-setup.exe) |
+| Android 9 及以上，不确定处理器型号 | [通用 APK](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.0/OneClash-1.3.0-android-universal.apk) |
+| Android 分架构包 | [ARM64](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.0/OneClash-1.3.0-android-arm64-v8a.apk) · [ARMv7](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.0/OneClash-1.3.0-android-armeabi-v7a.apk) · [x86_64](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.0/OneClash-1.3.0-android-x86_64.apk) |
 
-Windows 10 和 11 安装到 `%LOCALAPPDATA%\Programs\OneClash\app`。安装后可移动或删除下载的安装包，请保留程序目录中的文件。GitHub 中 `-standalone.exe`、`-win-x64.exe` 和 `-compat.zip` 是为旧版更新保留的文件名，对应架构的安装程序内容完全相同。发布的 EXE 未做 Authenticode 签名，下载后可用 `Get-FileHash` 对照 [SHA-256 清单](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.6/SHA256SUMS.txt)。安卓安装时请核对应用名称和来源，官方 APK 签名证书的 SHA-256 指纹为 `9b61162d659a3110f9039d02af8b30d345ee44719f9aad26b66bee0b5d928f5f`。
+Windows 10 和 11 安装到 `%LOCALAPPDATA%\Programs\OneClash\app`。安装后可移动或删除下载的安装包，请保留程序目录中的文件。GitHub 中 `-standalone.exe`、`-win-x64.exe` 和 `-compat.zip` 是为旧版更新保留的文件名，对应架构的安装程序内容完全相同。发布的 EXE 未做 Authenticode 签名，下载后可用 `Get-FileHash` 对照 [SHA-256 清单](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.0/SHA256SUMS.txt)。安卓安装时请核对应用名称和来源，官方 APK 签名证书的 SHA-256 指纹为 `9b61162d659a3110f9039d02af8b30d345ee44719f9aad26b66bee0b5d928f5f`。
 
 ## 导入并连接
 
-使用 [OneVPN](https://github.com/GuyueHermit/OneVPN) v2.6.1 及以上时，在浏览器打开自己的订阅地址。下载 OneClash，Windows 先运行一次，安卓完成安装，再回到网页点击「一键导入 OneVPN」。确认弹窗中的来源后导入。也可以手动复制到订阅管理。不要分享订阅链接或含链接的截图。
+使用 [OneVPN](https://github.com/GuyueHermit/OneVPN) v2.6.1 及以上时，在浏览器打开自己的订阅地址。v2.6.4 起，主下载慢时可选择「GitHub 备用下载」，仍使用同一系统和架构的正式安装包。下载 OneClash，Windows 先运行一次，安卓完成安装，再回到网页点击「一键导入 OneVPN」。确认弹窗中的来源后导入。也可以手动复制到订阅管理。不要分享订阅链接或含链接的截图。
 
 - 点击首页电源按钮连接。想固定线路，在「代理节点」中选择具体节点。测速或按延迟排序不会切换手选节点。订阅自带的「稳定优先」等自动策略会自行按规则选线。
 - 点击节点的「测速」或「批量测速」可在连接中检查延迟。测速使用独立的临时内核，保留 DNS 依赖的规则集，包括 `onevpn-domestic`。Windows 还可单独测下载速度。
@@ -41,14 +41,16 @@ Windows 10 和 11 安装到 `%LOCALAPPDATA%\Programs\OneClash\app`。安装后�
 
 需要 Android 9 或以上、支持对应 APK 架构及系统 [VpnService](https://developer.android.com/develop/connectivity/vpn)。兼容具备这些功能的华为手机和平板，不依赖 Google Play 服务。仅支持鸿蒙原生应用的设备不能直接使用这个 APK。
 
-1. 导入 HTTPS 订阅、本地配置或节点链接。内容上限 6 MiB。远程订阅可设更新周期，定时刷新由系统调度。更新失败保留上次可用配置。为避免中断连接，自动刷新跳过当前在线的订阅，可在订阅页手动更新。
+1. 导入 HTTPS 订阅、本地配置或节点链接。内容上限 6 MiB。每份订阅可单独设置更新时间，支持服务商提供的流量、到期时间和条件请求。定时任务只预约最近一次更新，系统可能因休眠或断网而延后。失败后保留原配置，按 15、30、60 分钟间隔重试。仅手动的订阅不会安排后台更新。
 2. 连接时允许系统 VPN 请求。连接期间自动使用前台服务，离开应用、锁屏或清理最近任务后仍可使用，通知可以管理连接。系统重建服务会尝试恢复上次连接，内核意外退出时按 1、2、4 秒间隔最多重试三次。主动断开后不会自行重连。
 3. 系统强制停止、取消 VPN 授权、其他 VPN 接管和某些厂商的省电策略可能导致连接中断。遇到异常请看「设置 → 使用帮助 → 断线排查」。常规连接不需要打开额外的后台选项。
-4. 订阅和偏好在应用私有存储中使用 Android Keystore 与 AES-GCM 保护。各订阅的内核缓存分开保存，集合缓存可能含明文节点。卸载前请保留原始订阅。
+4. 在「设置 → 快捷开关」添加 OneClash，也可从系统[快捷设置](https://developer.android.com/develop/ui/views/quicksettings-tiles)的编辑面板手动添加。解锁后点一下即可连接或断开。首次仍需 VPN 授权。系统托管的常开 VPN 由 Android 管理。
+5. 当前订阅在线时也能更新。新内容经独立内核校验后暂存，等下次主动连接或切回此订阅时应用。自动重连仍用当前版本。可在订阅卡片点「立即应用」，会短暂重载当前连接。若新配置启动失败，客户端会尝试上次可用配置。
+6. 每份订阅另外保留一份待生效内容或一个历史版本，可在订阅卡片恢复上一版。更换订阅地址会清除旧地址的历史。节点偏好、收藏和个人规则按订阅保留。订阅和偏好在应用私有存储中使用 Android Keystore 与 AES-GCM 保护。各订阅的内核缓存分开保存，集合缓存可能含明文节点。卸载前请保留原始订阅。
 
 ## 离线规则库与联网要求
 
-从 1.2.6 起，Windows 安装包和每个 Android APK 都包含以下四份[固定版本的数据](vendor/geodata.json)。导入时保留订阅原有规则。已经导入成功的订阅可以继续使用，升级后无需重导。
+从 1.2.6 起，Windows 安装包和每个 Android APK 都包含以下四份[固定版本的数据](vendor/geodata.json)。导入时保留订阅原有规则。已经导入成功的订阅可以继续使用，升级后无需重导。Windows 从 1.3.0 起在构建时压缩四份数据，安装程序合并重复内容。桌面程序与虚拟网卡服务仍各自解压并核对 SHA-256，无需在线下载。
 
 | 规则或功能 | 随附文件 |
 | --- | --- |
@@ -65,7 +67,7 @@ Windows 10 和 11 安装到 `%LOCALAPPDATA%\Programs\OneClash\app`。安装后�
 
 - **手动升级**。右键托盘图标退出旧版，运行上面的安装包。即使旧单文件在运行期间被移动、出现“无法验证 OneClash 更新信息”，也无需还原下载目录或删除订阅。已安装的兼容虚拟网卡服务可继续使用。
 - Windows 从「设置 → 内核与关于 → 检查软件更新」下载并确认安装。安装程序先测试运行库、窗口和内核，通过后再切换目录，连接会短暂中断。安卓从「设置 → 检查软件更新」下载，由系统安装器确认安装。桌面「检查内核更新」单独管理 Mihomo。
-- 检查更新从 GitHub 稳定发布读取签名清单。客户端以内置公钥验证 RSA-SHA256 签名，按系统和架构核对文件名、长度与 SHA-256。安卓还检查包名、版本和 APK 签名。下载过程中请保持网络可用。
+- 检查更新从 GitHub 稳定发布读取签名清单。客户端以内置公钥验证 RSA-SHA256 签名，按系统和架构核对文件名、长度与 SHA-256。安卓还检查包名、版本和 APK 签名。下载过程中可继续操作或取消。网络短暂中断时，两端会在本次下载中最多重试三次。支持续传的服务器从断点继续，返回完整响应时从头下载。校验失败不安装。Windows 会再次核验已下载的同版安装包，校验通过即可复用。
 
 ## Windows 使用
 
@@ -74,11 +76,11 @@ Windows 安装时为当前用户注册 `oneclash://install-config`，保留已�
 1. 点击「添加订阅」，粘贴可信服务商的 HTTPS 订阅链接。也可直接拖入 YAML 文件，或选择「粘贴配置」。导入时先交给 Mihomo 校验。
 2. 在「代理节点」点击卡片上的「测速」或右上角的「批量测速」查看延迟。点击下载图标可测单节点下载速度。测速和排序只更新显示结果，点击节点卡片主体才会切换节点。
 3. 在「概览」选接入方式和代理模式，再点电源键连接。只想给某个应用使用代理时，选「本地端口」，点击地址复制并填入该应用。默认端口为 `127.0.0.1:7897`。
-4. 再点电源键即可断开。默认关闭窗口会将应用收进托盘，后台继续更新订阅。左键点击托盘图标可恢复窗口，右键打开快捷面板，可连接、切换模式、手选节点、切换配置、更新订阅和复制地址。按 `Esc` 收起面板，用右下角退出按钮或 `Ctrl+Q` 完全退出。
+4. 再点电源键即可断开。默认关闭窗口会将应用收进托盘，后台继续更新订阅。左键点击托盘图标可恢复窗口，右键打开快捷面板，可连接、切换模式、手选节点、切换配置、更新订阅和复制地址。按 `Esc` 收起面板，用右下角退出按钮完全退出。也可在设置中为退出操作指定快捷键。
 
 ## 选择接入方式
 
-**系统代理、虚拟网卡、本地端口三选一。** 首页和网络设置共用同一个选择，托盘和 `Ctrl+K` 快捷操作也遵守该选择。断开状态可以先选好方式。连接中切换时，客户端先停止原方式，再建立新连接，期间现有传输可能短暂中断。若启动失败会尝试恢复原连接。其他应用管理的代理与系统策略可能影响实际网络行为。
+**系统代理、虚拟网卡、本地端口三选一。** 首页和网络设置共用同一个选择，托盘和窗口顶部的「快捷操作」也遵守该选择。断开状态可以先选好方式。连接中切换时，客户端先停止原方式，再建立新连接，期间现有传输可能短暂中断。若启动失败会尝试恢复原连接。其他应用管理的代理与系统策略可能影响实际网络行为。
 
 | 接入方式 | 流量范围 |
 | --- | --- |
@@ -88,7 +90,7 @@ Windows 安装时为当前用户注册 `oneclash://install-config`，保留已�
 
 接入方式决定哪些应用进入内核。代理模式决定流量进入内核后的去向。「规则」按规则匹配，「全局」使用 GLOBAL 组，「直连」直接访问目标。实际的加密方式、出口和可用范围由节点协议、订阅和路由决定。连接状态表示本机内核与所选接入方式已就绪。请通过节点测试或具体应用检查网络可用性。
 
-「设置 → 常规」可分别打开开机自启、静默启动、启动后自动连接和异常重连。静默启动用于登录时直接进入托盘，手动双击仍会显示窗口。开机自启使用当前用户的登录启动项。静默自动连接前，请先完成虚拟网卡服务的安装。权限不足时会暂缓连接。
+「设置 → 常规」可分别打开开机自启、静默启动、启动后自动连接和异常重连。静默启动用于登录时直接进入托盘，手动双击仍会显示窗口。开机自启使用当前用户的登录启动项。静默自动连接前，请先完成虚拟网卡服务的安装。权限不足时会暂缓连接。静默启动检测到已有系统代理或 PAC 时等待用户确认。异常重连期间若其他应用更改系统代理，OneClash 会停止重连并保留新设置。
 
 ## 虚拟网卡服务
 
@@ -105,11 +107,16 @@ Windows 安装时为当前用户注册 `oneclash://install-config`，保留已�
 通用订阅按实际内容识别。即使服务器标注 `text/html`，有效的 YAML、Base64 或节点列表也可以导入。若收到登录或验证页面，请到服务商网站检查账号和订阅状态，必要时改用 Clash / Mihomo 专用链接。不要将带密钥的订阅交给第三方转换网站。
 
 - 支持 Clash / Mihomo YAML、常见 Base64 订阅，以及 SS、VMess、VLESS、Trojan、Hysteria2、TUIC、AnyTLS、SOCKS 和 HTTP(S) 的常用分享格式。链接每行一条。协议扩展各异，复杂传输参数优先用服务商的完整 YAML。文件、粘贴内容与订阅响应上限均为 8 MiB。
-- 订阅默认每 6 小时检查一次，可选仅手动、每 15 分钟至每周等间隔。检查在客户端运行期间执行。若后台更新失败，保留原配置，在 30 分钟内按计划重试。支持 ETag、上次修改时间、自定义 User-Agent。额度与到期时间取决于服务商的响应头。
+- 订阅默认每 6 小时检查一次，可选仅手动、每 15 分钟至每周等间隔。检查在客户端运行期间执行。若后台更新失败，保留原配置，按 5、10、20、40、60 分钟逐步延长重试间隔，最长不超过订阅自身的更新周期。支持 ETag、上次修改时间、自定义 User-Agent。额度与到期时间取决于服务商的响应头。
+- 「全部更新」同时下载最多 3 份订阅，同一订阅的重叠请求只下载一次。可随时停止，已完成的内容会保留。结果分别显示已更新、无变化、跳过和失败的数量。修改来源或移除订阅后，旧请求不会覆盖新内容。
 - 只有节点的订阅会补齐手动「节点选择」组和基本的内网直连规则。已有的订阅策略组按原配置保留。服务商定义的「订阅自动策略」、故障转移或负载均衡可能自行改变出口，如需固定节点，请在手动组中选择具体节点。远程代理集合可按需加载。支持 HTTP(S) 和 inline 集合，不会按订阅指定的本地路径读取文件。OneClash 管理监听端口、控制器、接入方式及其他网络设置，部分上游顶层配置会被忽略或覆盖。
 - 规则页可设置域名、进程、地址段、端口等分流规则。个人规则优先于订阅规则，按配置保存，刷新后保留。直接编辑远程订阅正文可能被下次更新覆盖，可先另存为本地副本。
 - 节点页支持筛选、收藏、手选节点和批量延迟测试。连接中手动测速使用独立的临时内核，结果不会写入当前内核的策略组测速历史。延迟测试默认访问 `www.gstatic.com/generate_204`，可改地址、并发和超时。下载测速单独启动临时内核，默认向 Cloudflare 请求最多 5 MiB 测试数据，可改为可信文件直链。测速会消耗流量。
 - 「连接」页可查看实际的进程、目标、命中规则和代理链，支持关闭连接。「日志」可筛选、暂停和清空。实时图表可切换 1、5、15 分钟，显示本次内核会话数据，与服务商计费统计可能不同。
+
+## 快速排查
+
+Windows 从托盘或「设置 → 内核与关于 → 运行检查」进入，Android 从「设置 → 运行诊断」进入。摘要由版本、连接方式和检查结果组成，不含地址、节点与订阅名称、凭据、日志或本机路径。仅在点击「复制摘要」后写入剪贴板，不主动上传。应用内更新、流量统计和订阅自动更新是三个独立功能。
 
 ## Windows 数据与维护
 
@@ -122,16 +129,12 @@ Windows 安装时为当前用户注册 `oneclash://install-config`，保留已�
 
 ## Windows 快捷键
 
-在「设置 → 常规 → 键盘快捷键」录入、清除或恢复 25 项操作的绑定。保存时会检查冲突。快捷键在应用窗口内生效。下表列出部分默认值。
+默认仅启用 **Alt + V**，用于连接或断开。运行中的 OneClash 即使缩到托盘、静默启动或正在使用其他软件，也能响应这个全局快捷键。按住不放只触发一次。完全退出后会释放按键。
 
-| 操作 | 快捷键 |
-| --- | --- |
-| 快捷操作、搜索当前组节点 | `Ctrl+K` |
-| 连接或断开 | `Ctrl+T` |
-| 添加订阅、导入文件 | `Ctrl+N`、`Ctrl+O` |
-| 节点页测速、订阅页更新 | `F5` |
-| 切换页面、打开设置 | `Ctrl+1` 至 `Ctrl+7`、`Ctrl+,` |
-| 关闭弹窗或取消任务、完全退出 | `Esc`、`Ctrl+Q` |
+在「设置 → 常规 → 键盘快捷键」点击按键栏即可录入，点「全局」可切换为「应用内」。其余 24 个操作默认留空。批量测速和订阅更新的应用内快捷键只在对应页面生效。弹窗内仍可用 Esc 取消、Enter 确认。
+
+- 保存时检查冲突。如果全局按键已被其他程序占用，可以换一组按键、选择「应用内」或清除绑定。启动时遇到冲突会提示，其他可用快捷键照常生效。
+- 升级保留手动设置的组合及清除记录，旧版自定义按键保持原有的窗口内范围。若 Alt + V 已分配给其他操作，不会覆盖它。「全部恢复默认」会只保留全局 Alt + V。
 
 ## 保持本地项目整洁
 
@@ -155,7 +158,7 @@ Windows 安装时为当前用户注册 `oneclash://install-config`，保留已�
 ```
 
 - 两端构建脚本使用 `tools/GeoData.ps1` 下载固定版本的四份数据库并核对哈希值。源码包包含清单、下载脚本和许可。已有校验通过的缓存时将直接复用。
-- 输出在 `artifacts\1.2.6`。Android 原生界面使用 Java，JNI 负责传递 VpnService 的文件描述符，Mihomo 作为子进程运行。开发版使用本地生成的测试签名，不能覆盖官方 APK。新开发密钥存于 `%LOCALAPPDATA%\OneClash-Development`。若 `.cache\android` 中已有旧开发密钥，会优先沿用，清理缓存前请妥善保存该密钥和对应的密码文件。
+- 输出在 `artifacts\1.3.0`。Android 原生界面使用 Java，JNI 负责传递 VpnService 的文件描述符，Mihomo 作为子进程运行。开发版使用本地生成的测试签名，不能覆盖官方 APK。新开发密钥存于 `%LOCALAPPDATA%\OneClash-Development`。若 `.cache\android` 中已有旧开发密钥，会优先沿用，清理缓存前请妥善保存该密钥和对应的密码文件。
 - `tools/Build-MobileEngine.ps1` 中的 Go overlay 是安卓内核相对上游的改动。详细来源、构建选项和许可见[第三方声明](THIRD-PARTY.md)。Windows 直接使用上游压缩包。
 - 发行方使用 `Build-Android.ps1 -Release` 和 `Release.ps1 -Notes '…'` 构建签名文件。私钥不在仓库或源码包中。分支若需独立发布，请替换更新仓库、验证公钥、应用标识和签名身份。
 - `-FullCheck` 另编译隔离安装向导，验证安装、迁移、回滚与卸载，全程不写入真实安装目录和启动项。桌面测试使用真实 Mihomo 和本机回环服务。WinINet 只读，代理写入使用测试替身。TUN 测试使用真实命名管道和回环代理替身，无需注册服务或更改操作系统路由。Windows ARM64 经过交叉构建与 PE 校验，尚未在 ARM 电脑上运行。

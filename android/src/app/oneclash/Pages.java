@@ -163,16 +163,41 @@ final class Pages {
             String info=(p.remote()?"远程订阅":"本地配置")+(catalog==null?" · 需修复":"   ·   "+catalog.count+" 个节点   ·   "+catalog.sets.size()+" 个规则集");
             d.put(item,d.body(info,d.sub),10);
             d.put(item,d.body("上次更新  "+since(p.refreshed)+(p.remote()?(p.hours==0?"   ·   仅手动":"   ·   每 "+p.hours+" 小时"):""),d.muted),4);
+            if(p.total>0||p.expires>0){
+                String usage=p.total>0?"已用 "+size(p.used)+" / "+size(p.total):"";
+                if(p.expires>0){
+                    String date=new java.text.SimpleDateFormat("yyyy-MM-dd",Locale.CHINA).format(new Date(p.expires*1000));
+                    usage+=(usage.isEmpty()?"":"   ·   ")+date+(p.expired()?" 已过期":" 到期");
+                }
+                d.put(item,d.body(usage,p.expired()||p.exhausted()?d.bad:d.sub),6);
+                if(p.total>0){
+                    float fraction=Math.min(1f,Math.max(0f,(float)p.used/p.total));
+                    LinearLayout track=d.round(d.row(),d.well,3,0);
+                    if(fraction>0)d.add(track,d.round(new View(a),fraction>.93f?d.pink:d.solid,3,0),0,MATCH,fraction,0);
+                    if(fraction<1)d.add(track,new Space(a),0,MATCH,1-fraction,0);
+                    d.add(item,track,MATCH,5,0,8);
+                }
+            }
+            if(!p.issue.isEmpty())d.put(item,d.body(p.issue+(p.next()>0?" · "+since(p.next())+" 后重试":""),d.bad),6);
+            if(p.staged)d.put(item,d.body("新版已校验，下次连接时自动生效。",d.accent),7);
             LinearLayout controls=d.row();
             if(p.remote()){
-                d.stretch(controls,d.button("更新",false,()->app.task("正在更新订阅",()->app.refresh(p.id,false),"订阅已更新")),42);d.gap(controls,9);
+                d.stretch(controls,d.button(app.subscriptions.busy(p.id)?"更新中":"更新",false,()->app.subscriptions.refresh(p.id)),42);d.gap(controls,9);
             }
             d.stretch(controls,d.button("规则",false,()->a.rulesFor(p.id)),42);d.gap(controls,9);
             d.stretch(controls,d.button("管理",false,()->dialogs.edit(p)),42);
-            d.put(item,controls,16);d.put(root,item,0);d.space(root,13);
+            d.put(item,controls,16);
+            if(!p.alternate.isEmpty()){
+                String act=p.staged?"立即应用":"恢复上一版";
+                d.add(item,d.button(act,p.staged,()->dialogs.confirm(act,
+                    (p.staged?"使用已下载的新配置。":"恢复上次可用的订阅内容。下次更新时仍会与服务器同步。")+
+                    (active&&app.service!=null?"当前连接会短暂中断。":"")+"保留自定义规则与节点偏好。",
+                    act,()->app.remote("正在校验配置",()->app.subscriptions.swap(p),"配置已生效"))),MATCH,42,0,9);
+            }
+            d.put(root,item,0);d.space(root,13);
         }
         d.add(root,d.button("从文件导入",false,a::pick),MATCH,46);
-        d.put(root,d.body("每份订阅分别保留节点选择、收藏和自定义规则。自动更新会跳过正在连接的订阅。",d.muted),13);
+        d.put(root,d.body("每份订阅独立保存节点选择、收藏和规则。连接中的订阅会先校验并暂存更新，当前连接不受影响。",d.muted),13);
     }
     Profile ruleOwner(){
         Profile chosen=app.state.profile(a.owner);
@@ -235,12 +260,15 @@ final class Pages {
         LinearLayout network=d.panel();d.pad(network,16,4,16,4);
         d.put(network,d.action("IPv6","更改后在下次连接生效",s.ipv6?"已开启":"已关闭",()->a.setPrefs(!s.ipv6,s.theme,s.test),"globe"),0);
         d.divider(network);d.put(network,d.action("测速地址","单节点与批量测速共用",null,dialogs::testUrl,"gauge"),0);
+        d.divider(network);d.put(network,d.action("快捷开关","从系统快捷设置连接或断开",QuickTile.added(a)?"已添加":"添加",()->QuickTile.add(a),"headset"),0);
         d.divider(network);d.put(network,d.action("活动连接","查看流量与匹配规则",null,dialogs::flows,"mic"),0);
+        d.divider(network);d.put(network,d.action("运行诊断","检查 VPN 授权与系统限制",null,dialogs::diagnostics,"gauge"),0);
         d.divider(network);d.put(network,d.action("运行日志","仅记录本机操作和状态",null,dialogs::logs,"journal"),0);
         d.put(root,network,14);
         LinearLayout about=d.panel();d.pad(about,16,5,16,6);
         d.put(about,d.action("检查软件更新","OneClash "+version(a)+"   ·   Android","检查",()->{
-            app.task("正在检查 OneClash 更新",()->{
+            if(app.download!=null){a.notice("正在下载更新");return;}
+            app.remote("正在检查 OneClash 更新",()->{
                 Updates.Release r=Updates.latest(app);
                 if(!r.newer(app)){app.notice("已是最新版本 · "+r.version);return;}
                 app.main.post(()->{if(app.screen!=null)app.screen.checked(r);});

@@ -122,8 +122,9 @@ internal sealed partial class MainShell
                 else rows.Children.Add(Entry("添加订阅","link",()=>Finish(()=>{BringBack();ProfileDialog();}),"导入配置",true));
                 rows.Children.Add(Line().M(10,6,10,6));
                 if(C.State.Profiles.Any(x=>x.Remote))
-                    rows.Children.Add(Entry("更新全部订阅","refresh",()=>Finish(RefreshAll)));
+                    rows.Children.Add(Entry(_batchRefresh==null?"更新全部订阅":BatchAction,"refresh",()=>Finish(RefreshAll)));
                 rows.Children.Add(Entry("复制代理地址","copy",()=>Finish(()=>Copy("http://127.0.0.1:"+C.Prefs.Port)),"127.0.0.1:"+C.Prefs.Port));
+                rows.Children.Add(Entry("运行诊断","wave",()=>Finish(()=>{BringBack();Diagnostics();})));
                 holder.Child=rows;
                 return;
             }
@@ -163,7 +164,7 @@ internal sealed partial class MainShell
                 ()=>Finish(BringBack),height:34,padding:Pad(7),tip:"打开 OneClash"),
             null,IBtn("adjust","设置",()=>Finish(()=>{BringBack();Go(Section.Settings);}),iconSize:21),
             IBtn("exit","退出 OneClash",()=>Finish(Quit),"Bad",iconSize:18).M(left:4));
-        var pane=Scroll(holder);pane.MaxHeight=292;
+        var pane=Scroll(holder);pane.MaxHeight=308;
         var panel=Card(Rows("auto * auto auto",hero.M(bottom:12),pane,Line().M(8,6,8,6),bottom),new Thickness(11),19);
         panel.Effect=Shadow();
         body.Children.Add(panel);

@@ -57,7 +57,7 @@ internal sealed partial class MainShell
                     ToggleSetting("桌面通知","在后台显示连接或订阅异常提醒。",prefs.ShowNotifications,v=>prefs with{ShowNotifications=v}),
                     ToggleSetting("内核异常后重连","意外中断时尝试恢复，连续失败三次后停止。",prefs.Reconnect,v=>prefs with{Reconnect=v}),
                     ToggleSetting("切换节点后断开旧连接","让已有应用连接重新选择线路，可能中断传输。",prefs.DisconnectOnSwitch,v=>prefs with{DisconnectOnSwitch=v}),
-                    Setting("键盘快捷键","自定义应用内快捷键，或恢复默认设置。",Btn("快捷键",Shortcuts,"command")),
+                    Setting("键盘快捷键",ShortcutSummary(),Btn("快捷键",Shortcuts,"command")),
                     Setting("网页一键导入","使用 OneClash 打开订阅页的导入链接，确认后再添加。",Switch(!_preview&&ImportLink.Registered,
                         enabled=>{if(!_preview)ImportLink.Register(enabled);Page(true);},"网页一键导入"))));
                 break;
@@ -103,7 +103,7 @@ internal sealed partial class MainShell
                     Setting("软件更新","OneClash "+ClientUpdate.Label+" · GitHub 稳定版 · 下载前验证签名",Btn("检查软件更新",CheckClientUpdates,"download","primary")),
                     Setting("Mihomo  "+C.Package.Version,$"桌面内核 · Windows {ProductInfo.Platform} · SHA-256 文件校验",Btn("检查内核更新",CheckUpdates,"refresh")),
                     Setting("随附内核  "+ProductInfo.CoreVersion,"虚拟网卡服务固定使用此版本，随 OneClash 一同升级。",C.State.Upgrade==null?Badge("当前使用","Accent","Selected"):Btn("切回随附版",()=>Run(t=>C.SwitchCore(null,t),"正在切换内核","已切回随附版"))),
-                    Setting("运行诊断","检查端口、权限、内核完整性与当前配置。",Btn("运行检查",Diagnostics,"wave")),
+                    Setting("运行诊断","检查网络、端口、权限与配置，可复制脱敏摘要。",Btn("运行检查",Diagnostics,"wave")),
                     Setting("重启内核","重新加载当前配置，现有连接会断开。",Btn("重启",()=>{if(!C.Connected){Notify("当前尚未连接");return;}Run(C.Restart,"正在重启内核","内核已重新启动");},"power"))));
                 Add(PanelCard(
                     Setting("订阅与配置备份","含收藏、节点选择和规则，仅能在本机同一 Windows 账户恢复。",HStack(
@@ -258,29 +258,27 @@ internal sealed partial class MainShell
     }
     void Diagnostics()
     {
+        if(_dialog.Visibility==Visibility.Visible){Notify("请先完成当前编辑，再运行诊断");return;}
         Run(async token=>
         {
+            bool? keys=_shortcutWarning!=null?false:ShortcutMap.Specs.Any(spec=>
+                ShortcutMap.Lookup(C.State.Shortcuts,spec.Action) is {Global:true,Key:not Key.None})?_globalKeys!=null:null;
+            var result=await LocalReport.Inspect(C,keys,token);
             var data=VStack();
-            void Result(string key,bool ok,string pass,string fail)
-                =>data.Children.Add(Columns("auto 120 *",Tile(ok?"check":"info",ok?"Good":"Warn",ok?"Mint":"Peach",25,15).M(right:10),T(key,13,"Ink",true),P(ok?pass:fail,12.5,"Sub")).M(0,6,0,6));
-            try {await C.Package.Verify(token);Result("内核完整性",true,"SHA-256 一致","");}
-            catch(UserError ex){Result("内核完整性",false,"",ex.Message);}
-            bool active=C.Connected && C.Runtime!=null;
-            bool free=active?WindowsIntegration.OwnsPort(C.Prefs.Port,C.Runtime!.ProcessId):WindowsIntegration.PortAvailable(C.Prefs.Port,C.Prefs.AllowLan);
-            Result("混合端口",free,C.Prefs.Port+(active?" · 监听正常":" · 可用"),"端口占用或无法监听");
-            Result("TUN 权限",TunService.Ready||WindowsIntegration.IsAdministrator,TunService.Ready?"已安装按需服务":"管理员","尚未安装虚拟网卡服务");
-            Result("订阅状态",C.Active!=null&& !C.Active.Quota.Expired,"当前配置可用",C.Active==null?"尚未导入配置":"订阅已过期");
-            if(C.Active is {} p)
+            foreach(var row in result.Items)
             {
-                try {await CoreSession.Validate(C.Package,C.Vault,p,C.Prefs,token); Result("配置检查",true,"内核校验通过","");}
-                catch(UserError e){ Result("配置检查",false,"",e.Message); }
+                var mark=row.Passed switch
+                {
+                    true=>Tile("check","Good","Mint",25,15),
+                    false=>Tile("info","Warn","Peach",25,15),
+                    null=>Tile("info","Muted","Well",25,15)
+                };
+                data.Children.Add(Columns("auto 116 *",mark.M(right:11),T(row.Test,13,"Ink",true),
+                    P(row.Detail,12.8,"Sub")).M(0,5,0,5));
             }
-            if(active)
-            {
-                try {await C.Runtime!.Stats(false,token);Result("控制器",true,"已通过本机认证","");}
-                catch(Exception e) when(!token.IsCancellationRequested) {Result("控制器",false,"",Journal.Friendly(e));}
-            }
-            Modal("运行诊断",data,width:490,subtitle:"检查本机状态，不测试外部网络。");
+            Modal("运行诊断",data,()=>Copy(result.Text,"已复制诊断摘要"),"复制摘要",525,
+                subtitle:"仅检查本机。摘要不含地址、节点名称、订阅链接和日志。",
+                leftFooter:result.PortConflict?Btn("调整端口",()=>{Dismiss();PortDialog();},"settings","soft"):null);
         },"正在检查本机状态");
     }
     void CheckUpdates()

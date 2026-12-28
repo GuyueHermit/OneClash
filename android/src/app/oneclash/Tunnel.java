@@ -50,7 +50,7 @@ public final class Tunnel extends VpnService {
             if(alwaysOn())return START_STICKY;
             requestStop();return START_NOT_STICKY;
         }
-        if(app.service==this&&!closing)return START_STICKY;
+        if(app.service==this)return closing?START_NOT_STICKY:START_STICKY;
         boolean recovery=intent==null;
         systemStarted=!recovery&&!START.equals(action);
         if(recovery&&!alwaysOn()&&!getSharedPreferences("session",MODE_PRIVATE).getBoolean("requested",false)){
@@ -73,14 +73,37 @@ public final class Tunnel extends VpnService {
                 if(Build.VERSION.SDK_INT>=29)b.setMetered(false);
                 device=b.establish();
                 if(device==null)throw new Problem("未获得系统 VPN 授权");
-                restart(s);
+                app.resetTraffic();
+                initialStart(s,!recovery&&!systemStarted);
                 if(closing){stopEngine();return;}
                 app.phase="已连接";app.error="";app.record("系统 VPN 已连接");updateNotice();app.change();
             }catch(Exception e){
-                app.error=problem(e);app.notice(app.error);stopEngine();
+                if(!closing){app.error=problem(e);app.notice(app.error);}
+                stopEngine();
             }
         });
         return START_STICKY;
+    }
+    private void initialStart(Store.State current,boolean explicit)throws Exception{
+        Profile active=current.active();
+        if(explicit&&active.staged){
+            try{
+                Profile fresh=new Profile(active);fresh.swap();
+                // Preflight already checked this payload before staging. Rebuild
+                // with today's rules and filters and require real VPN readiness
+                // before recording it as the active version.
+                fresh.index=Config.index(fresh);
+                Store.State next=new Store.State(current);next.put(fresh,false);
+                restart(next);
+                if(closing)throw new Problem("连接已取消");
+                app.save(next);
+                app.stopTesting=true;app.latency.clear();app.record("已应用待生效的订阅更新");return;
+            }catch(Exception e){
+                if(closing)throw e;
+                app.notice("暂存的配置未能启动，将沿用上次可用版本");
+            }
+        }
+        restart(current);
     }
     // Keep the VpnService descriptor while only the child recovers. Avoid
     // restarting the app, mutating routing preferences or looping forever.
@@ -119,9 +142,10 @@ public final class Tunnel extends VpnService {
         Engine old=app.connected;app.connected=null;if(old!=null)old.close();
         Engine next=Engine.start(app,s.active(),s,device);
         if(closing){next.close();throw new Problem("连接已取消");}
-        app.resetTraffic();app.connected=next;
+        app.continueTraffic(next);
     }
-    void requestStop(){
+    synchronized void requestStop(){
+        if(closing)return;
         closing=true;wanted(false);
         if(app.service==this){app.phase="正在断开";app.change();}
         app.serial.execute(this::stopEngine);

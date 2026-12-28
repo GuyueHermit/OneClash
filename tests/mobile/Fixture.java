@@ -53,8 +53,11 @@ public class Fixture extends Activity {
                         BufferedReader reader=new BufferedReader(new InputStreamReader(client.getInputStream()));
                         String first=reader.readLine();
                         if(first==null)return;
-                        String line;
-                        while((line=reader.readLine())!=null&&!line.isEmpty()){}
+                        String line;boolean cached=false,range=false;
+                        while((line=reader.readLine())!=null&&!line.isEmpty()){
+                            if(line.equalsIgnoreCase("Range: bytes=6-"))range=true;
+                            if(line.equalsIgnoreCase("If-None-Match: \"fixed\""))cached=true;
+                        }
                         // Simulate the tunnel locally. Never dial the actual target.
                         if(first.startsWith("CONNECT ")){
                             if(!first.startsWith("CONNECT 192.0.2.14:80 ")&&!first.startsWith("CONNECT 127.0.0.1:18899 "))return;
@@ -65,16 +68,29 @@ public class Fixture extends Activity {
                         }
                         String uri=first.split(" ")[1];
                         boolean delay=uri.endsWith("/delay"),hold=uri.endsWith("/hold"),payload=uri.endsWith("/payload");
+                        if(uri.startsWith("/download-")){
+                            boolean partial=range&&!uri.endsWith("restart");
+                            String extra=partial?"Content-Range: bytes "+(uri.endsWith("mismatch")?5:6)+"-15/16\r\n":"";
+                            String data=!range?"012345":partial?"6789abcdef":"0123456789abcdef";
+                            String headers="HTTP/1.1 "+(partial?"206 Partial Content":"200 OK")+"\r\nContent-Length: "+(partial?10:16)+"\r\n"+extra+"Connection: close\r\n\r\n";
+                            client.getOutputStream().write((headers+data).getBytes(StandardCharsets.UTF_8));
+                            client.getOutputStream().flush();return;
+                        }
                         if(delay||hold||payload||port==18899)
                             Log.i(LABEL,"received "+port+" "+(delay?"delay":hold?"hold":payload?"payload":"subscription"));
                         if(hold)Thread.sleep(35000);
+                        if(uri.endsWith("/slow"))Thread.sleep(1100);
                         byte[] data=port==18899?profile(uri.endsWith("/b")):delay?new byte[0]:payload?new byte[1024*1024]:("verified "+port).getBytes();
+                        if(uri.endsWith("/revision"))data=new String(data,StandardCharsets.UTF_8).replace("回环节点 A","回环节点 C").getBytes(StandardCharsets.UTF_8);
+                        if(uri.endsWith("/bad-profile"))data="proxies: []".getBytes(StandardCharsets.UTF_8);
+                        if(cached)data=new byte[0];
                         if(uri.endsWith("/generic"))data=android.util.Base64.encode(
                             "# nodes\nss://YWVzLTEyOC1nY206dGVzdA==@127.0.0.1:18901#Generic".getBytes(StandardCharsets.UTF_8),android.util.Base64.DEFAULT);
                         if(uri.endsWith("/login"))data="\uFEFF <html><input type=password>never-echo".getBytes(StandardCharsets.UTF_8);
                         if(uri.endsWith("/challenge"))data="<!doctype html><title>Just a moment...</title>".getBytes(StandardCharsets.UTF_8);
                         String mime=uri.endsWith("/generic")||uri.endsWith("/wrong-mime")?"text/html":"text/plain";
-                        String header="HTTP/1.1 "+(uri.endsWith("/unavailable")?"503 Service Unavailable":delay?"204 No Content":"200 OK")+"\r\nContent-Type: "+mime+"\r\nContent-Length: "+data.length+"\r\nConnection: close\r\n\r\n";
+                        String extra="ETag: \"fixed\"\r\nsubscription-userinfo: upload=5; download="+(cached?25:23)+"; total=1024; expire=2100000000\r\n";
+                        String header="HTTP/1.1 "+(cached?"304 Not Modified":uri.endsWith("/unavailable")?"503 Service Unavailable":delay?"204 No Content":"200 OK")+"\r\n"+extra+"Content-Type: "+mime+"\r\nContent-Length: "+data.length+"\r\nConnection: close\r\n\r\n";
                         client.getOutputStream().write(header.getBytes());
                         if(!first.startsWith("HEAD"))client.getOutputStream().write(data);
                         client.getOutputStream().flush();

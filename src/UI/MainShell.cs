@@ -26,6 +26,7 @@ internal sealed partial class MainShell : Window
     CancellationTokenSource? _operation;
     Section _current;
     bool _exiting,_renderPending,_ready,_watchingTheme;
+    long _lastHiddenPoll;
     internal bool TrayReady=>_tray is {Visible:true,Icon:not null};
     string _settingsTab="常规";
     int _interval=60;
@@ -94,7 +95,11 @@ internal sealed partial class MainShell : Window
                     if(C.Connected)await C.Poll(_current==Section.Flows);
                     else _tick?.Invoke();
                 }
-                else if(C.Connected&&DateTime.Now.Second%5==0)await C.Poll(false);
+                else if(C.Connected&&Environment.TickCount64-_lastHiddenPoll>=5000)
+                {
+                    _lastHiddenPoll=Environment.TickCount64;
+                    await C.Poll(false);
+                }
                 UpdateTrayText();
             }
             catch(Exception e){C.Log.Add(Journal.Friendly(e),"warning");}
@@ -133,7 +138,9 @@ internal sealed partial class MainShell : Window
     public async Task Initialize(bool silent,bool? resume=null)
     {
         await C.Initialize();
+        if(_exiting)return;
         _ready=true;
+        await StartShortcuts();
         RenderFrame();
         _timer.Start();_maintenance.Start();
         if((resume??C.Prefs.AutoConnect)&&C.Active!=null)
@@ -228,7 +235,7 @@ internal sealed partial class MainShell : Window
         var title=Box(HStack(Painted(h,"marker"),Sticker("spark",17).M(8,0,0,5)),"Clear",0); DragArea(title);
         var quick=IBtn("search","快捷操作",CommandPalette,iconSize:20);
         quick.ToolTip=WithHint("快捷操作",ShortcutAction.Palette);
-        var controls=HStack(quick.M(right:2),
+        var controls=HStack(DownloadIndicator(),quick.M(right:2),
             IBtn(Dark?"sun":"moon",Dark?"切换浅色":"切换深色",()=>ChangeTheme(Dark?Appearance.Light:Appearance.Dark),iconSize:20),
             Line(true).M(11,8,11,8),
             IBtn("min","最小化",()=>WindowState=WindowState.Minimized,iconSize:16),
@@ -296,6 +303,7 @@ internal sealed partial class MainShell : Window
     }
     void StopEvents()
     {
+        _globalKeys?.Dispose();_globalKeys=null;
         if(_watchingTheme){SystemEvents.UserPreferenceChanged-=ThemeChanged;_watchingTheme=false;}
         _timer.Stop();_maintenance.Stop();_toastTimer.Stop();
     }
@@ -304,7 +312,8 @@ internal sealed partial class MainShell : Window
         if(_exiting)return;
         _exiting=true;
         StopEvents();
-        _operation?.Cancel();
+        _operation?.Cancel();_batchRefresh?.Cancel();_download?.Cancel();
+        if(_downloadTask is {} download)await download;
         try { await C.DisposeAsync(); }
         catch(Exception e){MessageBox.Show(Journal.Friendly(e),"OneClash",MessageBoxButton.OK,MessageBoxImage.Warning);}
         DisposeTray();

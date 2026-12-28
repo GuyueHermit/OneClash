@@ -73,22 +73,46 @@ final class Util {
     }
     // Redirects never receive a token from a request header. Do not send
     // private subscription URLs or body text to crash logs / UI errors.
+    static final class Request {
+        private volatile HttpURLConnection current;
+        private volatile boolean cancelled;
+        boolean stopped(){return cancelled;}
+        void check()throws InterruptedIOException{if(cancelled)throw new InterruptedIOException();}
+        void stop(){
+            cancelled=true;
+            HttpURLConnection c=current;
+            if(c!=null)new Thread(c::disconnect,"OneClash-cancel").start();
+        }
+    }
     static HttpURLConnection open(String address,String agent,boolean onlyHttps)throws IOException{
+        return open(address,agent,onlyHttps,0,null,new Request());
+    }
+    static HttpURLConnection open(String address,String agent,boolean onlyHttps,long offset,Profile conditional,Request call)throws IOException{
         URL target=secure(address);
         for(int i=0;i<6;i++){
+            call.check();
             if(onlyHttps&&!"https".equals(target.getProtocol()))throw new Problem("下载地址需要 HTTPS");
             HttpURLConnection c=(HttpURLConnection)target.openConnection(Proxy.NO_PROXY);
             c.setInstanceFollowRedirects(false);c.setUseCaches(false);c.setConnectTimeout(15000);c.setReadTimeout(35000);
             c.setRequestProperty("User-Agent",agent);c.setRequestProperty("Accept-Encoding","identity");
             if(!onlyHttps)c.setRequestProperty("Accept","application/yaml, text/yaml, text/plain, application/octet-stream, */*;q=0.5");
-            try {
+            if(offset>0)c.setRequestProperty("Range","bytes="+offset+"-");
+            boolean cached=i==0&&conditional!=null&&(!conditional.etag.isEmpty()||!conditional.modified.isEmpty());
+            if(cached){
+                if(!conditional.etag.isEmpty())c.setRequestProperty("If-None-Match",conditional.etag);
+                if(!conditional.modified.isEmpty())c.setRequestProperty("If-Modified-Since",conditional.modified);
+            }
+            try{
+                call.current=c;call.check();
                 int code=c.getResponseCode();
-                if(code==200)return c;
-                if(code>=300&&code<=399&&c.getHeaderField("Location")!=null){
+                if(code==200||(offset>0&&code==206)||(cached&&code==304))return c;
+                if((code==301||code==302||code==303||code==307||code==308)&&c.getHeaderField("Location")!=null){
                     URL next=secure(new URL(target,c.getHeaderField("Location")).toString());
                     if(!next.getProtocol().equals("https"))throw new Problem("已拒绝不安全的跳转");
                     c.disconnect();target=next;continue;
                 }
+                if(onlyHttps&&(code==408||code==502||code==503||code==504)&&c.getHeaderField("Retry-After")==null)
+                    throw new IOException("Temporary transfer failure");
                 throw new Problem("服务端返回 HTTP "+code);
             }catch(IOException e){c.disconnect();throw e;}
         }
@@ -104,7 +128,33 @@ final class Util {
     }
     static String subscription(String url)throws IOException{
         // A generic subscription can be YAML or Base64 even when tagged text/html.
-        String body=text(fetch(url,MAX_CONFIG,false)).trim();
+        Profile p=new Profile();p.url=url;
+        return subscription(p,false,new Request());
+    }
+    private static String validator(String value){
+        if(value==null||value.length()>240)return "";
+        for(int i=0;i<value.length();i++)if(value.charAt(i)<32||value.charAt(i)>126)return "";
+        return value;
+    }
+    // Work on a private profile copy. Validators and quota are committed
+    // together with a verified body, never on a failed or cancelled update.
+    static String subscription(Profile candidate,boolean conditional,Request call)throws IOException{
+        HttpURLConnection c=open(candidate.url,"clash.meta/"+CORE,false,0,conditional?candidate:null,call);
+        try{
+            candidate.quota(c.getHeaderField("subscription-userinfo"));
+            if(c.getResponseCode()==304)return candidate.staged?candidate.alternate:candidate.body;
+            candidate.etag=validator(c.getHeaderField("ETag"));
+            candidate.modified=validator(c.getHeaderField("Last-Modified"));
+            InputStream in=c.getInputStream();
+            if("gzip".equalsIgnoreCase(c.getContentEncoding()))in=new GZIPInputStream(in);
+            byte[] raw=read(in,MAX_CONFIG);
+            call.check();
+            long length=c.getContentLengthLong();
+            if(c.getContentEncoding()==null&&length>=0&&length!=raw.length)throw new Problem("订阅内容不完整，请重试");
+            return checkedBody(text(raw).trim());
+        }finally{c.disconnect();call.current=null;}
+    }
+    private static String checkedBody(String body)throws Problem{
         if(body.startsWith("\uFEFF"))body=body.substring(1).trim();
         if(body.isEmpty()||body.indexOf(0)>=0)throw new Problem("收到的内容为空或格式错误，请确认提供的是有效订阅");
         if(body.startsWith("<")){

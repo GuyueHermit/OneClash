@@ -36,7 +36,8 @@ final class Home {
         FrameLayout halo=new FrameLayout(a);halo.setBackground(new InkPaper(d,InkPaper.POWER));
         int sz=d.dp(diameter*.44f);
         halo.addView(d.symbol("power",d.white),new FrameLayout.LayoutParams(sz,sz,Gravity.CENTER));
-        d.add(info,d.click(halo,a::connect,app.service!=null&&app.service.alwaysOn()?"管理常开 VPN":online?"断开连接":"开始连接"),diameter,diameter);
+        Tunnel service=app.service;
+        d.add(info,d.click(halo,a::connect,service!=null&&service.alwaysOn()?"管理常开 VPN":online?"断开连接":"开始连接"),diameter,diameter);
         d.gap(info,large?17:10);
         LinearLayout state=d.col();
         d.put(state,d.label(app.phase,large?31:a.width<355?20:22,d.ink,true),0);
@@ -75,7 +76,7 @@ final class Home {
         if(profile!=null){
             LinearLayout active=d.row();d.pad(active,4,0,4,0);d.add(active,d.symbol("bow",d.muted),20,20);d.gap(active,7);
             d.stretch(active,d.label(profile.title+"  ·  "+(index==null?0:index.count)+" 个节点",12.5f,d.sub,false),WRAP);
-            d.add(active,d.label(since(profile.refreshed),12,d.muted,false),WRAP,WRAP);
+            d.add(active,d.label(profile.staged?"有待应用更新":since(profile.refreshed),12,profile.staged?d.accent:d.muted,false),WRAP,WRAP);
             d.add(root,d.click(active,()->a.go(2),"当前订阅"),MATCH,44,0,4);
         }
     }

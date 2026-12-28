@@ -32,13 +32,11 @@ internal sealed partial class Client : IAsyncDisposable
     }
     public Traffic Traffic {get;private set;}=Traffic.Zero;
     public List<Sample> History {get;}=[];
-    public IReadOnlyCollection<string> Refreshing=>_refreshing;
     public bool Testing=>_test!=null;
     public int Tested {get;private set;}
     public int TestCount {get;private set;}
     public event Action? TestProgress;
     public event Action? Tick;
-    readonly HashSet<string> _refreshing=[];
     readonly SemaphoreSlim _gate=new(1,1);
     readonly CancellationTokenSource _close=new();
     readonly bool _sandbox;
@@ -46,7 +44,8 @@ internal sealed partial class Client : IAsyncDisposable
     readonly TunnelLauncher? _sandboxTunnel;
     internal bool NeedsTunnelSetup=>_sandbox ? _sandboxTunnel==null : !TunService.Ready&&!WindowsIntegration.IsAdministrator;
     readonly SynchronizationContext? _ui=SynchronizationContext.Current;
-    DateTimeOffset _probeUsed,_lastStats,_lastCatalog;
+    DateTimeOffset _probeUsed,_lastStats,_lastCatalog,_lastProxyCheck;
+    int _revision;
     CancellationTokenSource? _test;
     int _failures;
     CancellationTokenSource? _recovery;
@@ -101,6 +100,7 @@ internal sealed partial class Client : IAsyncDisposable
     {
         using var source=CancellationTokenSource.CreateLinkedTokenSource(token,_close.Token);
         await _gate.WaitAsync(source.Token);
+        Interlocked.Increment(ref _revision);
         try { await action(source.Token); }
         finally { _gate.Release(); if(!_stopping)Changed?.Invoke(); }
     }
@@ -111,9 +111,9 @@ internal sealed partial class Client : IAsyncDisposable
     }
     void ResetStats()
     {
-        Traffic=Traffic.Zero;History.Clear();_lastStats=DateTimeOffset.Now;_lastCatalog=default;
+        Traffic=Traffic.Zero;History.Clear();_lastStats=DateTimeOffset.Now;_lastCatalog=_lastProxyCheck=default;
     }
-    async Task StartInternal(Profile p,Preferences settings,bool probe,CancellationToken ct)
+    async Task StartInternal(Profile p,Preferences settings,bool probe,CancellationToken ct,ProxyValues? expectedProxy=null)
     {
         // A measurement-only core must never make the desktop look connected.
         if(probe){await OpenCore(p,settings,true,ct);return;}
@@ -121,11 +121,11 @@ internal sealed partial class Client : IAsyncDisposable
         try
         {
             Changed?.Invoke();
-            await OpenCore(p,settings,false,ct);
+            await OpenCore(p,settings,false,ct,expectedProxy);
         }
         finally {Connecting=false;}
     }
-    async Task OpenCore(Profile p,Preferences settings,bool probe,CancellationToken ct)
+    async Task OpenCore(Profile p,Preferences settings,bool probe,CancellationToken ct,ProxyValues? expectedProxy=null)
     {
         bool tun=!probe&&settings.Transport==Transport.Tun;
         if(tun&&NeedsTunnelSetup)throw new UserError("请先在设置中安装虚拟网卡服务。");
@@ -135,8 +135,9 @@ internal sealed partial class Client : IAsyncDisposable
         else session=await CoreSession.Start(Package,Vault,Log,p,settings,probe,ct);
         try
         {
+            ct.ThrowIfCancellationRequested();
             if(!probe&&settings.Transport==Transport.SystemProxy)
-                Proxy.Apply(settings.Port,settings.Bypass);
+                Proxy.Apply(settings.Port,settings.Bypass,expectedProxy);
             Runtime=session;
             Runtime.Exited+=UnexpectedExit;
             if(!session.Alive) throw new UserError("启动时内核已退出。");
@@ -183,13 +184,18 @@ internal sealed partial class Client : IAsyncDisposable
             }
         }
     }
-    public Task Connect(CancellationToken ct=default)=>Exclusive(async token=>
+    public Task Connect(CancellationToken ct=default)=>ConnectWithPolicy(false,ct);
+    public Task ConnectAutomatically(CancellationToken ct=default)=>ConnectWithPolicy(true,ct);
+    Task ConnectWithPolicy(bool silent,CancellationToken ct)=>Exclusive(async token=>
     {
         if(Connected)return;
         var p=Active??throw new UserError("请先添加订阅或导入配置。");
+        var expected=Prefs.Transport==Transport.SystemProxy?Proxy.Current():null;
+        if(silent&&expected!=null&&(expected.Flags&6)!=0)
+            throw new UserError("检测到已有系统代理，已暂缓自动连接。请打开 OneClash 确认后连接。");
         if(Runtime!=null)await StopInternal();
         _failures=0;
-        await StartInternal(p,Prefs,false,token);
+        await StartInternal(p,Prefs,false,token,expected);
     },ct);
     public Task Disconnect()
     {
@@ -217,6 +223,7 @@ internal sealed partial class Client : IAsyncDisposable
             {
                 if(Runtime!=session||_stopping)return;
                 var reconnect=!session.Probe && Prefs.Reconnect && Active!=null;
+                var expectedProxy=Proxy.Previous;
                 if(Proxy.Active)
                 {
                     try { reconnect&=Proxy.OwnsCurrent(); } catch { reconnect=false; }
@@ -239,8 +246,15 @@ internal sealed partial class Client : IAsyncDisposable
                             await Task.Delay(1000*attempt,retry.Token);
                             try
                             {
-                                await StartInternal(Active!,Prefs,false,retry.Token);
+                                Proxy.CheckUnchanged(expectedProxy);
+                                await StartInternal(Active!,Prefs,false,retry.Token,expectedProxy);
                                 Alert?.Invoke("内核已重新连接。",false);
+                                return;
+                            }
+                            catch(ProxyChangedException e)
+                            {
+                                Log.Add(e.Message,"warning");
+                                Alert?.Invoke(e.Message,true);
                                 return;
                             }
                             catch(Exception e) when (!retry.IsCancellationRequested)
@@ -377,38 +391,6 @@ internal sealed partial class Client : IAsyncDisposable
         Log.Add("已删除配置。");
     });
 
-    public async Task Refresh(string id,bool manual,CancellationToken ct=default)
-    {
-        var initial=State.Profiles.FirstOrDefault(x=>x.Id==id);
-        if(initial is not {Remote:true}||!_refreshing.Add(id))return;
-        using var linked=CancellationTokenSource.CreateLinkedTokenSource(ct,_close.Token);
-        try
-        {
-            Profile latest=await SubscriptionSource.Download(initial,Prefs.UpdateViaProxy,manual,linked.Token);
-            await Exclusive(async token=>
-            {
-                var current=State.Profiles.FirstOrDefault(x=>x.Id==id);
-                if(current==null||current.Url!=initial.Url||current.Body!=initial.Body||current.UserAgent!=initial.UserAgent)return;
-                latest=latest with {Overrides=current.Overrides,Selection=current.Selection,Stars=current.Stars,Title=current.Title,UpdateMinutes=current.UpdateMinutes};
-                await CommitProfile(latest,false,token);
-                Log.Add(manual?"订阅更新完成。":"订阅已自动更新。");
-            },linked.Token);
-        }
-        catch(Exception e) when(!linked.IsCancellationRequested)
-        {
-            string msg=Journal.Friendly(e);
-            await Exclusive(async _=>
-            {
-                var existing=State.Profiles.FirstOrDefault(x=>x.Id==id);
-                if(existing?.Url==initial.Url&&existing.Body==initial.Body)
-                    await Save(State.Put(existing with { Error=msg, LastAttempt=DateTimeOffset.Now }));
-            });
-            Log.Add("订阅更新失败 · "+msg,"warning");
-            if(manual) throw new UserError(msg+" 已保留上次可用配置。");
-            if(initial.Error.Length==0)Alert?.Invoke("订阅自动更新失败，已保留原配置。",true);
-        }
-        finally { _refreshing.Remove(id); if(!_stopping)Changed?.Invoke(); }
-    }
     public async Task Maintenance()
     {
         if(_maintaining || _stopping || Changing) return;
@@ -417,8 +399,8 @@ internal sealed partial class Client : IAsyncDisposable
         {
             if(Probing && !Testing && DateTimeOffset.Now-_probeUsed>TimeSpan.FromSeconds(75))
                 await Exclusive(async _=>{ if(Probing&&!Testing)await StopInternal(); });
-            foreach(var p in State.Profiles.ToList())
-                if(p.NextUpdate<=DateTimeOffset.Now && !_stopping) await Refresh(p.Id,false);
+            var due=State.Profiles.Where(p=>p.NextUpdate<=DateTimeOffset.Now).Select(p=>p.Id).ToArray();
+            if(due.Length>0)await RefreshMany(due,false,null,_close.Token);
         }
         catch(Exception e){if(!_stopping)Log.Add(Journal.Friendly(e),"warning");}
         finally { _maintaining=false; }

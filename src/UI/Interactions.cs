@@ -153,7 +153,7 @@ internal sealed partial class MainShell
             }
             catch(Exception e){Report(e);return;}
         }
-        await RunAsync(C.Connect,"正在启动 Mihomo");
+        await RunAsync(interactive?C.Connect:C.ConnectAutomatically,"正在启动 Mihomo");
     }
     void SelectTransport(Transport transport)
     {
@@ -193,8 +193,8 @@ internal sealed partial class MainShell
         var commands=new List<(string Name,string Icon,string Hint,Action Action)>{
             (C.Connected?"断开连接":"开始连接","power",Hint(ShortcutAction.Toggle),ToggleConnection),
             ("添加订阅","add",Hint(ShortcutAction.Add),()=>ProfileDialog()),("导入文件","folder",Hint(ShortcutAction.Import),PickLocal),
-            ("更新全部订阅","refresh",_current==Section.Profiles?Hint(ShortcutAction.Refresh):"",RefreshAll),
-            ("测试当前组延迟","speed",_current==Section.Nodes?Hint(ShortcutAction.Test):"",()=>{Go(Section.Nodes);TestGroup();}),
+            (_batchRefresh==null?"更新全部订阅":BatchAction,"refresh",PageHint(ShortcutAction.Refresh),RefreshAll),
+            ("测试当前组延迟","speed",PageHint(ShortcutAction.Test),()=>{Go(Section.Nodes);TestGroup();}),
             ("复制 HTTP 代理地址","copy",Hint(ShortcutAction.CopyAddress),()=>Copy("http://127.0.0.1:"+C.Prefs.Port)),
             ("复制终端代理命令","terminal","",CopyTerminal),
             ("切换明暗主题",Dark?"sun":"moon",Hint(ShortcutAction.Theme),()=>ChangeTheme(Dark?Appearance.Light:Appearance.Dark)),

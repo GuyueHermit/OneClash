@@ -225,21 +225,28 @@ internal sealed partial class Client
     {
         if(_stopping||_polling||!Connected||Changing)return;
         var session=Runtime!;
+        int revision=Volatile.Read(ref _revision);
+        bool Stale()=>_stopping||Runtime!=session||Changing||revision!=Volatile.Read(ref _revision);
         _polling=true;
         try
         {
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(_close.Token);
             timeout.CancelAfter(TimeSpan.FromSeconds(4));
-            var snapshot=await session.Stats(details,timeout.Token);
-            if(Runtime!=session||_stopping||Changing)return;
-            var now=DateTimeOffset.Now;
-            if(Proxy.Active && now-_lastCatalog>TimeSpan.FromSeconds(20) && !Proxy.OwnsCurrent())
+            // Ownership is independent of successful traffic/catalog reads.
+            if(Proxy.Active && DateTimeOffset.Now-_lastProxyCheck>=TimeSpan.FromSeconds(5))
             {
-                Log.Add("系统代理已被外部更改，停止当前连接。","warning");
-                await Disconnect();
-                Alert?.Invoke("系统代理已由其他应用修改，连接已停止。",true);
-                return;
+                _lastProxyCheck=DateTimeOffset.Now;
+                if(!Proxy.OwnsCurrent())
+                {
+                    Log.Add("系统代理已被外部更改，停止当前连接。","warning");
+                    await Disconnect();
+                    Alert?.Invoke("系统代理已由其他应用修改，连接已停止。",true);
+                    return;
+                }
             }
+            var snapshot=await session.Stats(details,timeout.Token);
+            if(Stale())return;
+            var now=DateTimeOffset.Now;
             var seconds=Math.Max(.25,(now-_lastStats).TotalSeconds);
             var down=Math.Max(0,snapshot.Down-Traffic.Down)/seconds;var up=Math.Max(0,snapshot.Up-Traffic.Up)/seconds;
             if(seconds>20){down=up=0;}
@@ -248,9 +255,8 @@ internal sealed partial class Client
             while(History.Count>905) History.RemoveAt(0);
             if(now-_lastCatalog>TimeSpan.FromSeconds(20)&&!Testing)
             {
-                _lastCatalog=now;
                 var catalog=await session.Nodes(timeout.Token);
-                if(Runtime==session&&!Changing)Catalog=catalog;
+                if(!Stale()){_lastCatalog=now;Catalog=catalog;}
             }
             if(!_stopping)Tick?.Invoke();
         }

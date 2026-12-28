@@ -5,6 +5,91 @@ namespace OneClash.UI;
 internal sealed partial class MainShell
 {
     Action<ShortcutKey>? _recordShortcut;
+    GlobalShortcuts? _globalKeys;
+    string? _shortcutWarning;
+
+    async Task StartShortcuts()
+    {
+        if(_preview||DesktopStartup.Probe||_exiting)return;
+        try
+        {
+            _globalKeys=new GlobalShortcuts(OnGlobalKey);
+            var alerts=await _globalKeys.Apply(C.State.Shortcuts);
+            if(alerts.Length==0)return;
+            foreach(var alert in alerts)C.Log.Add("全局快捷键 "+alert,"warning");
+            _shortcutWarning=alerts[0]+"，请在设置中调整快捷键。";
+        }
+        catch(Exception e) when(e is not OutOfMemoryException)
+        {
+            _globalKeys?.Dispose();_globalKeys=null;
+            _shortcutWarning="未能启用全局快捷键，请在设置中重新保存。";
+            C.Log.Add(_shortcutWarning,"warning");
+        }
+        Notify(_shortcutWarning,true);
+    }
+
+    string ShortcutSummary()
+    {
+        if(_shortcutWarning!=null)return _shortcutWarning;
+        var toggle=ShortcutMap.Lookup(C.State.Shortcuts,ShortcutAction.Toggle);
+        if(toggle.Key==Key.None)return "设置全局或应用内快捷键。";
+        return ShortcutMap.Label(toggle)+(toggle.Global?"  ·  全局连接或断开，托盘中也可用。":"  ·  在 OneClash 窗口内连接或断开。");
+    }
+    string PageHint(ShortcutAction action)
+    {
+        var binding=ShortcutMap.Lookup(C.State.Shortcuts,action);
+        return binding.Global||ShortcutMap.Definitions[action].OnlyIn==_current?Hint(action):"";
+    }
+    internal void OnGlobalKey(ShortcutAction action,ShortcutKey binding)
+    {
+        try { HandleGlobalKey(action,binding); }
+        catch(Exception e) when(e is not OutOfMemoryException){Report(e);}
+    }
+    void HandleGlobalKey(ShortcutAction action,ShortcutKey binding)
+    {
+        if(!_ready||_exiting)return;
+        if(_recordShortcut!=null)
+        {
+            if(IsActive)_recordShortcut(binding with{Global=false});
+            return;
+        }
+        if(action==ShortcutAction.Cancel)
+        {
+            if(_operation!=null)_operation.Cancel();
+            else if(_dialog.Visibility==Visibility.Visible)Dismiss();
+            return;
+        }
+        if(_operation!=null)return;
+        if(_dialog.Visibility==Visibility.Visible)
+        {
+            if(action!=ShortcutAction.Toggle)return;
+            // Keep unsaved edits intact if connecting requires a setup dialog.
+            if(!C.Connected&&!C.Recovering)
+            {
+                if(C.Active==null||C.Prefs.Transport==Transport.Tun&&C.NeedsTunnelSetup||
+                    C.Prefs.Transport==Transport.SystemProxy&&C.Proxy.HasExternalProxy)
+                {
+                    BringBack();Notify("请先完成当前操作，再确认连接。");return;
+                }
+            }
+        }
+        if(action is ShortcutAction.Palette or ShortcutAction.Add or ShortcutAction.Import or ShortcutAction.EditKeys
+            or (>=ShortcutAction.Home and <=ShortcutAction.AlternateSettings))BringBack();
+        DispatchAction(action);
+    }
+    async Task SaveShortcuts(Dictionary<string,ShortcutKey> draft,CancellationToken ct)
+    {
+        Task Save()=>C.SetShortcuts(draft,ct);
+        if(_preview||DesktopStartup.Probe)await Save();
+        else
+        {
+            _globalKeys??=new GlobalShortcuts(OnGlobalKey);
+            await _globalKeys.Apply(draft,Save);
+        }
+        _shortcutWarning=null;
+        Header();Sidebar();
+        if(_current==Section.Settings)Page(false);
+    }
     string Hint(ShortcutAction action)=>ShortcutMap.Label(ShortcutMap.Lookup(C.State.Shortcuts,action));
     string WithHint(string title,ShortcutAction action)=>Hint(action) is {Length:>0} chord?title+"   "+chord:title;
     string NavigationHint(Section page)
@@ -12,7 +97,8 @@ internal sealed partial class MainShell
         var value=Hint(ShortcutMap.ForPage(page));
         return page==Section.Settings&&value.Length==0?Hint(ShortcutAction.AlternateSettings):value;
     }
-    bool CancelKey(ShortcutKey input)=>input.Key!=Key.None&&input==ShortcutMap.Lookup(C.State.Shortcuts,ShortcutAction.Cancel);
+    bool CancelKey(ShortcutKey input)=>input==new ShortcutKey(Key.Escape)||
+        input.Key!=Key.None&&ShortcutMap.SameChord(input,ShortcutMap.Lookup(C.State.Shortcuts,ShortcutAction.Cancel));
     internal bool HandleKey(ShortcutKey input,bool repeat=false,bool editing=false)
     {
         if(_recordShortcut!=null)
@@ -20,6 +106,7 @@ internal sealed partial class MainShell
             if(!repeat&&!ShortcutMap.IsModifier(input.Key))_recordShortcut(input);
             return true;
         }
+        if(_globalKeys?.IdOf(input)!=null)return true; // WM_HOTKEY owns this chord.
         if(_operation!=null)
         {
             if(!CancelKey(input))return false;
@@ -38,18 +125,21 @@ internal sealed partial class MainShell
         if(!_ready||_exiting||(editing&&ShortcutMap.EditingKey(input)))return false;
         var command=ShortcutMap.Resolve(C.State.Shortcuts,input,_current);
         if(command==null||command==ShortcutAction.Cancel)return false;
-        if(repeat)return true;
-        switch(command.Value)
+        return repeat||DispatchAction(command.Value);
+    }
+    bool DispatchAction(ShortcutAction command)
+    {
+        switch(command)
         {
             case ShortcutAction.Palette:CommandPalette();break;
             case ShortcutAction.Toggle:ToggleConnection();break;
             case ShortcutAction.Add:ProfileDialog();break;
             case ShortcutAction.Import:PickLocal();break;
             case ShortcutAction.Refresh:RefreshAll();break;
-            case ShortcutAction.Test:TestGroup();break;
+            case ShortcutAction.Test:if(_current!=Section.Nodes)Go(Section.Nodes);TestGroup();break;
             case ShortcutAction.Quit:Quit();break;
             case >=ShortcutAction.Home and <=ShortcutAction.Settings:
-                Go((Section)((int)command.Value-(int)ShortcutAction.Home));break;
+                Go((Section)((int)command-(int)ShortcutAction.Home));break;
             case ShortcutAction.AlternateSettings:Go(Section.Settings);break;
             case ShortcutAction.Rule:SelectMode(Routing.Rule);break;
             case ShortcutAction.Global:SelectMode(Routing.Global);break;
@@ -74,9 +164,15 @@ internal sealed partial class MainShell
         var rows=VStack();
         var area=Scroll(rows);
         var feedback=P("",12.5,"Muted");
-        const string tips="点击右侧按键录入，按 Esc 取消录入。快捷键只在 OneClash 窗口内生效。";
+        const string tips="点击按键栏录入，按 Esc 取消。点击范围可切换「全局」和「应用内」。";
+        var scopes=new Dictionary<ShortcutAction,bool>();
+        bool IsGlobal(ShortcutSpec spec)
+        {
+            var key=ShortcutMap.Lookup(draft,spec.Action);
+            return key.Key==Key.None?scopes.GetValueOrDefault(spec.Action,true):key.Global;
+        }
         ShortcutSpec? pending=null;
-        var controls=new Dictionary<ShortcutAction,(Button Edit,TextBlock Label,Button Clear,Button Reset)>();
+        var controls=new Dictionary<ShortcutAction,(Button Edit,TextBlock Label,Button Clear,Button Reset,Button Scope,TextBlock Range,TextBlock Name)>();
         void State(string message=tips,bool warning=false)
         {
             feedback.Text=message;feedback.Foreground=B(warning?"Bad":"Muted");
@@ -85,16 +181,25 @@ internal sealed partial class MainShell
                 bool active=pending?.Action==command;
                 var binding=ShortcutMap.Lookup(draft,command);
                 var label=ShortcutMap.Label(binding);
+                var spec=ShortcutMap.Definitions[command];
+                bool global=IsGlobal(spec);
+                items.Name.Text=spec.Label+(!global&&spec.OnlyIn is {} page?" · "+Areas[(int)page].Label+"页":"");
+                items.Scope.Visibility=active||label.Length>0?Visibility.Visible:Visibility.Hidden;
+                items.Range.Text=global?"全局":"应用内";
+                items.Range.Foreground=B(global&&label.Length>0?"Accent":"Sub");
+                items.Scope.Background=B(global&&label.Length>0?"Selected":"Clear");
+                items.Scope.ToolTip=global?"切换到应用内，仅在 OneClash 窗口中生效":"切换到全局，在其他应用中也生效";
                 items.Label.Text=active?"请按下组合键":label.Length==0?"未设置":label;
                 items.Label.Foreground=B(active?"Accent":label.Length==0?"Muted":"Ink");
                 items.Edit.Background=B(active?"Selected":"Well");
                 items.Edit.BorderBrush=B(active?"Accent":"Clear");
                 items.Edit.ToolTip=active?"按 Esc 取消录入":label.Length==0?"点击录入":label;
                 items.Clear.IsEnabled=!active&&label.Length>0;
-                items.Reset.IsEnabled=binding!=ShortcutMap.Definitions[command].Default;
+                items.Clear.Visibility=items.Clear.IsEnabled?Visibility.Visible:Visibility.Hidden;
+                items.Reset.Visibility=binding!=spec.Default?Visibility.Visible:Visibility.Hidden;
             }
         }
-        void StopRecording(){pending=null;_recordShortcut=null;}
+        void StopRecording(){pending=null;_recordShortcut=null;scopes.Clear();}
         void Set(ShortcutSpec spec,ShortcutKey key)
         {
             if(ShortcutMap.Conflict(draft,spec.Action,key) is {} existing)
@@ -106,13 +211,26 @@ internal sealed partial class MainShell
             else draft[spec.Action.ToString()]=key;
             StopRecording();State("点「保存」后生效。取消会放弃本次修改。");
         }
+        void SwapScope(ShortcutSpec spec)
+        {
+            bool global=!IsGlobal(spec);
+            var binding=ShortcutMap.Lookup(draft,spec.Action);
+            if(binding.Key==Key.None)
+            {
+                scopes[spec.Action]=global;
+                State("请为「"+spec.Label+"」按下组合键，按 Esc 取消录入。");
+            }
+            else if(!ShortcutMap.Valid(binding with{Global=global},spec.Action))State("这组按键只能用于应用内。",true);
+            else Set(spec,binding with{Global=global});
+        }
         void Begin(ShortcutSpec spec)
         {
             if(pending==spec){StopRecording();State();return;}
-            pending=spec;
+            StopRecording();pending=spec;
             _recordShortcut=key=>
             {
                 if(key==new ShortcutKey(Key.Escape)){StopRecording();State();return;}
+                key=key with{Global=IsGlobal(spec)};
                 if(!ShortcutMap.Valid(key,spec.Action))
                 {State("请用 Ctrl 或 Alt 搭配其他键，也可单独使用 F1–F24。系统保留键不可用。",true);return;}
                 Set(spec,key);
@@ -127,20 +245,22 @@ internal sealed partial class MainShell
             {
                 var label=T("",12.7,"Ink",true).At(Horizontal.Center);
                 var edit=Click(label,()=>Begin(spec),"Well","Clear",8,height:33,tip:"录入 · "+spec.Label);
-                edit.Width=183;
+                edit.Width=178;
                 var clear=IBtn("close","清除 · "+spec.Label,()=>{StopRecording();Set(spec,default);},"Muted",28,15);
                 var reset=IBtn("refresh","还原 · "+spec.Label,()=>{StopRecording();Set(spec,spec.Default);},"Muted",28,14);
-                controls.Add(spec.Action,(edit,label,clear,reset));
-                var name=HStack(T(spec.Label,13.7,"Ink"),
-                    spec.OnlyIn is {} page?Badge(Areas[(int)page].Label+"页","Sub","Well").M(left:9):null);
+                var name=T(spec.Label,13.5,"Ink");
+                var range=T("",12.5,"Sub",true).At(Horizontal.Center);
+                var scope=Click(range,()=>SwapScope(spec),"Clear","Clear",8,height:31,tip:"作用范围 · "+spec.Label);
+                scope.Width=67;
+                controls.Add(spec.Action,(edit,label,clear,reset,scope,range,name));
                 if(rows.Children.Count>0)rows.Children.Add(Line());
-                rows.Children.Add(Columns("* auto auto auto",name,edit,clear.M(left:7),reset.M(left:2)).M(2,6,1,6));
+                rows.Children.Add(Columns("* auto auto auto auto",name,scope.M(right:9),edit,clear.M(left:7),reset.M(left:2)).M(2,6,1,6));
             }
             State();
         }
         void Reset()
         {
-            StopRecording();draft.Clear();State("三组按键已恢复默认，点「保存」后生效。");
+            StopRecording();draft.Clear();scopes.Clear();State("仅保留全局 Alt + V 用于连接或断开，点「保存」后生效。");
         }
         void SaveKeys()
         {
@@ -152,12 +272,13 @@ internal sealed partial class MainShell
                 if(!ShortcutMap.Valid(key,item.Action)||ShortcutMap.Conflict(draft,item.Action,key)!=null)
                 {State("请检查「"+item.Label+"」的快捷键。",true);return;}
             }
-            Run(async ct=>{await C.SetShortcuts(draft,ct);Header();Sidebar();},"正在保存快捷键","快捷键已更新",true);
+            Run(ct=>SaveShortcuts(draft,ct),"正在保存快捷键","快捷键已更新",true);
         }
         Draw();
+        if(_shortcutWarning!=null)State(_shortcutWarning,true);
         area.MaxHeight=416;
         var content=Rows("auto auto *",header,feedback.M(2,11,2,9),area);
-        Modal("键盘快捷键",content,SaveKeys,"保存",600,closing:StopRecording,
+        Modal("键盘快捷键",content,SaveKeys,"保存",632,closing:StopRecording,
             leftFooter:Btn("全部恢复默认",Reset,"refresh","ghost",36,7).At());
     }
 }

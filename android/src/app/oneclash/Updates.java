@@ -54,25 +54,22 @@ final class Updates {
         }
         throw new Problem("暂无此架构的安装包");
     }
-    static File download(OneClash app,Release release)throws Exception{
+    static File download(OneClash app,Release release,Request call)throws Exception{
         if(!release.newer(app))throw new Problem("当前已是最新版本");
-        HttpURLConnection c=open(REPO+"/releases/download/v"+release.version+"/"+release.name,"OneClash-Android",true);
+        String url=REPO+"/releases/download/v"+release.version+"/"+release.name;
         File f=new File(app.getCacheDir(),"update.apk");
-        boolean success=false;
+        if(f.isFile()){
+            try{check(app,release,f);call.check();return f;}catch(Problem invalid){/* download a new verified package */}
+        }
+        File part=File.createTempFile("oc-update-",".part.apk",app.getCacheDir());
         try{
-            try(InputStream in=c.getInputStream();OutputStream out=new FileOutputStream(f)){
-                long length=0;int prev=-1;
-                byte[] buf=new byte[65536];
-                for(int n;(n=in.read(buf))!=-1;){
-                    if(app.cancelled)throw new Problem("已取消下载");
-                    length+=n;if(length>release.size)throw new Problem("文件大小异常");
-                    out.write(buf,0,n);
-                    int pct=(int)(length*100/release.size);
-                    if(prev!=pct){prev=pct;app.working="正在下载更新 · "+pct+"%";app.tick();}
-                }
-            }
-            check(app,release,f);success=true;return f;
-        }finally{c.disconnect();if(!success)f.delete();}
+            UpdateTransfer.receive(offset->open(url,"OneClash-Android",true,offset,null,call),
+                part,release.size,call,pct->{app.downloadPercent=pct;app.tick();});
+            check(app,release,part);call.check();
+            java.nio.file.Files.move(part.toPath(),f.toPath(),
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            return f;
+        }finally{java.nio.file.Files.deleteIfExists(part.toPath());}
     }
     static void check(Context c,Release release,File f)throws Exception{
         if(!release.newer(c)||f.length()!=release.size)throw new Problem("更新包长度或版本不符");

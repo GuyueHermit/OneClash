@@ -88,7 +88,7 @@ final class Dialogs {
             String value=body.getText().toString().trim(),label=name.getText().toString().trim();
             if(value.isEmpty()){body.setError(remote?"请填写订阅链接":"请先粘贴配置");return;}
             if(remote)try{secure(value);}catch(Exception e){body.setError(problem(e));return;}
-            if(app.task("正在导入并校验配置",()->app.add(label,remote?value:"",remote?"":value,use[0],remote?6:0),"导入成功"))dismiss();
+            if(app.remote("正在导入并校验配置",()->app.add(label,remote?value:"",remote?"":value,use[0],remote?6:0),"导入成功"))dismiss();
         });
     }
     void edit(Profile p){
@@ -112,7 +112,7 @@ final class Dialogs {
         remove.setTextColor(d.bad);remove.setBackground(d.shape(d.well,11,0));d.put(panel,remove,16);
         dialog("管理订阅",panel,"保存",()->{
             String title=name.getText().toString(),url=link.getText().toString();
-            if(app.task("正在保存订阅",()->app.edit(p.id,title,url,selection[0]),"已保存"))dismiss();
+            if(app.remote("正在保存订阅",()->app.edit(p.id,title,url,selection[0]),"已保存"))dismiss();
         });
     }
     void rule(Profile p,int edit){
@@ -170,7 +170,8 @@ final class Dialogs {
     }
     void background(){
         Design d=a.ui;LinearLayout v=d.col();
-        boolean always=app.service!=null&&app.service.alwaysOn();
+        Tunnel service=app.service;
+        boolean always=service!=null&&service.alwaysOn();
         android.os.PowerManager pm=a.getSystemService(android.os.PowerManager.class);
         boolean free=pm.isIgnoringBatteryOptimizations(a.getPackageName());
         d.put(v,d.body("连接后会自动保持 VPN，锁屏、切换应用或划走主界面都不需要额外设置。如果系统回收进程，服务重建时会恢复连接。",d.sub),0);
@@ -183,6 +184,29 @@ final class Dialogs {
         d.pad(tip,13,12,13,12);d.put(v,tip,5);
         d.put(v,d.body("强行停止、撤销 VPN 授权或系统限制可能中断连接。开启「阻止非 VPN 连接」前，请先确认订阅可用。",d.muted),13);
         dialog("断线排查",v,null,null);
+    }
+    void diagnostics(){
+        String info=LocalReport.inspect(app);
+        Design d=a.ui;
+        LinearLayout content=d.col();
+        d.put(content,d.body("摘要不含订阅地址、节点和日志。",d.sub),0);
+        LinearLayout rows=d.round(d.col(),d.well,13,0);
+        d.pad(rows,12,6,12,9);
+        for(String entry:info.split("\n")){
+            String[] pair=entry.split("    ",2);
+            LinearLayout row=d.row();
+            d.add(row,d.label(pair[0],12.5f,d.sub,true),77,WRAP);
+            d.stretch(row,d.body(pair.length==2?pair[1]:"",d.ink),WRAP);
+            d.put(rows,row,5);
+        }
+        d.put(content,rows,12);
+        d.put(content,d.action("断线排查","查看系统 VPN 和后台限制",null,this::background,"headset"),10);
+        dialog("运行诊断",content,"复制摘要",()->{
+            try{
+                a.getSystemService(android.content.ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("OneClash",info));
+                a.notice("已复制诊断摘要");
+            }catch(RuntimeException e){a.notice("无法使用剪贴板");}
+        });
     }
     void logs(){
         List<String> items=new ArrayList<>(app.log);Collections.reverse(items);text("运行日志",items.isEmpty()?"暂无记录":TextUtils.join("\n\n",items));

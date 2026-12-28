@@ -88,10 +88,20 @@ final class Engine implements AutoCloseable {
         return new Problem("内核未能启动，请检查配置或设备兼容性（"+status+"）");
     }
     static void validate(OneClash app,Profile p,Store.State state)throws Exception{
+        validateIn(app,p,state,app.store.dir(p.id,"check"),null);
+    }
+    static void preflight(OneClash app,Profile p,Store.State state,Request call)throws Exception{
+        File scratch=new File(app.getCacheDir(),"validate-"+UUID.randomUUID());
+        try{call.check();validateIn(app,p,state,scratch,call);}
+        finally{deletePrivate(scratch);}
+    }
+    private static void validateIn(OneClash app,Profile p,Store.State state,File dir,Request call)throws Exception{
         p.index=Config.index(p);
-        try(Engine child=new Engine(app,app.store.dir(p.id,"check"),p,state,null,true)){
+        if(call!=null)call.check();
+        try(Engine child=new Engine(app,dir,p,state,null,true)){
             long end=SystemClock.elapsedRealtime()+45000;
             while(child.reap(0)==-2){
+                if(call!=null)call.check();
                 if(SystemClock.elapsedRealtime()>end)throw new Problem("校验配置超时，请检查规则库或网络");
                 Thread.sleep(45);
             }
@@ -104,6 +114,10 @@ final class Engine implements AutoCloseable {
         try{
             long end=SystemClock.elapsedRealtime()+48000;
             while(true){
+                if(tunnel!=null){
+                    Tunnel owner=app.service;
+                    if(owner==null||owner.stopping())throw new Problem("连接已取消");
+                }
                 if(!core.alive())throw core.failure();
                 if(SystemClock.elapsedRealtime()>end)throw new Problem("内核就绪超时，请检查订阅资源下载");
                 try{

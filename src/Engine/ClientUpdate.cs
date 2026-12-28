@@ -11,7 +11,7 @@ internal sealed record ClientRelease(string Version,string Notes,UpdateFile Asse
 
 // A release may be hosted on a CDN, but the file name, digest and build must
 // belong to the signed manifest. No credentials or arbitrary URLs in the feed.
-internal static class ClientUpdate
+internal static partial class ClientUpdate
 {
     internal const string Repository="https://github.com/GuyueHermit/OneClash";
     internal const string Manifest="OneClash-update.json";
@@ -68,9 +68,16 @@ internal static class ClientUpdate
         {throw new UserError("更新组件缺失或损坏，请重新运行 OneClash 安装包修复。",ex);}
         catch(Exception ex) when(ex is not UserError){throw new UserError("更新清单格式不正确或下载不完整，请稍后重试。",ex);}
     }
-    static async Task<HttpResponseMessage> Open(string url,CancellationToken token)
+    static async Task<HttpResponseMessage> Open(string url,CancellationToken token,long offset=0)
     {
-        var response=await Http.GetAsync(url,HttpCompletionOption.ResponseHeadersRead,token).ConfigureAwait(false);
+        using var request=new HttpRequestMessage(HttpMethod.Get,url);
+        if(offset>0)request.Headers.Range=new System.Net.Http.Headers.RangeHeaderValue(offset,null);
+        var response=await Http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,token).ConfigureAwait(false);
+        if(response.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.BadGateway or HttpStatusCode.GatewayTimeout or HttpStatusCode.ServiceUnavailable
+            && response.Headers.RetryAfter==null)
+        {
+            response.Dispose();throw new HttpRequestException("发布页暂时不可用。");
+        }
         if(!response.IsSuccessStatusCode||response.RequestMessage?.RequestUri?.Scheme!=Uri.UriSchemeHttps)
         {
             response.Dispose();
@@ -83,6 +90,7 @@ internal static class ClientUpdate
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(45));
         using var response=await Open($"{Repository}/releases/latest/download/{Manifest}",timeout.Token).ConfigureAwait(false);
+        if(response.StatusCode!=HttpStatusCode.OK)throw new UserError("更新清单不完整，请重试。");
         if(response.Content.Headers.ContentLength>Limit)throw new UserError("更新清单大小异常。");
         var buffer=new byte[Limit+1];
         using var body=await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
@@ -94,46 +102,6 @@ internal static class ClientUpdate
         if(stream.Length!=file.Size||!Convert.ToHexString(await SHA256.HashDataAsync(stream,ct).ConfigureAwait(false))
             .Equals(file.Sha256,StringComparison.OrdinalIgnoreCase))
             throw new UserError("更新包大小或 SHA-256 校验不符，已停止更新。");
-    }
-    internal static async Task Save(Stream input,string file,UpdateFile expected,IProgress<double>? progress,CancellationToken ct)
-    {
-        var temp=file+"."+Guid.NewGuid().ToString("N")+".part";
-        try
-        {
-            await using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None,65536,true))
-            {
-                byte[] bytes=new byte[131072];
-                int count,percent=0;
-                while((count=await input.ReadAsync(bytes,ct).ConfigureAwait(false))>0)
-                {
-                    if(output.Length+count>expected.Size)throw new UserError("更新包超出预期大小。");
-                    await output.WriteAsync(bytes.AsMemory(0,count),ct).ConfigureAwait(false);
-                    int p=(int)(output.Length*100/expected.Size);
-                    if(p>percent){percent=p;progress?.Report(p);}
-                }
-                output.Position=0;
-                await Verify(output,expected,ct).ConfigureAwait(false);
-            }
-            ct.ThrowIfCancellationRequested();
-            File.Move(temp,file,true);
-        }
-        finally {if(File.Exists(temp))File.Delete(temp);}
-    }
-    internal static async Task<string> Download(ClientRelease release,Vault vault,IProgress<double> progress,CancellationToken ct)
-    {
-        release=Parse(release.Envelope);
-        if(!release.Newer)throw new UserError("已安装相同或更高版本。");
-        string dir=Path.Combine(vault.Root,"updates",release.Version,Guid.NewGuid().ToString("N"));
-        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromMinutes(15));
-        using var response=await Open(release.Url,timeout.Token).ConfigureAwait(false);
-        if(response.Content.Headers.ContentLength is long length&&length!=release.Asset.Size)throw new UserError("更新包大小不符。");
-        Directory.CreateDirectory(dir);
-        var path=Path.Combine(dir,release.Asset.Name);
-        using var stream=await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
-        await Save(stream,path,release.Asset,progress,timeout.Token).ConfigureAwait(false);
-        await File.WriteAllBytesAsync(Path.Combine(dir,Manifest),release.Envelope,timeout.Token).ConfigureAwait(false);
-        return path;
     }
     internal const string Prefix=@"Local\OneClash.Update.";
     internal static async Task Prepare(string file,ClientRelease release,bool resume,CancellationToken ct)

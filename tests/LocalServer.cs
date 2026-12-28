@@ -11,7 +11,8 @@ internal sealed class LocalServer : IDisposable
     public int Port=>((IPEndPoint)listener.LocalEndpoint).Port;
     public string Url=>$"http://127.0.0.1:{Port}";
     public string Body="";
-    public int ProxyRequests;
+    public int ProxyRequests,SubscriptionRequests;
+    public readonly TaskCompletionSource<bool> Arrived=new(TaskCreationOptions.RunContinuationsAsynchronously);
     public volatile bool Unavailable;
     public string? LastRequest,LastAgent,LastAccept;
     public readonly TaskCompletionSource<bool> Hold=new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -61,12 +62,15 @@ internal sealed class LocalServer : IDisposable
             string extra="";
             if(line.Contains("/subscription"))
             {
+                Interlocked.Increment(ref SubscriptionRequests);
+                Arrived.TrySetResult(true);
                 extra="subscription-userinfo: upload=5; download=23; total=512; expire=2100000000\r\nETag: \"stable\"\r\n";
                 content=Body;
             }
             if(line.Contains("/generic"))extra+="Content-Type: text/html; charset=utf-8\r\n";
             if(line.Contains("/redirect-page")){status="302 Found";extra="Location: /bad\r\n";}
             if(line.Contains("/notmodified"))status="304 Not Modified";
+            if(line.Contains("/partial"))status="206 Partial Content";
             if(line.Contains("/hold")) await Hold.Task.WaitAsync(TimeSpan.FromSeconds(20));
             if(line.Contains("/delay")){await Task.Delay(22);status="204 No Content";content="";}
             if(line.Contains("/slow"))await Task.Delay(2400);

@@ -57,12 +57,14 @@ internal static partial class Program
         await Reject(()=>Task.FromResult(ClientUpdate.Parse(Sign("../2.0.0"),pub)),"reject malformed tag even when signed");
         await Reject(()=>Task.FromResult(ClientUpdate.Parse(Sign(variant:"linux-x64"),pub)),"reject wrong platform");
         var target=Path.Combine(vault.Root,"download.tmp");
-        Task Send(byte[] data)=>ClientUpdate.Save(new MemoryStream(data),target,release.Asset,null,Ct);
+        Task Send(byte[] data)=>ClientUpdate.Transfer((_,_)=>Task.FromResult(new HttpResponseMessage{Content=new ByteArrayContent(data)}),
+            target,release.Asset,null,Ct);
         await Send(content);
         await Reject(()=>Send(content[..^1]),"reject truncated package");
         await Reject(()=>Send([..content,42]),"reject excess bytes");
         await Reject(()=>Send(new byte[content.Length]),"reject same-size corruption");
         Expect(File.ReadAllBytes(target).SequenceEqual(content)&&!Directory.GetFiles(vault.Root,"*.part").Any(),"only verified data becomes available");
+        await CheckTransfers(target,release,content);
         var old=ClientUpdate.Parse(Sign("1.2.4",variant:"win-x64-standalone"),pub);
         Expect(!old.Newer,"stale signed feed is readable before the first setup release");
         await Reject(()=>Task.FromResult(ClientUpdate.Parse(Sign("2.0.0",variant:"win-x64-standalone"),pub)),

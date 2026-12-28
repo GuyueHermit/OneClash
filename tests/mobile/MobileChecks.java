@@ -84,6 +84,137 @@ public final class MobileChecks extends Activity {
         ok(!app.store.profileDir(p).exists()&&new java.io.File(app.getNoBackupFilesDir(),"geo/geoip.metadb").isFile(),
             "clearing profile cache preserves the read-only GEO seed");
     }
+    private void transferChecks()throws Exception{
+        java.io.File part=java.io.File.createTempFile("receive-",".part",app.getCacheDir());
+        try{
+            for(String variant:new String[]{"resume","restart","mismatch"}){
+                Util.Request request=new Util.Request();
+                List<Long> offsets=new ArrayList<>();boolean rejected=false;
+                try{
+                    UpdateTransfer.receive(offset->{
+                        offsets.add(offset);
+                        return Util.open(origin+"download-"+variant,"OneClash-Tests",false,offset,null,request);
+                    },part,16,request,p->{});
+                }catch(Util.Problem e){rejected=e.getMessage().contains("续传范围");}
+                ok(offsets.equals(Arrays.asList(0L,6L))&&("mismatch".equals(variant)?rejected:
+                    !rejected&&Util.text(java.nio.file.Files.readAllBytes(part.toPath())).equals("0123456789abcdef")),
+                    "verified transfer offsets and content on "+variant);
+            }
+            Util.Request stop=new Util.Request();stop.stop();
+            try{UpdateTransfer.receive(offset->{throw new AssertionError("request after cancel");},part,16,stop,p->{});
+                throw new AssertionError("cancel ignored");}
+            catch(java.io.InterruptedIOException expected){ok(true,"cancelled update opens no additional connection");}
+        }finally{part.delete();}
+    }
+    private void source(String id,String suffix)throws Exception{
+        serial(()->{
+            Profile p=app.copy(id);
+            p.url=origin+suffix;p.hours=6;p.refreshed=1;p.lastAttempt=0;p.failures=0;p.issue="";p.etag="";p.modified="";
+            Store.State s=new Store.State(app.state);s.put(p,false);app.save(s);
+        });
+    }
+    private void refreshChecks(String first,String other,Engine live)throws Exception{
+        Profile saved=app.state.profile(other);
+        ok(saved.total==1024&&saved.used==28&&saved.expires==2100000000L&&!saved.expired(),"subscription quota is parsed and saved");
+        boolean duplicate=false;
+        try{app.add("Duplicate",saved.url,"",false,6);}catch(Util.Problem e){duplicate=e.getMessage().contains("已存在");}
+        ok(duplicate&&app.state.profiles.size()==2,"duplicate URLs are rejected without adding a second profile");
+        Profile extreme=new Profile();
+        extreme.quota("upload=9000000000000000000;download=8000000000000000000;expire=-1; total=1");
+        ok(extreme.used==Long.MAX_VALUE&&extreme.exhausted()&&!extreme.expired(),"quota math cannot overflow or create a bogus expiry");
+        awaitCold(first,live);
+        awaitFailure(other,saved,live);
+        awaitStale(other,saved);
+        awaitStaged(first,live);
+    }
+    private void awaitCold(String id,Engine live)throws Exception{
+        serial(()->{
+            Profile p=app.copy(id);p.hours=1;p.refreshed=1;p.etag="\"fixed\"";
+            Store.State s=new Store.State(app.state);s.put(p,false);app.save(s);
+        });
+        android.app.job.JobScheduler scheduler=app.getSystemService(android.app.job.JobScheduler.class);
+        android.app.job.JobInfo job=scheduler.getPendingJob(RefreshJob.ID);
+        ok(job!=null&&job.isPersisted()&&!job.isPeriodic()&&job.getExtras().getLong(RefreshJob.NEXT)==app.state.active().next(),
+            "one persisted network job for the earliest real deadline");
+        java.util.concurrent.CountDownLatch done=new java.util.concurrent.CountDownLatch(1);
+        app.subscriptions.due(new Util.Request(),done::countDown);
+        ok(done.await(15,TimeUnit.SECONDS)&&app.state.active().refreshed>1&&!app.state.active().staged&&
+            app.state.active().used==30&&app.connected==live,"online scheduler honors 304 and updates quota without restarting VPN");
+    }
+    private void awaitFailure(String other,Profile saved,Engine live)throws Exception{
+        source(other,"unavailable");
+        app.subscriptions.run(other,true,new Util.Request());
+        Profile bad=app.store.load().profile(other);
+        ok(bad.body.equals(saved.body)&&bad.failures==1&&!bad.due()&&bad.next()-bad.lastAttempt==900000&&
+            !bad.issue.isEmpty()&&app.connected==live,"temporary failure backs off and retains the encrypted profile");
+        source(other,"bad-profile");
+        app.subscriptions.run(other,false,new Util.Request());
+        ok(app.state.profile(other).body.equals(saved.body)&&app.state.profile(other).failures==1&&
+            app.connected==live,"invalid remote change cannot replace a validated profile");
+    }
+    private void awaitStale(String other,Profile saved)throws Exception{
+        source(other,"slow");
+        app.subscriptions.refresh(other);
+        waitFor(()->app.subscriptions.busy(other),3);
+        Thread.sleep(180);
+        serial(()->{
+            Profile p=app.copy(other);p.url=saved.url;p.hours=0;
+            Store.State s=new Store.State(app.state);s.put(p,false);app.save(s);
+        });
+        waitFor(()->!app.subscriptions.busy(other),6);
+        ok(app.state.profile(other).body.equals(saved.body)&&app.state.profile(other).issue.isEmpty(),
+            "stale network reply cannot overwrite a newer subscription source");
+    }
+    private void awaitStaged(String first,Engine live)throws Exception{
+        source(first,"revision");
+        String old=app.state.active().body;
+        app.subscriptions.run(first,true,new Util.Request());
+        Profile staged=app.store.load().active();
+        ok(staged.staged&&staged.body.equals(old)&&staged.alternate.contains("回环节点 C")&&app.connected==live&&live.alive(),
+            "changed online feed is validated and staged without interrupting the selected route");
+    }
+    private void resumeAndRollback(String first,String name,String selected)throws Exception{
+        runOnUiThread(()->startForegroundService(new Intent(this,Tunnel.class).setAction(Tunnel.START)));
+        waitFor(app::online,40);
+        Profile fresh=app.store.load().active();
+        ok(!fresh.staged&&fresh.body.contains("回环节点 C")&&fresh.alternate.contains("回环节点 A")&&
+            selected.equals(fresh.selected.get(name))&&app.connected.index.nodes.containsKey("回环节点 C"),
+            "explicit reconnect adopts verified update and preserves selection");
+        source(app.state.profiles.get(1).id,"hold");
+        Util.Request held=new Util.Request();
+        String other=app.state.profiles.get(1).id;
+        app.network.execute(()->app.subscriptions.run(other,true,held));
+        waitFor(()->app.subscriptions.busy(other),3);Thread.sleep(240);
+        long start=SystemClock.elapsedRealtime();
+        app.service.requestStop();
+        waitFor(()->app.connected==null&&app.service==null,5);
+        ok(SystemClock.elapsedRealtime()-start<5000&&app.subscriptions.busy(other),
+            "VPN stop completes while an unresponsive provider still holds the download");
+        held.stop();waitFor(()->!app.subscriptions.busy(other),8);
+        ok(app.state.profile(other).failures==0,"cancelled job does not count as provider failure");
+        app.subscriptions.swap(app.state.active());
+        ok(app.down==0&&app.up==0,"a deliberate disconnect ends the traffic session");
+        ok(app.store.load().active().body.contains("回环节点 A")&&app.state.active().index.nodes.containsKey("回环节点 A"),
+            "rollback restores one prior encrypted revision");
+        serial(()->{
+            Profile p=app.copy(first);p.alternate="proxies: []";p.staged=true;
+            Store.State s=new Store.State(app.state);s.put(p,false);app.save(s);
+        });
+        runOnUiThread(()->startForegroundService(new Intent(this,Tunnel.class).setAction(Tunnel.START)));
+        waitFor(app::online,40);
+        ok(app.connected.index.nodes.containsKey("回环节点 A")&&app.store.load().active().body.contains("回环节点 A"),
+            "unstartable pending revision falls back to the saved working configuration");
+        app.service.requestStop();waitFor(()->app.service==null&&app.connected==null,10);
+        Thread.sleep(400);
+        serial(()->{
+            Store.State s=new Store.State(app.state);
+            for(Profile p:s.profiles.toArray(new Profile[0])){
+                Profile q=new Profile(p);q.url=origin+(p.id.equals(first)?"a":"b");q.hours=0;q.alternate="";q.staged=false;
+                s.put(q,false);
+            }
+            app.save(s);
+        });
+    }
     void runChecks(){new Thread(this::check,"emulator-tests").start();}
     void check(){
         try{
@@ -168,7 +299,7 @@ public final class MobileChecks extends Activity {
             ok(app.tested==2&&app.latency.getOrDefault(b,-1)>0&&app.latency.getOrDefault("回环节点 A",-1)>0,"concurrent latency test of A + B");
             ok(old==app.connected&&old.alive()&&b.equals(old.get("/proxies",2500).getJSONObject("proxies").getJSONObject(name).getString("now")),
                 "no test changed live core or selection");
-            serial(()->app.favorite(b));serial(()->app.refresh(other,false));
+            serial(()->app.favorite(b));app.subscriptions.run(other,false,new Util.Request());
             Profile saved=app.state.profile(other);
             boolean unavailable=false;
             try{serial(()->app.edit(other,saved.title,origin+"unavailable",saved.hours));}
@@ -182,18 +313,29 @@ public final class MobileChecks extends Activity {
                 loaded.profile(other).rules.get(0).contains("isolated")&&loaded.profile(other).index.sets.contains("alternate-set"),
                 "subscription-scoped overrides, favorites, manual choices and refresh");
             serial(()->app.favorite(b));
+            String report=LocalReport.inspect(app);
+            ok(report.contains("已连接")&&report.contains("Mihomo")&&!report.contains(b)&&!report.contains(origin)&&!report.contains("OneVPN")&&
+                !report.contains("127.0.0.1")&&!report.contains("18899"),"diagnostic summary has no host, port, node or subscription details");
+            transferChecks();
+            refreshChecks(first,other,old);
+            long started=app.since;app.down=8888;app.up=555;
             // Simulate an engine exit, not a user's disconnect.
             old.close();
             waitFor(()->app.statusMark()==R.drawable.mark_linking,15);
             ok(!app.online(),"tunnel recovery uses the yellow linking mark");
             waitFor(()->app.connected!=old&&app.online(),35);
             ok(app.connected.index.selected("rule").equals(b),"foreground VPN recovers child failure with the same choice");
+            ok(app.since==started&&app.down>=8888&&app.up>=555&&app.state.active().staged&&
+                app.connected.index.nodes.containsKey("回环节点 A"),"recovery preserves timer, totals and current revision while an update is pending");
             app.service.requestStop();
             waitFor(()->app.service==null&&app.connected==null,10);Thread.sleep(3200);
             ok(app.service==null&&app.connected==null&&app.statusMark()==R.drawable.mark_idle,
                 "manual stop restores E and prevents reconnect");
+            resumeAndRollback(first,name,b);
             serial(()->{app.use(other);app.use(first);app.prefs(true,"light",Util.TEST_URL);});
             ok(app.state.active().index.sets.contains("onevpn-domestic")&&app.state.active().rules.isEmpty(),"switching twice restores A rules");
+            ok(app.getSystemService(android.app.job.JobScheduler.class).getPendingJob(RefreshJob.ID)==null,
+                "disabling all refresh schedules removes the pending wakeup");
             android.util.Log.i("OneClashQA","SUCCESS "+checks+" Android checks");
         }catch(Throwable e){android.util.Log.e("OneClashQA","FAILED",e);}
         finally{if(app!=null&&app.service!=null)app.service.requestStop();runOnUiThread(this::finish);}

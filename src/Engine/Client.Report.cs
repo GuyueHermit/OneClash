@@ -1,0 +1,78 @@
+using System.Net.NetworkInformation;
+
+namespace OneClash.Engine;
+
+// Build the shareable report from fixed messages, booleans and numbers only.
+// Never include exception text, logs, links, interface names, paths or labels.
+internal sealed record ReportItem(string Test,bool? Passed,string Detail);
+internal sealed record LocalReport(List<ReportItem> Items,bool PortConflict)
+{
+    public string Text=>string.Join(Environment.NewLine,Items.Select(row=>
+        row.Test+"    "+(row.Passed==false?"需检查 · ":"")+row.Detail));
+
+    internal static async Task<LocalReport> Inspect(Client client,bool? keysOk,CancellationToken ct)
+    {
+        var rows=new List<ReportItem>();
+        void Item(string test,bool? status,string detail)=>rows.Add(new(test,status,detail));
+        var session=client.Connected?client.Runtime:null;
+        var settings=client.Prefs;
+        var profile=client.Active;
+        string mode=settings.Mode switch {Routing.Global=>"全局",Routing.Direct=>"直连",_=>"规则"};
+        string core=Version.TryParse(client.Package.Version.TrimStart('v'),out var v)?"v"+v:"版本未知";
+        Item("OneClash",null,$"{ProductInfo.Version}  ·  Windows {Environment.OSVersion.Version.Build}  ·  {ProductInfo.Platform}");
+        Item("接入方式",null,$"{Client.Describe(settings.Transport)}  ·  {mode}  ·  "+(session==null?"未连接":"已连接"));
+        try
+        {
+            bool link=NetworkInterface.GetIsNetworkAvailable();
+            Item("网络接口",link,link?"存在可用网络接口":"未发现可用网络，请先检查 Wi-Fi 或网线");
+        }
+        catch(NetworkInformationException){ Item("网络接口",null,"无法读取网络状态"); }
+        bool free=session!=null?WindowsIntegration.OwnsPort(settings.Port,session.ProcessId):WindowsIntegration.PortAvailable(settings.Port,settings.AllowLan);
+        Item("混合端口",free,free?(session!=null?"监听正常":"端口可用"):"端口被占用或无法监听");
+        if(settings.Transport==Transport.SystemProxy)
+        {
+            try
+            {
+                if(session!=null)
+                {
+                    bool owned=client.Proxy.OwnsCurrent();
+                    Item("系统代理",owned,owned?"当前由 OneClash 管理":"设置已更改，建议检查其他代理软件");
+                }
+                else Item("系统代理",null,client.Proxy.HasExternalProxy?"已有其他代理设置":"未启用");
+            }
+            catch(Exception e) when(e is not OutOfMemoryException){Item("系统代理",false,"无法读取 Windows 代理状态");}
+        }
+        bool service=TunService.Ready;
+        bool admin=WindowsIntegration.IsAdministrator;
+        Item("虚拟网卡",settings.Transport==Transport.Tun?service||admin:null,service?"按需服务可用":admin?"具备管理员权限":"尚未安装按需服务");
+        Item("全局快捷键",keysOk,keysOk switch {true=>"已注册",false=>"存在冲突或注册失败，请在设置中调整",null=>"未启用"});
+        try {await client.Package.Verify(ct);Item("Mihomo",true,core+"  ·  SHA-256 一致");}
+        catch(Exception e) when(!ct.IsCancellationRequested&&e is not OutOfMemoryException)
+        {Item("Mihomo",false,"无法校验内核，建议修复安装");}
+        if(profile==null)Item("当前配置",false,"尚未导入配置");
+        else
+        {
+            var q=profile.Quota;
+            string? issue=q.Expired?"订阅已过期":q.Total>0&&q.Used>=q.Total?"订阅流量已用完":
+                profile.Error.Length>0?"上次更新失败，正在沿用原配置":null;
+            Item("当前配置",issue==null,issue??(profile.Remote?"远程订阅":"本地配置"));
+            try
+            {
+                await CoreSession.Validate(client.Package,client.Vault,profile,settings,ct);
+                Item("配置检查",true,"Mihomo 校验通过");
+            }
+            catch(Exception e) when(!ct.IsCancellationRequested&&e is not OutOfMemoryException)
+            { Item("配置检查",false,"未能通过校验，请检查订阅与自定义规则"); }
+        }
+        if(session!=null)
+        {
+            try {await session.Stats(false,ct);Item("本地控制器",true,"认证正常");}
+            catch(Exception e) when(!ct.IsCancellationRequested&&e is not OutOfMemoryException)
+            {Item("本地控制器",false,"未能读取状态，请检查内核运行情况");}
+        }
+        ct.ThrowIfCancellationRequested();
+        if(client.Active!=profile||client.Prefs!=settings||session!=(client.Connected?client.Runtime:null))
+            throw new UserError("检查期间连接或配置有变化，请重新运行诊断。");
+        return new(rows,!free&&session==null);
+    }
+}

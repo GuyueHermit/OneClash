@@ -307,16 +307,18 @@ internal static partial class Program
         Expect(testTray.Icon!=null&&testTray.Icon!=online&&testTray.Text=="OneClash · 未连接",
             "disconnect switches tray art and clears the node and speed from the tooltip");
         Expect(fake.Read()==original&&WindowsIntegration.PortAvailable(port),"disconnect button releases listener");
+        await CheckGlobalShortcuts(s,client,Until);
+        Expect(fake.Read()==original&&WindowsIntegration.PortAvailable(port),"background shortcut restores isolated test connection");
         s.Go(Section.Settings);Layout();
         Expect(Has("开机自启")&&Has("静默启动"),"startup controls live in general settings");
         Press("快捷键");Press("录入 · 快捷操作");
-        s.HandleKey(new(Key.T,ModifierKeys.Control));Layout();
+        s.HandleKey(new(Key.V,ModifierKeys.Alt));Layout();
         Expect(Texts().Any(t=>t.Text.Contains("已用于")),"reject conflicts in shortcut recorder");
         var palette=new ShortcutKey(Key.P,ModifierKeys.Control|ModifierKeys.Shift);
-        s.HandleKey(palette);Press("清除 · 完全退出");Press("保存");
+        s.HandleKey(palette);Press("作用范围 · 快捷操作");Press("清除 · 连接或断开");Press("保存");
         await Until(()=>!Has("全部恢复默认"));
         var keys=vault.Load().Shortcuts;
-        Expect(ShortcutMap.Lookup(keys,ShortcutAction.Palette)==palette&&ShortcutMap.Lookup(keys,ShortcutAction.Quit).Key==Key.None,
+        Expect(ShortcutMap.Lookup(keys,ShortcutAction.Palette)==palette&&!ShortcutMap.Lookup(keys,ShortcutAction.Palette).Global&&ShortcutMap.Lookup(keys,ShortcutAction.Toggle).Key==Key.None,
             "shortcut edits and unbinding persist");
         Expect(!s.HandleKey(new(Key.K,ModifierKeys.Control))&&s.HandleKey(palette),"reassigned command only fires on its new chord");
         Layout();Expect(Has("前往设置"),"shortcut launches command palette");
@@ -324,8 +326,17 @@ internal static partial class Program
         Expect(ShortcutMap.Lookup(client.State.Shortcuts,ShortcutAction.Palette)==palette,"cancel discards shortcut changes");
         Press("快捷键");Press("全部恢复默认");Press("保存");
         await Until(()=>client.State.Shortcuts.Count==0&&!Has("全部恢复默认"));
-        Expect(vault.Load().Shortcuts.Count==0&&ShortcutMap.Resolve(keys,new(Key.F5),Section.Nodes)==ShortcutAction.Test&&
-            ShortcutMap.Resolve(keys,new(Key.F5),Section.Profiles)==ShortcutAction.Refresh,"restore defaults preserves page-specific shortcuts");
+        keys=vault.Load().Shortcuts;
+        Expect(keys.Count==0&&ShortcutMap.Specs.Count(spec=>ShortcutMap.Lookup(keys,spec.Action).Key!=Key.None)==1&&
+            ShortcutMap.Lookup(keys,ShortcutAction.Toggle)==new ShortcutKey(Key.V,ModifierKeys.Alt,true)&&
+            ShortcutMap.Resolve(keys,new(Key.F5),Section.Nodes)==null&&!s.HandleKey(new(Key.T,ModifierKeys.Control)),
+            "restore defaults leaves only global Alt+V, no old Ctrl or F5 shortcuts");
+        Press("快捷键");Press("录入 · 更新全部订阅");s.HandleKey(new(Key.F8));Press("保存");
+        await Until(()=>!Has("全部恢复默认"));
+        Expect(ShortcutMap.Lookup(vault.Load().Shortcuts,ShortcutAction.Refresh)==new ShortcutKey(Key.F8,ModifierKeys.None,true),
+            "new bindings default to global and persist scope");
+        Press("快捷键");Press("全部恢复默认");Press("保存");
+        await Until(()=>client.State.Shortcuts.Count==0&&!Has("全部恢复默认"));
         Press("深色");await Until(()=>Ui.Dark);
         Expect(client.Prefs.Theme==Appearance.Dark,"theme button persists selection");
         Press("浅色");await Until(()=>!Ui.Dark);
@@ -338,6 +349,9 @@ internal static partial class Program
         Press("取消");
         s.Go(Section.Settings);Press("内核与关于");Layout();
         Expect(Has("检查软件更新")&&Has("检查内核更新"),"client and engine release checks have separate buttons");
+        Press("运行检查");await Until(()=>Has("复制摘要"));Layout();
+        Expect(Has("全局快捷键")&&Has("Mihomo")&&Has("混合端口"),"diagnostics show state and a shareable local summary");
+        Capture("36-diagnostics");Press("取消");Layout();
         Press("查看许可");Layout();
         Expect(Children<TextBox>(visual).Any(x=>x.Text.Contains("GNU GENERAL PUBLIC LICENSE")),"embedded GPL text is accessible in settings");
         Press("GEO 数据");Layout();

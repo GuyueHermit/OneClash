@@ -41,7 +41,8 @@ internal static class SubscriptionSource
         var now=DateTimeOffset.Now;
         var quota=ParseQuota(Header("subscription-userinfo")) ?? source.Quota;
         if(rsp.StatusCode==HttpStatusCode.NotModified && source.Body.Length>0)
-            return source with { Updated=now, LastAttempt=now, Quota=quota, Error="" };
+            return source with { Updated=now, LastAttempt=now, Quota=quota, Error="", ConsecutiveFailures=0 };
+        if(rsp.StatusCode==HttpStatusCode.PartialContent)throw new UserError("订阅内容不完整，请稍后重试。");
         if(!rsp.IsSuccessStatusCode)
             throw new UserError($"订阅服务器返回 HTTP {(int)rsp.StatusCode}。"+(rsp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
                 ? "请确认订阅链接有效，必要时调整 User-Agent。" : "请稍后重试。"));
@@ -65,7 +66,7 @@ internal static class SubscriptionSource
         }
         return source with { Title=title, Body=content, Previous=content==source.Body ? source.Previous : source.Body,
             Updated=now,LastAttempt=now,ETag=rsp.Headers.ETag?.ToString()??"",LastModified=rsp.Content.Headers.LastModified,
-            Quota=quota, Error="" };
+            Quota=quota, Error="", ConsecutiveFailures=0 };
     }
 
     internal static Quota? ParseQuota(string? input)

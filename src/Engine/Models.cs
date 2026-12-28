@@ -4,7 +4,7 @@ namespace OneClash.Engine;
 
 internal static class ProductInfo
 {
-    public const string Version = "1.2.6";
+    public const string Version = "1.3.0";
     public const string CoreVersion = "v1.19.36";
 #if ONECLASH_ARM64
     public const string Platform="ARM64", Rid="win-arm64", CoreArch="arm64", CoreAsset="arm64";
@@ -105,13 +105,16 @@ internal sealed record Profile
     public DateTimeOffset? LastModified { get; init; }
     public DateTimeOffset Updated { get; init; } = DateTimeOffset.Now;
     public DateTimeOffset? LastAttempt { get; init; }
+    public int ConsecutiveFailures { get; init; }
     public string Error { get; init; } = "";
     public Dictionary<string,string> Selection { get; init; } = [];
     public List<string> Stars { get; init; } = [];
     public List<OverrideRule> Overrides { get; init; } = [];
     [JsonIgnore] public bool Remote => Url.Length > 0;
     [JsonIgnore] public DateTimeOffset? NextUpdate => !Remote || UpdateMinutes<=0 ? null :
-        (LastAttempt is { } last && Error.Length>0 ? last.AddMinutes(Math.Min(UpdateMinutes,30)) : Updated.AddMinutes(UpdateMinutes));
+        (LastAttempt is { } last && Error.Length>0
+            ? last.AddMinutes(Math.Min(UpdateMinutes, RetryMinutes(ConsecutiveFailures))) : Updated.AddMinutes(UpdateMinutes));
+    internal static int RetryMinutes(int failures)=>failures switch { <=1=>5,2=>10,3=>20,4=>40,_=>60 };
 
     public void Check()
     {
@@ -126,7 +129,7 @@ internal sealed record Profile
 }
 internal sealed record InstalledCore(string Version, string Digest);
 #if !ONECLASH_TUNNEL
-internal readonly record struct ShortcutKey(Key Key,ModifierKeys Modifiers=ModifierKeys.None);
+internal readonly record struct ShortcutKey(Key Key,ModifierKeys Modifiers=ModifierKeys.None,bool Global=false);
 internal sealed record ClientState
 {
     public Preferences Settings { get; init; } = new();

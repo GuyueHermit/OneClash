@@ -83,12 +83,10 @@ public final class MainActivity extends Activity implements OneClash.Events {
             root.post(()->{
                 if(isFinishing()||isDestroyed())return;
                 dialogs.confirm("导入订阅","来自 "+target.getProtocol()+"://"+target.getAuthority()+"\n\n仅在信任这个来源时继续。已有相同订阅将更新，正在使用的其他订阅不会自动切换。","确认导入",()->{
-                    app.task("正在导入并校验配置",()->{
-                        for(Profile p:app.state.profiles)if(link.equals(p.url)){
-                            app.refresh(p.id,false);return;
-                        }
-                        app.add(name,link,"",!app.online(),6);
-                    },"订阅已导入");
+                    for(Profile p:app.state.profiles)if(link.equals(p.url)){
+                        app.subscriptions.refresh(p.id);return;
+                    }
+                    app.remote("正在导入并校验配置",()->app.add(name,link,"",app.service==null,6),"订阅已导入");
                 });
             });
         }catch(Exception e){root.post(()->notice("导入链接无效，请从订阅页重新复制"));}
@@ -99,9 +97,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
     }
     @Override protected void onStart(){
         super.onStart();foreground=true;app.screen=this;render(true);
-        app.serial.execute(()->{
-            for(Profile p:app.state.profiles)if(p.due()){app.updateDue();break;}
-        });
+        app.subscriptions.due(new Request(),()->{});
     }
     @Override protected void onStop(){
         foreground=false;if(app.screen==this)app.screen=null;super.onStop();
@@ -115,9 +111,11 @@ public final class MainActivity extends Activity implements OneClash.Events {
         else super.onBackPressed();
     }
     @Override public void changed(){if(foreground)render(true);}
+    private TextView downloadInfo;
     @Override public void tick(){
         if(!foreground)return;
         if(progress!=null)progress.setText(app.working);
+        if(downloadInfo!=null)downloadInfo.setText(app.downloadStatus());
         if(pages!=null)pages.tick();
     }
     @Override public void notice(String message){
@@ -126,16 +124,13 @@ public final class MainActivity extends Activity implements OneClash.Events {
     @Override public void checked(Updates.Release release){
         if(!foreground)return;
         dialogs.confirm("发现 OneClash "+release.version,release.notes+"\n\n签名已验证 · "+size(release.size),"下载更新",()->{
-            app.cancelled=false;
-            app.task("正在下载更新",()->{
-                File path=Updates.download(app,release);
-                app.packageFile=path;app.available=release;
-                app.main.post(()->{if(app.screen!=null)app.screen.ready(release,path);});
-            },"");
+            app.getUpdate(release);
         });
     }
     @Override public void ready(Updates.Release release,File path){
-        if(foreground)dialogs.confirm("更新包已就绪","已核对文件、版本与应用签名。安装时将暂时断开 VPN，系统会再次请你确认。","继续安装",this::install);
+        if(!foreground)return;
+        if(page!=4||dialogs.visible!=null&&dialogs.visible.isShowing()){notice("更新包已就绪，可在设置中继续安装");return;}
+        dialogs.confirm("更新包已就绪","已核对文件、版本与应用签名。安装时将暂时断开 VPN，系统会再次请你确认。","继续安装",this::install);
     }
     void install(){
         if(!getPackageManager().canRequestPackageInstalls()){
@@ -145,7 +140,9 @@ public final class MainActivity extends Activity implements OneClash.Events {
             }catch(Exception e){askInstall=false;notice("请在系统设置中允许 OneClash 安装更新");}
             return;
         }
-        app.task("正在交给系统安装",()->Updates.install(app,app.available,app.packageFile),"");
+        Updates.Release release=app.available;File file=app.packageFile;
+        if(release==null||file==null||!file.isFile()){notice("更新包已失效，请重新检查更新");return;}
+        app.remote("正在交给系统安装",()->Updates.install(app,release,file),"");
     }
     void go(int area){
         if(page!=area){filter="";rulesFilter="";offset=ruleOffset=0;starred=false;group="";owner="";}
@@ -153,9 +150,10 @@ public final class MainActivity extends Activity implements OneClash.Events {
     }
     void rulesFor(String id){page=3;owner=id;rulesFilter="";ruleOffset=0;render(false);}
     void connect(){
-        if(app.service!=null){
-            if(app.service.alwaysOn()){dialogs.background();return;}
-            app.service.requestStop();return;
+        Tunnel service=app.service;
+        if(service!=null){
+            if(service.alwaysOn()){dialogs.background();return;}
+            service.requestStop();return;
         }
         if(!app.working.isEmpty()){notice(app.working);return;}
         if(app.state.active()==null){dialogs.addProfile(0);return;}
@@ -282,10 +280,13 @@ public final class MainActivity extends Activity implements OneClash.Events {
         ui.add(content,scroll,MATCH,0,1,0);
         LinearLayout panel=ui.col();ui.pad(panel,margin,0,margin,16);
         scroll.addView(panel,new FrameLayout.LayoutParams(MATCH,WRAP));
-        pages=new Pages(this,panel);progress=null;
+        pages=new Pages(this,panel);progress=null;downloadInfo=null;
+        if(app.download!=null){
+            downloadInfo=ui.chip(app.downloadStatus(),ui.accent,ui.mint);
+            ui.add(panel,ui.click(downloadInfo,app::stopUpdate,"取消下载更新"),MATCH,40);ui.space(panel,10);
+        }
         if(!app.working.isEmpty()){
             progress=ui.chip(app.working,ui.accent,ui.mint);
-            if(app.working.contains("下载更新"))ui.click(progress,()->app.cancelled=true,"取消下载");
             ui.add(panel,progress,MATCH,34);ui.space(panel,10);
         }
         if(!app.error.isEmpty()){

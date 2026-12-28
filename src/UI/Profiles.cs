@@ -13,7 +13,7 @@ internal sealed partial class MainShell
     {
         int count=C.State.Profiles.Count;
         var title=T($"共 {count} 份配置",14,"Sub",true);
-        var actions=HStack(C.State.Profiles.Any(p=>p.Remote)?Btn("全部更新",RefreshAll,"refresh").M(right:10):null,
+        var actions=HStack(C.State.Profiles.Any(p=>p.Remote)?Btn(BatchAction,RefreshAll,_batchRefresh==null?"refresh":"close").M(right:10):null,
             Btn("导入文件",PickLocal,"folder").M(right:10),Btn("添加订阅",()=>ProfileDialog(),"add","primary"));
         var top=Columns("* auto",title,actions).M(bottom:17);
         if(count==0)
@@ -56,7 +56,7 @@ internal sealed partial class MainShell
         var mini=VStack(line,subtitle);
         var actions=HStack(active?null:Btn("使用",()=>Run(t=>C.Use(p.Id,t),"正在校验并切换配置","已切换配置"),style:"soft",height:33,inset:14).M(right:7),
             IBtn("rules","管理规则 · "+p.Title,()=>OpenRules(p.Id)),
-            p.Remote?IBtn("refresh","更新订阅",()=>Run(t=>C.Refresh(p.Id,true,t),"正在更新订阅","订阅已更新")):null,
+            p.Remote?IBtn("refresh",C.Refreshing(p.Id)?"正在更新":"更新订阅",()=>RefreshSingle(p.Id)):null,
             IBtn("edit","编辑配置",()=>ProfileDialog(p)));
         Button more=null!;
         more=IBtn("more","更多操作",()=>
@@ -69,7 +69,7 @@ internal sealed partial class MainShell
             };
             if(p.Remote)options.Add(("复制订阅链接",false,()=>Copy(p.Url,"订阅链接已复制，请妥善保管")));
             if(p.Previous.Length>0)options.Add(("恢复上一版",false,()=>Ask("恢复上一次的配置","将重新校验上一版内容。远程订阅下次更新时仍会同步服务器内容。","恢复",
-                ()=>Run(t=>C.Edit(p.Id,old=>old with {Body=old.Previous,Previous=old.Body,Error="",Updated=DateTimeOffset.Now,ETag="",LastModified=null},t),"正在恢复配置","已恢复上一版"))));
+                ()=>Run(t=>C.Edit(p.Id,old=>old with {Body=old.Previous,Previous=old.Body,Error="",ConsecutiveFailures=0,LastAttempt=null,Updated=DateTimeOffset.Now,ETag="",LastModified=null},t),"正在恢复配置","已恢复上一版"))));
             options.Add(("删除配置",false,()=>Ask("删除配置？","将从本机删除「"+p.Title+"」及相关选择、收藏和自定义规则。","删除",()=>Run(_=>C.Delete(p.Id),"正在删除","配置已删除"),true)));
             Popup(more,options);
         });
@@ -78,7 +78,7 @@ internal sealed partial class MainShell
         if(p.Remote)
         {
             var q=p.Quota;
-            string when=p.NextUpdate==null?"手动更新":"下次更新  "+p.NextUpdate.Value.ToLocalTime().ToString("MM-dd HH:mm");
+            string when=C.Refreshing(p.Id)?"正在更新…":p.NextUpdate==null?"手动更新":(p.Error.Length>0?"下次重试  ":"下次更新  ")+p.NextUpdate.Value.ToLocalTime().ToString("MM-dd HH:mm");
             var dates=HStack(Icon("timer",14,"Muted").M(right:6),T(when,12.3,"Muted"));
             var quota=q.Total>0?T($"已用 {Size(q.Used)} / {Size(q.Total)}",12.5,q.Used>=q.Total?"Bad":"Sub"):null;
             string expiry=q.Expires>0?DateTimeOffset.FromUnixTimeSeconds(q.Expires).ToLocalTime().ToString("yyyy-MM-dd")+" 到期":"";
@@ -126,14 +126,14 @@ internal sealed partial class MainShell
             Dismiss();
             Run(async token=>
             {
-                if(existing!=null)await C.Refresh(existing.Id,true,token);
+                if(existing!=null)Notify(RefreshLabel(await C.Refresh(existing.Id,true,token)));
                 else
                 {
                     var profile=await SubscriptionSource.Download(new Profile{Title=link.Title,Url=link.Url},C.Prefs.UpdateViaProxy,true,token);
                     await C.Import(profile,!C.Connected,token);
                 }
                 Go(Section.Profiles);
-            },"正在获取并校验订阅",existing==null?"订阅已导入":"订阅已更新");
+            },"正在获取并校验订阅",existing==null?"订阅已导入":null);
         },existing!=null?"确认更新":"确认导入",465);
     }
     async void OpenLocal(string file)
@@ -228,7 +228,7 @@ internal sealed partial class MainShell
         {
             var next=clone? new Profile{Title=name.Text.Trim(),Body=body.Text.Trim(),UpdateMinutes=0,Overrides=p.Overrides}
                 :p with {Title=name.Text.Trim(),Body=body.Text.Trim(),Previous=p.Body==body.Text.Trim()?p.Previous:p.Body,
-                    ETag="",LastModified=null,Updated=DateTimeOffset.Now,Error="",LastAttempt=null};
+                    ETag="",LastModified=null,Updated=DateTimeOffset.Now,Error="",ConsecutiveFailures=0,LastAttempt=null};
             Run(t=>C.Import(next,false,t,clone ? null : p,editingBody:true),"正在校验配置","配置已保存",true);
         }
         Modal(clone?"另存为本地副本":"编辑配置内容",panel,Confirm,"校验并保存",720,
@@ -243,20 +243,40 @@ internal sealed partial class MainShell
             if(save.ShowDialog(this)==true)Run(t=>File.WriteAllTextAsync(save.FileName,p.Body,new UTF8Encoding(false),t),"正在导出","已导出原始配置");
         });
     }
-    void RefreshAll()
+    CancellationTokenSource? _batchRefresh;
+    int _batchDone,_batchTotal;
+    string BatchAction=>_batchRefresh==null?"全部更新":_batchRefresh.IsCancellationRequested?"正在停止":$"停止更新  {_batchDone}/{_batchTotal}";
+
+    static string RefreshLabel(RefreshOutcome state)=>state switch
     {
-        var profiles=C.State.Profiles.Where(p=>p.Remote).ToList();
-        if(profiles.Count==0){ Notify("还没有远程订阅");return; }
-        Run(async ct=>
+        RefreshOutcome.Updated=>"订阅已更新",
+        RefreshOutcome.Unchanged=>"已检查订阅，内容无变化",
+        _=>"订阅已更改或移除，已跳过这次更新"
+    };
+    async void RefreshSingle(string id)
+    {
+        if(C.Refreshing(id)){Notify("这份订阅正在更新");return;}
+        try
         {
-            int errors=0;
-            foreach(var profile in profiles)
-            {
-                ct.ThrowIfCancellationRequested();
-                try { await C.Refresh(profile.Id,true,ct); }
-                catch(Exception) when(!ct.IsCancellationRequested){errors++;}
-            }
-            Notify(errors==0?$"已更新 {profiles.Count} 份订阅":$"{errors} 份更新失败，已保留原配置。",errors>0);
-        },"正在更新订阅");
+            var result=await C.Refresh(id,true);
+            if(!_exiting)Notify(RefreshLabel(result));
+        }
+        catch(Exception e){if(!_exiting)Notify(Journal.Friendly(e),true);}
+    }
+    async void RefreshAll()
+    {
+        if(_batchRefresh!=null){_batchRefresh.Cancel();RequestRedraw();return;}
+        var ids=C.State.Profiles.Where(p=>p.Remote).Select(p=>p.Id).ToArray();
+        if(ids.Length==0){ Notify("还没有远程订阅");return; }
+        using var cancel=new CancellationTokenSource();
+        _batchRefresh=cancel;_batchTotal=ids.Length;_batchDone=0;RequestRedraw();
+        try
+        {
+            var summary=await C.RefreshMany(ids,true,done=>{_batchDone=done;RequestRedraw();},cancel.Token);
+            if(!_exiting)Notify(summary.Describe(),summary.Failed>0);
+        }
+        catch(OperationCanceledException){if(!_exiting)Notify("已停止更新，已完成的更改会保留");}
+        catch(Exception e){if(!_exiting)Notify(Journal.Friendly(e),true);}
+        finally{_batchRefresh=null;RequestRedraw();}
     }
 }

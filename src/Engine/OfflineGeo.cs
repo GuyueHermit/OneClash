@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Security.Cryptography;
 
 namespace OneClash.Engine;
@@ -95,7 +96,7 @@ internal static class OfflineGeo
                 string temp=target+"."+Guid.NewGuid().ToString("N")+".part";
                 try
                 {
-                    using var resource=Resource(name);
+                    using var resource=new BrotliStream(Resource(name+".br"),CompressionMode.Decompress);
                     await using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None,65536,true))
                     {
                         await resource.CopyToAsync(output,ct).ConfigureAwait(false);
@@ -109,6 +110,10 @@ internal static class OfflineGeo
                 }
                 finally {File.Delete(temp);}
             }
+        }
+        catch(InvalidDataException e)
+        {
+            throw new UserError("内置离线规则库损坏，请重新安装 OneClash。",e);
         }
         catch(Exception e) when(e is IOException or UnauthorizedAccessException)
         {

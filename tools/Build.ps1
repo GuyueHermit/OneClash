@@ -73,7 +73,7 @@ try {
     if (!(Get-Command dotnet.exe -ErrorAction SilentlyContinue) -or !(dotnet.exe --list-sdks | Select-String '^10\.0\.4\d\d ')) {
         throw 'Use -BootstrapSdk or install the .NET 10.0.405 SDK for Windows x64.'
     }
-    & (Join-Path $PSScriptRoot 'GeoData.ps1')
+    & (Join-Path $PSScriptRoot 'GeoData.ps1') -PackWindows
     Get-VerifiedAsset 'https://github.com/MetaCubeX/mihomo/releases/download/v1.19.36/mihomo-windows-amd64-v1-v1.19.36.zip' (Join-Path $project 'vendor\mihomo.zip') 'A8D1ED596CF647BCC6075A4B277C75B5A11335E4C8D894EFC3D663C412F99DA1'
     if ($Test -or $FullCheck -or $Screens) {
         Invoke-OneClashDotNet @('build','tests','-c','Release','-p:RestoreLockedMode=true')
