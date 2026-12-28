@@ -275,8 +275,13 @@ internal sealed class CoreSession : IEngineSession
         if(!_guard&&mode==Routing.Global)Configuration.CheckLegacyGlobal(Catalog,false);
         return Send(HttpMethod.Patch,"configs",new {mode=mode.ToString().ToLowerInvariant()},ct);
     }
+    public void ValidateSelection(string group,string name)
+    {
+        if(!_guard)Configuration.CheckLegacyPin(Catalog,group,name,false);
+    }
     public Task Select(string group,string name,CancellationToken ct)
     {
+        ValidateSelection(group,name);
         if(name.Length==0)return Send(HttpMethod.Delete,"proxies/"+Encode(group),null,ct);
         bool grant=Catalog.Granted(name);
         name=Catalog.Unwrap(name);
@@ -352,7 +357,7 @@ internal sealed class CoreSession : IEngineSession
             {
                 // Preserve the exact source across a temporary absence. An
                 // ambiguous pre-upgrade name must wait for an explicit choice.
-                if(_guard&&(Catalog.Qualified(saved)||live.Providers.Count>0||g.Automatic))
+                if(_guard&&(group!="GLOBAL"||Catalog.Qualified(saved)||live.Providers.Count>0||g.Automatic))
                 {
                     await Send(HttpMethod.Post,"oneclash",new {epoch=_epoch,group,pin=Catalog.Missing(saved)},ct);
                     changed=true;
@@ -368,6 +373,15 @@ internal sealed class CoreSession : IEngineSession
         }
         Catalog=changed ? await Nodes(ct) : live;
         await EnsureGlobal(this,profile,mode,_log,ct);
+        // Rule mode can also target a custom GLOBAL. A first member of
+        // DIRECT is not a fallback for an unresolvable prior selection.
+        if(_guard&&mode!=Routing.Global&&profile.Selection.TryGetValue("GLOBAL",out var old)&&
+            Catalog.Nodes.TryGetValue("GLOBAL",out var global)&&global.Selectable&&!global.Automatic&&
+            global.Now!="REJECT"&&Catalog.RestoreKey(old,global)==null&&Catalog.GlobalChoice(profile,false)==null)
+        {
+            await Send(HttpMethod.Post,"oneclash",new{epoch=_epoch,group="GLOBAL",pin=Catalog.Missing(old)},ct);
+            Catalog=await Nodes(ct);
+        }
         if(_guard)await Send(HttpMethod.Post,"oneclash",new{epoch=_epoch},ct);
     }
 

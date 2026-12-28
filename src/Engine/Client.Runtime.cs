@@ -133,6 +133,9 @@ internal sealed partial class Client
         if(Runtime is {Alive:true} session)
         {
             token.ThrowIfCancellationRequested();
+            // Reject unsupported pins before touching the old service. No
+            // compensating selection should run if there was no first write.
+            session.ValidateSelection(group,selection.GetValueOrDefault(group,""));
             try
             {
                 // Cancellation may arrive after the controller accepted a switch.

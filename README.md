@@ -2,7 +2,7 @@
 
 中文代理客户端，支持 Windows 和 Android 手机、平板。基于 [Mihomo v1.19.36](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.36)。第一次打开时保持未连接，请添加自己的可信订阅。
 
-**本地候选 1.3.7**　[升级与验收记录](docs/stability.md)包含集合更新时的选线保护、同名节点迁移、Android 断开与目录刷新、Windows 代理归属与备份修复。正式下载仍指向已发布版本。候选 APK 使用开发证书，不能覆盖正式版。使用动态集合需要随附内核，Windows 网卡服务也需升级到带选线保护的版本。
+**本地候选 1.3.7**　[升级与验收记录](docs/stability.md)包含集合更新时的选线保护、同名节点迁移、Android 断开与目录刷新、Windows 代理归属与备份修复。正式下载仍指向已发布版本。候选 APK 使用开发证书，不能覆盖正式版。动态集合、手选自动组成员及规则模式下恢复非默认手选项需要随附内核。Windows 网卡服务也需升级到带选线保护的版本。
 
 [下载 1.3.6](https://github.com/GuyueHermit/OneClash/releases/tag/v1.3.6) · [最新稳定版](https://github.com/GuyueHermit/OneClash/releases/latest) · [OneVPN 服务端](https://github.com/GuyueHermit/OneVPN) · [第三方组件及对应源码](THIRD-PARTY.md)
 

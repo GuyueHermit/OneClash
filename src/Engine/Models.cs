@@ -12,10 +12,10 @@ internal static class ProductInfo
     public const string CoreBuild = CoreVersion+" · OneClash Route1";
 #if ONECLASH_ARM64
     public const string Platform="ARM64", Rid="win-arm64", CoreArch="arm64", CoreAsset="arm64";
-    public const string CoreSha256="BC31A0C81F59FE326FC1F6D6702201972E3FB64A12399C2BC122E247EB08AE13";
+    public const string CoreSha256="4A6E290A78EA98BCE693C942D96B436B3652CA45A8563A49FFD4EFDDB7AD0B74";
 #else
     public const string Platform="x64", Rid="win-x64", CoreArch="amd64", CoreAsset="amd64-v1";
-    public const string CoreSha256 = "AB218C8C2F45058BDFEF5EC0F031A3EC4B50A95969182AF455C1148F52A61D2D";
+    public const string CoreSha256 = "9CD008C148751087B333715A5BEC77F81F46EF4F4F75E359B06F50FDBC9133EE";
 #endif
     public const string ReleaseApi = "https://api.github.com/repos/MetaCubeX/mihomo/releases/latest";
     public const string DefaultTestUrl = "https://www.gstatic.com/generate_204";

@@ -7,6 +7,129 @@ namespace OneClash.Tests;
 
 internal static partial class Program
 {
+    static async Task RemovedStatic(Vault root)
+    {
+        using var a=new LocalServer();
+        using var b=new LocalServer();
+        using var direct=new LocalServer();
+        var vault=new Vault(Path.Combine(root.Root,"static-window"));
+        var prefs=new Preferences{Transport=Transport.Local,Mode=Routing.Rule,Port=WindowsIntegration.FreePort()};
+        var p=Single($$"""
+            proxies:
+              - {name: A, type: http, server: 127.0.0.1, port: {{a.Port}}}
+              - {name: B, type: http, server: 127.0.0.1, port: {{b.Port}}}
+            proxy-groups:
+              - {name: Main, type: select, proxies: [DIRECT, A, B]}
+            rules: ['MATCH,Main']
+            """) with {Selection=new(){{"Main","B"},{"GLOBAL","Main"}}};
+        vault.Save(new ClientState{Settings=prefs}.Put(p));
+        await using var app=new Client(vault,new FakeInternet());
+        await app.Initialize();await app.Connect();
+        await RouteRequest(prefs.Port,direct,"before");
+        await app.Edit(p.Id,x=>x with {Body=x.Body.Replace("[DIRECT, A, B]","[DIRECT, A]")});
+        await RouteRequest(prefs.Port,direct,"rule");
+        bool held=app.Catalog.NeedsChoice(app.Active!);
+        await app.Customize(prefs with {Mode=Routing.Global});
+        await RouteRequest(prefs.Port,direct,"global");
+        await app.Edit(p.Id,x=>x with {Body=p.Body});
+        await RouteRequest(prefs.Port,direct,"back");
+        Console.WriteLine($"missing static A={string.Join(',',a.Seen)} B={string.Join(',',b.Seen)} direct={string.Join(',',direct.Seen)} held={held}");
+        Expect(held&&a.Seen.IsEmpty&&b.Seen.SequenceEqual(["before","back"])&&direct.Seen.IsEmpty,
+            "a static member removed from a manual group cannot fall through to DIRECT or an unrelated node");
+        await app.Disconnect();
+        foreach(bool service in new[]{true,false})
+        {
+            bool rejected=false;
+            try{Configuration.CheckLegacy(p,prefs,service);}catch(UserError){rejected=true;}
+            Expect(rejected,"old "+(service?"TUN host":"engine")+" refuses a startup that must restore a nondefault pin");
+            Configuration.CheckLegacy(p with{Selection=new()},prefs,service);
+        }
+    }
+
+    static async Task RuleToGlobal(Vault root)
+    {
+        using var b=new LocalServer();
+        using var direct=new LocalServer();
+        var vault=new Vault(Path.Combine(root.Root,"rule-to-global"));
+        var prefs=new Preferences{Transport=Transport.Local,Mode=Routing.Rule,Port=WindowsIntegration.FreePort()};
+        var p=Single($$"""
+            proxies:
+              - {name: B, type: http, server: 127.0.0.1, port: {{b.Port}}}
+            proxy-groups:
+              - {name: GLOBAL, type: select, proxies: [DIRECT, B]}
+            rules: ['MATCH,GLOBAL']
+            """) with {Selection=new(){{"GLOBAL","B"}}};
+        vault.Save(new ClientState{Settings=prefs}.Put(p));
+        await using var app=new Client(vault,new FakeInternet());
+        await app.Initialize();await app.Connect();
+        await RouteRequest(prefs.Port,direct,"before");
+        await app.Edit(p.Id,x=>x with {Body=x.Body.Replace("[DIRECT, B]","[DIRECT]")});
+        await RouteRequest(prefs.Port,direct,"gone");
+        bool held=app.Catalog.NeedsChoice(app.Active!);
+        await app.Edit(p.Id,x=>x with {Body=p.Body});
+        await RouteRequest(prefs.Port,direct,"back");
+        await app.Choose("GLOBAL","DIRECT");
+        await RouteRequest(prefs.Port,direct,"explicit");
+        Console.WriteLine($"rule to GLOBAL B={string.Join(',',b.Seen)} direct={string.Join(',',direct.Seen)} held={held}");
+        Expect(held&&b.Seen.SequenceEqual(["before","back"])&&direct.Seen.SequenceEqual(["explicit"]),
+            "rule targeting custom GLOBAL blocks an absent pin when DIRECT is the only remaining member");
+        await app.Disconnect();
+    }
+
+    static async Task RuleWindow(Vault root)
+    {
+        using var a=new LocalServer();
+        using var b=new LocalServer();
+        using var direct=new LocalServer();
+        using var first=new LocalServer{Body=RouteFeed(a,b,"AB")};
+        using var next=new LocalServer{Body=RouteFeed(a,b,"A")};
+        var vault=new Vault(Path.Combine(root.Root,"rule-window"));
+        var prefs=new Preferences{Transport=Transport.Local,Mode=Routing.Rule,Port=WindowsIntegration.FreePort()};
+        var p=Single($$"""
+            proxy-providers:
+              Feed: {type: http, proxy: DIRECT, url: '{{first.Url}}/subscription/hold'}
+            proxy-groups:
+              - {name: Main, type: select, proxies: [DIRECT], use: [Feed], filter: '^(A|B)$'}
+            rules: ['MATCH,Main']
+            """) with {Selection=new(){{"Main","⟦Feed⟧ B"}}};
+        vault.Save(new ClientState{Settings=prefs}.Put(p));
+        await using var app=new Client(vault,new FakeInternet());
+        await app.Initialize();
+        async Task Window(LocalServer server,Task operation,string label)
+        {
+            try
+            {
+                await server.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                for(int i=0;i<12;i++)
+                {
+                    await RouteRequest(prefs.Port,direct,label+i);
+                    await Task.Delay(30);
+                }
+            }
+            finally {server.Hold.TrySetResult(true);}
+            for(int i=0;!operation.IsCompleted&&i<40;i++)
+            {
+                await RouteRequest(prefs.Port,direct,label+"-post"+i);
+                await Task.Delay(12);
+            }
+            await operation;
+        }
+        await Window(first,app.Connect(),"opening");
+        await RouteRequest(prefs.Port,direct,"ready");
+        await Window(next,app.Edit(p.Id,x=>x with{Body=x.Body.Replace(first.Url,next.Url)}),"reload");
+        await RouteRequest(prefs.Port,direct,"missing");
+        bool held=app.Catalog.NeedsChoice(app.Active!);
+        next.Body=RouteFeed(a,b,"AB");
+        await app.RefreshProvider("Feed",false);
+        await RouteRequest(prefs.Port,direct,"back");
+        await app.Choose("Main","DIRECT");
+        await RouteRequest(prefs.Port,direct,"explicit");
+        Console.WriteLine($"rule start + reload A={string.Join(',',a.Seen)} B={string.Join(',',b.Seen)} direct={string.Join(',',direct.Seen)} held={held}");
+        Expect(held&&a.Seen.IsEmpty&&b.Seen.Contains("ready")&&b.Seen.Contains("back")&&!b.Seen.Contains("missing")&&
+            direct.Seen.SequenceEqual(["explicit"]),"rule mode waits for the right choice through a slow first fetch and reload");
+        await app.Disconnect();
+    }
+
     static async Task ReplacedType(Vault root)
     {
         using var a=new LocalServer();

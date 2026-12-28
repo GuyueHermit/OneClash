@@ -198,7 +198,15 @@ internal sealed class TunSession : IEngineSession
         if(_legacy&&mode==Routing.Global)Configuration.CheckLegacyGlobal(Catalog,true);
         return Call(new("mode",Mode:mode),ct);
     }
-    public Task Select(string group,string name,CancellationToken ct)=>Call(new("select",Name:group,Value:name),ct);
+    public void ValidateSelection(string group,string name)
+    {
+        if(_legacy)Configuration.CheckLegacyPin(Catalog,group,name,true);
+    }
+    public Task Select(string group,string name,CancellationToken ct)
+    {
+        ValidateSelection(group,name);
+        return Call(new("select",Name:group,Value:name),ct);
+    }
     public Task Drop(string? id,CancellationToken ct)=>Call(new("drop",Name:id),ct);
     public Task RefreshProvider(string name,bool rules,CancellationToken ct)=>Call(new("provider",Name:name,Flag:rules),ct);
     public Task Flush(bool fake,CancellationToken ct)=>Call(new("flush",Flag:fake),ct);

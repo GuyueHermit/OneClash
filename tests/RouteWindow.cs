@@ -132,6 +132,9 @@ internal static partial class Program
                 direct.Seen.Any(id=>id is not ("rule" or "explicit"))||
                 a.Seen.Concat(b.Seen).Any(id=>id.StartsWith("removed")||id.StartsWith("empty")))errors.Add(variant);
         }
+        await RuleWindow(root);
+        await RemovedStatic(root);
+        await RuleToGlobal(root);
         await ReplacedType(root);
         await StartupWindows(root);
         await PipeWindows(root);

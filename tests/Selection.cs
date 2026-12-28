@@ -33,7 +33,8 @@ internal static partial class Program
             "stale choice in custom GLOBAL skips DIRECT when the primary is not a member");
         var nested=profile with {Body=profile.Body.Replace("[A, B, DIRECT]","[DIRECT, A]"),
             Selection=new(){{"GLOBAL","Main"},{"Main","Removed"}}};
-        Expect(Configuration.Build(nested,settings).Catalog.CurrentNode(Routing.Global)=="A",
+        var unavailable=Configuration.Build(nested,settings).Catalog;
+        Expect(unavailable.CurrentNode(Routing.Global)=="REJECT"&&unavailable.NeedsChoice(nested),
             "a missing pin in a nested manual group cannot fall through to DIRECT");
         var blocked=custom with {Body=custom.Body.Replace("[DIRECT, A]","[DIRECT]")};
         var blockedIndex=Configuration.Build(blocked,settings).Catalog;
@@ -73,7 +74,8 @@ internal static partial class Program
         await app.Customize(settings with {Mode=Routing.Rule});
         await app.Edit(profile.Id,_=>nested);
         await app.Customize(settings);
-        Expect(app.Catalog.CurrentNode(Routing.Global)=="A","switching from rule mode repairs a stale nested pin");
+        Expect(app.Catalog.CurrentNode(Routing.Global)=="REJECT"&&app.Catalog.NeedsChoice(app.Active!)&&
+            app.Active!.Selection["Main"]=="Removed","switching from rule mode keeps a stale nested choice blocked until reselected");
         await app.Edit(profile.Id,_=>custom);
         Expect(app.Catalog.CurrentNode(Routing.Global)=="A"&&app.Catalog.Nodes["GLOBAL"].Members.SequenceEqual(["DIRECT","A"]),
             "custom global selection recovers without exposing the temporary guard");

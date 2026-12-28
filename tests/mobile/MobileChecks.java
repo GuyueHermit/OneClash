@@ -114,8 +114,9 @@ public final class MobileChecks extends Activity {
             p.selected.put("GLOBAL","Main");p.selected.put("Main","Gone");
             Engine.validate(app,p,settings);
             try(Engine probe=Engine.start(app,p,settings,null)){
-                ok("A".equals(p.index.selected("global"))&&"A".equals(probe.index.selected("global")),
-                    "deleted nested selection does not activate the first DIRECT entry");
+                ok("REJECT".equals(p.index.selected("global"))&&"REJECT".equals(probe.index.selected("global"))&&
+                    p.index.needsChoice(p)&&probe.index.needsChoice(p)&&"Gone".equals(p.selected.get("Main")),
+                    "deleted nested selection stays blocked offline and online until reselected");
             }
             p.body="proxy-providers:\n  feed: {type: http, url: '"+origin+"provider'}\n"+
                 "proxy-groups:\n  - {name: Main, type: select, use: [feed]}\n";

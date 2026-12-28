@@ -92,7 +92,7 @@ final class Config {
             String old=pins.get(n.name);
             if(!"REJECT".equals(n.now)||old==null||"REJECT".equals(old))return false;
             String name=restore(old,n);
-            return changedType(old,name)||(name==null&&(!providers.isEmpty()||old.startsWith("⟦")||n.automatic));
+            return changedType(old,name)||name==null;
         }
         boolean needsChoice(Profile p){
             for(String name:groups)if(held(nodes.get(name),p.selected))return true;
@@ -278,10 +278,17 @@ final class Config {
             }
         }
         if(!result.nodes.containsKey("GLOBAL"))result.put(new Node("GLOBAL","select",globalMembers(data),null,false));
+        if(result.providers.isEmpty())for(Map.Entry<String,String> pin:p.selected.entrySet()){
+            Node group=result.nodes.get(pin.getKey());
+            if(group==null||!group.selectable()||"GLOBAL".equals(group.name))continue;
+            String key=result.restore(pin.getValue(),group);
+            if(key==null||result.changedType(pin.getValue(),key))group.now="REJECT";
+        }
         Node global=result.nodes.get("GLOBAL");
         if(global.manual){
             if(!global.members.isEmpty())result.globalDefault=global.members.get(0);
             global.now=result.globalChoice(p.selected);
+            if(global.now.isEmpty()&&p.selected.containsKey("GLOBAL")&&result.providers.isEmpty())global.now="REJECT";
         }
         return result;
     }

@@ -57,6 +57,22 @@ internal static partial class Program
                 Soak(vault,int.Parse(length)).GetAwaiter().GetResult();
                 return 0;
             }
+            if(args is ["--health-pin"])
+            {
+                HealthPin(vault).GetAwaiter().GetResult();
+                return 0;
+            }
+            if(args is ["--static-window"])
+            {
+                RuleToGlobal(vault).GetAwaiter().GetResult();
+                RemovedStatic(vault).GetAwaiter().GetResult();
+                return 0;
+            }
+            if(args is ["--rule-window"])
+            {
+                RuleWindow(vault).GetAwaiter().GetResult();
+                return 0;
+            }
             if(args is ["--type"])
             {
                 ReplacedType(vault).GetAwaiter().GetResult();
@@ -115,6 +131,7 @@ internal static partial class Program
             CheckClient(vault).GetAwaiter().GetResult();
             CheckFormats(vault).GetAwaiter().GetResult();
             CheckSelections(vault).GetAwaiter().GetResult();
+            HealthPin(vault).GetAwaiter().GetResult();
             CheckIntegrity(vault).GetAwaiter().GetResult();
             CheckRouteWindow(vault).GetAwaiter().GetResult();
             CheckTunnel(vault).GetAwaiter().GetResult();

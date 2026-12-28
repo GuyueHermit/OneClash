@@ -215,6 +215,7 @@ final class MobileRegression {
             check(app.state.activeId.equals(staged.id)&&app.state.active().staged&&app.state.active().rules.size()==1,
                 "P1-06 latest personal rules invalidate staged version, retain both");
             large();
+            new MobileGuardWindow(this).run();
         }finally{stop();serial(()->app.save(before));}
     }
     static Object field(Engine probe,String name)throws Exception{

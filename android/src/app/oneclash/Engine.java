@@ -180,8 +180,8 @@ final class Engine implements AutoCloseable {
                 if(core.index.changedType(kv.getValue(),choice)){
                     core.select(group.name,choice,false);
                 }else if(choice==null){
-                    if(kv.getValue().startsWith("⟦")||group.automatic||
-                        ((!global||group.members.contains(kv.getValue()))&&!core.index.providers.isEmpty())){
+                    if(!global||kv.getValue().startsWith("⟦")||
+                        (group.members.contains(kv.getValue())&&!core.index.providers.isEmpty())){
                         core.request("POST","/oneclash",object("epoch",core.epoch,"group",group.name,
                             "pin",core.index.bind(kv.getValue(),group)),3000);
                         group.now="REJECT";
@@ -254,10 +254,14 @@ final class Engine implements AutoCloseable {
     void mode(String value)throws Exception{request("PATCH","/configs",object("mode",value),3500);}
     void restoreGlobal(Profile p,boolean required)throws Exception{
         Config.Node group=index.nodes.get("GLOBAL");
-        if(group!=null&&(!group.manual||index.held(group,p.selected)))return;
+        String saved=p.selected.get("GLOBAL");
+        if(group==null||!group.manual)return;
+        if(saved!=null&&index.held(group,p.selected)&&(saved.startsWith("⟦")||index.changedType(saved,index.restore(saved,group))))return;
         String choice=index.globalChoice(p.selected);
         if(choice.isEmpty()){
             if(required)throw new Problem("原全局节点已失效，请先在 GLOBAL 分组选择可用节点");
+            // MATCH,GLOBAL is legal in rule mode as well.
+            if(saved!=null&&index.restore(saved,group)==null)restoreMissing("GLOBAL",saved);
         }else if(!choice.equals(group.now)||p.selected.containsKey("GLOBAL")){
             String stored=p.selected.get("GLOBAL");
             select("GLOBAL",choice,stored==null||stored.startsWith(Config.Index.GRANT));

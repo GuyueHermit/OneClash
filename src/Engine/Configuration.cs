@@ -26,7 +26,9 @@ internal sealed partial record Catalog(Dictionary<string,Node> Nodes, List<Polic
         if(!Nodes.TryGetValue("GLOBAL",out var global)||!global.Selectable||global.Automatic)return null;
         var saved=profile.Selection.GetValueOrDefault("GLOBAL");
         if(saved!=null)saved=RestoreKey(saved,global)??saved;
-        if(global.Now=="REJECT"&&IsHeld(global,profile))return null;
+        // The synthetic GLOBAL starts on REJECT before an old static
+        // choice is resolved. Preserve guarded provider and type changes.
+        if(saved!=null&&IsHeld(global,profile)&&(Providers.Count>0||Qualified(saved)||DirectAlias(saved)))return null;
         var primary=Primary;
         if(primary=="GLOBAL"||primary==null||!global.Members.Contains(primary))primary=null;
         bool Usable(string key,out bool removed)
@@ -241,7 +243,18 @@ internal static partial class Configuration
             policy.Outbound&&!policy.Dns?"自动 · 订阅仅返回 IPv4 解析结果":addresses.Description;
         var catalog=new Catalog(nodes,policies,sources,ruleSets.Children.Keys.Select(x=>x.Str()).ToList(),skipped)
             {Addresses=addresses,AddressSummary=summary,GlobalDefault=globalDefault,HideInitialReject=hideInitialReject};
+        // A missing static pin can be resolved without a provider fetch.
+        // Keep the offline state consistent with the live blocked group.
+        if(sources.Count==0)
+            foreach(var (name,saved) in p.Selection)
+            {
+                if(name=="GLOBAL"||!nodes.TryGetValue(name,out var group)||!group.Selectable)continue;
+                var key=catalog.RestoreKey(saved,group);
+                if(key==null||catalog.ChangedType(saved,key))nodes[name]=group with {Now="REJECT"};
+            }
         if(catalog.GlobalChoice(p,false) is {} chosen)nodes["GLOBAL"]=nodes["GLOBAL"] with {Now=chosen};
+        else if(sources.Count==0&&p.Selection.ContainsKey("GLOBAL")&&nodes["GLOBAL"].Selectable&&!nodes["GLOBAL"].Automatic)
+            nodes["GLOBAL"]=nodes["GLOBAL"] with {Now="REJECT"};
         return new(result.ToYaml(),catalog);
     }
     // A nameserver-policy may reference a provider in a *mapping key*.

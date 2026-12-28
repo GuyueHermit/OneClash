@@ -31,6 +31,12 @@ function Add-OneClashRouteOverlay([hashtable]$Mapping,[string]$Module,[string]$S
     $s=Read-OverlayTarget 'tunnel\tunnel.go'
     $s=Replace-GuardText $s 'proxies = newProxies' ("ocEpoch++"+$nl+'    proxies = newProxies')
     $s=Replace-GuardText $s 'proxy = proxies["GLOBAL"]' 'proxy = ocGlobal()'
+    # match holds configMux.RLock across rule resolution. Do not open the
+    # new rule table before the controller has restored this epoch's pins.
+    # The core may still need its own connections to load providers.
+    $s=Replace-GuardText $s 'var rematchChain []string' (
+        'if metadata.Type != C.INNER && (ocReady == 0 || ocReady != ocEpoch) {'+$nl+
+        '        return proxies["REJECT"], nil, nil'+$nl+'    }'+$nl+'    var rematchChain []string')
     Write-OverlayTarget 'tunnel\tunnel.go' $s
     $s=Read-OverlayTarget 'hub\route\server.go'
     $s=Replace-GuardText $s 'r.Get("/version", version)' ('r.Get("/version", version)'+$nl+

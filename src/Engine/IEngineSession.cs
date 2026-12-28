@@ -9,6 +9,7 @@ internal interface IEngineSession : IAsyncDisposable
     event Action<IEngineSession>? Exited;
     Task Reload(Profile profile,Preferences settings,CancellationToken ct);
     Task ChangeMode(Routing mode,CancellationToken ct);
+    void ValidateSelection(string group,string name){}
     Task Select(string group,string name,CancellationToken ct);
     Task Drop(string? id,CancellationToken ct);
     Task RefreshProvider(string name,bool rules,CancellationToken ct);

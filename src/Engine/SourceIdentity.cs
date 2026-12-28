@@ -47,7 +47,7 @@ internal sealed partial record Catalog
     {
         if(n.Now!="REJECT"||!p.Selection.TryGetValue(n.Name,out var pin)||pin=="REJECT")return false;
         string? resolved=RestoreKey(pin,n);
-        return ChangedType(pin,resolved)||resolved==null&&(Providers.Count>0||Qualified(pin)||n.Automatic);
+        return ChangedType(pin,resolved)||resolved==null;
     }
     internal bool NeedsChoice(Profile p)=>Nodes.Values.Any(n=>n.Group&&IsHeld(n,p));
 
@@ -74,7 +74,29 @@ internal static partial class Configuration
         var catalog=Build(p,prefs).Catalog;
         if(catalog.Providers.Count>0||p.Selection.Values.Any(name=>Catalog.Qualified(name)||catalog.DirectAlias(name)))
             throw LegacyError(service);
+        // A legacy rules listener may accept connections before restoring a
+        // saved selection. Default static choices never need that transition.
+        foreach(var (name,key) in p.Selection)
+        {
+            if(!catalog.Nodes.TryGetValue(name,out var node)||!node.Selectable)continue;
+            if(name!="GLOBAL"&&!node.Members.Contains(key))throw LegacyError(service);
+            CheckLegacyPin(catalog,name,key,service);
+            if(prefs.Mode==Routing.Rule&&node.Members.FirstOrDefault()!=key)
+                throw LegacyError(service);
+        }
         if(prefs.Mode==Routing.Global)CheckLegacyGlobal(catalog,service);
+    }
+    // Old fallback and URL-test groups can switch away from an explicitly
+    // selected proxy on a failed health check, even in static subscriptions.
+    // Leave unpinned policies and the "restore automatic" action available.
+    internal static void CheckLegacyPin(Catalog catalog,string group,string key,bool service)
+    {
+        if(key.Length==0)return;
+        if(Catalog.Granted(key))throw LegacyError(service);
+        if(catalog.Nodes.TryGetValue(group,out var node)&&node.Automatic)
+            throw new UserError(service
+                ?"旧网卡服务无法保持自动组的手选节点。请先在「接入方式」更新服务，或在断开后选择「恢复自动」。"
+                :"当前内核无法保持自动组的手选节点。请切回随附内核，或在断开后选择「恢复自动」。");
     }
     internal static void CheckLegacyGlobal(Catalog catalog,bool service)
     {
