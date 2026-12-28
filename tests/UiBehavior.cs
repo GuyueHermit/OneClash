@@ -202,7 +202,7 @@ internal static partial class Program
         Expect(client.Catalog.CurrentNode(Routing.Rule)=="回环测试 B"&&client.Active.Selection["手动选择"]=="回环测试 B","batch test never selects its own result");
         Press("概览");Press("开始连接");await Until(()=>client.Connected);
         Expect(client.Connected&&fake.Read()==original,"connect button starts local-only mode");
-        Expect(linking&&LiveArt(LinkState.Online),"the sidebar and taskbar change in sync from yellow G to mint F");
+        Expect(linking&&LiveArt(LinkState.Online),"the sidebar and taskbar change in sync from yellow chevrons to the mint smile");
         Expect(linking&&s.Status==LinkState.Online&&s.Icon==StatusArt.WindowIcon(LinkState.Online)&&
             s.TaskbarItemInfo.Overlay==null&&!NativeWindowPixels(s,0).SequenceEqual(idleSmall)&&!NativeWindowPixels(s,1).SequenceEqual(idleLarge),
             "the connection updates small and large native window icons and clears the pinned badge");

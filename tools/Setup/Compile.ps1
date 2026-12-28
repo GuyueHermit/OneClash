@@ -15,10 +15,10 @@ function Initialize-OneClashWizard {
         throw 'Missing or unverified NSIS 3.13 distribution'
     }
     # Do not trust a stale extracted tool just because the archive is pinned.
-    $toolDir=Join-Path $cache ('wizard-'+[guid]::NewGuid().ToString('N'))
+    $toolDir=Join-Path $stage 'wizard'
     [IO.Compression.ZipFile]::ExtractToDirectory($zip,$toolDir)
     $script:wizard=Join-Path $toolDir 'nsis-3.13\makensis.exe'
-    $script:wizardArt=Join-Path $cache 'setup-art'
+    $script:wizardArt=Join-Path $stage 'setup-art'
     Invoke-OneClashDotNet @('run','--project','tools/Art','-c','Release','--','--setup',$wizardArt)
     foreach($icon in 'OneClash.ico','Idle.ico'){
         [IO.File]::Copy((Join-Path $project "assets\$icon"),(Join-Path $wizardArt $icon),$true)

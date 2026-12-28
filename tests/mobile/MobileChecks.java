@@ -14,6 +14,10 @@ public final class MobileChecks extends Activity {
     private final String origin="http://127.0.0.1:18899/";
     private OneClash app;
     private int checks;
+    private static boolean ink(android.graphics.Bitmap mark,int x,int y){
+        int color=mark.getPixel(x,y);
+        return android.graphics.Color.alpha(color)>245&&android.graphics.Color.red(color)<32;
+    }
     private void ok(boolean success,String description){
         if(!success)throw new AssertionError(description);
         android.util.Log.i("OneClashQA","PASS "+description);checks++;
@@ -98,6 +102,14 @@ public final class MobileChecks extends Activity {
                 android.graphics.Bitmap mark=android.graphics.BitmapFactory.decodeResource(app.getResources(),files[i]);
                 ok(mark.getWidth()==256&&mark.getHeight()==256&&mark.getPixel(0,0)==0&&mark.getPixel(128,85)==hair[i],
                     "transparent status mark "+i+" uses the expected hair color");
+                ok(mark.getPixel(68,208)==hair[i]&&mark.getPixel(187,208)==hair[i]&&mark.getPixel(128,227)==0,
+                    "solid rounded tails and a clear chin on mark "+i);
+                if(i==1){
+                    ok(ink(mark,102,171)&&ink(mark,153,171)&&!ink(mark,86,171)&&!ink(mark,169,171),
+                        "inward chevrons stay clear of the bangs on the linking mark");
+                    ok(ink(mark,115,191)&&ink(mark,128,191)&&ink(mark,141,191)&&!ink(mark,128,197)
+                        &&ink(mark,110,198)&&ink(mark,146,198),"wide three-crest mouth with lowered corners");
+                }
                 mark.recycle();
             }
             geoChecks();
@@ -173,7 +185,7 @@ public final class MobileChecks extends Activity {
             // Simulate an engine exit, not a user's disconnect.
             old.close();
             waitFor(()->app.statusMark()==R.drawable.mark_linking,15);
-            ok(!app.online(),"tunnel recovery uses logo G");
+            ok(!app.online(),"tunnel recovery uses the yellow linking mark");
             waitFor(()->app.connected!=old&&app.online(),35);
             ok(app.connected.index.selected("rule").equals(b),"foreground VPN recovers child failure with the same choice");
             app.service.requestStop();

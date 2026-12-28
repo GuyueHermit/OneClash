@@ -20,6 +20,8 @@ if((Invoke-TestDevice shell getprop ro.kernel.qemu).Trim() -ne '1' -or
    (Invoke-TestDevice shell getprop ro.product.cpu.abi).Trim() -ne 'x86_64'){
     throw 'Use a disposable x86_64 AOSP emulator.'
 }
+. (Join-Path $PSScriptRoot 'BuildScratch.ps1')
+$fixture=$null
 $oldPath=$env:Path
 Push-Location $project
 try{
@@ -28,8 +30,8 @@ try{
     $env:Path="$java;$oldPath"
     $bt="$ca\sdk\build-tools\android-16"
     $android="$ca\sdk\platforms\android-36\android.jar"
-    $fixture="$ca\fixture"
-    [void][IO.Directory]::CreateDirectory($fixture)
+    $fixture=New-OneClashBuildStage
+    $keys=Get-OneClashDevelopmentKeys
     & "$bt\aapt2.exe" link -I $android --manifest tests\mobile\AndroidManifest.xml -o "$fixture\unsigned.apk"
     if($LASTEXITCODE){throw 'Fixture build failed'}
     javac.exe -encoding UTF-8 -source 8 -target 8 -Xlint:-options -bootclasspath "$android;$bt\core-lambda-stubs.jar" -d $fixture .\tests\mobile\Fixture.java
@@ -37,12 +39,12 @@ try{
     java.exe -cp "$bt\lib\d8.jar" com.android.tools.r8.D8 --min-api 28 --lib $android --output $fixture "$fixture\app\oneclash\fixture\Fixture.class" (Join-Path $fixture 'app\oneclash\fixture\Fixture$Work.class')
     if($LASTEXITCODE){throw 'Fixture build failed'}
     $z=[IO.Compression.ZipFile]::Open("$fixture\unsigned.apk",[IO.Compression.ZipArchiveMode]::Update)
-    [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z,"$fixture\classes.dex","classes.dex")
-    $z.Dispose()
+    try{[void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z,"$fixture\classes.dex","classes.dex")}
+    finally{$z.Dispose()}
     & "$bt\zipalign.exe" -f 4 "$fixture\unsigned.apk" "$fixture\aligned.apk"
-    $env:OC_APKSIGN=[Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes("$ca\android-password.dpapi"),$null,'CurrentUser'))
+    $env:OC_APKSIGN=[Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes("$keys\android-password.dpapi"),$null,'CurrentUser'))
     try{
-    java.exe -jar "$bt\lib\apksigner.jar" sign --ks "$ca\OneClash.p12" --ks-key-alias oneclash --ks-pass env:OC_APKSIGN --key-pass env:OC_APKSIGN --out "$fixture\fixture.apk" "$fixture\aligned.apk"
+    java.exe -jar "$bt\lib\apksigner.jar" sign --ks "$keys\OneClash.p12" --ks-key-alias oneclash --ks-pass env:OC_APKSIGN --key-pass env:OC_APKSIGN --out "$fixture\fixture.apk" "$fixture\aligned.apk"
     if($LASTEXITCODE){throw 'Fixture build failed'}
     }finally{$env:OC_APKSIGN=$null}
     Invoke-TestDevice install -r "$fixture\fixture.apk"
@@ -63,4 +65,5 @@ try{
 }finally{
     $env:Path=$oldPath
     Pop-Location
+    if($fixture){Remove-OneClashBuildStage $fixture}
 }

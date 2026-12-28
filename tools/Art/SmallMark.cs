@@ -1,7 +1,7 @@
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 
-// E (idle), G (linking) and F (online) share a single silhouette. Keep
+// Idle, linking and online share a single silhouette. Keep
 // the 400-unit artboard registered to the first head on the design sheet.
 internal static class SmallMark
 {
@@ -71,16 +71,14 @@ internal static class SmallMark
             draw();g.Restore(saved);
         }
 
-        // The two inward curls end below the jaw. Leave the space around the
-        // microphone and under the chin clear on both light and dark taskbars.
+        // Return both rounded tails behind the cheeks with a single curve.
+        // Keep the space beneath the chin open even on a 16 px taskbar.
         Pair(()=>{
             Fill(new Shape(192,130)
                 .C(146,147,115.8f,198,115.8f,267.5f)
                 .C(115.8f,335,146,405.5f,195,405.8f)
                 .C(214,406,230,392,229.5f,374)
-                .C(229,358,219,354,208,363)
-                .C(194,373,186,358,191.5f,342)
-                .C(197,325,215,321,226,320)
+                .C(229,359,229,348,241,334)
                 .L(245,168),hair,edge);
             Fill(new Shape(177,280)
                 .C(174,295,180,316,188,325)
@@ -192,37 +190,40 @@ internal static class SmallMark
         }
         else if(state=="Linking")
         {
-            // The gaze curls inward, mirrored about the middle of the face.
-            // Keep one open turn when the complete spiral is smaller than 5 px.
-            void Spiral(bool right)
+            // Round-ended, inward-facing chevrons, widened at tray sizes.
+            Pair(()=>{
+                using var stroke=Line(ink,tiny?18:small?14:11.1f);
+                float outside=small?eyeX-17:226,inside=small?eyeX+17:254;
+                float middle=small?eyeY:290f,spread=tiny?20:17;
+                g.DrawLines(stroke,new PointF[]{
+                    new(outside,small?middle-spread:275f),new(inside,middle),
+                    new(outside,small?middle+spread:305f)
+                });
+            });
+            // The corners dip below the centre of the wave to suggest effort.
+            // Simplify the wave where the whole mouth spans just 3 to 6 pixels.
+            using var mouth=Line(ink,tiny?14:small?10:6.3f);
+            if(tiny)
+                g.DrawBezier(mouth,262,335,274,316,314,316,326,335);
+            else if(small)
             {
-                using var stroke=Line(ink,tiny?16:small?11:7.4f);
-                if(small)
-                {
-                    float radius=tiny?23:24;
-                    g.DrawArc(stroke,eyeX-radius,eyeY-radius,2*radius,2*radius,32,-346);
-                    if(!tiny)g.DrawBezier(stroke,eyeX+16,eyeY+17,eyeX+21,eyeY,eyeX+3,eyeY-13,eyeX-5,eyeY+1);
-                }
-                else
-                {
-                    g.DrawBeziers(stroke,new PointF[]{
-                        right?new(264,299):new(259,305.5f),
-                        new(278,286),new(266,260),new(241,260),
-                        new(227,260),new(216,271),new(216,285),
-                        new(216,298),new(225,307.2f),new(237,307.2f),
-                        new(247.5f,307.2f),new(253.8f,299),new(253.8f,289),
-                        new(253.8f,281),new(248,275.7f),new(241.5f,275.7f),
-                        new(230,275.7f),new(227,292.8f),new(240,292.8f)
-                    });
-                }
+                g.DrawBeziers(mouth,new PointF[]{
+                    new(262,335),new(269,317),new(276,315),new(284,324),
+                    new(290,332),new(298,332),new(304,324),
+                    new(312,315),new(319,317),new(326,335)
+                });
             }
-            Spiral(false);
-            var saved=g.Save();
-            g.TranslateTransform(small?587:594,0);g.ScaleTransform(-1,1);
-            Spiral(true);
-            g.Restore(saved);
-            Dot(297.5f,328,small?37:30.5f,small?38:33,ink);
-            Dot(297.5f,328,small?22:21,small?23:23.5f,"#FF96A1");
+            else
+            {
+                g.DrawBeziers(mouth,new PointF[]{
+                    new(265,333),new(268,327),new(270,322),new(274,322),
+                    new(278,322),new(280,330.5f),new(284,330.5f),
+                    new(288,330.5f),new(290,322),new(294,322),
+                    new(298,322),new(300,330.5f),new(304,330.5f),
+                    new(308,330.5f),new(310,322),new(314,322),
+                    new(318,322),new(320,327),new(323,333)
+                });
+            }
         }
         else
         {

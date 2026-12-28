@@ -35,6 +35,26 @@ internal static partial class Program
         var color=new byte[4];
         image.CopyPixels(new Int32Rect(0,0,1,1),color,4,0);
         if(color[3]>8)return false;
+        // Both inner tips are solid up to the cheeks. Keep an open space under the chin.
+        int tip=image.PixelWidth*68/256;
+        foreach(int x in new[]{tip,image.PixelWidth-1-tip})
+        {
+            image.CopyPixels(new Int32Rect(x,image.PixelHeight*208/256,1,1),color,4,0);
+            if(color[3]<238)return false;
+        }
+        image.CopyPixels(new Int32Rect(image.PixelWidth/2,image.PixelHeight*232/256,1,1),color,4,0);
+        if(color[3]>8)return false;
+        if(state==LinkState.Linking&&image.PixelWidth==256)
+        {
+            bool Dark(int x,int y)
+            {
+                image.CopyPixels(new Int32Rect(x,y,1,1),color,4,0);
+                return color[3]>245&&color[2]<32;
+            }
+            if(!Dark(102,171)||!Dark(153,171)||Dark(86,171)||Dark(169,171)||
+                !Dark(115,191)||!Dark(128,191)||!Dark(141,191)||Dark(128,197)||
+                !Dark(110,198)||!Dark(146,198))return false;
+        }
         image.CopyPixels(new Int32Rect(image.PixelWidth/2,image.PixelHeight/3,1,1),color,4,0);
         return color[3]>=245&&state switch
         {

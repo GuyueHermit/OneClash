@@ -47,10 +47,12 @@ function Invoke-OneClashTests([string[]]$Options) {
     $results | Tee-Object -FilePath $report -Append
     if ($status -ne 0) { throw "Tests failed, exit $status" }
 }
+. (Join-Path $PSScriptRoot 'BuildScratch.ps1')
 . (Join-Path $PSScriptRoot 'WindowsPackages.ps1')
 . (Join-Path $PSScriptRoot 'Setup\Compile.ps1')
 . (Join-Path $PSScriptRoot 'Setup\Test.ps1')
 
+$stage=$null
 Push-Location -LiteralPath $project
 try {
     foreach ($dir in @($cache, $output)) { [IO.Directory]::CreateDirectory($dir) | Out-Null }
@@ -93,6 +95,7 @@ try {
             if ($LASTEXITCODE -ne 0) { throw 'Screenshot generation failed.' }
         }
     }
+    $stage=New-OneClashBuildStage
     Initialize-OneClashWizard
     Publish-OneClash 'win-x64'
     if ($Arm64) {
@@ -103,4 +106,5 @@ try {
 } finally {
     Pop-Location
     foreach ($key in $variables) { [Environment]::SetEnvironmentVariable($key, $prior[$key]) }
+    if($stage){Remove-OneClashBuildStage $stage}
 }

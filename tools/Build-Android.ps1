@@ -17,10 +17,8 @@ $ca=Join-Path $project '.cache\android'
 if($EmulatorCheck -and $Release){throw 'Emulator tests are development-only.'}
 $kind=if($Release){'android'}elseif($EmulatorCheck){'android-tests'}else{'android-debug'}
 $dest=Join-Path $project "artifacts\$version\$kind"
-$build=Join-Path $ca ("output-"+[Guid]::NewGuid().ToString('N'))
-foreach ($dir in @($ca,$dest,$build,"$build\classes","$build\res\drawable-nodpi","$build\common","$build\dex")){
-    [void][IO.Directory]::CreateDirectory($dir)
-}
+. (Join-Path $PSScriptRoot 'BuildScratch.ps1')
+[void][IO.Directory]::CreateDirectory($ca)
 # Compile both variants so an app theme can override Android night mode.
 function Export-OneClashSketches([string]$Source,[string]$Build){
     $sheet=([xml][IO.File]::ReadAllText($Source)).sketches
@@ -102,14 +100,20 @@ if(!(Test-Path -LiteralPath $clang)){throw 'Run with -BootstrapSdk first.'}
 $java=Join-Path (Get-ChildItem "$ca\jdk" -Directory|Select-Object -First 1).FullName 'bin'
 $yaml=Join-Path $ca 'snakeyaml-2.7.jar'
 Get-AndroidDependency 'https://repo.maven.apache.org/maven2/org/yaml/snakeyaml/2.7/snakeyaml-2.7.jar' $yaml '2E194EBA45A67DEE19A4E272F4A04B18DE8054E9F598B094382F6DAE0B0E4B5E'
-$keys=if($Release){Join-Path $env:LOCALAPPDATA 'OneClash-Publisher'}else{$ca}
+$keys=if($Release){Join-Path $env:LOCALAPPDATA 'OneClash-Publisher'}else{Get-OneClashDevelopmentKeys}
+if(!$Release){[void][IO.Directory]::CreateDirectory($keys)}
 $store=Join-Path $keys 'OneClash.p12'
 $secret=Join-Path $keys 'android-password.dpapi'
 if($Release -and (!(Test-Path -LiteralPath $store) -or !(Test-Path -LiteralPath $secret))){throw 'No release signing identity. Omit -Release for a development build.'}
 if(!(Test-Path -LiteralPath $secret)){
+    if(Test-Path -LiteralPath $store){throw 'Development keystore password is missing.'}
     [IO.File]::WriteAllBytes($secret,[Security.Cryptography.ProtectedData]::Protect([Security.Cryptography.RandomNumberGenerator]::GetBytes(36),$null,'CurrentUser'))
 }
+$build=New-OneClashBuildStage
 try{
+    foreach ($dir in @($dest,"$build\classes","$build\res\drawable-nodpi","$build\common","$build\dex")){
+        [void][IO.Directory]::CreateDirectory($dir)
+    }
     Copy-Item -Path "$root\res\*" -Destination "$build\res" -Recurse -Force
     Export-OneClashSketches "$project\assets\Sketches.xml" $build
     foreach($file in @('mark.png','mark_idle.png','mark_linking.png','breeze.png')){Copy-Item -LiteralPath "$project\assets\$file" -Destination "$build\res\drawable-nodpi"}
@@ -183,8 +187,5 @@ try{
 }
 finally{
     $env:OC_APKSIGN=$null
-    $full=[IO.Path]::GetFullPath($build)
-    if([IO.Path]::GetDirectoryName($full) -eq [IO.Path]::GetFullPath($ca) -and [IO.Path]::GetFileName($full) -match '^output-[0-9a-f]{32}$'){
-        Remove-Item -LiteralPath $full -Recurse -Force
-    }
+    Remove-OneClashBuildStage $build
 }

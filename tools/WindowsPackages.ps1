@@ -60,7 +60,7 @@ function New-OneClashBridge([string]$Rid,[string]$Payload,[string]$Installer){
 function Publish-OneClash([ValidateSet('win-x64','win-arm64')][string]$Rid){
     $arch=if($Rid -eq 'win-x64'){'x64'}else{'ARM64'}
     $machine=if($Rid -eq 'win-x64'){0x8664}else{0xaa64}
-    $scratch=Join-Path $cache ('publish-'+[guid]::NewGuid().ToString('N'))
+    $scratch=Join-Path $stage $Rid
     $payload=Join-Path $scratch 'OneClash 程序'
     $worker=Join-Path $scratch 'worker'
     $file=Join-Path $output "OneClash-$version-$Rid-setup.exe"
@@ -104,6 +104,5 @@ function Publish-OneClash([ValidateSet('win-x64','win-arm64')][string]$Rid){
     }elseif($Test -or $FullCheck){
         Add-Content -LiteralPath $report -Value 'PASS ARM64 payload PE architecture, runtime and installer compilation (not executed on ARM hardware)'
     }
-    # Retain the isolated layout in the local build cache for installer diagnostics.
-    Write-Verbose "Staged $Rid in $scratch"
+    Write-Verbose "Verified $Rid installer"
 }

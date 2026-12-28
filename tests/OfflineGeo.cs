@@ -136,17 +136,31 @@ internal static partial class Program
               - RULE-SET,domains,Local
               - MATCH,REJECT
             """);
+        // Configuration validation can succeed before the remote set is loaded.
+        // Even a fresh home with an unavailable provider accepts its definition.
+        provider.Unavailable=true;
+        var onlyDefinition=await CoreSession.Validate(pkg,vault,fromHttp,prefs,ct);
+        Expect(onlyDefinition.Rules[1].Kind=="RULE-SET" && provider.LastRequest==null,
+            "validation of an HTTP rule-set definition does not establish provider reachability");
         foreach(bool unavailable in new[]{false,true})
         {
             provider.Unavailable=unavailable;
             var report=new Journal();
             await using var runtime=await CoreSession.Start(pkg,vault,report,fromHttp,prefs,false,ct);
             using var client=new HttpClient(new HttpClientHandler{Proxy=new WebProxy("http://127.0.0.1:"+prefs.Port,false),UseProxy=true});
-            using var result=await client.GetAsync("http://cache-check.invalid/rule-provider",ct);
-            var response=await result.Content.ReadAsStringAsync(ct);
-            if(!result.IsSuccessStatusCode)
-                throw new InvalidOperationException($"HTTP provider test {unavailable}: {provider.LastRequest}, {result.StatusCode} "
-                    +string.Join(" | ",report.Read().Select(e=>e.Message)));
+            // The mixed port opens before the async provider load. Until it
+            // finishes, the test's final REJECT rule returns a transient 502.
+            string response;
+            var wait=Stopwatch.StartNew();
+            while(true)
+            {
+                using var result=await client.GetAsync("http://cache-check.invalid/rule-provider",ct);
+                if(result.IsSuccessStatusCode){response=await result.Content.ReadAsStringAsync(ct);break;}
+                if(result.StatusCode!=HttpStatusCode.BadGateway || wait.Elapsed>TimeSpan.FromSeconds(3))
+                    throw new InvalidOperationException($"HTTP provider test {unavailable}: {provider.LastRequest}, {result.StatusCode} "
+                        +string.Join(" | ",report.Read().Select(e=>e.Message)));
+                await Task.Delay(40,ct);
+            }
             Expect(response=="verified via OneClash"&&proxy.LastRequest!.Contains("/rule-provider"),
                 unavailable?"cached HTTP rule provider routes traffic after source outage":"downloaded rule provider actually routes traffic");
         }
