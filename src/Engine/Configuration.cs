@@ -5,7 +5,7 @@ using Sequence=YamlDotNet.RepresentationModel.YamlSequenceNode;
 
 namespace OneClash.Engine;
 
-internal sealed record Catalog(Dictionary<string,Node> Nodes, List<Policy> Rules, List<string> Providers, List<string> RuleSets, int Skipped)
+internal sealed partial record Catalog(Dictionary<string,Node> Nodes, List<Policy> Rules, List<string> Providers, List<string> RuleSets, int Skipped)
 {
     // Runtime metadata only. Do not change the on-wire service catalog.
     internal AddressPolicy Addresses { get; init; }
@@ -25,6 +25,8 @@ internal sealed record Catalog(Dictionary<string,Node> Nodes, List<Policy> Rules
     {
         if(!Nodes.TryGetValue("GLOBAL",out var global)||!global.Selectable||global.Automatic)return null;
         var saved=profile.Selection.GetValueOrDefault("GLOBAL");
+        if(saved!=null)saved=RestoreKey(saved,global)??saved;
+        if(global.Now=="REJECT"&&IsHeld(global,profile))return null;
         var primary=Primary;
         if(primary=="GLOBAL"||primary==null||!global.Members.Contains(primary))primary=null;
         bool Usable(string key,out bool removed)
@@ -34,7 +36,8 @@ internal sealed record Catalog(Dictionary<string,Node> Nodes, List<Policy> Rules
             {
                 if(node.BuiltIn)return false;
                 if(!node.Group)return node.Type.ToLowerInvariant() is not ("direct" or "reject" or "pass" or "compatible");
-                if(node.Selectable&&profile.Selection.TryGetValue(key,out var pin)&&!node.Members.Contains(pin))removed=true;
+                if(IsHeld(node,profile))return true; // keep the guarded group in place until reselected
+                if(node.Selectable&&profile.Selection.TryGetValue(key,out var pin)&&RestoreKey(pin,node)==null)removed=true;
                 if(node.Now.Length==0)return false;
                 key=node.Now;
             }
@@ -71,7 +74,7 @@ internal sealed record RuleBook(IReadOnlyList<Policy> Rules,IReadOnlyList<string
 }
 internal sealed record BuiltConfig(string Yaml,Catalog Catalog);
 
-internal static class Configuration
+internal static partial class Configuration
 {
     private static readonly string[] PermittedKeys = ["proxies","proxy-groups","proxy-providers","rules","rule-providers",
         "sub-rules","hosts","dns","sniffer","geodata-mode","geodata-loader","geosite-matcher","global-client-fingerprint",
@@ -140,6 +143,7 @@ internal static class Configuration
             if(group.Selectable)
             {
                 string selection=p.Selection.GetValueOrDefault(name,"");
+                if(selection.StartsWith("⟦⟧ ",StringComparison.Ordinal))selection=selection["⟦⟧ ".Length..];
                 group=group with {Now=members.Contains(selection)?selection:group.Automatic?"":members.FirstOrDefault()??""};
                 if(guardGlobal&&name=="GLOBAL"&&!group.Automatic&&members.Length>0&&members[0]!="REJECT")
                 {
@@ -304,6 +308,7 @@ internal static class Configuration
     static string CheckName(Mapping m,bool group=false)
     {
         var name=m.Text("name");
+        if(name.StartsWith("⟦",StringComparison.Ordinal))throw new UserError("节点名和组名开头的 ⟦ 保留给代理集合，请更换名称。");
         if(string.IsNullOrWhiteSpace(name) || name.Length>512 || name.Any(char.IsControl) || name is "." or ".." or "" ||
            Reserved.Contains(name) || (!group && name=="GLOBAL") || string.IsNullOrWhiteSpace(m.Text("type")))
             throw new UserError("节点或策略组名称为空、使用保留名，或缺少 type。");
@@ -318,6 +323,8 @@ internal static class Configuration
     {
         foreach(var pair in providers.Children)
         {
+            if(string.IsNullOrWhiteSpace(pair.Key.Str())||pair.Key.Str().Length>512||pair.Key.Str().Any(char.IsControl))
+                throw new UserError("集合名称为空、过长或含控制符。");
             if(pair.Value is not Mapping prov) throw new UserError("集合配置格式错误。");
             var type=prov.Text("type");
             // Keep managed fields unambiguous even when a decoder accepts case aliases.
@@ -327,7 +334,8 @@ internal static class Configuration
             if(type=="file") throw new UserError("此配置依赖外部文件。请将本地集合改为 inline 或 HTTP(S) 集合再导入。");
             if(type=="http")
             {
-                SubscriptionSource.CheckUrl(address,"集合地址");
+                var feed=SubscriptionSource.CheckUrl(address,"集合地址");
+                if(feed.Host=="127.0.0.1"&&prov.Get("proxy")==null)prov.Set("proxy",S("DIRECT"));
                 prov.Set("url",S(address));
                 prov.Set("size-limit",N(proxies?8*1024*1024:32*1024*1024));
             }

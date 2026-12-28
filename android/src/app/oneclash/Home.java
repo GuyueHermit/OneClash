@@ -56,7 +56,8 @@ final class Home {
             Config.Node n=index==null?null:index.nodes.get(current);
             d.add(node,d.symbol("globe",d.accent),23,23);d.gap(node,10);
             LinearLayout left=d.stretch(node,d.col(),WRAP);
-            d.put(left,d.label(current.isEmpty()?"选择节点":current,large?16:14,d.ink,true),0);
+            boolean held="REJECT".equals(current)&&index.needsChoice(profile);
+            d.put(left,d.label(held?"节点失效 · 点此重选":current.isEmpty()?"选择节点":current,large?16:14,d.ink,true),0);
             String kind=n==null?"":n.type.toUpperCase(java.util.Locale.ROOT)+"  ·  ";
             d.put(left,d.label(kind+profile.title,12,d.muted,false),2);
             Integer latency=app.latency.get(current);

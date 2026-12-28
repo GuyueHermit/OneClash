@@ -23,6 +23,11 @@ internal sealed class CoreSession : IEngineSession
     private readonly CancellationTokenSource _lifetime=new();
     readonly string _secret;
     readonly bool _probe;
+    bool _guard;
+    long _epoch;
+    string _versions="";
+    public bool CompactDirectory=>_guard;
+    int _nodeQuery;
     bool _tun;
     int _closed;
     string _lastError="";
@@ -123,6 +128,7 @@ internal sealed class CoreSession : IEngineSession
         if(!probe && prefs.Transport==Transport.Tun && !WindowsIntegration.IsAdministrator)
             throw new UserError("虚拟网卡服务尚未就绪，请前往设置中的网络页安装服务。");
         if(!probe&&prefs.Transport==Transport.Tun)await TunHealth.WaitForRelease(ct);
+        if(!pkg.Bundled)Configuration.CheckLegacy(profile,prefs,false);
         await pkg.Verify(ct);
         int port;
         do { port=WindowsIntegration.FreePort(); } while(port==prefs.Port);
@@ -130,6 +136,7 @@ internal sealed class CoreSession : IEngineSession
         var config=await Task.Run(()=>Configuration.Build(profile,prefs,port,secret,probe,measurement),ct);
         await OfflineGeo.Ensure(vault.EngineFolder,config.Yaml,ct);
         var session=new CoreSession(pkg.PathToExe,vault.EngineFolder,log,port,secret,probe,config.Catalog);
+        session._guard=pkg.Bundled;
         try
         {
             session._tun=!probe&&prefs.Transport==Transport.Tun;
@@ -220,12 +227,14 @@ internal sealed class CoreSession : IEngineSession
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct,_lifetime.Token);
         timeout.CancelAfter(TimeSpan.FromSeconds(95));
         ct=timeout.Token;
+        if(!_guard)Configuration.CheckLegacy(profile,prefs,false);
         var config=await Task.Run(()=>Configuration.Build(profile,prefs,ApiPort,_secret,_probe),ct);
         await OfflineGeo.Ensure(_process.StartInfo.WorkingDirectory,config.Yaml,ct);
         _tunFailure=null;
         Interlocked.Exchange(ref _failedProviders,0);
         await Send(HttpMethod.Put,"configs?force=true",new{payload=config.Yaml},ct);
         _tun=!_probe&&prefs.Transport==Transport.Tun;
+        Interlocked.Increment(ref _nodeQuery);
         Catalog=config.Catalog;
         await WaitReady(prefs,ct);
         await Sync(profile,prefs.Mode,ct);
@@ -240,6 +249,11 @@ internal sealed class CoreSession : IEngineSession
         using var response=await _client.SendAsync(request,timeout.Token);
         if(!response.IsSuccessStatusCode)
         {
+            if(route.StartsWith("oneclash",StringComparison.Ordinal))
+            {
+                if((int)response.StatusCode==409)throw new HttpRequestException("策略配置正在更新，请重试。");
+                if((int)response.StatusCode==422)throw new UserError("节点目录过大或同一集合存在同名节点，请精简订阅或区分节点名称。");
+            }
             string msg="";
             try { msg=Journal.Clean((await response.Content.ReadFromJsonAsync<JsonElement>(timeout.Token)).Str("message")); }
             catch { }
@@ -256,7 +270,11 @@ internal sealed class CoreSession : IEngineSession
         if(name is "" or "." or ".." || name.Any(char.IsControl)) throw new UserError("无效的内核对象名称。");
         return Uri.EscapeDataString(name);
     }
-    public Task ChangeMode(Routing mode,CancellationToken ct)=>Send(HttpMethod.Patch,"configs",new {mode=mode.ToString().ToLowerInvariant()},ct);
+    public Task ChangeMode(Routing mode,CancellationToken ct)
+    {
+        if(!_guard&&mode==Routing.Global)Configuration.CheckLegacyGlobal(Catalog,false);
+        return Send(HttpMethod.Patch,"configs",new {mode=mode.ToString().ToLowerInvariant()},ct);
+    }
     public Task Select(string group,string name,CancellationToken ct)=>name.Length==0
         ? Send(HttpMethod.Delete,"proxies/"+Encode(group),null,ct)
         : Send(HttpMethod.Put,"proxies/"+Encode(group),new {name},ct);
@@ -272,7 +290,7 @@ internal sealed class CoreSession : IEngineSession
     public async Task<int> Test(Node node,Preferences prefs,CancellationToken ct)
     {
         var url=node.Provider==null?"proxies/"+Encode(node.Name)+"/delay":
-            "providers/proxies/"+Encode(node.Provider)+"/"+Encode(node.Name)+"/healthcheck";
+            "providers/proxies/"+Encode(node.Provider)+"/"+Encode(node.RawName)+"/healthcheck";
         url+="?timeout="+prefs.Timeout+"&url="+Uri.EscapeDataString(prefs.TestUrl);
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(prefs.Timeout+3000);
@@ -291,39 +309,58 @@ internal sealed class CoreSession : IEngineSession
     {
         // The controller can answer before the first HTTP provider fetch.
         // Restoring pins against that partial list would discard valid choices.
-        if(Catalog.Providers.Count>0)
+        if(_guard&&Catalog.Providers.Count>0)
         {
             var wait=Stopwatch.StartNew();
-            int delay=120;
-            while(wait.Elapsed<TimeSpan.FromSeconds(20))
+            int delay=100;
+            while(true)
             {
-                var providers=(await Get("providers/proxies",ct)).Get("providers");
-                int pending=0;
-                foreach(var name in Catalog.Providers)
-                {
-                    var p=providers.Get(name);
-                    if(p.ValueKind==JsonValueKind.Undefined ||
-                       (p.Str("vehicleType").Equals("HTTP",StringComparison.OrdinalIgnoreCase)&&
-                        p.Str("updatedAt").StartsWith("0001-",StringComparison.Ordinal)&&!p.Get("proxies").Items().Any()))
-                        pending++;
-                }
-                if(pending<=Volatile.Read(ref _failedProviders))break;
+                var info=await DirectorySnapshot(false,ct);
+                if(info.Num("pending")<=Volatile.Read(ref _failedProviders)&&
+                   Catalog.Providers.All(name=>info.Get("versions").Get(name).ValueKind==JsonValueKind.Number))break;
+                if(wait.Elapsed>=TimeSpan.FromSeconds(20))break;
                 await Task.Delay(delay,ct);
                 delay=Math.Min(1200,delay*2);
             }
         }
         var live=await Nodes(ct);
         bool changed=false;
-        foreach(var (group,choice) in profile.Selection)
+        foreach(var (group,saved) in profile.Selection)
         {
-            if(!live.Nodes.TryGetValue(group,out var g)||!g.Selectable||!g.Members.Contains(choice) || (g.Now==choice&&!g.Automatic)) continue;
+            if(!live.Nodes.TryGetValue(group,out var g)||!g.Selectable)continue;
+            var choice=live.RestoreKey(saved,g);
+            if(choice==null)
+            {
+                // Preserve the exact source across a temporary absence. An
+                // ambiguous pre-upgrade name must wait for an explicit choice.
+                if(_guard&&(Catalog.Qualified(saved)||live.Providers.Count>0||g.Automatic))
+                {
+                    await Send(HttpMethod.Post,"oneclash",new {epoch=_epoch,group,pin=Catalog.Missing(saved)},ct);
+                    changed=true;
+                }
+                continue;
+            }
             if(group=="GLOBAL"&&!g.Automatic)continue;
-            try { await Select(group,choice,ct); changed=true; }
-            catch(UserError e) { _log.Add("未能恢复策略选择 · "+e.Message,"warning"); }
+            if(g.Now!=choice||g.Automatic||live.Providers.Count!=0)
+            {
+                await Select(group,choice,ct);
+                changed=true;
+            }
         }
         Catalog=changed ? await Nodes(ct) : live;
         await EnsureGlobal(this,profile,mode,_log,ct);
+        if(_guard)await Send(HttpMethod.Post,"oneclash",new{epoch=_epoch},ct);
     }
+
+    async Task<JsonElement> DirectorySnapshot(bool full,CancellationToken ct)
+    {
+        for(int retry=0;;retry++)
+        {
+            try{return await Get(full?"oneclash?full=1":"oneclash",ct);}
+            catch(HttpRequestException) when(retry<2){await Task.Delay(80,ct);}
+        }
+    }
+
     // Also run on the desktop after connecting to a previously installed
     // tunnel service. Its older Sync may have left a missing pin on DIRECT.
     internal static async Task EnsureGlobal(IEngineSession session,Profile profile,Routing mode,Journal log,CancellationToken ct)
@@ -331,7 +368,7 @@ internal sealed class CoreSession : IEngineSession
         var current=session.Catalog;
         if(current.GlobalChoice(profile,!session.Probe&&mode==Routing.Global) is not {} target)return;
         var global=current.Nodes["GLOBAL"];
-        if(global.Now==target)return;
+        if(global.Now==target&&(!profile.Selection.ContainsKey("GLOBAL")||current.Providers.Count==0))return;
         await session.Select("GLOBAL",target,ct);
         if((await session.Nodes(ct)).Nodes.GetValueOrDefault("GLOBAL")?.Now!=target)
             throw new UserError("全局节点切换未生效，请重新选择节点。");
@@ -340,29 +377,49 @@ internal sealed class CoreSession : IEngineSession
     }
     public async Task<Catalog> Nodes(CancellationToken ct)
     {
-        var received=(await Get("proxies",ct)).Get("proxies");
+        int query=Interlocked.Increment(ref _nodeQuery);
+        var prior=Catalog;
+        var data=_guard?await DirectorySnapshot(true,ct):await Get("proxies",ct);
+        var received=data.Get(_guard?"nodes":"proxies");
         var parsed=new Dictionary<string,Node>(StringComparer.Ordinal);
-        foreach(var item in received.Fields()) parsed[item.Name]=ReadNode(item.Value);
+        foreach(var item in received.Fields())
+        {
+            var source=item.Value.Str("source");
+            var n=ReadNode(item.Value,source.Length==0?null:source);
+            int delay=(int)item.Value.Num("delay");
+            parsed[item.Name]=n with {Name=item.Name,Delay=delay>0?delay:n.Delay};
+        }
+        if(!parsed.ContainsKey("GLOBAL"))throw new UserError("内核尚未返回完整选线目录。");
         if(Catalog.HideInitialReject&&parsed.TryGetValue("GLOBAL",out var guarded))
             parsed["GLOBAL"]=guarded with {Members=guarded.Members.Where(name=>name!="REJECT").ToArray()};
-        if(Catalog.Providers.Count>0)
-        {
-            var providers=(await Get("providers/proxies",ct)).Get("providers");
-            foreach(var entry in providers.Fields())
-            {
-                if(!Catalog.Providers.Contains(entry.Name)) continue;
-                foreach(var raw in entry.Value.Get("proxies").Items())
-                {
-                    var n=ReadNode(raw,entry.Name);
-                    parsed.TryAdd(n.Name,n);
-                }
-            }
-        }
         var ordered=new Dictionary<string,Node>(StringComparer.Ordinal);
-        foreach(var name in Catalog.Nodes.Keys)
+        foreach(var name in prior.Nodes.Keys)
             if(parsed.TryGetValue(name,out var item))ordered.Add(name,item);
         foreach(var kv in parsed)ordered.TryAdd(kv.Key,kv.Value);
-        return Catalog=Catalog with { Nodes=ordered };
+        var result=prior with {Nodes=ordered};
+        if(query==Volatile.Read(ref _nodeQuery))
+        {
+            if(_guard)_versions=data.Get("versions").GetRawText();
+            _epoch=data.Num("epoch");
+            Catalog=result;
+        }
+        return result;
+    }
+
+    public async Task<Catalog> Observe(CancellationToken ct)
+    {
+        if(!_guard)return await Nodes(ct);
+        var prior=Catalog;
+        int query=Interlocked.Increment(ref _nodeQuery);
+        var data=await DirectorySnapshot(false,ct);
+        if(query!=Volatile.Read(ref _nodeQuery)||_epoch!=data.Num("epoch"))return Catalog;
+        if(data.Get("versions").GetRawText()!=_versions)return await Nodes(ct);
+        Dictionary<string,Node>? changed=null;
+        foreach(var item in data.Get("nodes").Fields())
+            if(prior.Nodes.TryGetValue(item.Name,out var group)&&group.Now!=item.Value.Str("now"))
+                (changed??=new(prior.Nodes))[item.Name]=group with{Now=item.Value.Str("now")};
+        if(changed!=null&&query==Volatile.Read(ref _nodeQuery))Catalog=prior with{Nodes=changed};
+        return Catalog;
     }
 
     public async Task<bool> Healthy(int port,CancellationToken ct)

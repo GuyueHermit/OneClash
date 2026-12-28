@@ -2,6 +2,8 @@
 
 中文代理客户端，支持 Windows 和 Android 手机、平板。基于 [Mihomo v1.19.36](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.36)。第一次打开时保持未连接，请添加自己的可信订阅。
 
+**本地候选 1.3.7**　[升级与验收记录](docs/stability.md)包含集合更新时的选线保护、同名节点迁移、Android 断开与目录刷新、Windows 代理归属与备份修复。正式下载仍指向已发布版本。候选 APK 使用开发证书，不能覆盖正式版。使用动态集合需要随附内核，Windows 网卡服务也需升级到带选线保护的版本。
+
 [下载 1.3.6](https://github.com/GuyueHermit/OneClash/releases/tag/v1.3.6) · [最新稳定版](https://github.com/GuyueHermit/OneClash/releases/latest) · [OneVPN 服务端](https://github.com/GuyueHermit/OneVPN) · [第三方组件及对应源码](THIRD-PARTY.md)
 
 **已有 Windows 虚拟网卡服务的用户**　安装 1.3.6 后，请点首页「接入方式 → 更新服务」或「设置 → 网络 → 更新服务」，确认一次管理员授权。正在使用虚拟网卡时，可选「更新并重连」。在「运行诊断」中确认虚拟网卡服务版本为 `1.3.6`。安卓用户直接覆盖安装 APK。
@@ -186,7 +188,7 @@ Windows 从托盘或「设置 → 内核与关于 → 运行检查」进入，An
 ```
 
 - 两端构建脚本使用 `tools/GeoData.ps1` 下载固定版本的四份数据库并核对哈希值。源码包包含清单、下载脚本和许可。已有校验通过的缓存时将直接复用。
-- 输出在 `artifacts\1.3.6`。Android 原生界面使用 Java，JNI 负责传递 VpnService 的文件描述符，Mihomo 作为子进程运行。开发版使用本地生成的测试签名，不能覆盖官方 APK。新开发密钥存于 `%LOCALAPPDATA%\OneClash-Development`。若 `.cache\android` 中已有旧开发密钥，会优先沿用，清理缓存前请妥善保存该密钥和对应的密码文件。
+- 输出在 `artifacts\1.3.7`。Android 原生界面使用 Java，JNI 负责传递 VpnService 的文件描述符，Mihomo 作为子进程运行。开发版使用本地生成的测试签名，不能覆盖官方 APK。新开发密钥存于 `%LOCALAPPDATA%\OneClash-Development`。若 `.cache\android` 中已有旧开发密钥，会优先沿用，清理缓存前请妥善保存该密钥和对应的密码文件。
 - Windows 和安卓共用 [Mihomo 构建脚本](tools/Build-Mihomo.ps1)。脚本校验上游源码，构建时应用 Go overlay。详细来源、构建选项和许可见[第三方声明](THIRD-PARTY.md)。桌面 `-Test` 和 `-FullCheck` 会运行[内核回归测试](tests/mihomo/udp_test.go)，用内存中的发包器和回显服务检查真实 TUN 和 SOCKS5 处理路径，不改系统路由。
 - 发行方使用 `Build-Android.ps1 -Release` 和 `Release.ps1 -Notes '…'` 构建签名文件。私钥不在仓库或源码包中。分支若需独立发布，请替换更新仓库、验证公钥、应用标识和签名身份。
 - 从 1.3.6 开始，默认保留两个 Windows 离线安装包和四个 Android 包。Windows 1.2.5 及之后的更新器和 OneVPN 下载页都使用这些文件名。1.2.4 及更早的用户可手动安装最新版，或先安装 [1.3.5](https://github.com/GuyueHermit/OneClash/releases/tag/v1.3.5)。需要额外提供早期升级包时，给 `Build.ps1` 和 `Release.ps1` 同时加 `-LegacyWindows`。

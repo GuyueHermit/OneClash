@@ -4,18 +4,18 @@ namespace OneClash.Engine;
 
 internal static class ProductInfo
 {
-    public const string Version = "1.3.6";
+    public const string Version = "1.3.7";
     public const string CoreVersion = "v1.19.36";
     // The packaged build and an official upstream binary may have the
     // same base version. Never overwrite one with the other during updates.
-    public const string CoreFolder = CoreVersion+"-oneclash-udp1";
-    public const string CoreBuild = CoreVersion+" · OneClash UDP1";
+    public const string CoreFolder = CoreVersion+"-oneclash-route1";
+    public const string CoreBuild = CoreVersion+" · OneClash Route1";
 #if ONECLASH_ARM64
     public const string Platform="ARM64", Rid="win-arm64", CoreArch="arm64", CoreAsset="arm64";
-    public const string CoreSha256="EDC089FFE6CCDB10D2D8680A3A0502551AFEC9821CC4814B3CED58437DBCA0DC";
+    public const string CoreSha256="BC31A0C81F59FE326FC1F6D6702201972E3FB64A12399C2BC122E247EB08AE13";
 #else
     public const string Platform="x64", Rid="win-x64", CoreArch="amd64", CoreAsset="amd64-v1";
-    public const string CoreSha256 = "DD13951CE64F3ABEF05AA97B04D60D739434EB90020179DFE014B4D38A67F748";
+    public const string CoreSha256 = "AB218C8C2F45058BDFEF5EC0F031A3EC4B50A95969182AF455C1148F52A61D2D";
 #endif
     public const string ReleaseApi = "https://api.github.com/repos/MetaCubeX/mihomo/releases/latest";
     public const string DefaultTestUrl = "https://www.gstatic.com/generate_204";
@@ -163,6 +163,10 @@ internal sealed record ClientState
 internal sealed record Node(string Name, string Type, string[] Members, string Now, int? Delay = null,
     string? Provider = null, bool Hidden = false)
 {
+    internal static string SourceKey(string provider,string raw)=>"⟦"+provider.Replace("⟧","⟧⟧")+"⟧ "+raw;
+    internal string RawName=>Provider is {} source&&Name.StartsWith(SourceKey(source,""),StringComparison.Ordinal)
+        ? Name[SourceKey(source,"").Length..] : Name;
+    internal string RouteKey=>Provider is {} source?SourceKey(source,RawName):Name;
     public bool Group => Members.Length>0 || Type.ToLowerInvariant() is "selector" or "select" or "urltest" or "url-test" or "fallback" or "load-balance" or "loadbalance" or "relay";
     // Only URLTest and Fallback support both fixing a member and clearing the override.
     public bool Automatic => Type.ToLowerInvariant() is "url-test" or "urltest" or "fallback";

@@ -152,8 +152,7 @@ internal sealed partial class MainShell
         int type=edit?(p!.Remote?0:2):initial;
         var source=p??new Profile();
         int interval=source.UpdateMinutes;
-        bool activate=C.Active==null||C.Active.Id==source.Id;
-        if(!edit)activate=true;
+        bool activate=!edit;
         var title=EditBox(edit?source.Title:localTitle);
         title.MaxLength=96;
         var link=EditBox(source.Url);

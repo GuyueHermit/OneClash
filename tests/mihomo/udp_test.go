@@ -129,7 +129,12 @@ func TestOneClashUDP(t *testing.T) {
 			allow := sync.OnceFunc(func() { close(x.release) })
 			defer allow()
 			p := adapter.NewProxy(x)
-			tunnel.UpdateProxies(map[string]C.Proxy{"GLOBAL": p, "DIRECT": p}, nil)
+			old, _, _ := tunnel.OCSnapshot()
+			tunnel.UpdateProxies(map[string]C.Proxy{"GLOBAL": p, "DIRECT": p, "REJECT": adapter.NewProxy(outbound.NewReject())}, nil)
+			epoch, _, _ := tunnel.OCSnapshot()
+			if tunnel.OCReady(old) || !tunnel.OCReady(epoch) {
+				t.Fatal("GLOBAL release must belong to the current generation")
+			}
 			tunnel.SetMode(tc.mode)
 			src := netip.AddrPortFrom(ip("192.0.2.7"), uint16(51430+i))
 			if tc.fast.Is6() {

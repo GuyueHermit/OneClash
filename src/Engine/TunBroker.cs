@@ -74,6 +74,10 @@ internal static class TunBroker
                     return new(engine.ProcessId,engine.Catalog);
                 case "nodes":
                     return new(Nodes:await engine.Nodes(ct));
+                case "observe":
+                    var prior=engine.Catalog;
+                    var current=await engine.Observe(ct);
+                    return new(Nodes:ReferenceEquals(prior,current)?null:current);
                 case "health":
                     using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct))
                     {

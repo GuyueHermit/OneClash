@@ -112,14 +112,38 @@ final class Engine implements AutoCloseable {
             if(child.status!=0||child.writeError.get()!=null)throw child.failure();
         }
     }
+    // Own exactly one temporary child, from fork through provider startup.
+    // Killing it interrupts blocked controller requests without touching the VPN.
+    static final class Probe {
+        private volatile boolean stopped;
+        private volatile Engine child;
+        void attach(Engine e)throws InterruptedIOException{
+            child=e;if(stopped){e.reap(9);throw new InterruptedIOException();}
+        }
+        void check()throws InterruptedIOException{if(stopped)throw new InterruptedIOException();}
+        void stop(){stopped=true;Engine e=child;if(e!=null)e.reap(9);}
+        boolean stopped(){return stopped;}
+    }
+    private volatile long epoch;
+    private volatile Map<String,Long> versions=Collections.emptyMap();
+    private long revision;
+    private boolean guarded;
+    int fullReads,summaryReads;
     static Engine start(OneClash app,Profile p,Store.State state,ParcelFileDescriptor tunnel)throws Exception{
+        return start(app,p,state,tunnel,null);
+    }
+    static Engine start(OneClash app,Profile p,Store.State state,ParcelFileDescriptor tunnel,Probe job)throws Exception{
         if(p.index==null)throw new Problem("此配置需要重新导入");
+        if(job!=null)job.check();
         Engine core=new Engine(app,app.store.dir(p.id,tunnel==null?"probe":"main"),p,state,tunnel,false);
         try{
+            if(job!=null)job.attach(core);
+            core.guarded=tunnel!=null&&"global".equals(state.mode);
             long end=SystemClock.elapsedRealtime()+48000;
             long providerEnd=SystemClock.elapsedRealtime()+20500;
-            int interval=120;
+            int interval=100;
             while(true){
+                if(job!=null)job.check();
                 if(tunnel!=null){
                     Tunnel owner=app.service;
                     if(owner==null||owner.stopping())throw new Problem("连接已取消");
@@ -127,48 +151,84 @@ final class Engine implements AutoCloseable {
                 if(!core.alive())throw core.failure();
                 if(SystemClock.elapsedRealtime()>end)throw new Problem("内核就绪超时，请检查订阅资源下载");
                 try{
-                    if(core.get("/version",1600).optString("version").contains(CORE.substring(1))){
-                        JSONObject providers=p.index.providers.isEmpty()?null:
-                            core.get("/providers/proxies",4000).getJSONObject("providers");
-                        if(providers!=null&&SystemClock.elapsedRealtime()<providerEnd&&core.pendingProviders(providers)){
-                            Thread.sleep(interval);interval=Math.min(1200,interval*2);continue;
-                        }
-                        JSONObject result=core.get("/proxies",3000).getJSONObject("proxies");
-                        if(result.has("GLOBAL")){
-                            core.index=Config.live(p.index,result,providers,tunnel!=null&&"global".equals(state.mode));
-                            break;
-                        }
+                    DirectorySnapshot stateInfo=core.directory(false);
+                    if(stateInfo.epoch!=0&&stateInfo.current.containsKey("GLOBAL")&&
+                        ((stateInfo.pending<=core.failedProviders&&stateInfo.versions.keySet().containsAll(p.index.providers))
+                            ||SystemClock.elapsedRealtime()>=providerEnd)){
+                        DirectorySnapshot all=core.directory(true);
+                        core.index=all.index(p.index,core.guarded);
+                        core.versions=all.versions;
+                        core.epoch=all.epoch;
+                        break;
                     }
-                }catch(IOException ignored){}
-                Thread.sleep(120);
+                }catch(Problem permanent){throw permanent;}
+                catch(IOException transientFailure){/* controller not yet listening or provider revision changed */}
+                for(int slept=0;slept<interval;slept+=80){
+                    if(job!=null)job.check();
+                    if(tunnel!=null&&(app.service==null||app.service.stopping()))throw new Problem("连接已取消");
+                    Thread.sleep(Math.min(80,interval-slept));
+                }
+                interval=Math.min(1000,interval*2);
             }
             if(tunnel!=null&&!core.get("/configs",5000).getJSONObject("tun").optBoolean("enable"))
                 throw new Problem("内核未启用 VPN 接口");
             for(Map.Entry<String,String> kv:p.selected.entrySet()){
                 Config.Node group=core.index.nodes.get(kv.getKey());
-                if(group==null||!group.selectable()||(group.manual&&"GLOBAL".equals(group.name)))continue;
-                // Matching an automatic group's current winner does not pin it.
-                if(group.members.contains(kv.getValue())&&(group.automatic||!kv.getValue().equals(group.now)))
-                    core.select(kv.getKey(),kv.getValue());
+                if(group==null||!group.selectable())continue;
+                String choice=core.index.restore(kv.getValue(),group);
+                boolean global=group.manual&&"GLOBAL".equals(group.name);
+                if(choice==null){
+                    if(kv.getValue().startsWith("⟦")||group.automatic||
+                        ((!global||group.members.contains(kv.getValue()))&&!core.index.providers.isEmpty())){
+                        core.request("POST","/oneclash",object("epoch",core.epoch,"group",group.name,
+                            "pin",core.index.bind(kv.getValue(),group)),3000);
+                        group.now="REJECT";
+                    }
+                }else if(!global)core.select(group.name,choice);
             }
-            core.restoreGlobal(p,tunnel!=null&&"global".equals(state.mode));
+            core.restoreGlobal(p,core.guarded);
+            core.request("POST","/oneclash",object("epoch",core.epoch),3000);
+            if(job!=null)job.check();
             if(!core.alive())throw core.failure();
             return core;
         }catch(Throwable e){core.close();throw e;}
     }
-    // The controller starts before the first HTTP fetch. A snapshot taken
-    // then has no provider nodes and some selectors still show COMPATIBLE.
-    // Bound the wait by the core's request timeout, including failed feeds.
-    private boolean pendingProviders(JSONObject providers){
-        int pending=0;
-        for(String name:index.providers){
-            JSONObject provider=providers.optJSONObject(name);
-            if(provider==null)return true;
-            JSONArray proxies=provider.optJSONArray("proxies");
-            if("HTTP".equalsIgnoreCase(provider.optString("vehicleType"))&&(proxies==null||proxies.length()==0)&&
-                provider.optString("updatedAt").startsWith("0001-"))pending++;
+    private DirectorySnapshot directory(boolean full)throws IOException{
+        if(full)fullReads++;else summaryReads++;
+        HttpURLConnection c=(HttpURLConnection)new URL("http://127.0.0.1:"+port+"/oneclash"+(full?"?full=1":"")).openConnection(Proxy.NO_PROXY);
+        try{
+            c.setConnectTimeout(900);c.setReadTimeout(full?10000:2500);c.setUseCaches(false);c.setInstanceFollowRedirects(false);
+            c.setRequestProperty("Authorization","Bearer "+secret);
+            int status=c.getResponseCode();
+            if(status==409)throw new IOException("provider changed");
+            if(status==422)throw new Problem("节点目录过大或同一集合存在重名，请精简订阅或调整名称");
+            if(status!=200)throw new Problem("内核节点目录不可用（"+status+"）");
+            return new DirectorySnapshot(full).read(c.getInputStream());
+        }finally{c.disconnect();}
+    }
+    boolean refresh(OneClash app)throws Exception{
+        Config.Index old=index;
+        long stamp;
+        synchronized(this){stamp=revision;if((stamp&1)!=0)return false;}
+        DirectorySnapshot data=directory(false);
+        if(data.epoch!=epoch)return false;
+        boolean changed=!versions.equals(data.versions);
+        Config.Index replacement=null;
+        if(changed){
+            data=directory(true);
+            if(data.epoch!=epoch)return false;
+            replacement=data.index(old,guarded);
         }
-        return pending>failedProviders;
+        synchronized(this){
+            if(app.connected!=this||stamp!=revision||old!=index)return false;
+            if(replacement!=null){index=replacement;versions=data.versions;}
+            else for(String group:old.groups){
+                Config.Node n=old.nodes.get(group);
+                String current=data.current.get(group);
+                if(current!=null&&!n.now.equals(current)){n.now=current;changed=true;}
+            }
+        }
+        return changed;
     }
     private JSONObject request(String method,String path,JSONObject body,int timeout)throws Exception{
         if(!alive())throw new Problem("内核已断开");
@@ -192,11 +252,11 @@ final class Engine implements AutoCloseable {
     void mode(String value)throws Exception{request("PATCH","/configs",object("mode",value),3500);}
     void restoreGlobal(Profile p,boolean required)throws Exception{
         Config.Node group=index.nodes.get("GLOBAL");
-        if(group!=null&&!group.manual)return;
+        if(group!=null&&(!group.manual||index.held(group,p.selected)))return;
         String choice=index.globalChoice(p.selected);
         if(choice.isEmpty()){
             if(required)throw new Problem("原全局节点已失效，请先在 GLOBAL 分组选择可用节点");
-        }else if(!choice.equals(group.now)){
+        }else if(!choice.equals(group.now)||p.selected.containsKey("GLOBAL")){
             select("GLOBAL",choice);
             group.now=get("/proxies/GLOBAL",3000).getString("now");
             if(!choice.equals(group.now))throw new Problem("全局节点切换未生效，请重新选择节点");
@@ -210,17 +270,20 @@ final class Engine implements AutoCloseable {
         Config.Node node=index.nodes.get(group);
         if(node==null||!node.selectable()||(name.isEmpty()?!node.automatic:!node.members.contains(name)))
             throw new Problem("此分组不支持该操作");
+        synchronized(this){revision++;}
+        try{
         String route="/proxies/"+segment(group);
         if(name.isEmpty())request("DELETE",route,null,4000);
         else request("PUT",route,object("name",name),node.automatic?6500:4000);
         node.now=node.automatic?get(route,3000).getString("now"):name;
+        }finally{synchronized(this){revision++;}}
     }
     int delay(String name,String address){
         try{
             Config.Node node=index.nodes.get(name);
             if(node==null||node.group)return -1;
             String route=node.provider==null?"/proxies/"+segment(name)+"/delay":
-                "/providers/proxies/"+segment(node.provider)+"/"+segment(name)+"/healthcheck";
+                "/providers/proxies/"+segment(node.provider)+"/"+segment(node.raw())+"/healthcheck";
             return get(route+"?timeout=6000&url="+Uri.encode(address),8500).getInt("delay");
         }
         catch(Exception e){return -1;}

@@ -10,8 +10,11 @@ internal sealed class LocalServer : IDisposable
     readonly TcpListener listener=new(IPAddress.Loopback,0);
     public int Port=>((IPEndPoint)listener.LocalEndpoint).Port;
     public string Url=>$"http://127.0.0.1:{Port}";
-    public string Body="";
+    public volatile string Body="";
+    public readonly System.Collections.Concurrent.ConcurrentQueue<string> Seen=new();
     public int ProxyRequests,SubscriptionRequests;
+    public long RoutedWireBytes;
+    public volatile int FeedPause;
     public readonly TaskCompletionSource<bool> Arrived=new(TaskCreationOptions.RunContinuationsAsynchronously);
     public volatile bool Unavailable;
     public string? LastRequest,LastAgent,LastAccept;
@@ -56,6 +59,7 @@ internal sealed class LocalServer : IDisposable
                 LastRequest=line;
                 await SkipHeaders(reader);
             }
+            if(line.Contains("/route/")) Seen.Enqueue(line.Split("/route/")[1].Split(' ')[0]);
             if(line.Contains(" http://")) Interlocked.Increment(ref ProxyRequests);
             string status = "200 OK";
             string content="verified via OneClash";
@@ -64,6 +68,7 @@ internal sealed class LocalServer : IDisposable
             {
                 Interlocked.Increment(ref SubscriptionRequests);
                 Arrived.TrySetResult(true);
+                if(FeedPause>0)await Task.Delay(FeedPause);
                 extra="subscription-userinfo: upload=5; download=23; total=512; expire=2100000000\r\nETag: \"stable\"\r\n";
                 if(line.Contains("/subscription/bare"))extra="";
                 content=Body;
@@ -81,7 +86,9 @@ internal sealed class LocalServer : IDisposable
                 content=new string('a',Math.Clamp(length,0,2*1024*1024));
             if(Unavailable&&line.Contains("/subscription")){status="503 Service Unavailable";content="offline";}
             var bytes=Encoding.UTF8.GetBytes(content);
-            await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 "+status+"\r\nContent-Length: "+bytes.Length+"\r\n"+extra+"Connection: close\r\n\r\n"));
+            var header=Encoding.ASCII.GetBytes("HTTP/1.1 "+status+"\r\nContent-Length: "+bytes.Length+"\r\n"+extra+"Connection: close\r\n\r\n");
+            if(line.Contains("/route/")) Interlocked.Add(ref RoutedWireBytes,header.Length+bytes.Length);
+            await stream.WriteAsync(header);
             if(line.Contains("/paced-payload"))
             {
                 await stream.WriteAsync(bytes.AsMemory(0,32768));

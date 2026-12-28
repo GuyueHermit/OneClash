@@ -23,6 +23,8 @@ internal sealed class CorePackage(Vault vault)
     public string PathToExe {get; private set;} = Path.Combine(vault.Root,"versions",ProductInfo.CoreFolder,"mihomo.exe");
     string _digest = ProductInfo.CoreSha256;
 
+    internal bool Bundled=>_digest.Equals(ProductInfo.CoreSha256,StringComparison.OrdinalIgnoreCase);
+
     public void Choose(InstalledCore? upgrade)
     {
         PathToExe=upgrade==null?Path.Combine(vault.Root,"versions",ProductInfo.CoreFolder,"mihomo.exe"):PathFor(upgrade.Version);

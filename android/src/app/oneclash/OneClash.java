@@ -34,7 +34,8 @@ public final class OneClash extends Application {
     volatile Tunnel service;
     volatile String working="正在读取配置",phase="未连接",error="";
     volatile int tested,total;
-    volatile boolean testing,stopTesting;
+    volatile boolean testing;
+    private volatile Engine.Probe measurement;
     volatile Events screen;
     volatile long since,down,up,rx,tx,lastSample;
     private long baseDown,baseUp;
@@ -170,7 +171,7 @@ public final class OneClash extends Application {
         Store.State old=state;
         if(restart&&service!=null&&connected==null)throw new Problem("请等待 VPN 恢复，或先断开连接");
         boolean swap=restart&&connected!=null;
-        if(restart){stopTesting=true;latency.clear();}
+        if(restart){cancelMeasurements();latency.clear();}
         if(swap){
             if(next.active()==null||service==null)throw new Problem("请先断开 VPN");
             phase="正在切换";change();
@@ -231,8 +232,19 @@ public final class OneClash extends Application {
     void use(String id)throws Exception{
         if(id.equals(state.activeId))return;
         Store.State next=new Store.State(state);Profile p=copy(id);
-        if(p.staged)p.swap();
-        Engine.validate(this,p,next);next.put(p,true);commit(next,true);
+        if(p.staged){
+            Profile pending=new Profile(p);pending.swap();
+            try{Engine.validate(this,pending,next);p=pending;}
+            catch(Exception invalid){
+                // Rules may have changed after staging. A successful fallback
+                // keeps the new body, the working body and the personal rules.
+                Engine.validate(this,p,next);
+                next.put(p,true);commit(next,true);
+                notice("暂存版与当前配置或规则不兼容，已使用上次有效版本。可在订阅中修正规则后重新应用");
+                return;
+            }
+        }else Engine.validate(this,p,next);
+        next.put(p,true);commit(next,true);
     }
     void remove(String id)throws Exception{
         if(testing)throw new Problem("请等测速结束后再移除");
@@ -250,7 +262,8 @@ public final class OneClash extends Application {
     }
     void favorite(String name)throws Exception{
         Profile p=copy(state.activeId);
-        if(!p.favorites.remove(name))p.favorites.add(name);
+        String key=index().storeKey(name);
+        if(!p.favorites.remove(key))p.favorites.add(key);
         Store.State next=new Store.State(state);next.put(p,false);save(next);
     }
     private void liveChange(Store.State next,Engine current,Task apply,Task undo)throws Exception{
@@ -277,9 +290,10 @@ public final class OneClash extends Application {
         // Undo to the previous pin, or to automatic selection. The current
         // winner may be transient and must not become a new manual override.
         String saved=p.selected.get(group);
-        String prior=n.automatic?(n.members.contains(saved)?saved:""):n.now;
+        String resolved=catalog.restore(saved,n);
+        String prior=n.automatic?(resolved==null?"":resolved):n.now;
         Store.State next=new Store.State(state);
-        if(name.isEmpty())p.selected.remove(group);else p.selected.put(group,name);
+        if(name.isEmpty())p.selected.remove(group);else p.selected.put(group,catalog.storeKey(name));
         p.index=Config.index(p);next.put(p,true);
         Engine e=connected;
         liveChange(next,e,()->e.select(group,name),()->e.select(group,prior));
@@ -289,34 +303,51 @@ public final class OneClash extends Application {
         Store.State next=new Store.State(state);next.mode=mode;
         Engine e=connected;
         String prior=state.mode;
-        if(e!=null&&"global".equals(mode))e.restoreGlobal(state.active(),true);
+        if(e!=null&&"global".equals(mode)){
+            e.refresh(this);
+            e.restoreGlobal(state.active(),true);
+        }
         liveChange(next,e,()->e.mode(mode),()->e.mode(prior));
     }
     void prefs(String theme,String url)throws Exception{
         secure(url);Store.State next=new Store.State(state);next.theme=theme;next.test=url;save(next);
     }
+    synchronized void cancelMeasurements(){
+        Engine.Probe current=measurement;
+        if(current!=null)current.stop();
+    }
     synchronized void measure(List<String> names){
         if(testing||names.isEmpty()||state.active()==null)return;
         Store.State snapshot=state;Profile p=snapshot.active();
         final List<String> requests=new ArrayList<>(new LinkedHashSet<>(names));
-        total=requests.size();tested=0;testing=true;stopTesting=false;
+        total=requests.size();tested=0;testing=true;
+        Engine.Probe job=new Engine.Probe();measurement=job;
         for(String name:requests)latency.remove(name);
         change();
         measurements.execute(()->{
             ExecutorService pool=Executors.newFixedThreadPool(5);
-            try(Engine probe=Engine.start(this,p,snapshot,null)){
+            try(Engine probe=Engine.start(this,p,snapshot,null,job)){
                 CompletionService<Map.Entry<String,Integer>> done=new ExecutorCompletionService<>(pool);
-                for(String name:requests)done.submit(()->new AbstractMap.SimpleEntry<>(name,stopTesting?-1:probe.delay(name,snapshot.test)));
-                for(int i=0;i<requests.size()&&!stopTesting;i++){
+                for(String name:requests)done.submit(()->new AbstractMap.SimpleEntry<>(name,job.stopped()?-1:probe.delay(name,snapshot.test)));
+                for(int i=0;i<requests.size()&&!job.stopped();i++){
                     Future<Map.Entry<String,Integer>> ready;
-                    while((ready=done.poll(180,TimeUnit.MILLISECONDS))==null&&!stopTesting){}
-                    if(ready==null||stopTesting||!p.id.equals(state.activeId))break;
+                    while((ready=done.poll(180,TimeUnit.MILLISECONDS))==null&&!job.stopped()){}
+                    if(ready==null||job.stopped()||!p.id.equals(state.activeId))break;
                     Map.Entry<String,Integer> result=ready.get();
-                    latency.put(result.getKey(),result.getValue());tested++;tick();
+                    synchronized(this){
+                        if(job.stopped()||measurement!=job||!p.id.equals(state.activeId))break;
+                        latency.put(result.getKey(),result.getValue());tested++;
+                    }
+                    tick();
                 }
-                if(!stopTesting)notice("测速完成 · "+tested+" 项，已保留手选节点");
-            }catch(Exception e){if(!stopTesting)notice(problem(e));}
-            finally{pool.shutdownNow();testing=false;change();}
+                if(!job.stopped())notice("测速完成 · "+tested+" 项，已保留手选节点");
+            }catch(Exception e){if(!job.stopped())notice(problem(e));}
+            finally{
+                pool.shutdownNow();
+                try{pool.awaitTermination(1200,TimeUnit.MILLISECONDS);}catch(InterruptedException ex){Thread.currentThread().interrupt();}
+                synchronized(this){if(measurement==job){measurement=null;testing=false;}}
+                change();
+            }
         });
     }
     synchronized void resetTraffic(){
@@ -357,18 +388,50 @@ public final class OneClash extends Application {
     private NetworkPath.Changes paths=new NetworkPath.Changes();
     private void checkNetwork(Engine e){
         long now=SystemClock.elapsedRealtime();
-        if(testing||!paths.due(now))return;
+        if(!paths.due(now))return;
         NetworkPath sample=NetworkPath.detect(this);
         if(!paths.observe(now,e.path,sample))return;
         serial.execute(()->{
             Tunnel t=service;
-            if(connected!=e||t==null||t.stopping()||testing||!e.alive()||NetworkPath.detect(this)!=sample)return;
+            if(connected!=e||t==null||t.stopping()||!e.alive()||NetworkPath.detect(this)!=sample)return;
             t.networkChanged();
         });
     }
+    private long nextCatalog,nextBackground;
+    private boolean choiceAlert;
+    void foreground(){
+        Engine current=connected;
+        if(current!=null)watch.execute(()->reconcile(current));
+    }
+    private void reconcile(Engine current){
+        if(current!=connected)return;
+        nextCatalog=SystemClock.elapsedRealtime()+(screen==null?30000:5000);
+        try{
+            boolean changed=current.refresh(this);
+            if(current!=connected)return;
+            Profile p=state.active();boolean held=p!=null&&current.index.needsChoice(p);
+            if(held&&!choiceAlert)notice("手选节点已失效，已阻止该组新连接。请重选或等待原来源恢复");
+            choiceAlert=held;
+            if(changed)change();
+        }catch(Problem permanent){
+            nextCatalog=SystemClock.elapsedRealtime()+60000;
+            if(current==connected)notice(permanent.getMessage());
+        }catch(Exception ignored){/* bounded retry on the next check */}
+    }
+    void settle(Engine old){
+        if(!old.alive())return;
+        try{
+            JSONObject last=old.get("/connections",1000);
+            synchronized(this){
+                if(connected!=old)return;
+                down=Math.max(down,baseDown+last.optLong("downloadTotal"));
+                up=Math.max(up,baseUp+last.optLong("uploadTotal"));
+            }
+        }catch(Exception ignored){record("未取得重建前的最后流量读数，已保留上次采样");}
+    }
     private void sample(){
         Engine e=connected;
-        if(watching!=e){watching=e;readiness=new Readiness();paths=new NetworkPath.Changes();}
+        if(watching!=e){watching=e;readiness=new Readiness();paths=new NetworkPath.Changes();nextCatalog=0;nextBackground=0;choiceAlert=false;}
         if(e==null||pendingLoss==e)return;
         if(!e.alive()){lost(e);return;}
         if(readiness.due(SystemClock.elapsedRealtime())){
@@ -378,7 +441,11 @@ public final class OneClash extends Application {
             if(!ok)return;
         }
         checkNetwork(e);
-        if(screen==null)return;
+        if(SystemClock.elapsedRealtime()>=nextCatalog)reconcile(e);
+        if(screen==null){
+            if(SystemClock.elapsedRealtime()<nextBackground)return;
+            nextBackground=SystemClock.elapsedRealtime()+10000;
+        }
         try{
             JSONObject data=e.stats();
             long now=SystemClock.elapsedRealtime(),d=data.optLong("downloadTotal"),u=data.optLong("uploadTotal");

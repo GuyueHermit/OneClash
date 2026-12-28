@@ -33,7 +33,12 @@ internal sealed class Vault
     public ClientState Load()
     {
         Recovered=false;
-        try { return ReadState(Data); }
+        try
+        {
+            var state=ReadState(Data);
+            ReconcileRetired(Data);
+            return state;
+        }
         catch(Exception original) when (original is FileNotFoundException || Damaged(original))
         {
             // A sharing violation, access failure or transient I/O error is not evidence of
@@ -97,6 +102,35 @@ internal sealed class Vault
         catch(Exception e) when(e is IOException or UnauthorizedAccessException){throw Unavailable(e);}
     }
 
+    // A retired backup is never a recovery candidate for a *different*
+    // primary. Its suffix binds it to the exact pre-commit ciphertext.
+    static string RetiredName(string file)
+    {
+        using var input=File.OpenRead(file);
+        return file+".bak.retired-"+Convert.ToHexString(SHA256.HashData(input));
+    }
+    internal static string RetireBackup(string file)
+    {
+        string retired=RetiredName(file);
+        File.Move(file+".bak",retired);
+        return retired;
+    }
+    static void ReconcileRetired(string file)
+    {
+        try
+        {
+            foreach(var retired in Directory.EnumerateFiles(Path.GetDirectoryName(file)!,Path.GetFileName(file)+".bak.retired-*"))
+            {
+                if((File.GetAttributes(retired)&FileAttributes.ReparsePoint)!=0)continue;
+                var suffix=retired[(file.Length+".bak.retired-".Length)..];
+                if(suffix.Length!=64||!suffix.All(Uri.IsHexDigit))continue;
+                if(!File.Exists(file+".bak")&&retired==RetiredName(file))File.Move(retired,file+".bak");
+                else File.Delete(retired);
+            }
+        }
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException) { /* Retry after the next valid load. */ }
+    }
+
     public static void Write<T>(string file,T obj,bool backup=false)=>Write(file,obj,backup,false);
 
     static void Write<T>(string file,T obj,bool backup,bool discardBackup)
@@ -113,11 +147,22 @@ internal sealed class Vault
                 fs.Write(bytes);
                 fs.Flush(true);
             }
-            // A locked old backup must fail the deletion before committing the new
-            // primary, so a failed delete cannot silently diverge from the UI state.
-            if(discardBackup) File.Delete(file+".bak");
-            if(File.Exists(file)) File.Replace(temp,file,backup ? file+".bak" : null);
-            else File.Move(temp,file);
+            // Reserve the backup first, without destroying it. A lock on either
+            // file, or a failed atomic replacement, leaves both originals usable.
+            string? retired=discardBackup&&File.Exists(file+".bak")?RetireBackup(file):null;
+            try
+            {
+                if(File.Exists(file))File.Replace(temp,file,backup ? file+".bak" : null);
+                else File.Move(temp,file);
+            }
+            catch
+            {
+                if(retired!=null)File.Move(retired,file+".bak");
+                throw;
+            }
+            if(retired!=null)
+                try { File.Delete(retired); }
+                catch(Exception e) when(e is IOException or UnauthorizedAccessException) { /* Already committed. */ }
         }
         finally { if(File.Exists(temp)) File.Delete(temp); }
     }

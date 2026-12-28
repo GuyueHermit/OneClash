@@ -144,11 +144,12 @@ internal sealed partial class MainShell
                 nodePlace.Child=NodeSymbol(name);
                 lastNode=name;
             }
-            picked.Text=name=="DIRECT"?"直连 DIRECT":name??"选择节点";
+            bool held=name=="REJECT"&&C.Active is {} owner&&C.Catalog.NeedsChoice(owner);
+            picked.Text=held?"节点失效 · 请重选":name=="DIRECT"?"直连 DIRECT":name??"选择节点";
             picked.ToolTip=picked.Text;
             var node=C.Catalog.Nodes.GetValueOrDefault(name??"");
             var group=C.Catalog.PreferredGroup(C.Prefs.Mode);
-            nodeDetail.Text=name=="DIRECT"?"不经代理":node==null?"前往节点列表":NodeType(node)+(group==null?"":"   ·   "+group);
+            nodeDetail.Text=held?"该组新连接已阻止":name=="DIRECT"?"不经代理":node==null?"前往节点列表":NodeType(node)+(group==null?"":"   ·   "+group);
             var delay=name==null?null:C.Delay(name);
             rate.Text=delay.HasValue?Ping(delay):"";
             rate.Foreground=B(PingColor(delay));

@@ -148,6 +148,9 @@ internal sealed partial class Client : IAsyncDisposable
             ct.ThrowIfCancellationRequested();
             if(!probe&&settings.Transport==Transport.SystemProxy)
                 Proxy.Apply(settings.Port,settings.Bypass,expectedProxy);
+            // Commit a legacy name only after a complete live source lookup.
+            var bound=session.Catalog.BindSources(p);
+            if(!ReferenceEquals(p,bound)&&Active==p)await Save(State.Put(bound));
             Runtime=session;
             Runtime.Exited+=UnexpectedExit;
             if(!session.Alive) throw new UserError("启动时内核已退出。");
@@ -155,6 +158,8 @@ internal sealed partial class Client : IAsyncDisposable
             Counts[p.Id]=Catalog.Count;
             StartedAt=probe?null:DateTimeOffset.Now;
             ResetStats();
+            _choiceAlert=false;
+            CheckMissingChoice();
             _probeUsed=DateTimeOffset.Now;
             Log.Add(probe?"测速内核已就绪，未开启流量接入。":"已启动 · "+Describe(settings.Transport));
         }
@@ -176,22 +181,25 @@ internal sealed partial class Client : IAsyncDisposable
     {
         CancelTests();
         var old=Runtime;
-        Runtime=null;
-        StartedAt=null;
-        if(old!=null)old.Exited-=UnexpectedExit;
+        // Keep a working listener if Windows temporarily refuses to release
+        // our endpoint. Closing it first would leave a dead system proxy.
         try
         {
-            if(Proxy.Active && !Proxy.Restore())
+            if(Proxy.Active&&!Proxy.Restore())
                 Log.Add("系统代理已在其他应用中修改，保留当前设置。","warning");
         }
-        finally
+        catch when(_stopping||old is not {Alive:true})
         {
-            if(old!=null)
-            {
-                await old.DisposeAsync();
-                if(!old.Probe) { ResetStats();Log.Add("已断开连接。"); }
-                else Log.Add("测速内核已释放。");
-            }
+            Log.Add("系统代理暂时无法恢复，已保留恢复记录。","warning");
+        }
+        Runtime=null;
+        StartedAt=null;
+        if(old!=null)
+        {
+            old.Exited-=UnexpectedExit;
+            await old.DisposeAsync();
+            if(!old.Probe) { ResetStats();Log.Add("已断开连接。"); }
+            else Log.Add("测速内核已释放。");
         }
     }
     public Task Connect(CancellationToken ct=default)=>ConnectWithPolicy(false,ct);
@@ -244,9 +252,18 @@ internal sealed partial class Client : IAsyncDisposable
     public Task Restart(CancellationToken ct=default)=>Exclusive(async token=>
     {
         var profile=Active??throw new UserError("请先添加订阅或导入配置。");
+        var expected=Prefs.Transport==Transport.SystemProxy ? Proxy.Previous??Proxy.Current() : null;
+        if(Proxy.Active&&!Proxy.OwnsCurrent())
+        {
+            await StopInternal();
+            throw new UserError("系统代理已由其他应用修改，已停止重启并保留外部设置。");
+        }
+        int intent=Volatile.Read(ref _stopIntent);
         await StopInternal();
+        if(intent!=Volatile.Read(ref _stopIntent))return;
         _failures=0;
-        await StartInternal(profile,Prefs,false,token);
+        try { await StartInternal(profile,Prefs,false,token,expected); }
+        catch(ProxyChangedException ex){throw new UserError(ex.Message,ex);}
     },ct);
     void UnexpectedExit(IEngineSession session)
     {
@@ -336,8 +353,15 @@ internal sealed partial class Client : IAsyncDisposable
             var current=State.Profiles.FirstOrDefault(x=>x.Id==original.Id);
             if(current==null || original.Id!=profile.Id)throw new UserError("此配置已移除，请重新打开编辑器。");
             bool metadataOnly=original.Remote && !editingBody && profile.Url==original.Url && profile.UserAgent==original.UserAgent;
-            if(current.Url!=original.Url || current.UserAgent!=original.UserAgent || (!metadataOnly && current.Body!=original.Body))
+            // Only an explicit subscription switch can change the active ID.
+            // The editor may have been opened before a tray switch or refresh.
+            use=false;
+            if(current.Url!=original.Url || current.UserAgent!=original.UserAgent || (!metadataOnly && current.Body!=original.Body) ||
+               (current.Title!=original.Title&&profile.Title!=original.Title&&profile.Title!=current.Title) ||
+               (current.UpdateMinutes!=original.UpdateMinutes&&profile.UpdateMinutes!=original.UpdateMinutes&&profile.UpdateMinutes!=current.UpdateMinutes))
                 throw new UserError("编辑期间配置已更新。请先复制你的修改，重新打开最新配置再保存。");
+            profile=profile with {Title=profile.Title==original.Title?current.Title:profile.Title,
+                UpdateMinutes=profile.UpdateMinutes==original.UpdateMinutes?current.UpdateMinutes:profile.UpdateMinutes};
             if(metadataOnly)
                 profile=current with {Title=profile.Title,UpdateMinutes=profile.UpdateMinutes};
             else
@@ -386,6 +410,7 @@ internal sealed partial class Client : IAsyncDisposable
                     reloaded=true;
                     await Runtime!.Reload(p,Prefs,ct);
                     parsed=Runtime.Catalog;
+                    next=next.Put(parsed.BindSources(p));
                 }
             }
             await Save(next,forget:replaced);
@@ -399,6 +424,7 @@ internal sealed partial class Client : IAsyncDisposable
         if(runtimeChange)
         {
             Catalog=parsed!;
+            CheckMissingChoice();
             if(prior?.Body!=p.Body||before?.Id!=p.Id)Latencies.Clear();
         }
         if(parsed is {Skipped:>0}) Alert?.Invoke($"有 {parsed.Skipped} 个不支持的分享链接已跳过。",true);

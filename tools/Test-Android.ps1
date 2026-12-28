@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^emulator-\d+$')][string]$Serial,
     [ValidateRange(1024,65535)][int]$AdbPort=5037,
     [string]$Adb='adb.exe',
+    [switch]$Regression,
     [switch]$BootstrapSdk
 )
 $ErrorActionPreference='Stop'
@@ -48,9 +49,15 @@ try{
     if($LASTEXITCODE){throw 'Fixture build failed'}
     }finally{$env:OC_APKSIGN=$null}
     Invoke-TestDevice install -r "$fixture\fixture.apk"
-    Invoke-TestDevice shell am start -n app.oneclash.fixture/.Fixture
+    $listener=$null
+    if($Regression){
+        Add-Type -Path "$project\tests\mobile\Loopback.cs"
+        $listener=[OneClash.Tests.AndroidLoopback]::new()
+        Invoke-TestDevice shell am start -n app.oneclash.fixture/.Fixture --ei hostPort $listener.Port
+    }else{Invoke-TestDevice shell am start -n app.oneclash.fixture/.Fixture}
     Invoke-TestDevice install -r -t "$project\artifacts\$version\android-tests\OneClash-$version-android-x86_64.apk"
-    Invoke-TestDevice shell am start -n app.oneclash.sandbox/app.oneclash.MobileChecks
+    if($Regression){Invoke-TestDevice shell am start -n app.oneclash.sandbox/app.oneclash.MobileChecks --ez regression true}
+    else{Invoke-TestDevice shell am start -n app.oneclash.sandbox/app.oneclash.MobileChecks}
     'Approve the VPN request in your disposable emulator. Press Ctrl+C to cancel.'
     $end=[datetime]::UtcNow.AddMinutes(3)
     $testPid=$null
@@ -70,10 +77,18 @@ try{
         # A passing negative test may describe a "failed write" in its name.
         # Only trust explicit terminal records, and give failures precedence.
         if($lines -cmatch 'OneClashQA\s*:\s*FAILED\b|AndroidRuntime\s*:\s*FATAL EXCEPTION\b'){$lines;throw 'Android test failure'}
-        if($lines -cmatch 'OneClashQA\s*:\s*SUCCESS [1-9]\d* Android checks\s*$'){$lines;return}
+        if($Regression -and $lines -cmatch 'OneClashQA\s*:\s*REGRESSION DONE'){
+            $lines
+            "Direct endpoint reached by $($listener.Ids -join ',')"
+            if(($listener.Ids -join ',') -cne '/vpn/explicit'){throw 'Unexpected VPN direct endpoint log.'}
+            if($lines -cmatch 'REGRESSION MISS' -or @($lines -cmatch 'OneClashQA\s*:\s*PASS ').Count -lt 15){throw 'Regression check failed.'}
+            return
+        }
+        if(!$Regression -and $lines -cmatch 'OneClashQA\s*:\s*SUCCESS [1-9]\d* Android checks\s*$'){$lines;return}
     }while([datetime]::UtcNow -lt $end)
     throw 'Android test timed out.'
 }finally{
+    if($listener){$listener.Dispose()}
     $env:Path=$oldPath
     Pop-Location
     if($fixture){Remove-OneClashBuildStage $fixture}

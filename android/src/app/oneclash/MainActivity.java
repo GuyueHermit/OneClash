@@ -97,7 +97,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
         data.putString("filter",filter);data.putBoolean("starred",starred);data.putString("installHash",requestedHash);
     }
     @Override protected void onStart(){
-        super.onStart();foreground=true;app.screen=this;render(true);
+        super.onStart();foreground=true;app.screen=this;render(true);app.foreground();
         app.subscriptions.due(new Request(),()->{});
     }
     @Override protected void onPostResume(){
@@ -211,7 +211,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
         if(request==12&&result==RESULT_OK&&data!=null&&data.getData()!=null){
             Uri uri=data.getData();
             if(!"content".equals(uri.getScheme())){notice("请选择本机文档");return;}
-            app.task("正在读取文件",()->{
+            app.remote("正在读取文件",()->{
                 String body=text(read(getContentResolver().openInputStream(uri),MAX_CONFIG));
                 app.main.post(()->{if(!isFinishing()&&!isDestroyed())dialogs.importForm(false,body);});
             },"");

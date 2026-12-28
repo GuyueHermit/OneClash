@@ -16,6 +16,8 @@ internal interface IEngineSession : IAsyncDisposable
     Task UpdateGeo(CancellationToken ct);
     Task<string[]> Resolve(string host,CancellationToken ct);
     Task<Catalog> Nodes(CancellationToken ct);
+    Task<Catalog> Observe(CancellationToken ct)=>Nodes(ct);
+    bool CompactDirectory=>false;
     Task<Traffic> Stats(bool details,CancellationToken ct);
     Task<bool> Healthy(int port,CancellationToken ct);
 }

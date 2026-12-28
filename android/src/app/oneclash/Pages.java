@@ -78,8 +78,10 @@ final class Pages {
         LinearLayout bar=d.round(d.row(),d.card,13,d.line);d.pad(bar,13,0,12,0);
         d.add(bar,d.symbol("globe",d.accent),22,22);d.gap(bar,8);
         d.stretch(bar,d.label(group.name,15,d.ink,true),WRAP);
-        boolean pinned=group.automatic&&app.state.active().selected.containsKey(group.name);
-        String label=group.manual?"手动选择":group.automatic?(pinned?"已指定":"自动选择"):"订阅策略";
+        String saved=app.state.active().selected.get(group.name);
+        boolean pinned=group.automatic&&saved!=null;
+        boolean missing=saved!=null&&index.restore(saved,group)==null;
+        String label=missing?"已失效，请重选":group.manual?"手动选择":group.automatic?(pinned?"已指定":"自动选择"):"订阅策略";
         d.add(bar,d.chip(label,d.accent,d.mint),WRAP,WRAP);d.gap(bar,6);d.add(bar,d.symbol("next",d.sub),16,16);
         d.add(root,d.click(bar,()->dialogs.pick("选择分组",index.groups,a.group,name->{
             a.group=name;a.offset=0;a.filter="";a.render(false);}),"选择分组"),MATCH,54);
@@ -102,7 +104,7 @@ final class Pages {
         String match=a.filter.trim().toLowerCase(Locale.ROOT);
         for(String name:group.members){
             Config.Node n=index.nodes.get(name);
-            if(a.starred&&!p.favorites.contains(name))continue;
+            if(a.starred&&!p.favorites.contains(index.storeKey(name)))continue;
             if(!(name+" "+(n==null?"":n.type)).toLowerCase(Locale.ROOT).contains(match))continue;
             filtered.add(name);
         }
@@ -134,7 +136,7 @@ final class Pages {
                     TextView ms=d.label("测速",12,d.accent,true);ms.setGravity(Gravity.CENTER);delay.put(name,ms);
                     d.add(card,d.click(ms,()->app.measure(Collections.singletonList(name)),"测速 "+name),62,50);
                 }
-                boolean star=p.favorites.contains(name);
+                boolean star=p.favorites.contains(index.storeKey(name));
                 FrameLayout mark=new FrameLayout(a);
                 mark.addView(d.symbol(star?"starred":"star",star?d.accent:d.muted),new FrameLayout.LayoutParams(d.dp(18),d.dp(18),Gravity.CENTER));
                 d.add(card,d.click(mark,()->app.task("正在保存收藏",()->app.favorite(name),""),"收藏 "+name),38,52);
@@ -149,7 +151,7 @@ final class Pages {
         pages(cards,a.offset,filtered.size(),step,start->{a.offset=start;nodeList();a.scroll.scrollTo(0,0);});tick();
     }
     void batch(){
-        if(app.testing){app.stopTesting=true;a.notice("正在停止测速");return;}
+        if(app.testing){app.cancelMeasurements();a.notice("正在停止测速");return;}
         List<String> list=new ArrayList<>();
         for(String n:filtered){Config.Node item=index.nodes.get(n);if(!Config.BUILT_INS.contains(n)&&(item==null||!item.group))list.add(n);}
         if(list.isEmpty()){a.notice("请进入有可测速节点的分组");return;}

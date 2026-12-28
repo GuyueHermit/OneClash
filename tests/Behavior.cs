@@ -205,7 +205,7 @@ internal static partial class Program
         Expect(providers.RuleSets.Contains("allow")&&providers.Providers.Contains("pool"),"proxy provider and rule provider");
         await using(var probe=await CoreSession.Start(package,vault,new Journal(),Single(inline),prefs,true,Ct))
         {
-            Expect(probe.Catalog.Nodes["TestInPool"].Provider=="pool"&&probe.Catalog.Nodes["Entry"].Members.Contains("TestInPool"),"load provider members via authenticated API");
+            Expect(probe.Catalog.Nodes[Node.SourceKey("pool","TestInPool")].Provider=="pool"&&probe.Catalog.Nodes["Entry"].Members.Contains(Node.SourceKey("pool","TestInPool")),"load provider members via authenticated API");
         }
         using var server=new LocalServer();
         var external=$$"""
@@ -224,19 +224,19 @@ internal static partial class Program
         var remote=Single(external);
         await using(var probe=await CoreSession.Start(package,vault,new Journal(),remote,prefs,true,Ct))
         {
-            Expect(probe.Catalog.Nodes["Local"].Provider=="nodes","a slow HTTP provider is ready in the first snapshot, import path ignored");
-            var delay=await probe.Test(probe.Catalog.Nodes["Local"],prefs,Ct);
+            Expect(probe.Catalog.Nodes[Node.SourceKey("nodes","Local")].Provider=="nodes","a slow HTTP provider is ready in the first snapshot, import path ignored");
+            var delay=await probe.Test(probe.Catalog.Nodes[Node.SourceKey("nodes","Local")],prefs,Ct);
             Expect(delay>0,"measure a provider-only node with dedicated healthcheck API");
         }
         server.Unavailable=true;
         await using(var cachedProbe=await CoreSession.Start(package,vault,new Journal(),remote,prefs,true,Ct))
         {
-            if(!cachedProbe.Catalog.Nodes.ContainsKey("Local"))
+            if(!cachedProbe.Catalog.Nodes.ContainsKey(Node.SourceKey("nodes","Local")))
             {
                 await Task.Delay(400);
                 await cachedProbe.Nodes(Ct);
             }
-            Expect(cachedProbe.Catalog.Nodes.TryGetValue("Local",out var cached)&&cached.Provider=="nodes",
+            Expect(cachedProbe.Catalog.Nodes.TryGetValue(Node.SourceKey("nodes","Local"),out var cached)&&cached.Provider=="nodes",
                 "cached HTTP proxy provider usable after source outage");
         }
     }

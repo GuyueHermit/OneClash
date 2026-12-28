@@ -91,7 +91,7 @@ public final class MobileChecks extends Activity {
         try{
             Engine.validate(app,p,settings);
             try(Engine probe=Engine.start(app,p,settings,null)){
-                String member="集合节点 A";
+                String member="⟦测试来源⟧ 集合节点 A";
                 ok("测试来源".equals(probe.index.nodes.get(member).provider)&&probe.delay(member,origin+"delay")>0,
                     "provider nodes use their own encoded health-check endpoint");
                 ok("Main".equals(probe.get("/proxies/GLOBAL",2500).getString("now"))&&member.equals(probe.index.selected("global")),
@@ -121,7 +121,7 @@ public final class MobileChecks extends Activity {
                 "proxy-groups:\n  - {name: Main, type: select, use: [feed]}\n";
             p.selected.clear();Engine.validate(app,p,settings);
             try(Engine probe=Engine.start(app,p,settings,null)){
-                ok(probe.delay("FirstProvider",origin+"delay")>0,"wait for HTTP provider on first uncached probe");
+                ok(probe.delay("⟦feed⟧ FirstProvider",origin+"delay")>0,"wait for HTTP provider on first uncached probe");
             }
         }finally{app.store.clearCache(p);}
     }
@@ -472,6 +472,11 @@ public final class MobileChecks extends Activity {
             app=(OneClash)getApplication();
             waitFor(()->app.working.isEmpty(),30);
             if(app.failed)throw new IllegalStateException();
+            if(getIntent().getBooleanExtra("regression",false)){
+                new MobileRegression(this,app).run();
+                android.util.Log.i("OneClashQA","REGRESSION DONE");
+                return;
+            }
             archiveChecks();
             manifestChecks();
             android.graphics.drawable.AdaptiveIconDrawable launcher=(android.graphics.drawable.AdaptiveIconDrawable)

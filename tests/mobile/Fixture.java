@@ -30,7 +30,47 @@ public class Fixture extends Activity {
     }
     static final String LABEL="OneClashFixture";
     static final ExecutorService jobs=Executors.newCachedThreadPool();
-    static final AtomicInteger started=new AtomicInteger();
+    static final AtomicInteger started=new AtomicInteger(),revision=new AtomicInteger(),slowPort=new AtomicInteger();
+    static final AtomicInteger failPort=new AtomicInteger(),bigReads=new AtomicInteger();
+    static final AtomicInteger[] probes={new AtomicInteger(),new AtomicInteger(),new AtomicInteger()};
+    static final AtomicInteger slowNext=new AtomicInteger();
+    static volatile int hostPort;
+    static volatile ConnectivityManager manager;
+    static byte[] dynamic(String uri)throws Exception{
+        if(uri.startsWith("/set/"))revision.set(Integer.parseInt(uri.substring(5)));
+        if(uri.startsWith("/slow-port/"))slowPort.set(Integer.parseInt(uri.substring(11)));
+        if(uri.startsWith("/fail-port/"))failPort.set(Integer.parseInt(uri.substring(11)));
+        if(uri.equals("/slow-next"))slowNext.set(1);
+        if(uri.equals("/slow-active"))return slowNext.toString().getBytes();
+        if(uri.equals("/counts"))return (probes[0]+","+probes[1]+","+probes[2]+","+bigReads).getBytes();
+        if(uri.startsWith("/vpn/")){
+            Network vpn=manager.getActiveNetwork();
+            if(vpn==null||!manager.getNetworkCapabilities(vpn).hasTransport(NetworkCapabilities.TRANSPORT_VPN))
+                return "NO_VPN".getBytes();
+            if(hostPort<=0)return "NO_FIXTURE".getBytes();
+            HttpURLConnection con=(HttpURLConnection)vpn.openConnection(new URL("http://10.0.2.2:"+hostPort+uri),java.net.Proxy.NO_PROXY);
+            con.setConnectTimeout(2500);con.setReadTimeout(3000);con.setInstanceFollowRedirects(false);
+            try(InputStream input=con.getInputStream()){
+                ByteArrayOutputStream out=new ByteArrayOutputStream();
+                byte[] buffer=new byte[16384];
+                for(int n;(n=input.read(buffer))!=-1;)out.write(buffer,0,n);
+                return out.size()>4096?Integer.toString(out.size()).getBytes():out.toByteArray();
+            }catch(IOException blocked){return "BLOCKED".getBytes();}
+            finally{con.disconnect();}
+        }
+        if(uri.startsWith("/big/")){
+            bigReads.incrementAndGet();
+            StringBuilder s=new StringBuilder("proxies:\n");
+            String pad=new String(new char[208]).replace('\0','x');
+            for(int i=0;i<10500;i++)s.append(" - {name: '").append(uri.substring(5)).append(i).append(pad)
+                .append("', type: http, server: 127.0.0.1, port: 18901}\n");
+            return s.toString().getBytes(StandardCharsets.UTF_8);
+        }
+        if(uri.equals("/slow-feed")||(uri.equals("/dynamic")&&slowNext.compareAndSet(1,2)))Thread.sleep(5500);
+        return ("proxies:\n  - {name: sentinel, type: http, server: 127.0.0.1, port: 1}\n"+
+            (revision.get()<2?"  - {name: A, type: http, server: 127.0.0.1, port: 18901}\n":"")+
+            (revision.get()==0?"  - {name: B, type: http, server: 127.0.0.1, port: 18902}\n":"")).getBytes(StandardCharsets.UTF_8);
+    }
     static byte[] profile(boolean other){
         String name=other?"alternate-set":"onevpn-domestic";
         String data="proxies:\n"+
@@ -63,7 +103,7 @@ public class Fixture extends Activity {
                         }
                         // Simulate the tunnel locally. Never dial the actual target.
                         if(first.startsWith("CONNECT ")){
-                            if(!first.startsWith("CONNECT 192.0.2.14:80 ")&&!first.startsWith("CONNECT 127.0.0.1:18899 "))return;
+                            if(!first.startsWith("CONNECT 10.0.2.2:"+hostPort+" ")&&!first.startsWith("CONNECT 192.0.2.14:80 ")&&!first.startsWith("CONNECT 127.0.0.1:18899 "))return;
                             client.getOutputStream().write("HTTP/1.1 200 Connection established\r\n\r\n".getBytes());
                             client.getOutputStream().flush();
                             first=reader.readLine();if(first==null)return;
@@ -84,6 +124,17 @@ public class Fixture extends Activity {
                         if(hold)Thread.sleep(35000);
                         if(uri.endsWith("/slow"))Thread.sleep(1100);
                         byte[] data=port==18899?profile(uri.endsWith("/b")):delay?new byte[0]:payload?new byte[1024*1024]:("verified "+port).getBytes();
+                        if(port==18899&&(uri.startsWith("/vpn/")||uri.startsWith("/set/")||uri.startsWith("/big/")||
+                            uri.startsWith("/fail-port/")||uri.equals("/counts")||uri.equals("/slow-next")||
+                            uri.equals("/slow-active")||uri.startsWith("/slow-port/")||uri.equals("/dynamic")||uri.equals("/slow-feed"))){
+                            cached=false;data=dynamic(uri);
+                        }
+                        if(uri.startsWith("/vpn/"))Log.i(LABEL,"route "+port+" "+uri);
+                        if(port>=18901){
+                            probes[port-18901].incrementAndGet();
+                            if(delay&&port==failPort.get())return;
+                            if(delay)Thread.sleep(port==slowPort.get()?350:20);
+                        }
                         if(uri.endsWith("/provider")){
                             Thread.sleep(700);
                             data="proxies:\n  - {name: FirstProvider, type: http, server: 127.0.0.1, port: 18901}\n".getBytes(StandardCharsets.UTF_8);
@@ -122,11 +173,13 @@ public class Fixture extends Activity {
             root.addView(button);
         }
         setContentView(root);
-        if(started.getAndIncrement()==0)for(int port:new int[]{18899,18901,18902})jobs.execute(()->serve(port));
+        if(started.getAndIncrement()==0)for(int port:new int[]{18899,18901,18902,18903})jobs.execute(()->serve(port));
         onNewIntent(getIntent());
     }
     @Override protected void onNewIntent(Intent i){
         super.onNewIntent(i);
+        manager=getSystemService(ConnectivityManager.class);
+        hostPort=i.getIntExtra("hostPort",hostPort);
         String path=i.getStringExtra("path");
         if(path==null||!(path.equals("hold")||path.equals("payload")||path.equals("mixed")))return;
         jobs.execute(()->{

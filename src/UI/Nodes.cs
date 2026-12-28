@@ -69,7 +69,7 @@ internal sealed partial class MainShell
             IEnumerable<Node> items;
             if(group==null) items=catalog.Nodes.Values.Where(n=>!n.BuiltIn&&!n.Group);
             else items=group.Members.Distinct().Select(name=>catalog.Nodes.GetValueOrDefault(name)??new Node(name,"Provider",[],""));
-            if(_onlyStars)items=items.Where(n=>p.Stars.Contains(n.Name));
+            if(_onlyStars)items=items.Where(n=>p.Stars.Contains(catalog.StoreKey(n.Name)));
             if(_filter.Trim().Length>0)items=items.Where(n=>n.Name.Contains(_filter.Trim(),StringComparison.OrdinalIgnoreCase)||
                 NodeType(n).Contains(_filter.Trim(),StringComparison.OrdinalIgnoreCase));
             items=_sort switch
@@ -81,7 +81,7 @@ internal sealed partial class MainShell
             _visibleNodes=items.ToList();
             string mode=group==null?"全部节点":NodeType(group);
             if(group is {Automatic:true}&&p.Selection.TryGetValue(group.Name,out var saved))
-                mode+=group.Members.Contains(saved)?"  ·  已手选":"  ·  手选节点不可用";
+                mode+=catalog.RestoreKey(saved,group)!=null?"  ·  已手选":"  ·  手选节点不可用";
             count.Text=$"{mode}  ·  {_visibleNodes.Count} 项";
             if(C.Prefs.Mode==Routing.Direct) count.Text+="  ·  直连模式中";
             else if(C.Prefs.Mode==Routing.Global&&group?.Name!="GLOBAL") count.Text+="  ·  全局模式使用 GLOBAL 组";
@@ -128,7 +128,7 @@ internal sealed partial class MainShell
     FrameworkElement NodeCard(Node n,Node? group,Profile profile)
     {
         bool chosen=group?.Now==n.Name;
-        bool star=profile.Stars.Contains(n.Name);
+        bool star=profile.Stars.Contains(C.Catalog.StoreKey(n.Name));
         bool canSelect=group?.Selectable==true;
         int? ping=C.Delay(n.Name);
         var mark=chosen?Tile("check","White","Solid",19,13):(FrameworkElement)new Border {

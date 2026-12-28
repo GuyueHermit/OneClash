@@ -19,13 +19,15 @@ if ($SourceArchive) {
     $temp = $archive + '.' + [Guid]::NewGuid().ToString('N') + '.part'
     $entries = @('README.md','THIRD-PARTY.md','.gitignore','global.json','assets/Sketches.xml','assets/mark.png','assets/mark_idle.png','assets/mark_linking.png','assets/OneClash.ico','assets/Idle.ico','assets/Linking.ico','assets/breeze.png','assets/mascot.png')
     $entries += 'assets/masters/OneClash.png','assets/masters/Idle.png','assets/masters/Linking.png'
-    $entries += 'vendor/geodata.json','vendor/update-key.txt','tests/OneVPN.example.yaml','tests/mihomo/udp_test.go','tools/OneClash-Check.cmd','docs/windows-startup.md'
+    $entries += 'vendor/geodata.json','vendor/update-key.txt','tests/OneVPN.example.yaml','tests/mihomo/udp_test.go','tools/OneClash-Check.cmd','docs/windows-startup.md','tests/mobile/Loopback.cs'
     foreach ($folder in @('src','tests','tools','vendor','android','docs')) {
         if (!(Test-Path -LiteralPath (Join-Path $project $folder))) { continue }
         foreach ($file in (Get-ChildItem -LiteralPath (Join-Path $project $folder) -File -Recurse)) {
             $entry = [IO.Path]::GetRelativePath($project,$file.FullName).Replace('\','/')
             if ($entry -match '/(bin|obj)/') { continue }
             if ($entry -match '^(android|tests/mobile)/.+\.(c|java|xml)$' -or
+                $entry -match '^(tools|tests)/mihomo/[^/]+\.go$' -or
+                $entry -match '^docs/[^/]+\.md$' -or
                 $entry -match '^docs/(desktop|phone|tablet|nodes|tray|status)\.png$' -or
                 $entry -match '^(src|tests|tools)/.+(\.cs|\.csproj|\.xaml|\.ps1|\.manifest|\.props|\.nsi|\.lock\.json)$' -or
                 $entry -match '^vendor/(LICENSE|NOTICES)-[^/]+\.txt$') { $entries += $entry }

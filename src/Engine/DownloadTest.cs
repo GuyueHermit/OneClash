@@ -57,7 +57,7 @@ internal static class DownloadTest
         groups.Add(group);
         target.Set("proxy-groups",groups);
         target.Set("rules",Strings(["MATCH,"+id]));
-        selection[id]=node.Name;
+        selection[id]=node.Provider==null&&used.Children.Count>0?Node.SourceKey("",node.Name):node.RouteKey;
         return (new Profile{Title="下载测速",Body=target.ToYaml(),Selection=selection},id);
     }
 
@@ -110,7 +110,7 @@ internal static class DownloadTest
         {
             var vault=new Vault(dir);
             await using var runner=await CoreSession.Start(package,vault,new Journal(),plan.Profile,isolated,false,ct);
-            if(!runner.Catalog.Nodes.TryGetValue(plan.Group,out var selected)||selected.Now!=node.Name)
+            if(!runner.Catalog.Nodes.TryGetValue(plan.Group,out var selected)||selected.Now!=node.RouteKey)
                 throw new UserError("未能锁定所选节点，已停止测速。");
             using var http=new HttpClient(new SocketsHttpHandler{
                 UseProxy=true,Proxy=new WebProxy(new Uri("http://127.0.0.1:"+isolated.Port),false),

@@ -23,6 +23,10 @@ final class Config {
             hidden=hide;
         }
         boolean selectable(){return manual||automatic;}
+        String raw(){
+            String prefix=provider==null?"":"⟦"+provider.replace("⟧","⟧⟧")+"⟧ ";
+            return name.startsWith(prefix)?name.substring(prefix.length()):name;
+        }
     }
     static final class Index {
         final LinkedHashMap<String,Node> nodes=new LinkedHashMap<>();
@@ -30,6 +34,58 @@ final class Config {
         boolean ipv4Exit,ipv4Dns;
         String globalDefault="";
         int count;
+        String storeKey(String key){
+            Node n=nodes.get(key);
+            return !providers.isEmpty()&&n!=null&&n.provider==null&&!n.group&&!BUILT_INS.contains(key)?"⟦⟧ "+key:key;
+        }
+        String restore(String old,Node group){
+            if(old==null||old.isEmpty())return null;
+            if(old.startsWith("⟦⟧ ")){
+                String raw=old.substring("⟦⟧ ".length());Node n=nodes.get(raw);
+                return n!=null&&n.provider==null&&!n.group&&(group==null||group.members.contains(raw))?raw:null;
+            }
+            Node n=nodes.get(old);
+            if(old.startsWith("⟦")||providers.isEmpty()||BUILT_INS.contains(old)||(n!=null&&n.group))
+                return (group==null?nodes.containsKey(old):group.members.contains(old))?old:null;
+            String match=null;
+            for(String key:group==null?nodes.keySet():group.members){
+                Node member=nodes.get(key);
+                if(member==null||member.group||!member.raw().equals(old))continue;
+                if(match!=null&&!match.equals(key))return null;
+                match=key;
+            }
+            return match;
+        }
+        String bind(String value,Node group){
+            if(value.startsWith("⟦"))return value;
+            String name=restore(value,group);
+            return name==null?"⟦⟧? "+value:storeKey(name);
+        }
+        Profile bind(Profile original){
+            if(providers.isEmpty())return original;
+            Profile copy=new Profile(original);
+            for(Map.Entry<String,String> pin:copy.selected.entrySet()){
+                Node g=nodes.get(pin.getKey());
+                if(g==null)continue;
+                String bound=bind(pin.getValue(),g);
+                if(g.manual&&"GLOBAL".equals(g.name)&&!pin.getValue().startsWith("⟦")&&
+                    bound.startsWith("⟦⟧? ")&&!"REJECT".equals(g.now)&&g.members.contains(g.now))
+                    bound=storeKey(g.now);
+                pin.setValue(bound);
+            }
+            copy.favorites.clear();
+            for(String star:original.favorites)copy.favorites.add(bind(star,null));
+            return copy.selected.equals(original.selected)&&copy.favorites.equals(original.favorites)?original:copy;
+        }
+        boolean held(Node n,Map<String,String> pins){
+            String old=pins.get(n.name);
+            return "REJECT".equals(n.now)&&old!=null&&!"REJECT".equals(old)&&restore(old,n)==null&&
+                (!providers.isEmpty()||old.startsWith("⟦")||n.automatic);
+        }
+        boolean needsChoice(Profile p){
+            for(String name:groups)if(held(nodes.get(name),p.selected))return true;
+            return false;
+        }
         String primary(){
             for(String g:groups)if(!"GLOBAL".equals(g)&&nodes.get(g).manual&&!nodes.get(g).hidden)return g;
             return groups.isEmpty()?"":groups.get(0);
@@ -52,7 +108,8 @@ final class Config {
                 if(n==null||BUILT_INS.contains(name))return !requireProxy;
                 if(!n.group)return !requireProxy||!("direct".equalsIgnoreCase(n.type)||"reject".equalsIgnoreCase(n.type)
                     ||"pass".equalsIgnoreCase(n.type)||"compatible".equalsIgnoreCase(n.type));
-                if(n.selectable()&&pins.containsKey(name)&&!n.members.contains(pins.get(name)))requireProxy=true;
+                if(held(n,pins))return true;
+                if(n.selectable()&&pins.containsKey(name)&&restore(pins.get(name),n)==null)requireProxy=true;
                 if(n.now.isEmpty())return !requireProxy;
                 name=n.now;
             }
@@ -64,6 +121,7 @@ final class Config {
             Node g=nodes.get("GLOBAL");
             if(g==null||!g.manual)return "";
             String saved=pins.get("GLOBAL"),primary=primary();
+            String restored=restore(saved,g);if(restored!=null)saved=restored;
             boolean stale=saved!=null&&!g.members.contains(saved);
             String preferred=saved;
             if(saved==null||stale)preferred=g.members.contains(primary)?primary:globalDefault.isEmpty()?g.now:globalDefault;
@@ -126,11 +184,15 @@ final class Config {
     static void providers(JSONObject sets,boolean proxy)throws Exception{
         if(sets==null)return;
         for(String name:names(sets)){
+            if(name.trim().isEmpty()||name.length()>512||name.matches(".*[\\p{Cntrl}].*"))throw new Problem("集合名称无效");
             JSONObject provider=sets.getJSONObject(name);
             String type=provider.optString("type"),url=provider.optString("url");
             remove(provider,"type","url","path","size-limit");
             if("http".equals(type)){
-                secure(url);provider.put("url",url);provider.put("size-limit",(proxy?8:32)*1024*1024);
+                // A loopback feed cannot be fetched through the very group it
+                // supplies. Keep any explicit upstream, including RULES.
+                if("127.0.0.1".equals(secure(url).getHost())&&!provider.has("proxy"))provider.put("proxy","DIRECT");
+                provider.put("url",url);provider.put("size-limit",(proxy?8:32)*1024*1024);
             }else if(!"inline".equals(type))throw new Problem("集合只支持 inline 和 HTTP 订阅，不能引用本机文件");
             provider.put("type",type);
         }
@@ -193,11 +255,13 @@ final class Config {
             for(int i=0;i<a.length();i++){
                 JSONObject v=a.getJSONObject(i);String name=v.getString("name");
                 if("proxies".equals(key)&&"GLOBAL".equals(name))throw new Problem("GLOBAL 是保留的分组名称，请更换节点名");
-                if(name.isEmpty()||name.length()>250||name.indexOf('\n')!=-1||result.nodes.containsKey(name))
+                if(name.isEmpty()||name.startsWith("⟦")||name.length()>250||name.indexOf('\n')!=-1||result.nodes.containsKey(name))
                     throw new Problem("节点名称无效或重复");
                 JSONArray list="proxies".equals(key)?null:v.optJSONArray("proxies");
                 if(list==null&&!"proxies".equals(key))list=new JSONArray();
-                result.put(new Node(name,v.getString("type"),list,p.selected.get(name),v.optBoolean("hidden")));
+                String selected=p.selected.get(name);
+                if(selected!=null&&selected.startsWith("⟦⟧ "))selected=selected.substring("⟦⟧ ".length());
+                result.put(new Node(name,v.getString("type"),list,selected,v.optBoolean("hidden")));
             }
         }
         if(!result.nodes.containsKey("GLOBAL"))result.put(new Node("GLOBAL","select",globalMembers(data),null,false));
@@ -205,38 +269,6 @@ final class Config {
         if(global.manual){
             if(!global.members.isEmpty())result.globalDefault=global.members.get(0);
             global.now=result.globalChoice(p.selected);
-        }
-        return result;
-    }
-    static Index live(Index source,JSONObject proxies,JSONObject providers,boolean guarded){
-        Index result=new Index();
-        result.globalDefault=source.globalDefault;
-        result.ipv4Exit=source.ipv4Exit;result.ipv4Dns=source.ipv4Dns;
-        result.rules.addAll(source.rules);result.sets.addAll(source.sets);
-        result.providers.addAll(source.providers);
-        Set<String> ordered=new LinkedHashSet<>(source.nodes.keySet());ordered.addAll(names(proxies));
-        for(String name:ordered){
-            JSONObject v=proxies.optJSONObject(name);
-            Node local=source.nodes.get(name);
-            if(v!=null){
-                Node n=new Node(name,v.optString("type"),v.optJSONArray("all"),v.optString("now"),local!=null&&local.hidden);
-                if(guarded&&"GLOBAL".equals(name)&&n.manual&&local!=null&&!local.members.isEmpty()&&!local.members.contains("REJECT"))
-                    n.members.remove("REJECT");
-                result.put(n);
-            }else if(local!=null&&!local.group)result.put(local);
-        }
-        // /proxies only lists the group's member names. Provider members
-        // have their own health-check route, even for inline providers.
-        if(providers!=null)for(String provider:source.providers){
-            JSONObject item=providers.optJSONObject(provider);
-            JSONArray members=item==null?null:item.optJSONArray("proxies");
-            if(members==null)continue;
-            for(int i=0;i<members.length();i++){
-                JSONObject n=members.optJSONObject(i);
-                String name=n==null?"":n.optString("name");
-                if(!name.isEmpty()&&!result.nodes.containsKey(name))
-                    result.put(new Node(name,n.optString("type"),null,"",false,provider));
-            }
         }
         return result;
     }

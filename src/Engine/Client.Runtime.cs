@@ -98,9 +98,23 @@ internal sealed partial class Client
         catch { Package.Choose(State.Upgrade); throw; }
     },ct);
 
+    bool _choiceAlert;
+    internal void CheckMissingChoice()
+    {
+        bool held=Connected&&Active is {} p&&Catalog.NeedsChoice(p);
+        if(held&&!_choiceAlert)
+        {
+            const string message="手选节点已失效，已阻止该组的新连接。请在代理节点中重选，或等待原来源恢复。";
+            Log.Add(message,"warning");
+            Alert?.Invoke(message,true);
+        }
+        _choiceAlert=held;
+    }
+
     public Task Star(string node)=>Exclusive(async _=>
     {
         if(Active is not {} p)return;
+        node=Catalog.StoreKey(node);
         var favorites=p.Stars.ToList();
         if(!favorites.Remove(node)) favorites.Add(node);
         await Save(State.Put(p with { Stars=favorites }));
@@ -112,7 +126,7 @@ internal sealed partial class Client
             throw new UserError("此组不支持选择该节点。");
         var selection=new Dictionary<string,string>(p.Selection);
         if(name.Length==0)selection.Remove(group);
-        else selection[group]=name;
+        else selection[group]=Catalog.StoreKey(name);
         var after=p with {Selection=selection};
         if(Runtime is {Alive:true} session)
         {
@@ -124,6 +138,7 @@ internal sealed partial class Client
                 var updated=await session.Nodes(token);
                 await Save(State.Put(after));
                 Catalog=updated;
+                CheckMissingChoice();
             }
             catch
             {
@@ -132,7 +147,7 @@ internal sealed partial class Client
                     using var undo=new CancellationTokenSource(TimeSpan.FromSeconds(8));
                     // Restore automatic groups to their policy, not a frozen snapshot
                     // of whichever member happened to be active before the switch.
-                    var prior=g.Automatic?p.Selection.GetValueOrDefault(group,""):g.Now;
+                    var prior=g.Automatic?Catalog.RestoreKey(p.Selection.GetValueOrDefault(group,""),g)??"":g.Now;
                     if(g.Automatic&&!g.Accepts(prior))prior="";
                     await session.Select(group,prior,undo.Token);
                     Catalog=await session.Nodes(undo.Token);
@@ -174,6 +189,7 @@ internal sealed partial class Client
         var session=await ReadyForTests(token);
         Catalog=await session.Nodes(token);
         if(Active!=null)Counts[Active.Id]=Catalog.Count;
+        CheckMissingChoice();
     },ct);
 
     public Task RefreshProvider(string name,bool rules,CancellationToken ct=default,string? profileId=null)=>Exclusive(async token=>
@@ -183,6 +199,7 @@ internal sealed partial class Client
         await session.RefreshProvider(name,rules,token);
         Catalog=await session.Nodes(token);
         if(Active!=null)Counts[Active.Id]=Catalog.Count;
+        CheckMissingChoice();
         Log.Add(rules?"规则集合已更新。":"代理集合已更新。");
     },ct);
     public void CancelTests()=>_test?.Cancel();
@@ -289,10 +306,17 @@ internal sealed partial class Client
             _lastStats=now;Traffic=snapshot;
             History.Add(new(down,up,now));
             while(History.Count>905) History.RemoveAt(0);
-            if(now-_lastCatalog>TimeSpan.FromSeconds(20)&&!Testing)
+            if(now-_lastCatalog>TimeSpan.FromSeconds(session.CompactDirectory?5:20))
             {
-                var catalog=await session.Nodes(timeout.Token);
-                if(!Stale()){_lastCatalog=now;Catalog=catalog;}
+                _lastCatalog=now;
+                var catalog=await session.Observe(timeout.Token);
+                if(!Stale()&&!ReferenceEquals(Catalog,catalog))
+                {
+                    Catalog=catalog;
+                    if(Active!=null)Counts[Active.Id]=catalog.Count;
+                    CheckMissingChoice();
+                    if(session.CompactDirectory)Changed?.Invoke();
+                }
             }
             if(!_stopping)Tick?.Invoke();
         }

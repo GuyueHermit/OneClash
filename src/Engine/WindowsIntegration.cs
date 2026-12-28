@@ -239,7 +239,7 @@ internal sealed class ProxyLease(Vault vault,IProxyBackend backend,bool watch)
             CheckUnchanged(expected);
             backend.Set(desired);
             var actual=backend.Read();
-            if(!actual.Enabled || actual.Server!=desired.Server || (actual.Flags&12)!=0)
+            if(!Matches(actual,desired))
             {
                 throw new UserError("代理设置已被 Windows 策略或其他应用接管。");
             }

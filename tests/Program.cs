@@ -28,10 +28,11 @@ internal static partial class Program
         public ProxyValues Current=new(13,"saved.proxy:1234","<local>","https://local.invalid/pac");
         public ProxyValues Read()=>Current;
         public bool RejectWrites;
+        public ProxyValues? AfterRelease;
         public void Set(ProxyValues v)
         {
             if(RejectWrites)throw new UserError("测试中模拟 Windows 暂时拒绝代理写入。");
-            Current=v;
+            Current=AfterRelease??v;AfterRelease=null;
         }
     }
     [STAThread]
@@ -44,6 +45,21 @@ internal static partial class Program
             if(args.Length>0&&args[0]=="--check-release")
             {
                 CheckPublished(args.ElementAtOrDefault(1)).GetAwaiter().GetResult();
+                return 0;
+            }
+            if(args is ["--integrity"])
+            {
+                CheckIntegrity(vault).GetAwaiter().GetResult();
+                return 0;
+            }
+            if(args is ["--soak",var length])
+            {
+                Soak(vault,int.Parse(length)).GetAwaiter().GetResult();
+                return 0;
+            }
+            if(args is ["--window"])
+            {
+                CheckRouteWindow(vault).GetAwaiter().GetResult();
                 return 0;
             }
             if(args is ["--geo"])
@@ -94,6 +110,8 @@ internal static partial class Program
             CheckClient(vault).GetAwaiter().GetResult();
             CheckFormats(vault).GetAwaiter().GetResult();
             CheckSelections(vault).GetAwaiter().GetResult();
+            CheckIntegrity(vault).GetAwaiter().GetResult();
+            CheckRouteWindow(vault).GetAwaiter().GetResult();
             CheckTunnel(vault).GetAwaiter().GetResult();
             CheckMeasurements(vault).GetAwaiter().GetResult();
             CheckUpdates(vault).GetAwaiter().GetResult();

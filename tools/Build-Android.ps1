@@ -131,7 +131,10 @@ try{
         '--version-code',"$code",'--version-name',$version,'--min-sdk-version','28','--target-sdk-version','36',
         '-A',"$build\common",'-o',"$build\base.apk","$build\res.zip")
     $sources=@(Get-ChildItem -LiteralPath "$root\src","$build\java" -Recurse -File -Filter '*.java' | ForEach-Object FullName)
-    if($EmulatorCheck){$sources+="$project\tests\mobile\MobileChecks.java"}
+    if($EmulatorCheck){
+        $sources+=@(Get-ChildItem -LiteralPath "$project\tests\mobile" -File -Filter '*.java' |
+            Where-Object Name -ne 'Fixture.java' | ForEach-Object FullName)
+    }
     Invoke-AndroidTool "$java\javac.exe" (@('-encoding','UTF-8','-source','8','-target','8','-Xlint:-options','-bootclasspath',"$android;$bt\core-lambda-stubs.jar",
         '-classpath',$yaml,'-d',"$build\classes")+$sources)
     Invoke-AndroidTool "$java\jar.exe" @('cf',"$build\app.jar",'-C',"$build\classes",'.')

@@ -107,7 +107,7 @@ public final class Tunnel extends VpnService {
                 restart(next);
                 if(closing)throw new Problem("连接已取消");
                 app.save(next);
-                app.stopTesting=true;app.latency.clear();app.record("已应用待生效的订阅更新");return;
+                app.cancelMeasurements();app.latency.clear();app.record("已应用待生效的订阅更新");return;
             }catch(Exception e){
                 if(closing)throw e;
                 app.notice("暂存的配置未能启动，将沿用上次可用版本");
@@ -149,6 +149,7 @@ public final class Tunnel extends VpnService {
     }
     void networkChanged(){
         if(closing||app.service!=this||app.connected==null)return;
+        app.cancelMeasurements();
         try{
             restart(app.state);
             app.record("网络协议已自动调整");updateNotice();app.change();
@@ -158,14 +159,25 @@ public final class Tunnel extends VpnService {
     }
     void restart(Store.State s)throws Exception{
         if(device==null||closing)throw new Problem("VPN 已关闭");
-        Engine old=app.connected;app.connected=null;if(old!=null)old.close();
+        Engine old=app.connected;
+        if(old!=null)app.settle(old);
+        app.connected=null;if(old!=null)old.close();
         Engine next=Engine.start(app,s.active(),s,device);
         if(closing){next.close();throw new Problem("连接已取消");}
-        app.continueTraffic(next);
+        try{
+            Profile active=s.active(),bound=next.index.bind(active);
+            if(bound!=active){
+                if(s==app.state){
+                    Store.State upgraded=new Store.State(s);upgraded.put(bound,false);app.save(upgraded);
+                }else s.put(bound,false);
+            }
+            if(closing)throw new Problem("连接已取消");
+            app.continueTraffic(next);
+        }catch(Exception failure){next.close();throw failure;}
     }
     synchronized void requestStop(){
         if(closing)return;
-        closing=true;wanted(false);
+        closing=true;wanted(false);app.cancelMeasurements();
         if(app.service==this){app.phase="正在断开";app.change();}
         app.serial.execute(this::stopEngine);
     }

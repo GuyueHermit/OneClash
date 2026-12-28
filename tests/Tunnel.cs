@@ -27,6 +27,13 @@ internal static partial class Program
         var recent=new TunService.HostStatus("1.3.1.0",1,false);
         var previous=new TunService.HostStatus("1.3.4.0",4,false);
         var udp1=new TunService.HostStatus("1.3.5.0",4,false);
+        var v136=new TunService.HostStatus("1.3.6.0",4,false);
+        Expect(v136.Supported&&v136.HasUdpIsolation&&v136.ReadsAddressPolicy&&!v136.HasRouteGuard,
+            "1.3.6 retains static and UDP support without promising dynamic protection");
+        await Reject(()=>Task.Run(()=>Configuration.CheckLegacy(Single("""
+              proxy-providers:
+                Feed: {type: inline, payload: [{name: X, type: http, server: 127.0.0.1, port: 8}]}
+              """),new Preferences{Mode=Routing.Global},true)),"dynamic profiles require a capable service before starting TUN");
         var latest=new TunService.HostStatus(ProductInfo.Version+".0",4,false);
         var unknown=new TunService.HostStatus("C:\\private-token",0,true);
         Expect(legacy.Supported&&legacy.LegacyGeo&&!legacy.Modern&&legacy.Summary=="服务 1.1.0 · 运行中"&&
