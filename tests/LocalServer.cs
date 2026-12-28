@@ -12,7 +12,8 @@ internal sealed class LocalServer : IDisposable
     public string Url=>$"http://127.0.0.1:{Port}";
     public volatile string Body="";
     public readonly System.Collections.Concurrent.ConcurrentQueue<string> Seen=new();
-    public int ProxyRequests,SubscriptionRequests;
+    public int ProxyRequests,SubscriptionRequests,HeadRequests;
+    public string? LastRange;
     public long RoutedWireBytes;
     public volatile int FeedPause;
     public readonly TaskCompletionSource<bool> Arrived=new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -45,6 +46,7 @@ internal sealed class LocalServer : IDisposable
                 int size=0;
                 while(await src.ReadLineAsync() is {Length:>0} header)
                     if(header.StartsWith("Content-Length:",StringComparison.OrdinalIgnoreCase))int.TryParse(header[15..].Trim(),out size);
+                    else if(header.StartsWith("Range:",StringComparison.OrdinalIgnoreCase))LastRange=header[6..].Trim();
                     else if(header.StartsWith("User-Agent:",StringComparison.OrdinalIgnoreCase))LastAgent=header[11..].Trim();
                     else if(header.StartsWith("Accept:",StringComparison.OrdinalIgnoreCase))LastAccept=header[7..].Trim();
                 if(size>0&&size<=2*1024*1024)await src.ReadBlockAsync(new char[size],0,size);
@@ -59,6 +61,7 @@ internal sealed class LocalServer : IDisposable
                 LastRequest=line;
                 await SkipHeaders(reader);
             }
+            if(line.StartsWith("HEAD "))Interlocked.Increment(ref HeadRequests);
             if(line.Contains("/route/")) Seen.Enqueue(line.Split("/route/")[1].Split(' ')[0]);
             if(line.Contains(" http://")) Interlocked.Increment(ref ProxyRequests);
             string status = "200 OK";

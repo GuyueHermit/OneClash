@@ -42,7 +42,7 @@ public final class Tunnel extends VpnService {
         return builder.build();
     }
     void updateNotice(){updateNotice("VPN 已连接 · 轻触管理连接");}
-    private void updateNotice(String text){
+    void updateNotice(String text){
         // A vendor notification failure must not roll back a saved profile
         // or interrupt a healthy foreground VPN.
         try{if(!closing)getSystemService(NotificationManager.class).notify(ID,build(text));}
@@ -107,7 +107,7 @@ public final class Tunnel extends VpnService {
                 restart(next);
                 if(closing)throw new Problem("连接已取消");
                 app.save(next);
-                app.cancelMeasurements();app.latency.clear();app.record("已应用待生效的订阅更新");return;
+                app.resetTests();app.record("已应用待生效的订阅更新");return;
             }catch(Exception e){
                 if(closing)throw e;
                 app.notice("暂存的配置未能启动，将沿用上次可用版本");
@@ -119,7 +119,7 @@ public final class Tunnel extends VpnService {
     // restarting the app, mutating routing preferences or looping forever.
     void engineLost(Engine previous){
         if(closing||app.service!=this||app.connected!=previous)return;
-        app.connected=null;previous.close();
+        app.connected=null;previous.close();app.flushUsage(true);
         long now=SystemClock.elapsedRealtime();
         if(now-lastFailure>120000)recoveryAttempts=0;
         lastFailure=now;
@@ -161,7 +161,7 @@ public final class Tunnel extends VpnService {
         if(device==null||closing)throw new Problem("VPN 已关闭");
         Engine old=app.connected;
         if(old!=null)app.settle(old);
-        app.connected=null;if(old!=null)old.close();
+        app.connected=null;if(old!=null){old.close();app.flushUsage(true);}
         Engine next=Engine.start(app,s.active(),s,device);
         if(closing){next.close();throw new Problem("连接已取消");}
         try{
@@ -185,11 +185,14 @@ public final class Tunnel extends VpnService {
         closing=true;generation++;
         if(app.service==this){
             wanted(false);
-            Engine e=app.connected;app.connected=null;if(e!=null)e.close();
+            Engine e=app.connected;
+            if(e!=null)app.settle(e);
+            app.connected=null;if(e!=null)e.close();
             app.service=null;app.phase="未连接";app.resetTraffic();app.record("VPN 已断开");
         }
         if(device!=null){try{device.close();}catch(Exception ignored){}device=null;}
         stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();app.change();
+        app.flushUsage(true);
     }
     @Override public void onRevoke(){requestStop();}
     @Override public void onDestroy(){

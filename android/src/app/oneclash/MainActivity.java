@@ -319,6 +319,11 @@ public final class MainActivity extends Activity implements OneClash.Events {
             ui.add(bar,ui.click(resume,()->ready(update),"安装已下载的更新"),MATCH,40);
             ui.put(content,bar,0);
         }
+        if(page!=1&&app.testing){
+            LinearLayout tools=ui.col();ui.pad(tools,margin,0,margin,10);
+            ui.add(tools,ui.button("停止测速",false,app::cancelMeasurements),MATCH,42);
+            ui.put(content,tools,0);
+        }
         scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);scroll.setClipToPadding(false);scroll.setFillViewport(true);
         ui.add(content,scroll,MATCH,0,1,0);
         LinearLayout panel=ui.col();ui.pad(panel,margin,0,margin,16);

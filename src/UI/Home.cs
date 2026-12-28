@@ -76,7 +76,8 @@ internal sealed partial class MainShell
         var interval=Choice(new (string,int)[]{("最近 60 秒",60),("最近 5 分钟",300),("最近 15 分钟",900)},_interval,
             n=>{_interval=n;Page(false);},120);
         interval.Height=30;interval.BorderThickness=new(0);interval.Background=B("Clear");interval.Margin=new(0,0,-9,0);
-        var graphTitle=Columns("* auto",Heading("实时流量","wave"),interval);
+        var graphTitle=Columns("* auto auto",Heading("实时流量","wave"),
+            Btn("流量统计",()=>UsageDialog(),style:"link",height:30,inset:6),interval);
         FrameworkElement Metric(string label,string icon,string color,TextBlock number,TextBlock unit)
         {
             var value=new Viewbox{Stretch=Stretch.Uniform,StretchDirection=StretchDirection.DownOnly,

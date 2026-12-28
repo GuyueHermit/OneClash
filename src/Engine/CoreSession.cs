@@ -14,7 +14,7 @@ internal static class JsonFields
     public static IEnumerable<JsonProperty> Fields(this JsonElement el)=>el.ValueKind==JsonValueKind.Object?el.EnumerateObject():[];
 }
 
-internal sealed class CoreSession : IEngineSession
+internal sealed partial class CoreSession : IEngineSession
 {
     private readonly ChildJob _job = new();
     private readonly Process _process;
@@ -116,6 +116,7 @@ internal sealed class CoreSession : IEngineSession
         };
         _client.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",secret);
         _process=NewProcess(exe,directory,false);
+        _process.StartInfo.Environment["ONECLASH_PROBE"]=probe?"1":"0";
         _process.OutputDataReceived+=(_,e)=>Receive(e.Data);
         _process.ErrorDataReceived+=(_,e)=>Receive(e.Data);
         _process.Exited+=(_,_)=>{ if(_closed==0) Exited?.Invoke(this); };
@@ -493,7 +494,10 @@ internal sealed class CoreSession : IEngineSession
             catch(InvalidOperationException) { }
             catch(System.ComponentModel.Win32Exception) { }
         }
-        return new(snapshot.Num("downloadTotal"),snapshot.Num("uploadTotal"),bytes,count,flows);
+        UsageSnapshot? usage=null;
+        if(_guard&&snapshot.Get("Usage") is {ValueKind:JsonValueKind.Array} values)
+            usage=new(_epoch,values.Deserialize<UsageCounter[]>()??[]);
+        return new(snapshot.Num("downloadTotal"),snapshot.Num("uploadTotal"),bytes,count,flows){Usage=usage};
     }
     public async ValueTask DisposeAsync()
     {

@@ -231,7 +231,7 @@ internal sealed class TunSession : IEngineSession
         }
         return (await Call(new("health"),ct)).Answers is ["ready"];
     }
-    public async Task<Traffic> Stats(bool details,CancellationToken ct)=>(await Call(new("stats",Flag:details),ct)).Traffic??throw new InvalidDataException();
+    public async Task<Traffic> Stats(bool details,CancellationToken ct)=>(await Call(new("stats",Flag:details,Value:"usage-v1"),ct)).Traffic??throw new InvalidDataException();
 
     public async ValueTask DisposeAsync()
     {

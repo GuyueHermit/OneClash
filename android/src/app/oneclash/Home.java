@@ -84,7 +84,7 @@ final class Home {
     private LinearLayout traffic(){
         LinearLayout graph=d.panel(),title=d.row();
         d.stretch(title,d.caption("实时流量","wave"),WRAP);
-        d.add(title,d.label("最近 60 秒",12,d.muted,false),WRAP,WRAP);d.put(graph,title,0);
+        d.add(title,d.click(d.chip("流量统计",d.accent,d.mint),a.dialogs::usage,"流量统计"),WRAP,WRAP);d.put(graph,title,0);
         LinearLayout metrics=d.row();
         download=metric(metrics,"下载","down",d.accent);
         upload=metric(metrics,"上传","up",d.pink);

@@ -85,7 +85,8 @@ internal static class TunBroker
                         return new(Answers:[await engine.Healthy(activePort,timeout.Token)?"ready":"unavailable"]);
                     }
                 case "stats":
-                    return new(Traffic:await engine.Stats(command.Flag,ct));
+                    var traffic=await engine.Stats(command.Flag,ct);
+                    return new(Traffic:command.Value=="usage-v1"?traffic:traffic with{Usage=null});
                 case "select" when command.Name!=null && command.Value!=null:
                     if(!engine.Catalog.Nodes.TryGetValue(command.Name,out var group)||!group.Accepts(Catalog.Unwrap(command.Value)))
                         throw new UserError("节点不属于当前策略组。");

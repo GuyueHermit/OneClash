@@ -34,9 +34,12 @@ final class Store {
         }
     }
     private final Context context;
-    private final AtomicFile file;
+    private final AtomicFile file,usage;
     private static final String KEY="OneClash.vault.v1";
-    Store(Context c){context=c;file=new AtomicFile(new File(c.getNoBackupFilesDir(),"profiles.dat"));}
+    Store(Context c){
+        context=c;file=new AtomicFile(new File(c.getNoBackupFilesDir(),"profiles.dat"));
+        usage=new AtomicFile(new File(c.getNoBackupFilesDir(),"usage.dat"));
+    }
     File dir(String id,String type){
         return new File(new File(context.getNoBackupFilesDir(),"engine/"+UUID.fromString(id)),type);
     }
@@ -62,15 +65,21 @@ final class Store {
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
         return kg.generateKey();
     }
-    synchronized State load()throws Exception{
-        State state=new State();
-        if(!file.getBaseFile().exists()&&!new File(file.getBaseFile()+".bak").exists())return state;
-        byte[] raw=read(file.openRead(),32*1024*1024);
+    private JSONObject open(AtomicFile target)throws Exception{
+        if(!target.getBaseFile().exists()&&!new File(target.getBaseFile()+".bak").exists())return null;
+        byte[] raw=read(target.openRead(),32*1024*1024);
         if(raw.length<28)throw new Problem("本机配置不完整，已保留原始数据");
         Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.DECRYPT_MODE,key(false),new GCMParameterSpec(128,raw,0,12));
+        if(target==usage)cipher.updateAAD(bytes("OneClash.usage.v1"));
         byte[] packed=cipher.doFinal(raw,12,raw.length-12);
-        JSONObject data=new JSONObject(text(read(new GZIPInputStream(new ByteArrayInputStream(packed)),28*1024*1024)));
+        return new JSONObject(text(read(new GZIPInputStream(new ByteArrayInputStream(packed)),28*1024*1024)));
+    }
+    synchronized JSONObject openUsage()throws Exception{return open(usage);}
+    synchronized void saveUsage(JSONObject data)throws Exception{seal(usage,bytes(data.toString()));}
+    synchronized State load()throws Exception{
+        State state=new State();
+        JSONObject data=open(file);if(data==null)return state;
         state.mode=data.optString("mode","rule");state.activeId=data.optString("active");
         state.test=data.optString("test",TEST_URL);state.theme=data.optString("theme","system");
         JSONArray list=data.getJSONArray("profiles");
@@ -82,26 +91,27 @@ final class Store {
         }
         return state;
     }
-    synchronized void save(State s)throws Exception{
-        byte[] plain=bytes(s.json().toString());
+    synchronized void save(State s)throws Exception{seal(file,bytes(s.json().toString()));}
+    private void seal(AtomicFile target,byte[] plain)throws Exception{
         if(plain.length>28*1024*1024)throw new Problem("本机配置总量过大，请先移除不用的订阅");
         ByteArrayOutputStream buf=new ByteArrayOutputStream();
         try(GZIPOutputStream zip=new GZIPOutputStream(buf)){zip.write(plain);}
         Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE,key(true));
+        if(target==usage)cipher.updateAAD(bytes("OneClash.usage.v1"));
         byte[] sealed=cipher.doFinal(buf.toByteArray());
         byte[] iv=cipher.getIV();
         if(iv.length!=12)throw new IOException();
-        FileOutputStream out=file.startWrite();
+        FileOutputStream out=target.startWrite();
         try{
             out.write(iv);out.write(sealed);
             out.flush();out.getFD().sync();
-            file.finishWrite(out);
+            target.finishWrite(out);
         }
-        catch(Exception e){file.failWrite(out);throw e;}
+        catch(Exception e){target.failWrite(out);throw e;}
         // AtomicFile.finishWrite returns void. Confirm it published this record,
         // not a previous revision restored by the platform after a rename failed.
-        try(FileInputStream committed=file.openRead()){
+        try(FileInputStream committed=target.openRead()){
             byte[] start=new byte[iv.length];
             new DataInputStream(committed).readFully(start);
             if(!Arrays.equals(iv,start)||committed.getChannel().size()!=iv.length+sealed.length)

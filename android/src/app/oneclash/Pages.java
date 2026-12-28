@@ -38,7 +38,8 @@ final class Pages {
     void tick(){
         if(home!=null)home.tick();
         if(a.page==1&&count!=null){
-            count.setText(app.testing?"正在测速  ·  "+app.tested+" / "+app.total:"共 "+filtered.size()+" 项");
+            count.setText(app.testing?"测速 "+app.tested+" / "+app.total+
+                (app.benchmarkProgress.isEmpty()?"":"  ·  "+app.benchmarkProgress):"共 "+filtered.size()+" 项");
             for(Map.Entry<String,TextView> row:delay.entrySet()){
                 Integer value=app.latency.get(row.getKey());TextView v=row.getValue();
                 v.setText(value==null?"测速":value>0?value+" ms":"超时");
@@ -91,7 +92,18 @@ final class Pages {
         FrameLayout favorite=d.round(new FrameLayout(a),a.starred?d.mint:d.card,12,d.line);
         favorite.addView(d.symbol(a.starred?"starred":"star",a.starred?d.accent:d.sub),new FrameLayout.LayoutParams(d.dp(21),d.dp(21),Gravity.CENTER));
         d.add(tools,d.click(favorite,()->{a.starred=!a.starred;a.offset=0;a.render(false);},"仅收藏"),46,46);
-        d.put(root,tools,10);LinearLayout caption=d.row();
+        d.put(root,tools,10);
+        if(!app.testing){
+            LinearLayout advanced=d.row();
+            d.stretch(advanced,d.button("综合测速",false,()->prepare(false)),44);
+            d.gap(advanced,7);d.stretch(advanced,d.button("单项下载",false,()->prepare(true)),44);
+            Benchmark.Report report=app.results;
+            if(report!=null&&report.profile.equals(app.state.activeId)){
+                d.gap(advanced,7);d.stretch(advanced,d.button("查看结果",false,()->dialogs.report(report,0)),44);
+            }
+            d.put(root,advanced,10);
+        }
+        LinearLayout caption=d.row();
         count=d.stretch(caption,d.label("",12,d.sub,false),WRAP);
         if(pinned)d.add(caption,d.button("恢复自动",false,()->app.task("正在恢复自动选择",
             ()->app.choose(group.name,""),"已恢复自动选择")),100,42);
@@ -155,10 +167,26 @@ final class Pages {
     }
     void batch(){
         if(app.testing){app.cancelMeasurements();a.notice("正在停止测速");return;}
-        List<String> list=new ArrayList<>();
-        for(String n:filtered){Config.Node item=index.nodes.get(n);if(!Config.BUILT_INS.contains(n)&&(item==null||!item.group))list.add(n);}
-        if(list.isEmpty()){a.notice("请进入有可测速节点的分组");return;}
-        app.measure(list);
+        List<String> list=targets();
+        if(!list.isEmpty())app.measure(list);
+    }
+    private List<String> targets(){
+        Set<String> list=new LinkedHashSet<>();
+        for(String n:filtered){
+            Config.Node item=index.nodes.get(n);
+            if(!Config.BUILT_INS.contains(n)&&item!=null&&!item.group)list.add(n);
+        }
+        if(list.isEmpty())a.notice("请进入有可测速节点的分组");
+        return new ArrayList<>(list);
+    }
+    private void prepare(boolean single){
+        List<String> list=targets();
+        if(list.isEmpty())return;
+        if(list.size()>256){a.notice("请先搜索或筛选收藏，将范围缩小至 256 项内");return;}
+        Profile profile=app.state.active();
+        if(single&&list.size()>1)dialogs.choose("选择下载节点",list,-1,i->
+            dialogs.benchmark(profile,Collections.singletonList(list.get(i)),true));
+        else dialogs.benchmark(profile,list,single);
     }
     private void profiles(){
         for(Profile p:app.state.profiles){
@@ -270,6 +298,7 @@ final class Pages {
         d.put(network,d.action("网络协议","根据网络使用 IPv4 或 IPv6，保留所选节点","自动",null,"globe"),0);
         d.divider(network);d.put(network,d.action("测速地址","单节点与批量测速共用",null,dialogs::testUrl,"gauge"),0);
         d.divider(network);d.put(network,d.action("快捷开关","从系统快捷设置连接或断开",QuickTile.added(a)?"已添加":"添加",()->QuickTile.add(a),"headset"),0);
+        d.divider(network);d.put(network,d.action("流量统计","今日、本月与本机流量提醒",null,dialogs::usage,"wave"),0);
         d.divider(network);d.put(network,d.action("活动连接","查看流量与匹配规则",null,dialogs::flows,"mic"),0);
         d.divider(network);d.put(network,d.action("运行诊断","检查 VPN 授权与系统限制",null,dialogs::diagnostics,"gauge"),0);
         d.divider(network);d.put(network,d.action("运行日志","仅记录本机操作和状态",null,dialogs::logs,"journal"),0);

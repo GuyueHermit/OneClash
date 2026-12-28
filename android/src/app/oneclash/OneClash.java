@@ -30,12 +30,16 @@ public final class OneClash extends Application {
     final Deque<long[]> history=new ArrayDeque<>();
     volatile Store.State state=new Store.State();
     volatile Store store;
+    volatile Usage usage;
+    private volatile boolean usageWarning;
     volatile Engine connected;
     volatile Tunnel service;
     volatile String working="正在读取配置",phase="未连接",error="";
     volatile int tested,total;
     volatile boolean testing;
     private volatile Engine.Probe measurement;
+    volatile Benchmark.Report results;
+    volatile String benchmarkProgress="";
     volatile Events screen;
     volatile long since,down,up,rx,tx,lastSample;
     private long baseDown,baseUp;
@@ -123,7 +127,7 @@ public final class OneClash extends Application {
         });
         serial.execute(()->{
             try{
-                state=store.load();record("本机配置已就绪");
+                state=store.load();usage=new Usage(store);record("本机配置已就绪");
                 RefreshJob.schedule(this);loading=false;working="";change();
             }catch(Exception e){error="无法打开加密配置，已保留原始数据";failed=true;loading=false;working="";change();}
         });
@@ -171,7 +175,7 @@ public final class OneClash extends Application {
         Store.State old=state;
         if(restart&&service!=null&&connected==null)throw new Problem("请等待 VPN 恢复，或先断开连接");
         boolean swap=restart&&connected!=null;
-        if(restart){cancelMeasurements();latency.clear();}
+        if(restart)resetTests();
         if(swap){
             if(next.active()==null||service==null)throw new Problem("请先断开 VPN");
             phase="正在切换";change();
@@ -322,6 +326,48 @@ public final class OneClash extends Application {
         Engine.Probe current=measurement;
         if(current!=null)current.stop();
     }
+    synchronized void resetTests(){
+        cancelMeasurements();latency.clear();results=null;benchmarkProgress="";
+    }
+    synchronized void benchmark(Profile subject,Benchmark plan)throws Problem{
+        if(testing)throw new Problem("已有测速任务正在进行");
+        Store.State snapshot=state;Profile p=snapshot.active();
+        if(p==null||!p.sameSource(subject)||!p.rules.equals(subject.rules)||!working.isEmpty()||index()==null)
+            throw new Problem("订阅已变化，请重新选择节点");
+        for(String key:plan.names){
+            Config.Node node=index().nodes.get(key);
+            if(node==null||node.group||Config.BUILT_INS.contains(key))throw new Problem("测速节点已变化，请重新选择");
+        }
+        Engine.Probe job=new Engine.Probe();measurement=job;
+        Benchmark.Report report=new Benchmark.Report(p.id,plan);
+        total=plan.names.size();tested=0;benchmarkProgress=Benchmark.binary(0);testing=true;results=null;
+        change();
+        measurements.execute(()->{
+            try(Engine probe=Engine.start(this,p,snapshot,null,job)){
+                probe.run(plan,job,frame->{
+                    synchronized(this){
+                        job.check();
+                        if(measurement!=job||!p.id.equals(state.activeId))throw new InterruptedIOException();
+                        report.accept(frame);tested=report.rows.size();benchmarkProgress=Benchmark.binary(report.used);
+                    }
+                    tick();
+                });
+                report.outcome="测速完成";
+            }catch(Exception failure){report.outcome=problem(failure);}
+            finally{
+                synchronized(this){
+                    if(measurement==job){
+                        if(!benchmarkProgress.isEmpty()&&p.id.equals(state.activeId)){
+                            if(job.stopped()&&!report.end)report.outcome="已停止";
+                            results=report;notice(report.outcome+" · 已计 "+Benchmark.binary(report.used)+"，可查看结果");
+                        }
+                        benchmarkProgress="";measurement=null;testing=false;
+                    }
+                }
+                change();
+            }
+        });
+    }
     synchronized void measure(List<String> names){
         if(testing||names.isEmpty()||state.active()==null)return;
         Store.State snapshot=state;Profile p=snapshot.active();
@@ -424,6 +470,32 @@ public final class OneClash extends Application {
             if(current==connected)notice(permanent.getMessage());
         }catch(Exception ignored){/* bounded retry on the next check */}
     }
+    private void observeUsage(Engine child,JSONObject data){
+        if(usage!=null&&usage.observe(child.meter,child.profileId,data,java.time.LocalDate.now())){
+            String text="本月观测流量已达 "+usage.limit()+" MiB，可在流量统计中关闭提醒";
+            notice(text);Tunnel owner=service;
+            if(screen==null&&owner!=null)main.post(()->{if(service==owner)owner.updateNotice(text);});
+        }
+    }
+    void flushUsage(boolean force){
+        if(usage==null)return;
+        try{usage.flush(force);usageWarning=false;}
+        catch(Exception e){
+            if(!usageWarning)record("流量统计暂未保存，将在下次写入时重试");
+            usageWarning=true;
+        }
+    }
+    void configureUsage(long threshold,boolean clear)throws Exception{
+        Engine child=connected;
+        if(clear&&child!=null){
+            JSONObject latest=child.stats();
+            synchronized(this){
+                if(child!=connected)throw new Problem("连接正在变化，请稍后清零");
+                usage.observe(child.meter,child.profileId,latest,java.time.LocalDate.now());
+            }
+        }
+        usage.configure(threshold,clear);
+    }
     void settle(Engine old){
         if(!old.alive())return;
         try{
@@ -432,8 +504,9 @@ public final class OneClash extends Application {
                 if(connected!=old)return;
                 down=Math.max(down,baseDown+last.optLong("downloadTotal"));
                 up=Math.max(up,baseUp+last.optLong("uploadTotal"));
+                observeUsage(old,last);
             }
-        }catch(Exception ignored){record("未取得重建前的最后流量读数，已保留上次采样");}
+        }catch(Exception ignored){record("未取得结束前的最后流量读数，已保留上次采样");}
     }
     private void sample(){
         Engine e=connected;
@@ -460,12 +533,13 @@ public final class OneClash extends Application {
                 d+=baseDown;u+=baseUp;
                 long elapsed=Math.max(1,now-lastSample);
                 rx=Math.max(0,d-down)*1000/elapsed;tx=Math.max(0,u-up)*1000/elapsed;
-                down=d;up=u;lastSample=now;
+                down=Math.max(d,down);up=Math.max(u,up);lastSample=now;
+                observeUsage(e,data);
                 flows=data.optJSONArray("connections");if(flows==null)flows=new JSONArray();
                 if(elapsed>4500){history.clear();rx=tx=0;}
                 history.addLast(new long[]{rx,tx});if(history.size()>60)history.removeFirst();
             }
-            tick();
+            flushUsage(false);tick();
         }catch(Exception ignored){
             if(connected==e&&readiness.failures==0)
                 readiness.next=Math.min(readiness.next,SystemClock.elapsedRealtime()+2000);

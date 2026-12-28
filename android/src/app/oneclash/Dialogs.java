@@ -150,6 +150,124 @@ final class Dialogs {
         });
         d.round(spinner,d.well,12,0);spinner.setSelection(Math.max(0,selected));return spinner;
     }
+    void usage(){usage(false,false,0);}
+    private void usage(boolean monthly,boolean applications,int page){
+        Usage ledger=app.usage;
+        if(ledger==null){a.notice("请等待本机统计就绪");return;}
+        java.time.LocalDate now=java.time.LocalDate.now();
+        Usage.Period period=ledger.read(now,monthly);
+        Design d=a.ui;LinearLayout v=d.col();
+        d.put(v,d.segment(new String[]{"今日","本月"},monthly?1:0,n->usage(n==1,applications,0)),0);
+        if(ledger.unreadable())d.put(v,d.body("旧统计文件无法读取，已保留。当前仅显示临时数据，确认清零后可重新保存。",d.bad),8);
+        String local=monthly?now.toString().substring(0,7):now.toString();
+        d.put(v,d.body(local+"  ·  本地时间",d.muted),13);
+        d.put(v,d.header("合计  "+Benchmark.binary(period.total.sum())),2);
+        d.put(v,d.body("下载 "+Benchmark.binary(period.total.down)+"    上传 "+Benchmark.binary(period.total.up),d.accent),3);
+        d.put(v,d.body("仅统计此设备经 OneClash VPN 观测的流量。订阅额度和服务器账单请分别查看提供方数据。",d.sub),9);
+        d.put(v,d.segment(new String[]{"按节点","按应用"},applications?1:0,n->usage(monthly,n==1,0)),13);
+        if(applications)d.put(v,d.body("当前 VPN 无法可靠归属应用，全部列为未知。",d.sub),8);
+        else d.put(v,d.body("节点后附订阅标识。名称含网址等信息时用摘要代替。",d.sub),8);
+        List<Map.Entry<String,Usage.Amount>> rows=new ArrayList<>(period.nodes.entrySet());
+        rows.sort((l,r)->{int n=Long.compare(r.getValue().sum(),l.getValue().sum());return n!=0?n:l.getKey().compareTo(r.getKey());});
+        if(applications&&period.total.sum()>0)rows=Collections.singletonList(new AbstractMap.SimpleEntry<>(Usage.UNKNOWN,period.total));
+        if(rows.isEmpty())d.put(v,d.body("该时段还没有观测流量。",d.muted),12);
+        int end=Math.min(rows.size(),page+10);
+        for(int i=page;i<end;i++){
+            Map.Entry<String,Usage.Amount> row=rows.get(i);Usage.Amount b=row.getValue();
+            d.put(v,d.body(row.getKey(),d.ink),13);
+            d.put(v,d.body("↓ "+Benchmark.binary(b.down)+"   ↑ "+Benchmark.binary(b.up)+"  ·  "+
+                String.format(Locale.ROOT,"%.1f%%",100.0*b.sum()/Math.max(1,period.total.sum())),d.accent),2);
+        }
+        if(page>0||end<rows.size()){
+            LinearLayout nav=d.row();
+            if(page>0)d.stretch(nav,d.button("上一页",false,()->usage(monthly,applications,page-10)),44);
+            if(end<rows.size()){d.gap(nav,8);d.stretch(nav,d.button("下一页",false,()->usage(monthly,applications,end)),44);}
+            d.put(v,nav,12);
+        }
+        d.space(v,14);d.divider(v);
+        d.put(v,d.action("每月流量提醒","本机每月最多提醒一次",ledger.limit()==0?"关闭":ledger.limit()+" MiB",()->{
+            LinearLayout panel=d.col();
+            d.put(panel,d.body("输入每月总量（MiB），0 为关闭。达到阈值后提醒一次，不会断开连接。",d.sub),0);
+            EditText setting=number(Long.toString(ledger.limit()));d.put(panel,setting,9);
+            dialog("每月流量提醒",panel,"保存",()->{
+                try{
+                    long threshold=Long.parseLong(setting.getText().toString());
+                    if(threshold>Usage.MAX)throw new NumberFormatException();
+                    if(app.task("正在保存提醒",()->app.configureUsage(threshold,false),threshold==0?"已关闭提醒":"已保存提醒"))dismiss();
+                }catch(NumberFormatException invalid){a.notice("请输入 0 至 10,485,760 之间的整数");}
+            });
+        }),0);
+        d.put(v,d.body("只在本机加密保存最近 64 个有流量的日期。通常每 30 秒写入一次，异常退出可能丢失尾差。",d.muted),3);
+        d.put(v,d.button("清零本机统计",false,()->confirm("确认清零","将清除所有日期的流量和提醒记录。订阅、连接与提醒上限保持不变。","清零",
+            ()->app.task("正在清零",()->app.configureUsage(ledger.limit(),true),"已清零本机统计"))),12);
+        dialog("流量统计",v,null,null);
+    }
+    private EditText number(String value){
+        EditText box=a.ui.input("MiB",value,false);box.setInputType(InputType.TYPE_CLASS_NUMBER);
+        box.setFilters(new InputFilter[]{new InputFilter.LengthFilter(8)});
+        box.setSelectAllOnFocus(true);return box;
+    }
+    private static long limit(EditText input,int max){
+        try{
+            long n=Long.parseLong(input.getText().toString());
+            if(n>=1&&n<=max)return n;
+        }catch(NumberFormatException ignored){}
+        return 0;
+    }
+    void benchmark(Profile profile,List<String> names,boolean download){
+        Design d=a.ui;LinearLayout v=d.col();
+        String target=app.state.test;
+        d.put(v,d.body(names.size()==1?names.get(0):"当前筛选中的 "+names.size()+" 个节点，最多同时测 2 个",d.ink),0);
+        TextView estimate=d.body("",d.accent);d.put(v,estimate,7);
+        d.put(v,d.body("移动网络可能产生额外费用。预算只计下载正文，另有探测、协议、重传和缓冲开销。可随时停止。",d.bad),7);
+        LinearLayout limits=d.row(),left=d.stretch(limits,d.col(),WRAP);
+        d.gap(limits,10);LinearLayout right=d.stretch(limits,d.col(),WRAP);
+        EditText cap=number("5"),batch=number(names.size()==1?"5":"20");
+        d.put(left,d.body("单节点 1–32 MiB",d.sub),0);d.put(left,cap,4);
+        d.put(right,d.body("全批 1–128 MiB",d.sub),0);d.put(right,batch,4);
+        d.put(v,limits,14);
+        TextWatcher watch=new TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){}
+            public void afterTextChanged(Editable text){
+                long node=limit(cap,32),pool=limit(batch,128);
+                estimate.setText(node*pool>0?names.size()+" 项  ·  预计最多 "+Math.min(pool,node*names.size())+
+                    " MiB\n中止时未计的在途正文最多 "+Math.min(pool,node*Math.min(names.size(),2))+" MiB":"请填写范围内的整数");
+            }
+        };
+        cap.addTextChangedListener(watch);batch.addTextChangedListener(watch);watch.afterTextChanged(null);
+        d.put(v,d.body("下载文件地址",d.sub),13);
+        EditText file=d.input("HTTPS 文件地址",Benchmark.FILE,false);d.put(v,file,5);
+        if(!download)d.put(v,d.body("空闲和负载时使用同一地址，各最多 3 次 HTTP 探测。\n"+target,d.sub),9);
+        d.put(v,d.body("独立测速，不切换当前节点。预算用完后跳过剩余节点。",d.sub),9);
+        dialog(download?"单节点下载测速":"综合测速",v,"开始测速",()->{
+            try{
+                Benchmark plan=new Benchmark(names,file.getText().toString().trim(),target,
+                    limit(cap,32)*Benchmark.MIB,limit(batch,128)*Benchmark.MIB,6000,download);
+                app.benchmark(profile,plan);dismiss();
+            }catch(Exception e){a.notice(problem(e));}
+        });
+    }
+    void report(Benchmark.Report result,int offset){
+        Design d=a.ui;LinearLayout v=d.col();
+        d.put(v,d.body(result.summary(),d.accent),0);
+        if(!result.plan.download)d.put(v,d.body("响应取中位数。波动取连续成功样本相邻绝对差的中位数。两组各至少 2 个有效样本才计算差值。",d.sub),7);
+        d.put(v,d.body("不足 128 KiB 或 250 ms 时不估算速率。用量只含下载正文。",d.sub),6);
+        int stop=Math.min(result.rows.size(),offset+12);
+        for(int i=offset;i<stop;i++){
+            JSONObject row=result.rows.get(i);d.space(v,13);d.divider(v);
+            d.put(v,d.body(row.optString("Name"),d.ink),12);
+            d.put(v,d.body(Benchmark.rate(row),"ok".equals(row.optString("Status"))?d.accent:d.bad),4);
+            d.put(v,d.body(Benchmark.detail(row,result.plan.download),d.sub),5);
+        }
+        if(offset>0||stop<result.rows.size()){
+            LinearLayout nav=d.row();
+            if(offset>0)d.stretch(nav,d.button("上一页",false,()->report(result,offset-12)),44);
+            if(stop<result.rows.size()){d.gap(nav,8);d.stretch(nav,d.button("下一页",false,()->report(result,stop)),44);}
+            d.put(v,nav,13);
+        }
+        dialog(result.plan.download?"下载结果":"综合测速结果",v,null,null);
+    }
     void testUrl(){
         Design d=a.ui;LinearLayout v=d.col();
         EditText link=d.input("HTTPS 地址",app.state.test,false);d.put(v,link,0);

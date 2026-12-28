@@ -310,6 +310,7 @@ internal sealed partial class Client
             var down=Math.Max(0,snapshot.Down-Traffic.Down)/seconds;var up=Math.Max(0,snapshot.Up-Traffic.Up)/seconds;
             if(seconds>20){down=up=0;}
             _lastStats=now;Traffic=snapshot;
+            ObserveUsage(session,snapshot,now);
             History.Add(new(down,up,now));
             while(History.Count>905) History.RemoveAt(0);
             if(now-_lastCatalog>TimeSpan.FromSeconds(session.CompactDirectory?5:20))
@@ -325,6 +326,7 @@ internal sealed partial class Client
                 }
             }
             if(!_stopping)Tick?.Invoke();
+            await FlushUsage(false);
         }
         catch(Exception e) when(e is OperationCanceledException or ObjectDisposedException or HttpRequestException or UserError or IOException or JsonException)
         {

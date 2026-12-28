@@ -32,7 +32,8 @@ JNIEXPORT jint JNICALL Java_app_oneclash_Native_start(JNIEnv *env, jclass clazz,
     snprintf(tmpvar, sizeof tmpvar, "TMPDIR=%s", dir);
     char *args[] = { (char *)bin, "-d", (char *)dir, "-f", "-", validate ? "-t" : NULL, NULL };
     char *vars[] = { homevar, tmpvar, "PATH=/system/bin", "ANDROID_ROOT=/system", "ANDROID_DATA=/data",
-                     "GOMAXPROCS=3", "GOMEMLIMIT=96MiB", "DISABLE_OVERRIDE_ANDROID_VPN=true", NULL };
+                     "GOMAXPROCS=3", "GOMEMLIMIT=96MiB", "DISABLE_OVERRIDE_ANDROID_VPN=true",
+                     tun < 0 && !validate ? "ONECLASH_PROBE=1" : "ONECLASH_PROBE=0", NULL };
     pid_t owner = getpid();
     pid_t pid = fork();
     if (pid == 0) {

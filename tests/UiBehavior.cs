@@ -118,6 +118,12 @@ internal static partial class Program
             "web import previews the origin without revealing the subscription path");
         Press("取消");Layout();
         Expect(client.State.Profiles.Count==0,"rejecting a web import leaves the vault untouched");
+        Press("流量统计");Layout();
+        Expect(Has("今日")&&Has("本月")&&Has("按节点")&&Has("按应用")&&Has("清零"),"local usage and controls remain accessible before connecting");
+        Press("按应用");Layout();Capture("41-usage");
+        Expect(Texts().Any(t=>t.Text.Contains("未知"))&&Has("保存提醒"),"application attribution limitation and opt-in local reminder");
+        Press("清零");Layout();Press("取消");Layout();
+        Expect(client.Usage.LimitMiB==0,"cancelling reset keeps reminders disabled");
         Expect(Has("本次总流量")&&Has("实时流量"),"session consumption lives with the live traffic chart");
         Expect(Has("接入方式")&&Has("本地端口")&&!Has("开机启动")&&!Has("开机自启"),"home keeps access and startup controls separate");
         async Task SetTransport(string label,Transport value)
@@ -244,6 +250,15 @@ internal static partial class Program
             client.Catalog.CurrentNode(Routing.Rule)=="回环测试 B","loaded test shows samples without changing selected node");
         Capture("38-compared");
         s.HandleKey(new(Key.Escape));Layout();
+        Press("综合测速");Layout();
+        Expect(Has("单节点上限")&&Has("全批共享上限")&&Texts().Any(t=>t.Text.Contains("2 个节点")&&t.Text.Contains("10 MiB")),
+            "the benchmark requires explicit confirmation after showing quantity and both payload limits");
+        Children<TextBox>(visual).Single(x=>Visible(x)&&x.Text==DownloadTest.DefaultAddress).Text="http://measurement.invalid/paced-payload";
+        Capture("39-benchmark");
+        Press("开始测试");await Until(()=>Has("综合测速结果"));
+        Expect(Texts().Count(t=>t.Text.Contains("Mbps")&&t.Text.Contains("MiB/s"))==2&&Texts().Any(t=>t.Text.Contains("HTTP 成功 6/6"))&&
+            client.Catalog.CurrentNode(Routing.Rule)=="回环测试 B","batch benchmark reports both rates and sample counts without switching");
+        Capture("40-results");s.HandleKey(new(Key.Escape));Layout();
         Press("批量测速");await Until(()=>!client.Testing&&client.Tested==2);
         Expect(client.Latencies.Count==2&&client.Latencies.Values.All(v=>v>0),"batch test action contacts both local upstreams");
         Expect(client.Probing&&!linking&&s.Status==LinkState.Idle&&NativeWindowPixels(s,0).SequenceEqual(idleSmall),

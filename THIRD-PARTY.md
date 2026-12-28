@@ -2,7 +2,7 @@
 
 ## Mihomo v1.19.36
 
-OneClash 1.3.7 在 Windows 和 Android 上均从 MetaCubeX 的 v1.19.36 源码构建随附内核，标识为 `OneClash-Route1`。Mihomo 作为独立子进程运行。OneClash 通过标准输入传递配置，使用回环地址的 [REST API](https://wiki.metacubex.one/api/) 管理进程。Windows 用户手动更新桌面内核时下载的是上游发布的版本，虚拟网卡服务仍使用随附版本。
+OneClash 1.4.0 在 Windows 和 Android 上均从 MetaCubeX 的 v1.19.36 源码构建随附内核，标识为 `OneClash-Route2`。Mihomo 作为独立子进程运行。OneClash 通过标准输入传递配置，使用回环地址的 [REST API](https://wiki.metacubex.one/api/) 管理进程。Windows 用户手动更新桌面内核时下载的是上游发布的版本，虚拟网卡服务仍使用随附版本。
 
 - [官方发布页](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.36) · [上游代码](https://github.com/MetaCubeX/mihomo/tree/v1.19.36) · [GPL 第 3 版全文](vendor/LICENSE-mihomo.txt)
 - 沿用 1.3.6 的未修改 [Mihomo 源码存档](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.6/mihomo-v1.19.36-source.zip)，依赖见其中的 `go.mod` 和 `go.sum`。也可从[上游下载](https://codeload.github.com/MetaCubeX/mihomo/zip/refs/tags/v1.19.36)。
@@ -10,7 +10,8 @@ OneClash 1.3.7 在 Windows 和 Android 上均从 MetaCubeX 的 v1.19.36 源码�
 
 ### 随附版本的修改
 
-- Route1 以来源区分集合成员。在每次建立连接时重新解析手选项，缺失时拒绝转发。通过受原控制器鉴权保护的选线接口返回精简目录、集合版本和配置代次，客户端恢复选择并确认本代配置后，才处理外部应用的全局和规则分流请求。内核用于拉取集合的内部连接仍可建立。未固定的自动策略继续由内核选择。
+- Route2 增加 [独立测速](tools/mihomo/measure.go)和[流量汇总](tools/mihomo/usage.go)。前者仅在独立探测子进程开启，复用同一出站适配器和全批预算。后者按连接绑定节点、集合与可识别进程，随内核统计快照返回累计字节。两者都使用鉴权控制器。
+- 沿用 Route1，以来源区分集合成员。在每次建立连接时重新解析手选项，缺失时拒绝转发。通过受原控制器鉴权保护的选线接口返回精简目录、集合版本和配置代次，客户端恢复选择并确认本代配置后，才处理外部应用的全局和规则分流请求。内核用于拉取集合的内部连接仍可建立。未固定的自动策略继续由内核选择。
 
 - `tunnel/tunnel.go` 对虚拟网卡及 SOCKS5 入口发往 Fake IP 的 UDP 443 数据报，在原有 NAT 键中加入虚拟目标地址。隔离不同地址的解析队列和回包映射。同一目标仍顺序发送，其他流量沿用原有逻辑。
 - Android 另在 `listener/sing_tun/server_android.go` 的 `buildAndroidRules` 增加条件判断。Android VpnService 已提供有效文件描述符且关闭内核自动路由时，由系统 VPN 负责应用排除和路由配置，跳过需要系统权限的包列表读取。
@@ -20,11 +21,11 @@ OneClash 1.3.7 在 Windows 和 Android 上均从 MetaCubeX 的 v1.19.36 源码�
 | 文件 | SHA-256 |
 | --- | --- |
 | 上游源码 ZIP | `fad45cd58fb5f1633daada332d7441a2f8235f7ae0183261ca80acadd2297f1c` |
-| Windows x64 内核 | `9cd008c148751087b333715a5bec77f81f46ef4f4f75e359b06f50fdbc9133ee` |
-| Windows ARM64 内核 | `4a6e290a78ea98bce693c942d96b436b3652ca45a8563a49ffd4efddb7ad0b74` |
-| Android arm64-v8a 内核 | `c98409b0c9abdac29b8ef4767a69e4a7655e9336c30753a7751f66b1e573c3ef` |
-| Android armeabi-v7a 内核 | `248cea5de320966cd0b8aa845b4ba503c230823eb583df280a5f6da828cabcd1` |
-| Android x86_64 内核 | `84ecefa3272441c05cecad3750843ac027c3b4f05c149856aa115304464571c8` |
+| Windows x64 内核 | `88d411f8d656a02978369d3b2d6be9642e272932ee7872a4ee82afdf8f343b87` |
+| Windows ARM64 内核 | `8793ea14507626c614ad975e226dc4a5544ae05c26a34dd6372a268f21aee66a` |
+| Android arm64-v8a 内核 | `f119843f3e40e81380dfaad3fa3a6ee02d8878c173b23731624d51b3ef357edb` |
+| Android armeabi-v7a 内核 | `adf86e505de7fbc935ff4eefd0efb1d2c3a35389e78b7f0549fcf68a1e16de20` |
+| Android x86_64 内核 | `47241ccdcc5dbf651e9f7e295e48dbe95f2546c739381068c4a26b90b27c4a52` |
 
 ## GeoIP、GeoSite 与 ASN 数据
 

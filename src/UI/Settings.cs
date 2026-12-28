@@ -190,7 +190,7 @@ internal sealed partial class MainShell
             host.Summary+"。"+(host.UpdateAvailable?"更新服务可在全局节点恢复前阻止意外直连，保留当前订阅和节点。":
             host.Disabled?"请检查系统限制，或点「修复」恢复按需启动。":
             !host.Supported?"请点「修复」更新服务。":
-            "已包含 UDP1 修复。服务按需启动，托盘退出时会请求结束空闲服务。");
+            "已包含集合选线保护和流量统计。服务按需启动，托盘退出时会请求结束空闲服务。");
         return Setting("虚拟网卡服务",tip,HStack(
             host.UpdateAvailable?Btn("更新服务",UpdateServiceDialog,"shield","soft"):
                 Btn(installed?"修复":"安装服务",()=>ServiceDialog(false),installed?null:"shield",installed?"outline":"soft"),
