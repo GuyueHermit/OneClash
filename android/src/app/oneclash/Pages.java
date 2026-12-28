@@ -76,7 +76,7 @@ final class Pages {
         if(!index.groups.contains(a.group))a.group=index.preferred(app.state.mode);
         group=index.nodes.get(a.group);
         LinearLayout bar=d.round(d.row(),d.card,13,d.line);d.pad(bar,13,0,12,0);
-        d.add(bar,d.symbol("nodes",d.accent),19,19);d.gap(bar,8);
+        d.add(bar,d.symbol("globe",d.accent),22,22);d.gap(bar,8);
         d.stretch(bar,d.label(group.name,15,d.ink,true),WRAP);
         d.add(bar,d.chip(group.manual?"手动选择":"订阅策略",d.accent,d.mint),WRAP,WRAP);d.gap(bar,6);d.add(bar,d.symbol("next",d.sub),16,16);
         d.add(root,d.click(bar,()->dialogs.pick("选择分组",index.groups,a.group,name->{
@@ -85,7 +85,7 @@ final class Pages {
         filter(tools,"搜索名称或协议",a.filter,s->{a.filter=s;a.offset=0;nodeList();});
         d.gap(tools,9);
         FrameLayout favorite=d.round(new FrameLayout(a),a.starred?d.mint:d.card,12,d.line);
-        favorite.addView(d.symbol(a.starred?"filled":"star",a.starred?d.accent:d.sub),new FrameLayout.LayoutParams(d.dp(21),d.dp(21),Gravity.CENTER));
+        favorite.addView(d.symbol(a.starred?"starred":"star",a.starred?d.accent:d.sub),new FrameLayout.LayoutParams(d.dp(21),d.dp(21),Gravity.CENTER));
         d.add(tools,d.click(favorite,()->{a.starred=!a.starred;a.offset=0;a.render(false);},"仅收藏"),46,46);
         d.put(root,tools,10);LinearLayout caption=d.row();
         count=d.stretch(caption,d.label("",12,d.sub,false),WRAP);
@@ -132,7 +132,7 @@ final class Pages {
                 }
                 boolean star=p.favorites.contains(name);
                 FrameLayout mark=new FrameLayout(a);
-                mark.addView(d.symbol(star?"filled":"star",star?d.accent:d.muted),new FrameLayout.LayoutParams(d.dp(18),d.dp(18),Gravity.CENTER));
+                mark.addView(d.symbol(star?"starred":"star",star?d.accent:d.muted),new FrameLayout.LayoutParams(d.dp(18),d.dp(18),Gravity.CENTER));
                 d.add(card,d.click(mark,()->app.task("正在保存收藏",()->app.favorite(name),""),"收藏 "+name),38,52);
                 d.click(card,()->{
                     if(group.manual)app.task("正在选择节点",()->app.choose(group.name,name),"已选择 "+name);
@@ -155,7 +155,7 @@ final class Pages {
         for(Profile p:app.state.profiles){
             boolean active=p.id.equals(app.state.activeId);
             LinearLayout item=d.panel(),head=d.row();
-            d.stretch(head,d.header(p.title),WRAP);d.gap(head,6);
+            d.stretch(head,d.caption(p.title,p.remote()?"bow":"journal"),WRAP);d.gap(head,6);
             if(active)d.add(head,d.chip("使用中",d.accent,d.mint),WRAP,WRAP);
             else d.add(head,d.button("使用",false,()->app.task("正在切换订阅",()->{app.use(p.id);a.group="";a.owner="";},"已切换订阅")),WRAP,38);
             d.put(item,head,0);
@@ -193,7 +193,7 @@ final class Pages {
         }
         d.put(root,info,0);
         if(!p.rules.isEmpty()){
-            d.put(root,d.header("自定义规则"),17);
+            d.put(root,d.caption("自定义规则","score"),17);
             for(int i=0;i<p.rules.size();i++){
                 int at=i;
                 LinearLayout v=d.panel();d.pad(v,13,1,12,1);
@@ -227,16 +227,16 @@ final class Pages {
     }
     private void settings(){
         Store.State s=app.state;
-        LinearLayout prefs=d.panel();d.put(prefs,d.header("外观"),0);
+        LinearLayout prefs=d.panel();d.put(prefs,d.caption("外观",d.dark?"moon":"sun"),0);
         String[] themes={"system","light","dark"};
         d.put(prefs,d.segment(new String[]{"跟随系统","浅色","深色"},Arrays.asList(themes).indexOf(s.theme),
             i->a.setPrefs(s.ipv6,themes[i],s.test)),13);
         d.put(root,prefs,0);
         LinearLayout network=d.panel();d.pad(network,16,4,16,4);
-        d.put(network,d.action("IPv6","更改后在下次连接生效",s.ipv6?"已开启":"已关闭",()->a.setPrefs(!s.ipv6,s.theme,s.test)),0);
-        d.divider(network);d.put(network,d.action("测速地址","单节点与批量测速共用",null,dialogs::testUrl),0);
-        d.divider(network);d.put(network,d.action("活动连接","查看流量与匹配规则",null,dialogs::flows),0);
-        d.divider(network);d.put(network,d.action("运行日志","仅记录本机操作和状态",null,dialogs::logs),0);
+        d.put(network,d.action("IPv6","更改后在下次连接生效",s.ipv6?"已开启":"已关闭",()->a.setPrefs(!s.ipv6,s.theme,s.test),"globe"),0);
+        d.divider(network);d.put(network,d.action("测速地址","单节点与批量测速共用",null,dialogs::testUrl,"gauge"),0);
+        d.divider(network);d.put(network,d.action("活动连接","查看流量与匹配规则",null,dialogs::flows,"mic"),0);
+        d.divider(network);d.put(network,d.action("运行日志","仅记录本机操作和状态",null,dialogs::logs,"journal"),0);
         d.put(root,network,14);
         LinearLayout about=d.panel();d.pad(about,16,5,16,6);
         d.put(about,d.action("检查软件更新","OneClash "+version(a)+"   ·   Android","检查",()->{
@@ -245,12 +245,12 @@ final class Pages {
                 if(!r.newer(app)){app.notice("已是最新版本 · "+r.version);return;}
                 app.main.post(()->{if(app.screen!=null)app.screen.checked(r);});
             },"");
-        }),0);
+        },"refresh"),0);
         if(app.available!=null&&app.packageFile!=null&&app.packageFile.isFile()){
-            d.divider(about);d.put(about,d.action("安装已下载的更新",null,app.available.version,a::install),0);
+            d.divider(about);d.put(about,d.action("安装已下载的更新",null,app.available.version,a::install,"download"),0);
         }
-        d.divider(about);d.put(about,d.action("开源组件","Mihomo "+CORE+"   ·   SnakeYAML 2.7",null,dialogs::licenses),0);
-        d.divider(about);d.put(about,d.action("使用帮助",null,null,dialogs::help),0);
+        d.divider(about);d.put(about,d.action("开源组件","Mihomo "+CORE+"   ·   SnakeYAML 2.7",null,dialogs::licenses,"score"),0);
+        d.divider(about);d.put(about,d.action("使用帮助",null,null,dialogs::help,"headset"),0);
         d.put(root,about,14);
     }
 }

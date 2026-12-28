@@ -6,7 +6,7 @@ OneClash 将 MetaCubeX 发布的原始内核压缩包嵌入桌面客户端。校
 
 - [官方发布页](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.36) · [Windows amd64-v1 原始压缩包](https://github.com/MetaCubeX/mihomo/releases/download/v1.19.36/mihomo-windows-amd64-v1-v1.19.36.zip)
 - [GPL 第 3 版全文](vendor/LICENSE-mihomo.txt) · [对应版本源码与构建文件](https://github.com/MetaCubeX/mihomo/tree/v1.19.36) · [官方源码存档](https://codeload.github.com/MetaCubeX/mihomo/zip/refs/tags/v1.19.36)
-- 发布目录提供同版本 [Mihomo 源码副本](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.0/mihomo-v1.19.36-source.zip)，依赖见其中的 `go.mod` 和 `go.sum`。单独下载 OneClash 客户端源码时可使用上面的官方存档。
+- 发布目录提供同版本 [Mihomo 源码副本](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.1/mihomo-v1.19.36-source.zip)，依赖见其中的 `go.mod` 和 `go.sum`。单独下载 OneClash 客户端源码时可使用上面的官方存档。
 
 | 文件 | SHA-256 |
 | --- | --- |
@@ -20,7 +20,7 @@ OneClash 将 MetaCubeX 发布的原始内核压缩包嵌入桌面客户端。校
 
 2026-12-28，OneClash 在 `listener/sing_tun/server_android.go` 的 `buildAndroidRules` 增加了条件判断。当 Android VpnService 已提供有效文件描述符且关闭内核自动路由时，由系统 VPN 负责应用排除和路由配置，跳过需要系统权限的包列表读取。该修改与 Mihomo 一样按 GPL 第 3 版分发。
 
-[完整适配与构建脚本](tools/Build-MobileEngine.ps1) 使用 Go 1.26.12、Android NDK r30、CGO、`with_gvisor` 和 Go overlay 生成三个架构的独立进程。原始源码保持不变。使用上表的源码压缩包和 [OneClash 对应版本源码](https://github.com/GuyueHermit/OneClash/tree/v1.2.0) 即可查看并重新构建。APK 内含 `LICENSE-mihomo.txt`。
+[完整适配与构建脚本](tools/Build-MobileEngine.ps1) 使用 Go 1.26.12、Android NDK r30、CGO、`with_gvisor` 和 Go overlay 生成三个架构的独立进程。原始源码保持不变。使用上表的源码压缩包和 [OneClash 对应版本源码](https://github.com/GuyueHermit/OneClash/tree/v1.2.1) 即可查看并重新构建。APK 内含 `LICENSE-mihomo.txt`。
 
 ## SnakeYAML 2.7
 

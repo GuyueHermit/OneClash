@@ -30,6 +30,14 @@ internal sealed class Breeze : FrameworkElement
         {
             d.DrawEllipse(null,wave,new(w*.74,h*.84),w*(.08+i*.082),h*(.127+i*.1));
         }
+        if(!Mini&&h>215)
+        {
+            d.PushTransform(new TranslateTransform(w*.46,h*.15));
+            d.PushTransform(new RotateTransform(-12));
+            d.PushOpacity(.82);d.DrawDrawing(Stamp("note"));d.Pop();d.Pop();d.Pop();
+            d.PushTransform(new TranslateTransform(w*.435,h*.26));
+            d.PushTransform(new ScaleTransform(.59,.59));d.DrawDrawing(Stamp("spark"));d.Pop();d.Pop();
+        }
         var art=Bitmap(Mini?"mascot.png":"breeze.png");
         if(Mini)
         {

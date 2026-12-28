@@ -6,16 +6,10 @@ internal sealed partial class MainShell
 {
     static FrameworkElement PowerCircle(Action click,string label,bool on,double size=84)
     {
-        var baseRing=Box(new Grid(),"Clear",size/2);
-        baseRing.Background=Tint("Track",on?.13:.095);
-        var halo=Box(new Grid(),"Clear",size/2).M(size*.067,size*.067,size*.067,size*.067);
-        halo.Background=Tint(Dark?"Canvas":"White",.76);
-        var power=Click(Icon("power",size*.42,"White",1.8).At(Horizontal.Center),click,"Power",radius:size/2,tip:label);
-        power.Width=power.Height=size*.76;power.VerticalAlignment=Vertical.Center;power.HorizontalAlignment=Horizontal.Center;
-        power.Effect=new System.Windows.Media.Effects.DropShadowEffect{Color=B("Solid").Color,BlurRadius=18,ShadowDepth=3,Opacity=.2};
-        var button=new Grid{Width=size,Height=size};
-        button.Children.Add(baseRing);button.Children.Add(halo);button.Children.Add(power);
-        return new Viewbox{Width=size,Height=size,Child=button};
+        var glyph=Icon("power",size*.44,"White",2.15).At(Horizontal.Center);
+        var power=Click(Painted(glyph,on?"powerOn":"powerOff"),click,radius:size/2,tip:label);
+        power.Width=power.Height=size;
+        return new Viewbox{Width=size,Height=size,Child=power};
     }
 
     static FrameworkElement NodeSymbol(string? name)
@@ -58,7 +52,6 @@ internal sealed partial class MainShell
         choose.Background=Tint("Card",.955);
         var add=Btn("添加订阅",()=>ProfileDialog(),"link","primary",45,13);
         var file=Btn("导入文件",PickLocal,"folder","white",45,13);
-        file.Background=Tint("Card",.94);
         var actions=Columns("* 10 *",add,null,file);
         var left=VStack(heroHeading,configured?choose.M(top:25):actions.M(top:22));
         left.At(Horizontal.Left);
@@ -77,7 +70,7 @@ internal sealed partial class MainShell
         var interval=Choice(new (string,int)[]{("最近 60 秒",60),("最近 5 分钟",300),("最近 15 分钟",900)},_interval,
             n=>{_interval=n;Page(false);},120);
         interval.Height=30;interval.BorderThickness=new(0);interval.Background=B("Clear");interval.Margin=new(0,0,-9,0);
-        var graphTitle=Columns("* auto",T("实时流量",16.6,"Ink",true),interval);
+        var graphTitle=Columns("* auto",Heading("实时流量","wave"),interval);
         FrameworkElement Metric(string label,string icon,string color,TextBlock number,TextBlock unit)
         {
             var value=new Viewbox{Stretch=Stretch.Uniform,StretchDirection=StretchDirection.DownOnly,
@@ -91,16 +84,16 @@ internal sealed partial class MainShell
         var modes=Segment(Modes,prefs.Mode,SelectMode,42);
         var access=AccessSwitch();
         var net=IBtn("adjust","网络设置",()=>SettingsTab("网络"),"Muted",27,17).M(right:-3);
-        var heading=Columns("* auto",T("接入方式",16.6,"Ink",true),net);
+        var heading=Columns("* auto",Heading("接入方式","plug"),net);
         var port=Click(Columns("auto * auto",Icon("terminal",16,"Muted").M(right:9),
             T("127.0.0.1:"+prefs.Port,13,"Sub"),Icon("copy",16,"Muted").M(left:6)),
             ()=>Copy("http://127.0.0.1:"+prefs.Port,"已复制 HTTP 代理地址"),height:31,padding:Pad(2),tip:"复制 HTTP 代理地址  ·  SOCKS5 也使用此端口");
         var stack=Rows("auto 1* auto 1.6* auto 1* auto 1.6* auto 0.8* auto",
-            T("代理模式",16.6,"Ink",true),null,modes,null,heading,null,access,null,Line(),null,port);
+            Heading("代理模式","deck"),null,modes,null,heading,null,access,null,Line(),null,port);
         var options=Card(stack,new Thickness(22,22,22,11),18);
         var lower=Columns("1.74* 18 1*",graph,null,options);
         var profile=T("",13.2,"Muted");
-        var openProfile=Click(Columns("auto *",Icon("link",17,"Muted").M(right:9),profile),()=>Go(Section.Profiles),tip:"查看订阅管理");
+        var openProfile=Click(Columns("auto *",Icon("link",20,"Muted").M(right:9),profile),()=>Go(Section.Profiles),tip:"查看订阅管理");
         var time=T("",12.8,"Muted");
         var footer=Columns("* auto auto",openProfile,Click(summary,()=>Go(Section.Flows),padding:Pad(7),tip:"查看活动连接"),time.M(left:12));
         var area=Rows("* 18 * 47",hero,null,lower,footer.M(3,10,3,0));

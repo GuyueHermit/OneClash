@@ -21,6 +21,45 @@ $build=Join-Path $ca ("output-"+[Guid]::NewGuid().ToString('N'))
 foreach ($dir in @($ca,$dest,$build,"$build\classes","$build\res\drawable-nodpi","$build\common","$build\dex")){
     [void][IO.Directory]::CreateDirectory($dir)
 }
+# Compile both variants so an app theme can override Android night mode.
+function Export-OneClashSketches([string]$Source,[string]$Build){
+    $sheet=([xml][IO.File]::ReadAllText($Source)).sketches
+    $cases=[Collections.Generic.List[string]]::new()
+    foreach($icon in $sheet.icon){
+        $name=$icon.GetAttribute('name')
+        if($name -cnotmatch '^[a-z][a-z0-9_]*$'){throw 'Bad drawing name'}
+        $cases.Add("            case ""$name"": return dark ? R.drawable.ink_night_$name : R.drawable.ink_day_$name;")
+        foreach($theme in 'day','night'){
+            $colors=@{}
+            foreach($ink in $sheet.color){$colors[$ink.GetAttribute('name')]=$ink.GetAttribute($theme)}
+            $layers=foreach($p in $icon.p){
+                $stroke=$p.GetAttribute('s')
+                if(!$stroke){$stroke='ink'}
+                $width=$p.GetAttribute('w')
+                if(!$width){$width='1.65'}
+                $fill=if($p.HasAttribute('f')){$colors[$p.GetAttribute('f')]}else{'#00000000'}
+                $pen=$colors[$stroke]
+                if(!$pen -or !$fill){throw "Unknown ink in $name"}
+                '<path android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="{0}" android:strokeColor="{1}" android:strokeWidth="{2}" android:pathData="{3}" />' -f $fill,$pen,$width,$p.GetAttribute('d')
+            }
+            $path=Join-Path $Build "res\drawable\ink_${theme}_$name.xml"
+            $head='<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">'
+            [IO.File]::WriteAllText($path,$head+($layers -join [char]10)+'</vector>')
+        }
+    }
+    [void][IO.Directory]::CreateDirectory("$Build\java\app\oneclash")
+    [IO.File]::WriteAllText("$Build\java\app\oneclash\Ink.java",@"
+package app.oneclash;
+final class Ink {
+    static int get(String name,boolean dark){
+        switch(name){
+$($cases -join [char]10)
+            default: return 0;
+        }
+    }
+}
+"@)
+}
 function Invoke-AndroidTool([string]$Tool,[string[]]$Arguments) {
     & $Tool @Arguments
     if($LASTEXITCODE -ne 0){throw "Android build failed at $([IO.Path]::GetFileName($Tool)), exit $LASTEXITCODE"}
@@ -72,6 +111,7 @@ if(!(Test-Path -LiteralPath $secret)){
 }
 try{
     Copy-Item -Path "$root\res\*" -Destination "$build\res" -Recurse -Force
+    Export-OneClashSketches "$project\assets\Sketches.xml" $build
     foreach($file in @('mark.png','breeze.png')){Copy-Item -LiteralPath "$project\assets\$file" -Destination "$build\res\drawable-nodpi"}
     foreach($file in @('update-key.txt','LICENSE-mihomo.txt','LICENSE-SnakeYAML.txt')){
         Copy-Item -LiteralPath "$project\vendor\$file" -Destination "$build\common"

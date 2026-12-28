@@ -191,8 +191,8 @@ internal sealed partial class MainShell : Window
         {
             bool active=_current==item.Key;
             string fg=active?"Accent":"Sub";
-            var btn=Click(HStack(Icon(item.Icon,19,fg,active?1.9:1.75).M(right:15),T(item.Label,15.2,fg,active)),
-                ()=>Go(item.Key),active?"Selected":"Clear",radius:12,height:46,padding:Pad(19)).M(0,0,0,7);
+            var row=HStack(Icon(item.Icon,25,fg).M(right:12),T(item.Label,15.2,fg,active)).M(left:15);
+            var btn=Click(active?Painted(row,"nav"):row,()=>Go(item.Key),radius:13,height:47).M(0,0,0,6);
             System.Windows.Automation.AutomationProperties.SetName(btn,item.Key switch{Section.Nodes=>"节点",Section.Profiles=>"订阅",_=>item.Label});
             if(NavigationHint(item.Key) is {Length:>0} hint)btn.ToolTip=item.Label+"   "+hint;
             return btn;
@@ -212,11 +212,11 @@ internal sealed partial class MainShell : Window
     {
         var h=T(Areas[(int)_current].Label,20,"Ink",true);
         h.FontWeight=FontWeights.Bold;
-        var title=Box(h,"Clear",0); DragArea(title);
-        var quick=IBtn("search","快捷操作",CommandPalette,iconSize:18);
+        var title=Box(HStack(Painted(h,"marker"),Sticker("spark",17).M(8,0,0,5)),"Clear",0); DragArea(title);
+        var quick=IBtn("search","快捷操作",CommandPalette,iconSize:20);
         quick.ToolTip=WithHint("快捷操作",ShortcutAction.Palette);
         var controls=HStack(quick.M(right:2),
-            IBtn(Dark?"sun":"moon",Dark?"切换浅色":"切换深色",()=>ChangeTheme(Dark?Appearance.Light:Appearance.Dark),iconSize:18),
+            IBtn(Dark?"sun":"moon",Dark?"切换浅色":"切换深色",()=>ChangeTheme(Dark?Appearance.Light:Appearance.Dark),iconSize:20),
             Line(true).M(11,8,11,8),
             IBtn("min","最小化",()=>WindowState=WindowState.Minimized,iconSize:16),
             IBtn(WindowState==WindowState.Maximized?"restore":"max","最大化 / 还原",Maximize,iconSize:16),

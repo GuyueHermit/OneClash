@@ -21,7 +21,7 @@ internal static partial class Ui
         ["connections"]="M2,12H6.5L10,3.5 14.5,20.5 18,12 22,12",
         ["logs"]="M6,3H15L20,8V19Q20,21 18,21H6Q4,21 4,19V5Q4,3 6,3Z M14,3V9H20 M8,12H16 M8,16H13",
         ["settings"]="M10 2.5H14L14.7 5.2 17.2 6.6 20 5.9 22 9.3 20 11V13L22 14.7 20 18.1 17.2 17.4 14.7 18.8 14 21.5H10L9.3 18.8 6.8 17.4 4 18.1 2 14.7 4 13V11L2 9.3 4 5.9 6.8 6.6 9.3 5.2Z M8.5,12A3.5,3.5 0 1 0 15.5,12A3.5,3.5 0 1 0 8.5,12",
-        ["power"]="M12,2V11.5 M6.1,5.8A8.7,8.7 0 1 0 17.9,5.8",
+        ["power"]="M12.2 2.4Q11.7 6.6 12 11.6 M6.1 5.6C.1 10.8 4.1 21.4 12.4 21.1C20.1 21 23.5 11.1 17.8 5.3",
         ["down"]="M12,3.5V20M5,13L12,20 19,13",
         ["up"]="M12,20V3.5M5,10.5L12,3.5 19,10.5",
         ["arrow"]="M3,12H20 M13,5L20,12 13,19",
@@ -37,7 +37,7 @@ internal static partial class Ui
         ["add"]="M12,4V20 M4,12H20",
         ["speed"]="M4.5,19A9.3,9.3 0 1 1 19.5,19 M6.5,19H17.5 M12,14L17.6,8.4 M10.5,14A1.5,1.5 0 1 0 13.5,14A1.5,1.5 0 1 0 10.5,14",
         ["spark"]="M12,2L14.8,9.2 22,12 14.8,14.8 12,22 9.2,14.8 2,12 9.2,9.2Z",
-        ["star"]="M12,2L15.2,8.5 22.2,9.5 17,14.4 18.3,21.4 12,18.1 5.7,21.4 7,14.4 1.8,9.5 8.8,8.5Z",
+        ["star"]="M10.6 3Q11.9 .7 13.5 3.4L16 8.1L21 8.8Q23.1 9.2 21.2 11.6L17.8 15.1L18.6 19.7Q19.1 22.2 16.6 21L12.1 18.7L7.5 21Q5 22.4 5.5 19.2L6.1 14.8L2.6 11.5Q.3 9 3.3 8.7L8.3 8.1Z",
         ["refresh"]="M20,4V10H14 M20,10A8.5,8.5 0 0 0 4.9,7 M4,20V14H10 M4,14A8.5,8.5 0 0 0 19.1,17",
         ["search"]="M3,10.5A7.5,7.5 0 1 0 18,10.5A7.5,7.5 0 1 0 3,10.5 M16,16L21,21",
         ["copy"]="M9,8H19Q21,8 21,10V19Q21,21 19,21H10Q8,21 8,19V10Q8,8 10,8Z M15,5Q15,3 13,3H5Q3,3 3,5V13Q3,15 5,15",
@@ -72,6 +72,14 @@ internal static partial class Ui
     static readonly Dictionary<string,Geometry> GlyphCache=[];
     public static Viewbox Icon(string name,double size=18,string color="Sub",double weight=1.8,bool fill=false)
     {
+        string? stamp=name switch {
+            "wave"=>"wave","house"=>"headset","nodes"=>"globe","link" or "subscriptions"=>"bow",
+            "connections"=>"mic","list"=>"score","prompt" or "logs"=>"journal","adjust"=>"mixer",
+            "refresh"=>"refresh","download"=>"download","copy"=>"copy","command"=>"keys",
+            "device"=>"plug","folder"=>"folder","moon"=>"moon","sun"=>"sun","search"=>"lens",
+            "shield"=>"shield","speed" when size>=16=>"gauge","star" when fill=>"starred",_=>null
+        };
+        if(stamp!=null)return Sticker(stamp,size);
         if(!GlyphCache.TryGetValue(name,out var geom))
         {
             geom=Geometry.Parse(Paths.GetValueOrDefault(name,Paths["info"]));geom.Freeze();GlyphCache[name]=geom;

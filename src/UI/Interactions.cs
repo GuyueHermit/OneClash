@@ -80,7 +80,12 @@ internal sealed partial class MainShell
         _dialog.Visibility=Visibility.Visible;
         _dialogDefault=submit;
         _onDismiss=closing;
-        var heading=Columns("* auto",T(title,18,"Ink",true),IBtn("close","关闭",Dismiss).M(right:-6));
+        var motif=!danger?title switch {
+            "添加订阅" or "编辑订阅"=>"bow","键盘快捷键"=>"keys","添加规则" or "编辑规则"=>"score",
+            "节点测速" or "下载测速"=>"gauge",_=>null
+        }:null;
+        var heading=Columns("auto * auto",motif==null?null:Sticker(motif,23).M(right:9),
+            T(title,18,"Ink",true),IBtn("close","关闭",Dismiss).M(right:-6));
         var top=VStack(heading,subtitle==null?null:P(subtitle,12.8,"Muted").M(top:5)).M(bottom:18);
         Grid? actions=null;
         if(submit!=null)

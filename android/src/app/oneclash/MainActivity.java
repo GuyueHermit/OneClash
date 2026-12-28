@@ -26,7 +26,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
     boolean wide,split;
     int page=0,width,bodyWidth;
     final String[] labels={"概览","节点","订阅","规则","设置"};
-    final String[] icons={"home","nodes","profiles","rules","settings"};
+    final String[] icons={"headset","globe","bow","score","mixer"};
     final String[] titles={"概览","代理节点","订阅管理","规则","设置"};
     final String[] modes={"rule","global","direct"};
     final String[] modeLabels={"规则","全局","直连"};
@@ -215,11 +215,15 @@ public final class MainActivity extends Activity implements OneClash.Events {
             item.setGravity(Gravity.CENTER);
             if(wide){
                 item.setGravity(Gravity.CENTER_VERTICAL);ui.pad(item,16,0,6,0);
-                ui.round(item,yes?ui.mint:Color.TRANSPARENT,12,0);ui.add(item,ui.symbol(icons[i],tint),20,20);ui.gap(item,14);
-                ui.add(item,ui.label(titles[i],15,tint,yes),WRAP,WRAP);ui.add(nav,item,MATCH,48,0,6);
+                if(yes)item.setBackground(new InkPaper(ui,InkPaper.NAV));
+                ui.add(item,ui.symbol(icons[i],tint),25,25);ui.gap(item,12);
+                ui.add(item,ui.label(titles[i],15,tint,yes),WRAP,WRAP);
+                if(yes){ui.stretch(item,new Space(this),1);ui.add(item,ui.symbol("spark",tint),15,15);ui.gap(item,4);}
+                ui.add(nav,item,MATCH,48,0,6);
             }else{
                 FrameLayout icon=ui.round(new FrameLayout(this),yes?ui.mint:Color.TRANSPARENT,15,0);
-                icon.addView(ui.symbol(icons[i],tint),new FrameLayout.LayoutParams(ui.dp(21),ui.dp(21),Gravity.CENTER));
+                if(yes)icon.setBackground(new InkPaper(ui,InkPaper.NAV));
+                icon.addView(ui.symbol(icons[i],tint),new FrameLayout.LayoutParams(ui.dp(24),ui.dp(24),Gravity.CENTER));
                 ui.add(item,icon,52,29);ui.add(item,ui.label(labels[i],11.5f,tint,yes),WRAP,20);ui.stretch(nav,item,54);
             }
             item.setSelected(yes);ui.click(item,()->go(pos),labels[i]);
@@ -233,11 +237,15 @@ public final class MainActivity extends Activity implements OneClash.Events {
     private LinearLayout header(){
         LinearLayout top=ui.row();ui.pad(top,wide?24:18,0,wide?18:12,0);
         if(!wide&&page==0)ui.add(top,brand(),WRAP,WRAP);
-        else ui.add(top,ui.label(titles[page],wide?22:21,ui.ink,true),WRAP,WRAP);
+        else {
+            TextView title=ui.label(titles[page],wide?22:21,ui.ink,true);
+            title.setBackground(new InkPaper(ui,InkPaper.MARK));ui.add(top,title,WRAP,WRAP);
+            ui.gap(top,7);ui.add(top,ui.symbol("spark",ui.accent),17,17);
+        }
         ui.stretch(top,new Space(this),1);
         if(page==0){
             FrameLayout button=new FrameLayout(this);
-            button.addView(ui.symbol("flows",ui.sub),new FrameLayout.LayoutParams(ui.dp(23),ui.dp(23),Gravity.CENTER));
+            button.addView(ui.symbol("mic",ui.sub),new FrameLayout.LayoutParams(ui.dp(23),ui.dp(23),Gravity.CENTER));
             ui.add(top,ui.click(button,dialogs::flows,"活动连接"),42,42);
             FrameLayout theme=new FrameLayout(this);
             theme.addView(ui.symbol(ui.dark?"sun":"moon",ui.sub),new FrameLayout.LayoutParams(ui.dp(21),ui.dp(21),Gravity.CENTER));
@@ -263,6 +271,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
             getWindow().getInsetsController().setSystemBarsAppearance(ui.dark?0:flags,flags);
         }else getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_STABLE|
             (ui.dark?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR));
+        if(Build.VERSION.SDK_INT<30)getWindow().setNavigationBarColor(ui.card);
         root.removeAllViews();root.setBackgroundColor(ui.bg);
         LinearLayout outer=ui.box(wide);root.addView(outer,new FrameLayout.LayoutParams(MATCH,MATCH));
         if(wide)ui.add(outer,navigation(),192,MATCH);

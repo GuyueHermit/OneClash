@@ -103,7 +103,7 @@ internal sealed partial class MainShell
                     Setting("软件更新","OneClash "+ClientUpdate.Label+" · GitHub 稳定版 · 下载前验证签名",Btn("检查软件更新",CheckClientUpdates,"download","primary")),
                     Setting("Mihomo  "+C.Package.Version,$"桌面内核 · Windows {ProductInfo.Platform} · SHA-256 文件校验",Btn("检查内核更新",CheckUpdates,"refresh")),
                     Setting("随附内核  "+ProductInfo.CoreVersion,"虚拟网卡服务固定使用此版本，随 OneClash 一同升级。",C.State.Upgrade==null?Badge("当前使用","Accent","Selected"):Btn("切回随附版",()=>Run(t=>C.SwitchCore(null,t),"正在切换内核","已切回随附版"))),
-                    Setting("运行诊断","检查端口、权限、内核完整性与当前配置。",Btn("运行检查",Diagnostics,"connections")),
+                    Setting("运行诊断","检查端口、权限、内核完整性与当前配置。",Btn("运行检查",Diagnostics,"wave")),
                     Setting("重启内核","重新加载当前配置，现有连接会断开。",Btn("重启",()=>{if(!C.Connected){Notify("当前尚未连接");return;}Run(C.Restart,"正在重启内核","内核已重新启动");},"power"))));
                 Add(PanelCard(
                     Setting("订阅与配置备份","含收藏、节点选择和规则，仅能在本机同一 Windows 账户恢复。",HStack(

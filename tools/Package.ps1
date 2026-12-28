@@ -14,7 +14,7 @@ if ($SourceArchive) {
     $name = "OneClash-$version-source.zip"
     $archive = Join-Path $output $name
     $temp = $archive + '.' + [Guid]::NewGuid().ToString('N') + '.part'
-    $entries = @('README.md','THIRD-PARTY.md','.gitignore','global.json','assets/mark.png','assets/OneClash.ico','assets/breeze.png','assets/mascot.png')
+    $entries = @('README.md','THIRD-PARTY.md','.gitignore','global.json','assets/Sketches.xml','assets/mark.png','assets/OneClash.ico','assets/breeze.png','assets/mascot.png')
     $entries += 'vendor/update-key.txt','tests/OneVPN.example.yaml'
     foreach ($folder in @('src','tests','tools','vendor','android','docs')) {
         if (!(Test-Path -LiteralPath (Join-Path $project $folder))) { continue }
@@ -22,7 +22,7 @@ if ($SourceArchive) {
             $entry = [IO.Path]::GetRelativePath($project,$file.FullName).Replace('\','/')
             if ($entry -match '/(bin|obj)/') { continue }
             if ($entry -match '^(android|tests/mobile)/.+\.(c|java|xml)$' -or
-                $entry -match '^docs/(desktop|phone|tablet|nodes)\.png$' -or
+                $entry -match '^docs/(desktop|phone|tablet|nodes|tray)\.png$' -or
                 $entry -match '^(src|tests|tools)/.+(\.cs|\.csproj|\.xaml|\.ps1|\.manifest|\.lock\.json)$' -or
                 $entry -match '^vendor/(LICENSE|NOTICES)-[^/]+\.txt$') { $entries += $entry }
         }

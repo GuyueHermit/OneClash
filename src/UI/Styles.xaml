@@ -26,9 +26,9 @@
                     <Grid SnapsToDevicePixels="True">
                         <Border x:Name="Shape" CornerRadius="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" Background="{TemplateBinding Background}"
                           BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"/>
-                        <Border x:Name="Over" Opacity="0" Background="{DynamicResource Over}" CornerRadius="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}"/>
                         <ContentPresenter x:Name="Content" Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                            VerticalAlignment="{TemplateBinding VerticalContentAlignment}" RecognizesAccessKey="False" TextElement.Foreground="{TemplateBinding Foreground}"/>
+                        <Border x:Name="Over" Opacity="0" IsHitTestVisible="False" Background="{DynamicResource Over}" CornerRadius="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}"/>
                     </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
@@ -87,12 +87,22 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="CheckBox">
-                    <Border x:Name="Track" Height="23" Width="41" CornerRadius="12" Background="{DynamicResource Switch}">
-                        <Ellipse x:Name="Knob" Fill="#FFFFFF" HorizontalAlignment="Left" Width="17" Height="17" Margin="3"/>
+                    <Border x:Name="Track" Height="24" Width="43" CornerRadius="12,11,12,11" Background="{DynamicResource Well}"
+                            BorderThickness="1.2" BorderBrush="{DynamicResource Muted}">
+                        <Grid>
+                            <Path Data="M29,11 Q31,10.4 34,11" StrokeThickness="1.6" Stroke="{DynamicResource Muted}" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                            <Path x:Name="Tick" Visibility="Hidden" Data="M5,11 Q7.3,12.8 9.1,15 L15.5,7.5"
+                                  Stroke="#FFFFFF" StrokeThickness="2" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                            <Ellipse x:Name="Knob" Fill="#FFFFFF" Stroke="{DynamicResource Muted}" StrokeThickness="1.15"
+                                     HorizontalAlignment="Left" Width="17" Height="17" Margin="2.5,0"/>
+                        </Grid>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsChecked" Value="True">
                             <Setter TargetName="Track" Property="Background" Value="{DynamicResource Track}"/>
+                            <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                            <Setter TargetName="Tick" Property="Visibility" Value="Visible"/>
+                            <Setter TargetName="Knob" Property="Stroke" Value="{DynamicResource Accent}"/>
                             <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4"/></Trigger>

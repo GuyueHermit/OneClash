@@ -82,9 +82,34 @@ final class Design {
     TextView chip(String text,int fg,int fill){
         TextView l=round(label(text,12,fg,true),fill,9,0);l.setGravity(Gravity.CENTER);pad(l,9,4,9,4);return l;
     }
+    Drawable drawing(String name,int size){
+        int id=Ink.get(name,dark);
+        if(id==0)return null;
+        Drawable drawable=c.getDrawable(id).mutate();
+        drawable.setBounds(0,0,dp(size),dp(size));return drawable;
+    }
+    TextView caption(String text,String art){
+        TextView label=header(text);label.setCompoundDrawablePadding(dp(7));
+        label.setCompoundDrawables(drawing(art,21),null,null,null);return label;
+    }
     TextView button(String text,boolean primary,Runnable go){
-        TextView v=round(label(text,14,primary?white:accent,true),primary?solid:mint,12,0);
-        v.setGravity(Gravity.CENTER);pad(v,12,0,12,0);v.setMinHeight(dp(44));return click(v,go,text);
+        String icon=null;
+        switch(text){
+            case "＋ 添加订阅":case "添加订阅":icon="bow";break;
+            case "＋ 添加规则":icon="score";break;
+            case "导入文件":case "从文件导入":icon="folder";break;
+            case "批量测速":icon="gauge";break;
+        }
+        String label=text.replace("＋ ","");
+        TextView v=label(label,14,primary?white:accent,true);
+        v.setBackground(new InkPaper(this,primary?InkPaper.PRIMARY:icon!=null?InkPaper.PAPER:InkPaper.TINT));
+        v.setGravity(Gravity.CENTER);pad(v,icon!=null?14:12,0,icon!=null?10:12,primary?1:0);v.setMinHeight(dp(44));
+        if(icon!=null){
+            v.setCompoundDrawablePadding(dp(5));v.setCompoundDrawables(drawing(icon,18),null,null,null);
+            v.setAutoSizeTextTypeUniformWithConfiguration(10,14,1,TypedValue.COMPLEX_UNIT_SP);
+            v.setMinWidth(dp(112));
+        }
+        return click(v,go,label);
     }
     EditText input(String hint,String text,boolean multi){
         EditText e=new EditText(c);
@@ -104,13 +129,20 @@ final class Design {
             boolean yes=i==selected;int pos=i;
             TextView v=round(label(names[i],13.5f,yes?accent:sub,yes),yes?card:Color.TRANSPARENT,9,0);
             v.setGravity(Gravity.CENTER);v.setSelected(yes);
-            if(yes)v.setElevation(dp(1));
+            if(yes){v.setBackground(new InkPaper(this,InkPaper.TAB));pad(v,0,0,0,2);}
             stretch(strip,click(v,()->action.accept(pos),names[i]),37);
         }
         return strip;
     }
     LinearLayout action(String title,String detail,String end,Runnable run){
-        LinearLayout line=row();LinearLayout left=stretch(line,col(),WRAP);
+        return action(title,detail,end,run,null);
+    }
+    LinearLayout action(String title,String detail,String end,Runnable run,String art){
+        LinearLayout line=row();
+        if(art!=null&&c.bodyWidth>=312){
+            add(line,symbol(art,sub),22,22);gap(line,10);
+        }
+        LinearLayout left=stretch(line,col(),WRAP);
         put(left,label(title,14.5f,ink,true),0);
         if(detail!=null&&!detail.isEmpty())put(left,body(detail,muted),3);
         if(end!=null){gap(line,10);add(line,label(end,13,accent,true),WRAP,WRAP);}
@@ -120,42 +152,32 @@ final class Design {
     Symbol symbol(String name,int color){return new Symbol(name,color);}
     class Symbol extends View {
         final String name;final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        final Drawable stamp;
         Symbol(String key,int value){
             super(c);name=key;p.setColor(value);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1.7f);
             p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);
+            stamp=drawing(key,24);setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
         void path(Canvas x,float... xy){Path path=new Path();path.moveTo(xy[0],xy[1]);for(int i=2;i<xy.length;i+=2)path.lineTo(xy[i],xy[i+1]);x.drawPath(path,p);}
         protected void onDraw(Canvas x){
-            float s=Math.min(getWidth(),getHeight())/24f;
-            x.translate((getWidth()-24*s)/2,(getHeight()-24*s)/2);x.scale(s,s);
+            int size=Math.min(getWidth(),getHeight());x.translate((getWidth()-size)/2f,(getHeight()-size)/2f);
+            if(stamp!=null){stamp.setBounds(0,0,size,size);stamp.draw(x);return;}
+            x.scale(size/24f,size/24f);
             switch(name){
-                case "home":path(x,3,10,12,2.5f,21,10,21,21,15,21,15,14,9,14,9,21,3,21,3,10);break;
-                case "nodes":x.drawCircle(12,12,9.5f,p);x.drawOval(7.8f,2.5f,16.2f,21.5f,p);path(x,2.5f,12,21.5f,12);break;
-                case "profiles":
-                    x.rotate(-44,12,12);x.drawRoundRect(1,8,10.5f,16,4,4,p);x.drawRoundRect(13.5f,8,23,16,4,4,p);
-                    path(x,8,12,16,12);break;
-                case "rules":path(x,5,2.5f,19,2.5f,19,21.5f,5,21.5f,5,2.5f);path(x,9,8,15,8);path(x,9,12,15,12);path(x,9,16,12,16);break;
-                case "settings":
-                    path(x,3,7,7,7);path(x,11,7,21,7);path(x,3,17,13,17);path(x,17,17,21,17);
-                    x.drawRoundRect(7,4.5f,11,9.5f,1,1,p);x.drawRoundRect(13,14.5f,17,19.5f,1,1,p);break;
                 case "next":path(x,9,5,16,12,9,19);break;
                 case "add":path(x,12,4,12,20);path(x,4,12,20,12);break;
-                case "power":p.setStrokeWidth(2);x.drawArc(3,3.5f,21,21.5f,-48,276,false,p);path(x,12,1.8f,12,11);break;
+                case "power":p.setStrokeWidth(2.15f);x.drawArc(3,3.5f,21,21.5f,-48,276,false,p);path(x,12,2.2f,11.9f,11);break;
                 case "check":path(x,4,12,10,18,20,6);break;
                 case "refresh":x.drawArc(3,3,21,21,-165,139,false,p);x.drawArc(3,3,21,21,15,139,false,p);path(x,20,3,20,9,14,9);path(x,4,21,4,15,10,15);break;
-                case "flows":path(x,2,13,7,13,10,4,14,20,17,11,22,11);break;
                 case "down":case "up":
                     if(name.equals("up"))x.rotate(180,12,12);path(x,12,3,12,21);path(x,5,14,12,21,19,14);break;
-                case "star":case "filled":
-                    if(name.equals("filled"))p.setStyle(Paint.Style.FILL);
-                    path(x,12,2,15,8.5f,22,9.3f,16.8f,14.4f,18,21.5f,12,18,6,21.5f,7.2f,14.4f,2,9.3f,9,8.5f,12,2);break;
-                case "moon":Path m=new Path();m.moveTo(20,15);m.cubicTo(12,17,7,11,10,3);m.cubicTo(0,6,2,21,12,21);m.quadTo(18,21,20,15);x.drawPath(m,p);break;
-                case "sun":x.drawCircle(12,12,4,p);for(int i=0;i<8;i++){path(x,12,1.5f,12,4);x.rotate(45,12,12);}break;
+                case "star":path(x,12,2,15,8.5f,22,9.3f,16.8f,14.4f,18,21.5f,12,18,6,21.5f,7.2f,14.4f,2,9.3f,9,8.5f,12,2);break;
             }
         }
     }
     class Banner extends View {
         final Paint paint=new Paint(Paint.FILTER_BITMAP_FLAG|Paint.ANTI_ALIAS_FLAG);
+        final Drawable note=drawing("note",23),spark=drawing("spark",15);
         Banner(){super(c);}
         protected void onDraw(Canvas canvas){
             int w=getWidth(),h=getHeight();
@@ -171,6 +193,11 @@ final class Design {
             canvas.drawBitmap(art,null,new RectF(x,y,x+width,y+height),paint);
             paint.setShader(new LinearGradient(0,0,w*.67f,0,new int[]{left,left,(left&0xffffff)},new float[]{0,.42f,1},Shader.TileMode.CLAMP));
             canvas.drawRect(0,0,w*.67f,h,paint);paint.setShader(null);
+            if(w>=dp(530)){
+                int saved=canvas.save();canvas.translate(w*.46f,h*.14f);
+                canvas.rotate(-12);note.draw(canvas);canvas.translate(-dp(23),dp(26));spark.draw(canvas);
+                canvas.restoreToCount(saved);
+            }
         }
     }
     class Plot extends View {

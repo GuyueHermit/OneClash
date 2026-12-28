@@ -2,20 +2,22 @@
 
 中文代理客户端，支持 Windows 和 Android 手机、平板。基于 [Mihomo v1.19.36](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.36)。第一次打开时保持未连接，请添加自己的可信订阅。
 
-[下载 1.2.0](https://github.com/GuyueHermit/OneClash/releases/tag/v1.2.0) · [最新稳定版](https://github.com/GuyueHermit/OneClash/releases/latest) · [OneVPN 服务端](https://github.com/GuyueHermit/OneVPN) · [第三方组件及对应源码](THIRD-PARTY.md)
+[下载 1.2.1](https://github.com/GuyueHermit/OneClash/releases/tag/v1.2.1) · [最新稳定版](https://github.com/GuyueHermit/OneClash/releases/latest) · [OneVPN 服务端](https://github.com/GuyueHermit/OneVPN) · [第三方组件及对应源码](THIRD-PARTY.md)
 
 ![Windows 实时流量与接入方式](docs/desktop.png)
+
+1.2.1 为概览、订阅和活动连接画了耳麦、领结和话筒。两端从[同一份矢量线稿](assets/Sketches.xml)读取图标，分别适配浅色与深色背景。Windows 的[托盘快捷面板](docs/tray.png)也可直接切换节点、订阅和接入方式。
 
 ## 下载
 
 | 设备 | 选择一个文件 |
 | --- | --- |
-| Windows x64，Intel / AMD | [独立版，包含运行库](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.0/OneClash-1.2.0-win-x64-standalone.exe) · [轻量版，需要 .NET 10 桌面运行时](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.0/OneClash-1.2.0-win-x64.exe) |
-| Windows ARM64 | [独立版，包含运行库](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.0/OneClash-1.2.0-win-arm64-standalone.exe) |
-| Android 9 及以上，不确定处理器型号 | [通用 APK](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.0/OneClash-1.2.0-android-universal.apk) |
-| Android 分架构包 | [ARM64](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.0/OneClash-1.2.0-android-arm64-v8a.apk) · [ARMv7](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.0/OneClash-1.2.0-android-armeabi-v7a.apk) · [x86_64](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.0/OneClash-1.2.0-android-x86_64.apk) |
+| Windows x64，Intel / AMD | [独立版，包含运行库](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.1/OneClash-1.2.1-win-x64-standalone.exe) · [轻量版，需要 .NET 10 桌面运行时](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.1/OneClash-1.2.1-win-x64.exe) |
+| Windows ARM64 | [独立版，包含运行库](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.1/OneClash-1.2.1-win-arm64-standalone.exe) |
+| Android 9 及以上，不确定处理器型号 | [通用 APK](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.1/OneClash-1.2.1-android-universal.apk) |
+| Android 分架构包 | [ARM64](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.1/OneClash-1.2.1-android-arm64-v8a.apk) · [ARMv7](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.1/OneClash-1.2.1-android-armeabi-v7a.apk) · [x86_64](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.1/OneClash-1.2.1-android-x86_64.apk) |
 
-Windows 客户端为单文件，下载到固定的可写目录，直接双击运行。轻量版用 [x64 .NET 10 桌面运行时](https://dotnet.microsoft.com/zh-cn/download/dotnet/10.0)。发布的 EXE 未做 Authenticode 签名，下载后可用 `Get-FileHash` 对照 [SHA-256 清单](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.0/SHA256SUMS.txt)。安卓安装时请核对应用名称和来源，官方 APK 签名证书的 SHA-256 指纹为 `9b61162d659a3110f9039d02af8b30d345ee44719f9aad26b66bee0b5d928f5f`。
+Windows 客户端为单文件，下载到固定的可写目录，直接双击运行。轻量版用 [x64 .NET 10 桌面运行时](https://dotnet.microsoft.com/zh-cn/download/dotnet/10.0)。发布的 EXE 未做 Authenticode 签名，下载后可用 `Get-FileHash` 对照 [SHA-256 清单](https://github.com/GuyueHermit/OneClash/releases/download/v1.2.1/SHA256SUMS.txt)。安卓安装时请核对应用名称和来源，官方 APK 签名证书的 SHA-256 指纹为 `9b61162d659a3110f9039d02af8b30d345ee44719f9aad26b66bee0b5d928f5f`。
 
 ## 导入并连接
 
@@ -121,7 +123,7 @@ Windows 首次运行会为当前用户注册 `oneclash://install-config`。在�
 .\tools\Build-Android.ps1 -BootstrapSdk
 ```
 
-- 输出在 `artifacts\1.2.0`。Android 原生界面使用 Java，JNI 负责传递 VpnService 的文件描述符，Mihomo 作为子进程运行。开发版使用本地生成的测试签名，不能覆盖官方 APK。
+- 输出在 `artifacts\1.2.1`。Android 原生界面使用 Java，JNI 负责传递 VpnService 的文件描述符，Mihomo 作为子进程运行。开发版使用本地生成的测试签名，不能覆盖官方 APK。
 - `tools/Build-MobileEngine.ps1` 中的 Go overlay 是安卓内核相对上游的改动。详细来源、构建选项和许可见[第三方声明](THIRD-PARTY.md)。Windows 直接使用上游压缩包。
 - 发行方使用 `Build-Android.ps1 -Release` 和 `Release.ps1 -Notes '…'` 构建签名文件。私钥不在仓库或源码包中。分支若需独立发布，请替换更新仓库、验证公钥、应用标识和签名身份。
 - 桌面测试使用真实 Mihomo 和本机回环服务。WinINet 只读，代理写入使用测试替身。TUN 测试使用真实命名管道和回环代理替身，无需注册服务或更改操作系统路由。Windows ARM64 经过交叉构建与 PE 校验，尚未在 ARM 电脑上运行。

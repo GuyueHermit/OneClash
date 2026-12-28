@@ -153,13 +153,13 @@ internal static partial class Ui
     }
     public static Button Btn(string label,Action onClick,string? icon=null,string style="outline",double height=37,double inset=14)
     {
-        var (fg,bg,edge)=style switch {
-            "primary"=>("White","Solid",false), "soft"=>("Accent","Selected",false), "danger"=>("Bad","Rose",false),
-            "link"=>("Accent","Clear",false), "ghost"=>("Sub","Clear",false), "white"=>("Title","White",false),
-            _=>("Sub","Card",true)
+        var fg=style switch {
+            "primary"=>"White","soft" or "link"=>"Accent","danger"=>"Bad","white"=>"Ink",_=>"Sub"
         };
-        var row=HStack(icon==null?null:Icon(icon,16.5,fg,1.9).M(right:7),T(label,13.5,fg,true)).At(Horizontal.Center);
-        var b=Click(row,onClick,bg,edge?"Edge":null,10,height,Pad(inset));
+        bool painted=style is not ("ghost" or "link");
+        var row=HStack(icon==null?null:Icon(icon,painted?18:16.5,fg,1.9).M(right:7),T(label,13.5,fg,true)).At(Horizontal.Center);
+        var b=painted?Click(Painted(row,style,new Thickness(inset,0,inset,style=="primary"?1:0)),onClick,radius:12,height:height)
+            :Click(row,onClick,radius:10,height:height,padding:Pad(inset));
         AutomationProperties.SetName(b,label);
         return b;
     }
@@ -179,7 +179,7 @@ internal static partial class Ui
         {
             bool on=Equals(option.Key,current);
             var text=T(option.Label,13,on?"Accent":"Sub",on).At(Horizontal.Center);
-            var button=Click(text,()=>action(option.Key),on?"Card":"Clear",on?"Edge":null,8);
+            var button=Click(on?Painted(text.M(bottom:2),"tab"):text,()=>action(option.Key),radius:9);
             AutomationProperties.SetName(button,option.Label+(on?"，已选中":""));
             buttons.ColumnDefinitions.Add(new(){Width=new(1,GridUnitType.Star)});
             Grid.SetColumn(button,i++);buttons.Children.Add(button);

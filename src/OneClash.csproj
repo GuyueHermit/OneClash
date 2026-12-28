@@ -16,7 +16,7 @@
     <Company>OneClash</Company>
     <Product>OneClash</Product>
     <Description>OneClash · Mihomo 桌面客户端</Description>
-    <Version>1.2.0</Version>
+    <Version>1.2.1</Version>
     <!-- Rebuilding a source archive, including inside a different checkout,
          must not change the public version or embed a parent repository URL. -->
     <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
@@ -39,6 +39,7 @@
     <Resource Include="..\assets\mascot.png" Link="Art\mascot.png" />
     <EmbeddedResource Condition="'$(RuntimeIdentifier)' != 'win-arm64'" Include="..\vendor\mihomo.zip" LogicalName="OneClash.PackedCore" />
     <EmbeddedResource Condition="'$(RuntimeIdentifier)' == 'win-arm64'" Include="..\vendor\mihomo-arm64.zip" LogicalName="OneClash.PackedCore" />
+    <EmbeddedResource Include="..\assets\Sketches.xml" LogicalName="OneClash.Sketches" />
     <EmbeddedResource Include="..\vendor\update-key.txt" LogicalName="OneClash.UpdateKey" />
     <EmbeddedResource Include="..\vendor\LICENSE-mihomo.txt" LogicalName="OneClash.MihomoLicense" />
     <EmbeddedResource Include="..\vendor\LICENSE-YamlDotNet.txt" LogicalName="OneClash.YamlLicense" />

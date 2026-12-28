@@ -93,7 +93,7 @@ internal sealed partial class MainShell
         Button Entry(string text,string glyph,Action act,string? value=null,bool next=false,bool selected=false,string? hint=null)
         {
             string ink=selected?"Accent":"Ink";
-            var item=Columns("auto * auto auto",Icon(glyph,17.7,selected?"Accent":"Sub").M(right:12),T(text,13.7,ink,selected),
+            var item=Columns("auto * auto auto",Icon(glyph,21,selected?"Accent":"Sub",fill:glyph=="star").M(right:12),T(text,13.7,ink,selected),
                 value==null?null:T(value,12.6,"Muted").M(left:9),
                 selected?Icon("check",16,"Accent").M(left:8):next?Icon("chevron",14,"Muted").M(left:8):null);
             if(value!=null&&item.Children[2] is TextBlock val)val.MaxWidth=129;
@@ -154,7 +154,7 @@ internal sealed partial class MainShell
         var bottom=Columns("auto * auto auto",
             Click(HStack(new Image{Source=Bitmap("mark.png"),Width=22,Height=22}.M(right:8),T("OneClash",14.5,"Ink",true)),
                 ()=>Finish(BringBack),height:34,padding:Pad(7),tip:"打开 OneClash"),
-            null,IBtn("adjust","设置",()=>Finish(()=>{BringBack();Go(Section.Settings);}),iconSize:18),
+            null,IBtn("adjust","设置",()=>Finish(()=>{BringBack();Go(Section.Settings);}),iconSize:21),
             IBtn("exit","退出 OneClash",()=>Finish(Quit),"Bad",iconSize:18).M(left:4));
         var pane=Scroll(holder);pane.MaxHeight=292;
         var panel=Card(Rows("auto * auto auto",hero.M(bottom:12),pane,Line().M(8,6,8,6),bottom),new Thickness(11),19);

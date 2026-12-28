@@ -15,6 +15,9 @@ internal static partial class Program
     {
         using var identity=WindowsIdentity.GetCurrent();
         var sid=identity.User!;
+        Expect(TunService.CompatibleHost("1.1.0.0")&&TunService.CompatibleHost("1.2.0.0")&&
+            TunService.CompatibleHost(ProductInfo.Version+".0")&&!TunService.CompatibleHost("1.0.0.0")&&!TunService.CompatibleHost(null),
+            "the interface upgrade keeps compatible TUN services without reinstalling");
         Expect(TunService.AccountAllowed(sid)&&!TunService.AccountAllowed(new SecurityIdentifier(WellKnownSidType.WorldSid,null)),
             "installation accepts the user SID and rejects Everyone");
         var damage=new RawSecurityDescriptor("D:(A;;GA;;;SY)(A;;GA;;;BA)");

@@ -143,7 +143,7 @@ internal sealed partial class MainShell
             else QuickSelect(n);
         }
         var controls=VStack();
-        var fav=IBtn("star",star?"取消收藏":"收藏节点",()=>Run(_=>C.Star(n.Name)),star?"Warn":"Hint",27,15,star);
+        var fav=IBtn("star",star?"取消收藏":"收藏节点",()=>Run(_=>C.Star(n.Name)),star?"Warn":"Hint",27,17,star);
         var row=HStack();
         if(!n.BuiltIn&&!n.Group)row.Children.Add(IBtn("down","单节点下载测速",()=>DownloadDialog(n),size:27,iconSize:15));
         if(n.Group)row.Children.Add(IBtn("chevron","进入策略组",()=>{_group=n.Name;_filter="";_nodesPage=0;Page(false);},size:27,iconSize:14));

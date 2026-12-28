@@ -33,12 +33,9 @@ final class Home {
         d.pad(content,horizontal,8,horizontal,8);hero.addView(content,new FrameLayout.LayoutParams(MATCH,MATCH));
         LinearLayout info=d.row();
         boolean online=app.online();int diameter=large?80:a.width<355?49:57;
-        FrameLayout halo=d.round(new FrameLayout(a),d.color(0xc9f1ec,0x225c5b),50,0);
-        FrameLayout power=d.round(new FrameLayout(a),d.solid,50,d.color(0xf1fffd,0x396765));
-        int sz=d.dp(large?32:24);
-        power.addView(d.symbol("power",d.white),new FrameLayout.LayoutParams(sz,sz,Gravity.CENTER));
-        int circle=d.dp(diameter-(large?13:9));
-        halo.addView(power,new FrameLayout.LayoutParams(circle,circle,Gravity.CENTER));
+        FrameLayout halo=new FrameLayout(a);halo.setBackground(new InkPaper(d,InkPaper.POWER));
+        int sz=d.dp(diameter*.44f);
+        halo.addView(d.symbol("power",d.white),new FrameLayout.LayoutParams(sz,sz,Gravity.CENTER));
         d.add(info,d.click(halo,a::connect,app.service!=null&&app.service.alwaysOn()?"管理常开 VPN":online?"断开连接":"开始连接"),diameter,diameter);
         d.gap(info,large?17:10);
         LinearLayout state=d.col();
@@ -49,14 +46,14 @@ final class Home {
         if(profile==null){
             LinearLayout buttons=d.row();d.stretch(buttons,d.button("＋ 添加订阅",true,()->a.dialogs.addProfile(0)),45);
             d.gap(buttons,10);
-            TextView file=d.button("导入文件",false,a::pick);file.setBackground(d.shape(d.card,12,d.line));
+            TextView file=d.button("导入文件",false,a::pick);
             d.stretch(buttons,file,45);
             d.add(content,buttons,large?300:Math.min(a.bodyWidth-2*horizontal,239),WRAP);
         }else{
             LinearLayout node=d.round(d.row(),d.dark?0xef172c32:0xeeffffff,14,0);d.pad(node,13,0,10,0);
             String current=index==null?"":index.selected(app.state.mode);
             Config.Node n=index==null?null:index.nodes.get(current);
-            d.add(node,d.symbol("nodes",d.accent),20,20);d.gap(node,10);
+            d.add(node,d.symbol("globe",d.accent),23,23);d.gap(node,10);
             LinearLayout left=d.stretch(node,d.col(),WRAP);
             d.put(left,d.label(current.isEmpty()?"选择节点":current,large?16:14,d.ink,true),0);
             String kind=n==null?"":n.type.toUpperCase(java.util.Locale.ROOT)+"  ·  ";
@@ -76,7 +73,7 @@ final class Home {
             d.put(root,traffic(),margin);d.put(root,mode(),margin);
         }
         if(profile!=null){
-            LinearLayout active=d.row();d.pad(active,4,0,4,0);d.add(active,d.symbol("profiles",d.muted),17,17);d.gap(active,7);
+            LinearLayout active=d.row();d.pad(active,4,0,4,0);d.add(active,d.symbol("bow",d.muted),20,20);d.gap(active,7);
             d.stretch(active,d.label(profile.title+"  ·  "+(index==null?0:index.count)+" 个节点",12.5f,d.sub,false),WRAP);
             d.add(active,d.label(since(profile.refreshed),12,d.muted,false),WRAP,WRAP);
             d.add(root,d.click(active,()->a.go(2),"当前订阅"),MATCH,44,0,4);
@@ -84,7 +81,7 @@ final class Home {
     }
     private LinearLayout traffic(){
         LinearLayout graph=d.panel(),title=d.row();
-        d.stretch(title,d.header("实时流量"),WRAP);
+        d.stretch(title,d.caption("实时流量","wave"),WRAP);
         d.add(title,d.label("最近 60 秒",12,d.muted,false),WRAP,WRAP);d.put(graph,title,0);
         LinearLayout metrics=d.row();
         download=metric(metrics,"下载","down",d.accent);
@@ -108,14 +105,14 @@ final class Home {
     }
     private LinearLayout mode(){
         LinearLayout panel=d.panel();
-        d.put(panel,d.header("代理模式"),0);
+        d.put(panel,d.caption("代理模式","deck"),0);
         int choice=java.util.Arrays.asList(a.modes).indexOf(app.state.mode);
         d.put(panel,d.segment(a.modeLabels,choice,i->{
             if(i!=choice)app.task("正在切换模式",()->app.mode(a.modes[i]),"");
         }),a.split?20:12);
         if(a.split)d.add(panel,new Space(a),1,0,1,0);else d.space(panel,13);
         LinearLayout row=d.row();
-        d.add(row,d.symbol("flows",d.accent),19,19);d.gap(row,8);
+        d.add(row,d.symbol("mic",d.accent),21,21);d.gap(row,8);
         d.stretch(row,d.label("活动连接",14,d.ink,false),WRAP);
         connections=d.label("0",13,d.sub,false);
         d.add(row,connections,WRAP,WRAP);d.gap(row,7);d.add(row,d.symbol("next",d.muted),16,16);
