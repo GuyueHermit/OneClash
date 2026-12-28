@@ -14,7 +14,7 @@ final class LocalReport {
         boolean executable=new File(app.getApplicationInfo().nativeLibraryDir,"libmihomo.so").canExecute();
         out.append("\nMihomo    ").append(Util.CORE_BUILD).append(executable?"  ·  可执行":"  ·  请重新安装");
         Store.State state=app.state;
-        out.append("\n连接    ").append(app.online()?"已连接":app.service!=null?"状态切换中":"未连接");
+        out.append("\n连接    ").append(app.phase);
         out.append("  ·  ").append("global".equals(state.mode)?"全局":"direct".equals(state.mode)?"直连":"规则");
         NetworkPath network=NetworkPath.detect(app);
         Profile p=state.active();

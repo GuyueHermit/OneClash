@@ -18,8 +18,9 @@ final class Store {
     static final class State {
         final ArrayList<Profile> profiles=new ArrayList<>();
         String activeId="",mode="rule",test=TEST_URL,theme="system";
+        boolean reconnect=true;
         State(){}
-        State(State s){profiles.addAll(s.profiles);activeId=s.activeId;mode=s.mode;test=s.test;theme=s.theme;}
+        State(State s){reconnect=s.reconnect;profiles.addAll(s.profiles);activeId=s.activeId;mode=s.mode;test=s.test;theme=s.theme;}
         Profile profile(String id){for(Profile p:profiles)if(p.id.equals(id))return p;return null;}
         Profile active(){return profile(activeId);}
         void put(Profile p,boolean use){
@@ -30,7 +31,7 @@ final class Store {
         JSONObject json(){
             JSONArray list=new JSONArray();
             for(Profile p:profiles)list.put(p.encode());
-            return object("profiles",list,"active",activeId,"mode",mode,"test",test,"theme",theme);
+            return object("profiles",list,"active",activeId,"mode",mode,"test",test,"theme",theme,"reconnect",reconnect);
         }
     }
     private final Context context;
@@ -80,6 +81,7 @@ final class Store {
     synchronized State load()throws Exception{
         State state=new State();
         JSONObject data=open(file);if(data==null)return state;
+        state.reconnect=data.optBoolean("reconnect",true);
         state.mode=data.optString("mode","rule");state.activeId=data.optString("active");
         state.test=data.optString("test",TEST_URL);state.theme=data.optString("theme","system");
         JSONArray list=data.getJSONArray("profiles");

@@ -365,10 +365,10 @@ internal static partial class Program
         }
         Press("断开连接");await Until(()=>!client.Connected);
         Expect(LiveArt(LinkState.Idle),"the sidebar returns to E after disconnection");
-        Expect(s.Status==LinkState.Idle&&s.TaskbarItemInfo.Description.Contains("未连接")&&
+        Expect(s.Status==LinkState.Idle&&s.TaskbarItemInfo.Description.Contains("已断开")&&
             NativeWindowPixels(s,0).SequenceEqual(idleSmall)&&NativeWindowPixels(s,1).SequenceEqual(idleLarge),
             "disconnect restores both native window icons and removes old connection details");
-        Expect(testTray.Icon!=null&&testTray.Icon!=online&&testTray.Text=="OneClash · 未连接",
+        Expect(testTray.Icon!=null&&testTray.Icon!=online&&testTray.Text=="OneClash · 已断开",
             "disconnect switches tray art and clears the node and speed from the tooltip");
         Expect(fake.Read()==original&&WindowsIntegration.PortAvailable(port),"disconnect button releases listener");
         var hold=new TaskCompletionSource<ClientRelease>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -391,6 +391,14 @@ internal static partial class Program
         Expect(fake.Read()==original&&WindowsIntegration.PortAvailable(port),"background shortcut restores isolated test connection");
         s.Go(Section.Settings);Layout();
         Expect(Has("开机自启")&&Has("静默启动"),"startup controls live in general settings");
+        Expect(Has("普通恢复")&&Has("自动重连")&&Has("严格保护 · 保护不可用"),"recovery choices show the desktop boundary");
+        Press("保护范围");Layout();
+        Expect(Has("断线保护范围"),"transport-dependent protection guidance is reachable");
+        Capture("42-protection");Press("关闭");Layout();
+        Press("普通恢复");await Until(()=>!client.Prefs.Reconnect&&!client.Changing);
+        Expect(!vault.Load().Settings.Reconnect,"ordinary recovery persists without reconnecting");
+        Press("自动重连");await Until(()=>client.Prefs.Reconnect&&!client.Changing);
+        Expect(vault.Load().Settings.Reconnect&&!client.Connected,"automatic recovery does not start a stopped client");
         Press("快捷键");Press("录入 · 快捷操作");
         s.HandleKey(new(Key.V,ModifierKeys.Alt));Layout();
         Expect(Texts().Any(t=>t.Text.Contains("已用于")),"reject conflicts in shortcut recorder");

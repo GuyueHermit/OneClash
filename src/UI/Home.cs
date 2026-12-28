@@ -34,7 +34,7 @@ internal sealed partial class MainShell
     {
         var prefs=C.Prefs;
         bool connected=C.Connected,configured=C.Active!=null;
-        string state=C.Recovering?"正在重连":C.Connecting?"正在连接":connected?(prefs.Transport==Transport.Local?"本地代理已启动":"已连接"):"未连接";
+        string state=C.Recovering?"正在恢复":C.Connecting?"正在连接":connected?(prefs.Transport==Transport.Local?"本地代理已启动":"已连接"):C.IdleState;
         var status=T(state,state.Length>4?25:32,"Title",true);
         status.FontWeight=FontWeights.Bold;
         var elapsed=T("",13.8,"HeroSub");
@@ -137,7 +137,7 @@ internal sealed partial class MainShell
         string? lastNode=null;
         _tick=()=>
         {
-            elapsed.Text=C.Connecting?"正在准备"+Client.Describe(prefs.Transport):connected && C.StartedAt is {} t?"连接时长    "+Duration(DateTimeOffset.Now-t):
+            elapsed.Text=C.Recovering?"点击电源键停止重试":C.Connecting?"正在准备"+Client.Describe(prefs.Transport):connected && C.StartedAt is {} t?"连接时长    "+Duration(DateTimeOffset.Now-t):
                 configured?"点击电源键连接  ·  "+Client.Describe(prefs.Transport):"添加订阅或导入本地配置";
             var name=C.Catalog.CurrentNode(C.Prefs.Mode);
             if(lastNode!=name||nodePlace.Child==null)
@@ -150,7 +150,7 @@ internal sealed partial class MainShell
             picked.ToolTip=picked.Text;
             var node=C.Catalog.Nodes.GetValueOrDefault(name??"");
             var group=C.Catalog.PreferredGroup(C.Prefs.Mode);
-            nodeDetail.Text=held?"该组新连接已阻止":name=="DIRECT"?"不经代理":node==null?"前往节点列表":NodeType(node)+(group==null?"":"   ·   "+group);
+            nodeDetail.Text=held?"已阻止流量 · 仅此组新连接":name=="DIRECT"?"不经代理":node==null?"前往节点列表":NodeType(node)+(group==null?"":"   ·   "+group);
             var delay=name==null?null:C.Delay(name);
             rate.Text=delay.HasValue?Ping(delay):"";
             rate.Foreground=B(PingColor(delay));

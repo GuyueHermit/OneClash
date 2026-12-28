@@ -38,6 +38,9 @@ internal static partial class Program
         var v137=new TunService.HostStatus("1.3.7.0",4,false);
         Expect(v137.Supported&&v137.HasRouteGuard&&v137.HasUdpIsolation&&v137.Modern,
             "1.3.7 remains a compatible guarded host");
+        var v140=new TunService.HostStatus("1.4.0.0",4,false);
+        Expect(v140.Supported&&v140.HasRouteGuard&&v140.HasUdpIsolation&&v140.Modern&&v140.UpdateAvailable,
+            "1.4.0 remains compatible during the recovery upgrade");
         var latest=new TunService.HostStatus(ProductInfo.Version+".0",4,false);
         var unknown=new TunService.HostStatus("C:\\private-token",0,true);
         Expect(legacy.Supported&&legacy.LegacyGeo&&!legacy.Modern&&legacy.Summary=="服务 1.1.0 · 运行中"&&

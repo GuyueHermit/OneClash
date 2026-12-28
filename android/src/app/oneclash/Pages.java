@@ -298,6 +298,10 @@ final class Pages {
         d.put(network,d.action("网络协议","根据网络使用 IPv4 或 IPv6，保留所选节点","自动",null,"globe"),0);
         d.divider(network);d.put(network,d.action("测速地址","单节点与批量测速共用",null,dialogs::testUrl,"gauge"),0);
         d.divider(network);d.put(network,d.action("快捷开关","从系统快捷设置连接或断开",QuickTile.added(a)?"已添加":"添加",()->QuickTile.add(a),"headset"),0);
+        Tunnel owner=app.service;
+        String recovery=owner!=null&&owner.lockdown()?"系统已阻止绕过 VPN":owner!=null&&owner.alwaysOn()?
+            "系统常开 VPN":s.reconnect?"自动重连 · 系统保护设置":"普通恢复 · 系统保护设置";
+        d.divider(network);d.put(network,d.action("断线恢复与严格保护",recovery,null,dialogs::recovery,"power"),0);
         d.divider(network);d.put(network,d.action("流量统计","今日、本月与本机流量提醒",null,dialogs::usage,"wave"),0);
         d.divider(network);d.put(network,d.action("活动连接","查看流量与匹配规则",null,dialogs::flows,"mic"),0);
         d.divider(network);d.put(network,d.action("运行诊断","检查 VPN 授权与系统限制",null,dialogs::diagnostics,"gauge"),0);

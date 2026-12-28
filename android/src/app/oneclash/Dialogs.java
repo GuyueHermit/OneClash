@@ -286,13 +286,38 @@ final class Dialogs {
             dismiss();a.startActivity(intent);
         }catch(Exception e){a.notice("请在系统设置中手动查找此选项");}
     }
+    void recovery(){
+        Design d=a.ui;LinearLayout v=d.col();
+        Tunnel owner=app.service;
+        boolean always=owner!=null&&owner.alwaysOn(),strict=owner!=null&&owner.lockdown();
+        if(owner!=null&&owner.blocked()){
+            d.put(v,d.body("已阻止流量。内核未能恢复，VPN 设备仍保留。请检查订阅后重试。",d.sub),0);
+            d.put(v,d.button("重新连接",true,()->{dismiss();owner.retry();}),10);
+            if(!always)d.put(v,d.button("断开并恢复网络",false,()->{dismiss();owner.requestStop();}),10);
+        }
+        if(!always){
+            d.put(v,d.segment(new String[]{"普通恢复","自动重连"},app.state.reconnect?1:0,i->{
+                dismiss();app.task("正在保存设置",()->app.recovery(i==1),"");
+            }),8);
+            d.put(v,d.body("普通恢复会在内核异常后断开，等待你重新连接。自动重连最多尝试三次。主动断开会取消重试。",d.sub),12);
+        }else d.put(v,d.body("系统正在管理常开 VPN。要手动断开，请先在系统设置中退出常开。",d.sub),10);
+        d.divider(v);
+        String detail=strict?"系统已开启常开 VPN 和阻止绕过。":owner==null?
+            "保护不可用 · 当前未连接，无法核实系统状态。":"保护不可用 · 系统未开启阻止绕过。";
+        d.put(v,d.body(detail,d.ink),8);
+        d.put(v,d.body("严格保护由 Android 管理。受保护应用在 VPN 外的连接将被阻止。VPN 内明确的直连和局域网规则仍生效。OneClash 自身需在 VPN 外建立连接。",d.sub),10);
+        d.put(v,d.body("仅在 Android 16 模拟器核验。开启前先确认代理可用。若网络不可用，点下方入口，关闭「阻止未使用 VPN 的连接」和「始终开启」。",d.muted),10);
+        d.put(v,d.button(strict?"退出严格保护 · 打开系统设置":"打开系统 VPN 设置",false,
+            ()->system(android.provider.Settings.ACTION_VPN_SETTINGS,false)),14);
+        dialog("断线恢复与严格保护",v,null,null);
+    }
     void background(){
         Design d=a.ui;LinearLayout v=d.col();
         Tunnel service=app.service;
         boolean always=service!=null&&service.alwaysOn();
         android.os.PowerManager pm=a.getSystemService(android.os.PowerManager.class);
         boolean free=pm.isIgnoringBatteryOptimizations(a.getPackageName());
-        d.put(v,d.body("连接后会自动保持 VPN，锁屏、切换应用或划走主界面都不需要额外设置。如果系统回收进程，服务重建时会恢复连接。",d.sub),0);
+        d.put(v,d.body("连接后会自动保持 VPN，锁屏、切换应用或划走主界面都不需要额外设置。内核意外退出后是否重试取决于断线恢复设置。",d.sub),0);
         d.put(v,d.action("始终开启的 VPN",always?"系统正管理连接。如需断开，请先在系统设置中关闭常开。":"在系统 VPN 设置中点击 OneClash 旁的齿轮，可让系统在开机时启动 VPN。",
             always?"已开启":"设置",()->system(android.provider.Settings.ACTION_VPN_SETTINGS,false)),0);d.divider(v);
         d.put(v,d.action("电池优化","若锁屏后断线，可在系统设置中将 OneClash 设为不优化。",free?"已豁免":"查看",

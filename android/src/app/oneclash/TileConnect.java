@@ -11,18 +11,21 @@ import android.widget.Toast;
 public final class TileConnect extends Activity {
     @Override protected void onCreate(Bundle saved){
         super.onCreate(saved);
+        ticket=saved==null?getIntent().getLongExtra("ticket",0):saved.getLong("ticket");
         if(saved!=null&&saved.getBoolean("prompt")){prompt=true;return;}
         OneClash app=(OneClash)getApplication();
         if(app.loading)app.serial.execute(()->app.main.post(this::connect));else connect();
     }
     private boolean prompt;
+    private long ticket;
     @Override protected void onSaveInstanceState(Bundle state){
-        super.onSaveInstanceState(state);state.putBoolean("prompt",prompt);
+        super.onSaveInstanceState(state);state.putBoolean("prompt",prompt);state.putLong("ticket",ticket);
     }
     private void connect(){
         if(isFinishing()||isDestroyed())return;
         OneClash app=(OneClash)getApplication();
         try{
+            if(app.ticket()!=ticket){finish();return;}
             if(app.failed||app.state.active()==null){startActivity(new Intent(this,MainActivity.class));finish();return;}
             if(app.service==null){
                 Intent request=VpnService.prepare(this);
@@ -30,7 +33,7 @@ public final class TileConnect extends Activity {
                     if(prompt){finish();return;}
                     prompt=true;startActivityForResult(request,1);return;
                 }
-                startForegroundService(new Intent(this,Tunnel.class).setAction(Tunnel.START));
+                startForegroundService(Tunnel.connect(this,ticket));
             }
         }catch(RuntimeException e){Toast.makeText(this,"无法启动 VPN，请打开 OneClash 检查权限",Toast.LENGTH_SHORT).show();}
         finish();

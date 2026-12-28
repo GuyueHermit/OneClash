@@ -59,7 +59,7 @@ internal sealed partial class MainShell
             else if(_dialog.Visibility==Visibility.Visible)Dismiss();
             return;
         }
-        if(_operation!=null)return;
+        if(_operation!=null){if(action==ShortcutAction.Toggle&&C.CanStop)StopDuringOperation();return;}
         if(_dialog.Visibility==Visibility.Visible)
         {
             if(action!=ShortcutAction.Toggle)return;
@@ -109,6 +109,11 @@ internal sealed partial class MainShell
         if(_globalKeys?.IdOf(input)!=null)return true; // WM_HOTKEY owns this chord.
         if(_operation!=null)
         {
+            if(C.CanStop&&ShortcutMap.Resolve(C.State.Shortcuts,input,_current)==ShortcutAction.Toggle)
+            {
+                if(!repeat)StopDuringOperation();
+                return true;
+            }
             if(!CancelKey(input))return false;
             _operation.Cancel();return true;
         }

@@ -13,6 +13,9 @@ internal sealed partial class Client : IAsyncDisposable
     public IEngineSession? Runtime {get;private set;}
     public bool Connected=>Runtime is {Probe:false,Alive:true};
     public bool Connecting {get;private set;}
+    bool _changingConnection;
+    public bool CanStop=>Connecting||Recovering||Runtime is {Probe:false}||_changingConnection;
+    public string IdleState {get;private set;}="未连接";
     internal string? LastTunnelIssue {get;private set;}
     public bool Probing=>Runtime is {Probe:true,Alive:true};
     public DateTimeOffset? StartedAt {get;private set;}
@@ -48,8 +51,13 @@ internal sealed partial class Client : IAsyncDisposable
     DateTimeOffset _probeUsed,_lastStats,_lastCatalog,_lastProxyCheck;
     int _revision;
     CancellationTokenSource? _test;
-    int _failures,_stopIntent;
-    CancellationTokenSource? _recovery;
+    int _failures,_stopIntent,_executingIntent;
+    volatile CancellationTokenSource? _recovery,_starting;
+    bool StopRequested=>_stopping||_executingIntent!=Volatile.Read(ref _stopIntent);
+    static void Interrupt(CancellationTokenSource? task)
+    {
+        try{task?.Cancel();}catch(ObjectDisposedException){/* already finished */}
+    }
     public bool Recovering=>_recovery!=null;
     bool _stopping, _polling, _maintaining;
     public Client(Vault vault,IProxyBackend? backend=null,TunnelLauncher? tunnel=null)
@@ -101,11 +109,16 @@ internal sealed partial class Client : IAsyncDisposable
 
     async Task Exclusive(Func<CancellationToken,Task> action,CancellationToken token=default)
     {
+        // Capture before queueing. A disconnect can overtake a queued start,
+        // a settings rollback or a service update waiting for confirmation.
+        int intent=Volatile.Read(ref _stopIntent);
         using var source=CancellationTokenSource.CreateLinkedTokenSource(token,_close.Token);
         await _gate.WaitAsync(source.Token);
+        _executingIntent=intent;
+        _changingConnection=Runtime is {Probe:false};
         Interlocked.Increment(ref _revision);
         try { await action(source.Token); }
-        finally { _gate.Release(); if(!_stopping)Changed?.Invoke(); }
+        finally { _changingConnection=false;_gate.Release(); if(!_stopping)Changed?.Invoke(); }
     }
     async Task Save(ClientState next,bool forget=false)
     {
@@ -123,11 +136,15 @@ internal sealed partial class Client : IAsyncDisposable
     {
         // A measurement-only core must never make the desktop look connected.
         if(probe){await OpenCore(p,settings,true,ct);return;}
-        Connecting=true;
+        using var start=CancellationTokenSource.CreateLinkedTokenSource(ct,_close.Token);
+        _starting=start;
         try
         {
+            if(StopRequested)throw new OperationCanceledException();
+            Connecting=true;
             Changed?.Invoke();
-            await OpenCore(p,settings,false,ct,expectedProxy);
+            start.Token.ThrowIfCancellationRequested();
+            await OpenCore(p,settings,false,start.Token,expectedProxy);
             if(settings.Transport==Transport.Tun)LastTunnelIssue=null;
         }
         catch(UserError e) when(settings.Transport==Transport.Tun)
@@ -135,7 +152,7 @@ internal sealed partial class Client : IAsyncDisposable
             LastTunnelIssue=TunHealth.Summary(e.Message);
             throw;
         }
-        finally {Connecting=false;}
+        finally {_starting=null;Connecting=false;}
     }
     async Task OpenCore(Profile p,Preferences settings,bool probe,CancellationToken ct,ProxyValues? expectedProxy=null)
     {
@@ -153,6 +170,7 @@ internal sealed partial class Client : IAsyncDisposable
             // Commit a legacy name only after a complete live source lookup.
             var bound=session.Catalog.BindSources(p);
             if(!ReferenceEquals(p,bound)&&Active==p)await Save(State.Put(bound));
+            ct.ThrowIfCancellationRequested();
             Runtime=session;
             Runtime.Exited+=UnexpectedExit;
             if(!session.Alive) throw new UserError("启动时内核已退出。");
@@ -201,7 +219,7 @@ internal sealed partial class Client : IAsyncDisposable
         {
             old.Exited-=UnexpectedExit;
             await old.DisposeAsync();
-            if(!old.Probe) { ResetStats();Log.Add("已断开连接。"); }
+            if(!old.Probe) { IdleState="已断开";ResetStats();Log.Add("已断开连接。"); }
             else Log.Add("测速内核已释放。");
         }
     }
@@ -209,6 +227,7 @@ internal sealed partial class Client : IAsyncDisposable
     public Task ConnectAutomatically(CancellationToken ct=default)=>ConnectWithPolicy(true,ct);
     Task ConnectWithPolicy(bool silent,CancellationToken ct)=>Exclusive(async token=>
     {
+        if(StopRequested)throw new OperationCanceledException();
         if(Connected)return;
         var p=Active??throw new UserError("请先添加订阅或导入配置。");
         var expected=Prefs.Transport==Transport.SystemProxy?Proxy.Current():null;
@@ -221,7 +240,8 @@ internal sealed partial class Client : IAsyncDisposable
     public Task Disconnect()
     {
         Interlocked.Increment(ref _stopIntent);
-        _recovery?.Cancel();
+        Interrupt(_recovery);
+        Interrupt(_starting);
         return Exclusive(async _=>{await StopInternal();});
     }
     // Only the explicit service-update confirmation can request a brief
@@ -254,6 +274,7 @@ internal sealed partial class Client : IAsyncDisposable
     }
     public Task Restart(CancellationToken ct=default)=>Exclusive(async token=>
     {
+        if(StopRequested)throw new OperationCanceledException();
         var profile=Active??throw new UserError("请先添加订阅或导入配置。");
         var expected=Prefs.Transport==Transport.SystemProxy ? Proxy.Previous??Proxy.Current() : null;
         if(Proxy.Active&&!Proxy.OwnsCurrent())
@@ -436,6 +457,7 @@ internal sealed partial class Client : IAsyncDisposable
     }
     async Task Rollback(Profile prior,Preferences prefs,ProxyValues? expectedProxy)
     {
+        if(StopRequested){await StopInternal();return;}
         try
         {
             using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(45));
@@ -454,7 +476,7 @@ internal sealed partial class Client : IAsyncDisposable
         catch
         {
             await StopInternal();
-            Alert?.Invoke("原有配置仍已保留，内核恢复失败，请手动重新连接。",true);
+            if(!StopRequested)Alert?.Invoke("原有配置仍已保留，内核恢复失败，请手动重新连接。",true);
         }
     }
     public Task Delete(string id)=>Exclusive(async ct=>

@@ -12,7 +12,17 @@ public final class Tunnel extends VpnService {
     private static final int ID=11;
     private OneClash app;
     private ParcelFileDescriptor device;
-    private volatile boolean closing,systemStarted;
+    private volatile boolean closing,systemStarted,holding;
+    static Intent connect(android.content.Context context,long ticket){
+        return new Intent(context,Tunnel.class).setAction(START).putExtra("ticket",ticket);
+    }
+    boolean lockdown(){
+        if(Build.VERSION.SDK_INT>=29)try{return isAlwaysOn()&&isLockdownEnabled();}catch(RuntimeException ignored){}
+        return false;
+    }
+    boolean blocked(){return holding&&!closing;}
+    boolean auto(){return app.state.reconnect||alwaysOn();}
+    int restartPolicy(){return auto()?START_STICKY:START_NOT_STICKY;}
     private int recoveryAttempts;
     private long lastFailure;
     private int generation;
@@ -54,13 +64,21 @@ public final class Tunnel extends VpnService {
             if(alwaysOn())return START_STICKY;
             requestStop();return START_NOT_STICKY;
         }
-        if(app.service==this)return closing?START_NOT_STICKY:START_STICKY;
+        if(app.service==this)return closing?START_NOT_STICKY:restartPolicy();
+        if(START.equals(action)&&intent.getLongExtra("ticket",0)!=app.ticket()){
+            // A queued startForegroundService must still be acknowledged
+            // before stopping. Never acquire a VPN device for a stale start.
+            try{startForeground(ID,build("已取消连接"));}
+            catch(RuntimeException denied){app.record("系统未允许启动 VPN 前台服务");}
+            if(stopSelfResult(id))stopForeground(STOP_FOREGROUND_REMOVE);
+            return START_NOT_STICKY;
+        }
         boolean recovery=intent==null;
         systemStarted=!recovery&&!START.equals(action);
         if(recovery&&!alwaysOn()&&!getSharedPreferences("session",MODE_PRIVATE).getBoolean("requested",false)){
             stopSelf(id);return START_NOT_STICKY;
         }
-        closing=false;app.service=this;wanted(true);
+        closing=false;holding=false;app.service=this;wanted(true);
         if(recovery||systemStarted)app.record("系统正在恢复 VPN 服务");
         try{startForeground(ID,build("正在连接…"));}
         catch(RuntimeException denied){
@@ -71,6 +89,7 @@ public final class Tunnel extends VpnService {
         app.serial.execute(()->{
             try{
                 Store.State s=app.state;
+                if(recovery&&!auto()){stopEngine();return;}
                 if(s.active()==null)throw new Problem("请先导入订阅");
                 if(prepare(this)!=null)throw new Problem("请先允许 OneClash 使用系统 VPN");
                 if(closing){stopEngine();return;}
@@ -89,10 +108,10 @@ public final class Tunnel extends VpnService {
                 app.phase="已连接";app.error="";app.record("系统 VPN 已连接");updateNotice();app.change();
             }catch(Exception e){
                 if(!closing){app.error=problem(e);app.notice(app.error);}
-                stopEngine();
+                unavailable();
             }
         });
-        return START_STICKY;
+        return restartPolicy();
     }
     private void initialStart(Store.State current,boolean explicit)throws Exception{
         Profile active=current.active();
@@ -123,23 +142,42 @@ public final class Tunnel extends VpnService {
         long now=SystemClock.elapsedRealtime();
         if(now-lastFailure>120000)recoveryAttempts=0;
         lastFailure=now;
-        if(recoveryAttempts>=3){giveUp();return;}
+        if(!auto()||recoveryAttempts>=3){giveUp();return;}
         scheduleRecovery(++generation);
     }
     private void giveUp(){
-        app.error="内核已停止，VPN 已断开，请检查订阅后重新连接";
-        app.notice(app.error);stopEngine();
+        app.error="内核已停止，请检查订阅后重新连接";
+        app.notice(app.error);unavailable();
+    }
+    // Keep the descriptor open after the retry budget is exhausted under
+    // system lockdown. Do not infer system protection from a dead child.
+    void unavailable(){
+        if(!closing&&app.service==this&&device!=null&&lockdown()&&prepare(this)==null){
+            generation++;holding=true;
+            app.phase="已阻止流量";app.rx=app.tx=0;
+            updateNotice("已阻止流量 · 轻触重试或退出系统保护");app.change();
+        }else stopEngine();
+    }
+    void retry(){
+        app.serial.execute(()->{
+            if(!blocked()||app.service!=this)return;
+            if(prepare(this)!=null){stopEngine();return;}
+            holding=false;recoveryAttempts=0;lastFailure=SystemClock.elapsedRealtime();
+            scheduleRecovery(++generation);
+        });
     }
     private void scheduleRecovery(int request){
         if(closing||generation!=request||app.service!=this)return;
+        if(!auto()||recoveryAttempts>=3){giveUp();return;}
         int delay=1<<recoveryAttempts++;
         app.phase="正在恢复";app.record("内核中断，正在重试 "+recoveryAttempts+" / 3");app.change();
         updateNotice("正在恢复 VPN · "+recoveryAttempts+" / 3");
         app.watch.schedule(()->app.serial.execute(()->{
             if(closing||generation!=request||app.service!=this)return;
-            if(prepare(this)!=null){stopEngine();return;}
+            if(prepare(this)!=null||!auto()){stopEngine();return;}
             try{
                 restart(app.state);
+                if(closing||app.service!=this)return;
                 app.phase="已连接";app.error="";app.record("VPN 已恢复");updateNotice();app.change();
             }catch(Exception e){
                 if(closing)return;
@@ -154,7 +192,11 @@ public final class Tunnel extends VpnService {
             restart(app.state);
             app.record("网络协议已自动调整");updateNotice();app.change();
         }catch(Exception e){
-            if(!closing&&app.connected==null)scheduleRecovery(++generation);
+            if(!closing&&app.connected==null){
+                long now=SystemClock.elapsedRealtime();
+                if(now-lastFailure>120000)recoveryAttempts=0;
+                lastFailure=now;scheduleRecovery(++generation);
+            }
         }
     }
     void restart(Store.State s)throws Exception{
@@ -177,21 +219,28 @@ public final class Tunnel extends VpnService {
     }
     synchronized void requestStop(){
         if(closing)return;
-        closing=true;wanted(false);app.cancelMeasurements();
+        closing=true;
+        if(app.service==this||app.service==null){
+            app.invalidateStarts();wanted(false);app.cancelMeasurements();
+        }
         if(app.service==this){app.phase="正在断开";app.change();}
         app.serial.execute(this::stopEngine);
     }
     void stopEngine(){
-        closing=true;generation++;
+        closing=true;holding=false;generation++;
         if(app.service==this){
             wanted(false);
             Engine e=app.connected;
             if(e!=null)app.settle(e);
             app.connected=null;if(e!=null)e.close();
-            app.service=null;app.phase="未连接";app.resetTraffic();app.record("VPN 已断开");
+            app.phase="已断开";app.resetTraffic();app.record("VPN 已断开");
         }
         if(device!=null){try{device.close();}catch(Exception ignored){}device=null;}
-        stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();app.change();
+        if(app.service==this||app.service==null){
+            stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();
+            if(app.service==this)app.service=null;
+            app.change();
+        }
         app.flushUsage(true);
     }
     @Override public void onRevoke(){requestStop();}

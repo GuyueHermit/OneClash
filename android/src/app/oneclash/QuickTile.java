@@ -56,7 +56,7 @@ public final class QuickTile extends TileService {
         OneClash app=(OneClash)getApplication();
         Tile tile=getQsTile();if(tile==null)return;
         Tunnel service=app.service;
-        String text=service!=null?app.phase:app.failed?"请打开应用":app.loading?"读取配置中":app.state.active()==null?"请添加订阅":"未连接";
+        String text=service!=null?app.phase:app.failed?"请打开应用":app.loading?"读取配置中":app.state.active()==null?"请添加订阅":app.phase;
         tile.setLabel("OneClash");
         tile.setContentDescription("OneClash，"+text);
         if(Build.VERSION.SDK_INT>=29)tile.setSubtitle(text);
@@ -67,11 +67,13 @@ public final class QuickTile extends TileService {
     }
     @Override public void onClick(){
         super.onClick();
-        if(isLocked()){unlockAndRun(this::toggle);return;}
-        toggle();
+        long ticket=((OneClash)getApplication()).ticket();
+        if(isLocked()){unlockAndRun(()->toggle(ticket));return;}
+        toggle(ticket);
     }
-    private void toggle(){
+    private void toggle(long ticket){
         OneClash app=(OneClash)getApplication();
+        if(app.ticket()!=ticket)return;
         Tunnel service=app.service;
         if(service!=null){
             if(service.alwaysOn()){open(MainActivity.class);return;}
@@ -82,11 +84,12 @@ public final class QuickTile extends TileService {
         if(app.failed||app.state.active()==null){open(MainActivity.class);return;}
         try{
             if(VpnService.prepare(this)!=null){open(TileConnect.class);return;}
-            startForegroundService(new Intent(this,Tunnel.class).setAction(Tunnel.START));
+            startForegroundService(Tunnel.connect(this,ticket));
         }catch(RuntimeException unavailable){open(TileConnect.class);}
     }
     private void open(Class<?> type){
         Intent intent=new Intent(this,type).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        if(type==TileConnect.class)intent.putExtra("ticket",((OneClash)getApplication()).ticket());
         try{
             if(Build.VERSION.SDK_INT>=34)startActivityAndCollapse(PendingIntent.getActivity(this,17,intent,
                 PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT));

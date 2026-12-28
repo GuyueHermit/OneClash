@@ -34,6 +34,15 @@ internal sealed partial class MainShell
         return Card(stack,new Thickness(21,2,21,2)).M(0,0,2,15);
     }
 
+    internal void ProtectionDialog()
+    {
+        Modal("断线保护范围",VStack(
+            P("普通恢复会在内核意外停止后断开。自动重连会尝试恢复原订阅和节点，重试期间可能直连。主动断开或退出会取消重试。",13.5,"Sub"),
+            P("系统代理只影响遵循代理设置的程序。外部接管后保留新设置，异常退出后会尝试还原原代理。仅本地端口只处理发到该端口的连接。",13.5,"Sub").M(top:13),
+            P("虚拟网卡只接管已路由到它的流量。更新服务、切换订阅或网卡失联可能中断接入。三种方式都无法保证断线期间全设备阻断。",13.5,"Sub").M(top:13),
+            P("恢复网络时先断开 OneClash，再检查系统和应用的代理设置。",13.5,"Ink").M(top:13)),width:470);
+    }
+
     FrameworkElement SettingsView()
     {
         var prefs=C.Prefs;
@@ -44,6 +53,9 @@ internal sealed partial class MainShell
         switch(_settingsTab)
         {
             case "常规":
+                var recovery=Segment(new (string,bool)[]{("普通恢复",false),("自动重连",true)},prefs.Reconnect,
+                    enabled=>ApplySettings(prefs with {Reconnect=enabled}),37);
+                recovery.Width=215;
                 var appearance=Segment(ThemeOptions,prefs.Theme,ChangeTheme,37);appearance.Width=245;
                 Add(PanelCard(Setting("界面外观","选择浅色、深色或使用系统外观。",appearance)));
                 if(C.StartupMoved)Add(PanelCard(Setting("更新开机启动项","启动项仍指向其他版本或旧的启动参数。",Btn("使用当前版本",
@@ -55,7 +67,12 @@ internal sealed partial class MainShell
                     ToggleSetting("关闭时最小化到托盘","保持后台连接和订阅更新。可从托盘菜单彻底退出。",prefs.KeepInTray,v=>prefs with{KeepInTray=v})));
                 Add(PanelCard(
                     ToggleSetting("桌面通知","在后台显示连接或订阅异常提醒。",prefs.ShowNotifications,v=>prefs with{ShowNotifications=v}),
-                    ToggleSetting("内核异常后重连","意外中断时尝试恢复，连续失败三次后停止。",prefs.Reconnect,v=>prefs with{Reconnect=v}),
+                    Setting("断线恢复",prefs.Reconnect?"内核异常后最多重试三次。主动断开会取消重试。":"异常后停止连接，尽量还原原有设置，等待你重新连接。",recovery),
+                    Setting("严格保护 · 保护不可用",prefs.Transport switch{
+                        Transport.SystemProxy=>"应用可以绕过系统代理，断线后可能直连。",
+                        Transport.Tun=>"网卡退出后原路由可能恢复。严格路由仅在网卡运行时生效。",
+                        _=>"本地端口关闭后，应用可以自行改为直连。"
+                    },Btn("保护范围",ProtectionDialog,"shield")),
                     ToggleSetting("切换节点后断开旧连接","让已有应用连接重新选择线路，可能中断传输。",prefs.DisconnectOnSwitch,v=>prefs with{DisconnectOnSwitch=v}),
                     Setting("键盘快捷键",ShortcutSummary(),Btn("快捷键",Shortcuts,"command")),
                     Setting("网页一键导入","使用 OneClash 打开订阅页的导入链接，确认后再添加。",Switch(!_preview&&ImportLink.Registered,

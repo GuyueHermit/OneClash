@@ -42,7 +42,7 @@ internal static partial class TunService
     public static bool Conflict=>RegisteredPath is {} path && !path.Equals(ImagePath(Sid),StringComparison.OrdinalIgnoreCase);
     // Desktop startup changes still use the v1 pipe. Embedded
     // Mihomo build and ACLs are unchanged. Do not force a service reinstall.
-    internal static bool SupportsIdleExit(string? version)=>version==ProductInfo.Version+".0"||version is "1.3.0.0" or "1.3.1.0" or "1.3.2.0" or "1.3.3.0" or "1.3.4.0" or "1.3.5.0" or "1.3.6.0" or "1.3.7.0";
+    internal static bool SupportsIdleExit(string? version)=>version==ProductInfo.Version+".0"||version is "1.3.0.0" or "1.3.1.0" or "1.3.2.0" or "1.3.3.0" or "1.3.4.0" or "1.3.5.0" or "1.3.6.0" or "1.3.7.0" or "1.4.0.0";
     internal static bool CompatibleHost(string? version)=>SupportsIdleExit(version)||version is "1.1.0.0" or "1.2.0.0" or "1.2.1.0" or "1.2.2.0" or "1.2.3.0" or "1.2.4.0" or "1.2.5.0" or "1.2.6.0";
     internal static bool CurrentHost
     {
@@ -58,8 +58,8 @@ internal static partial class TunService
     {
         internal bool Supported=>CompatibleHost(FileVersion);
         internal bool Modern=>SupportsIdleExit(FileVersion);
-        internal bool HasUdpIsolation=>FileVersion==ProductInfo.Version+".0"||FileVersion is "1.3.5.0" or "1.3.6.0" or "1.3.7.0";
-        internal bool HasRouteGuard=>FileVersion==ProductInfo.Version+".0"||FileVersion=="1.3.7.0";
+        internal bool HasUdpIsolation=>FileVersion==ProductInfo.Version+".0"||FileVersion is "1.3.5.0" or "1.3.6.0" or "1.3.7.0" or "1.4.0.0";
+        internal bool HasRouteGuard=>FileVersion==ProductInfo.Version+".0"||FileVersion is "1.3.7.0" or "1.4.0.0";
         internal bool ReadsAddressPolicy=>HasUdpIsolation||FileVersion=="1.3.4.0";
         internal bool UpdateAvailable=>Supported&&FileVersion!=ProductInfo.Version+".0";
         internal bool LegacyGeo=>Supported&&Version.TryParse(FileVersion,out var v)&&v<new Version(1,2,6,0);

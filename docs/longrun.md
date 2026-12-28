@@ -1,0 +1,65 @@
+# 混合负载的复现与判读
+
+结果见[候选验收](acceptance.md)。在同一台 Windows 电脑上对比两个 Windows 版本，在同一个一次性 AOSP x86_64 实例中依次对比两个 Android 版本。每个平台内部沿用相同的输入、端点和调度。Windows 经本地混合端口，Android 由第二个应用经 VpnService 发起。两端的请求正文大小和系统计量边界不同，不能用这里的数字比较两种设备的网络性能。
+
+## 每 30 个编号做什么
+
+每秒发一个新连接，首个编号为 0。启动、等候和故障处理会使实测时长略长。延误不会删除编号。第 i 个编号按 i 除以 30 的余数执行下表的操作，随后发起相应请求。
+
+| 余数 | 操作 | 应到达的端点 |
+| --- | --- | --- |
+| 3、5 | 分别让集合返回 503、延迟约 250 ms | 继续走已选 B。预期的 503 另计 |
+| 8、9、10 | 删除 B，保留 A，静态第一项仍为 DIRECT | 新请求均受阻。A、B 和直达端都不应收到 |
+| 11、12、13 | 恢复 B，然后切规则，再切全局 | B |
+| 15、16、17 | 手选 A，保持一次，再手选 B | A、A、B |
+| 20、22 | Windows 注入唤醒及地址族变化，真实重载订阅 | B |
+| 25 | 断开重连或重建。Windows 每 4 轮、Android 每 5 轮实际终止一次子进程 | 恢复后经 B |
+| 其余 | 保持手选 | B |
+
+每轮应有 A 两次、B 二十五次、受阻三次。旧版易在 8、9、10 静默直达。以端点接收记录为准，不用界面文字推断。Windows 路径带六位编号和正文长度，编号是 6 的倍数时下载 64 KiB，其余下载 4 KiB。Android 每 6 个编号追加一次 1 MiB 请求，每 5 分钟在主界面和另一应用之间切换，按应用实际记录的前后台状态分别计数。Android 切网是受控调用系统回调后的内核重建。严格保护的系统级测试另见[恢复与断线保护](recovery.md)。
+
+- Windows 每次请求创建一个 TCP 连接，记录代理和直达端实际收到的编号。直达记录为 `direct 编号`。额外诊断记录单独写入 `miss`，包括切换步骤、响应状态与正在使用的组。不会重发失败的正文。
+- Android 的 `SOAK_PATH 起始编号 常规/正文/复核` 是两个代理收到的请求。三段各有 30 个字符，`A` 和 `B` 为端点，`.` 表示均未收到，`X` 表示重复。主机直达端独立记录完整路径。新连接复核有专用的 `-verify` 后缀，不改变原错误数。`BLOCKED` 是连接未得到有效响应，只有在删除窗口内且端点均未收到时才符合预期。早期诊断轮次没有逐端点字符记录。
+- 启动包括首次连接和正常重连。恢复从终止子进程起计到客户端确认新内核在线。B 回归从恢复集合开始至该编号经 B 成功。耗时以毫秒给出，按观测值从小到大排序，取向上取整的 50% 和 95% 位次。资源每 5 个编号采样，峰值为所见最大值。每轮另保留当前值，供比较前后两段的中位数。
+- 正文是应用用来核对的有效载荷。HTTP 响应另有头部，内核计数还可能包含握手、健康检查和集合更新等。流量误差用同一方向的内核累计减账本值核算，另列 Android 正常重建前后差额及强杀后未能结算的尾差。两端都不据此估算供应商计费。
+
+## 本地步骤
+
+使用 PowerShell 7.2 或更新版本，按 README 准备构建环境。需要含 v1.3.6 标签的 Git 工作树。脚本用 git archive 导出固定提交，在独立目录加入同一套测试，保持该版本的应用、桥接库与内核构建逻辑不变。`-ReuseToolchain All` 仅复制脚本明确列出的已校验工具包，缺少的依赖由原构建脚本处理。也可以只指定 Windows 或 Android。
+
+```powershell
+$lab = .\tools\New-SoakControl.ps1 -ReuseToolchain All
+$seconds = 3600  # 长轮改为 28800，使用新的临时目录
+$device = @{ Serial = 'emulator-5582' }  # 替换为本人一次性 AOSP 实例，按需传入 Adb 和 AdbPort
+& "$lab\tools\Build.ps1" -BootstrapSdk -Test
+.\tools\Build.ps1 -BootstrapSdk -FullCheck -Arm64 -SourceArchive
+# 以下两行单独核验手选自动组。基线应在显示端点记录后返回失败。
+& "$lab\tests\bin\Release\net10.0-windows\OneClash.Tests.exe" --health-pin
+& .\tests\bin\Release\net10.0-windows\OneClash.Tests.exe --health-pin
+& "$lab\tests\bin\Release\net10.0-windows\OneClash.Tests.exe" --soak $seconds *> "$lab\win-old.log"
+& .\tests\bin\Release\net10.0-windows\OneClash.Tests.exe --soak $seconds *> "$lab\win-new.log"
+.\tools\Read-Soak.ps1 -Path "$lab\win-old.log","$lab\win-new.log" -Seconds $seconds
+```
+
+只在一次性模拟器同意 OneClash Sandbox 的 VPN 请求。先测旧版再测新版。两轮间先核对 VPN 已停止、没有残留内核、系统保护已关闭。用全新的测试数据，不要清除个人应用。旧版直达会使测试失败，仍要读取错误和端点记录。脚本终止或缺少完整数据时不能算通过。
+
+```powershell
+try {
+    & "$lab\tools\Test-Android.ps1" @device -BootstrapSdk -SoakSeconds $seconds *> "$lab\android-old.log"
+} catch { Write-Warning $_.Exception.Message }
+.\tools\Read-Soak.ps1 -Path "$lab\android-old.log" -Seconds $seconds
+try {
+    .\tools\Test-Android.ps1 @device -BootstrapSdk -SoakSeconds $seconds *> "$lab\android-new.log"
+} catch { Write-Warning $_.Exception.Message }
+.\tools\Read-Soak.ps1 -Path "$lab\android-new.log" -Seconds $seconds
+.\tools\Read-Soak.ps1 -Path "$lab\win-new.log","$lab\android-new.log" -Seconds $seconds -RequireClean
+```
+
+正常结束会核对每 30 个请求的报告、实际时长、总循环数与结束标记。Windows 长轮还在满一小时单独记录一次，便于读取同轮前 3,600 个编号。`-RequireClean` 对错误、意外直达、编号分配不符、重建差额或残留进程返回失败。普通汇总也会拒绝不完整的输入。首尾资源窗口各取不超过一小时的半程数据。采样过程有波动，不能凭单个峰值判断泄漏。
+
+结束后先保存必要的汇总并关闭临时进程。确认 `$lab` 是本次创建的独立目录且没有需要保留的文件，再执行下列清理。该函数会拒绝意外路径和联接点。
+
+```powershell
+. .\tools\BuildScratch.ps1
+Remove-OneClashBuildStage -Path $lab
+```

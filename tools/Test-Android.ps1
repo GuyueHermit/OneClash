@@ -6,9 +6,12 @@ param(
     [ValidateRange(1024,65535)][int]$AdbPort=5037,
     [string]$Adb='adb.exe',
     [switch]$Regression,
+    [switch]$PrepareProtection,
+    [ValidateRange(0,86400)][int]$SoakSeconds=0,
     [switch]$BootstrapSdk
 )
 $ErrorActionPreference='Stop'
+if($SoakSeconds -ne 0 -and ($SoakSeconds -lt 60 -or $Regression)){throw 'Soak requires at least 60 seconds and a separate invocation.'}
 $project=Split-Path -Parent $PSScriptRoot
 $ca=Join-Path $project '.cache\android'
 $version=([xml](Get-Content -LiteralPath "$project\src\OneClash.csproj" -Raw)).Project.PropertyGroup.Version
@@ -50,16 +53,24 @@ try{
     }finally{$env:OC_APKSIGN=$null}
     Invoke-TestDevice install -r "$fixture\fixture.apk"
     $listener=$null
-    if($Regression){
+    if($Regression -or $SoakSeconds){
         Add-Type -Path "$project\tests\mobile\Loopback.cs"
         $listener=[OneClash.Tests.AndroidLoopback]::new()
         Invoke-TestDevice shell am start -n app.oneclash.fixture/.Fixture --ei hostPort $listener.Port
     }else{Invoke-TestDevice shell am start -n app.oneclash.fixture/.Fixture}
     Invoke-TestDevice install -r -t "$project\artifacts\$version\android-tests\OneClash-$version-android-x86_64.apk"
-    if($Regression){Invoke-TestDevice shell am start -n app.oneclash.sandbox/app.oneclash.MobileChecks --ez regression true}
+    if($PrepareProtection){
+        if($SoakSeconds -or $Regression){throw 'Use PrepareProtection separately.'}
+        Invoke-TestDevice shell am start -n app.oneclash.sandbox/app.oneclash.MobileChecks --es control prepare
+    }
+    elseif($SoakSeconds){Invoke-TestDevice shell am start -n app.oneclash.sandbox/app.oneclash.MobileChecks --ei soak $SoakSeconds}
+    elseif($Regression){Invoke-TestDevice shell am start -n app.oneclash.sandbox/app.oneclash.MobileChecks --ez regression true}
     else{Invoke-TestDevice shell am start -n app.oneclash.sandbox/app.oneclash.MobileChecks}
     'Approve the VPN request in your disposable emulator. Press Ctrl+C to cancel.'
-    $end=[datetime]::UtcNow.AddMinutes(3)
+    $end=[datetime]::UtcNow.AddMinutes(3).AddSeconds($SoakSeconds)
+    $lastPhase=$null
+    $lastReport=$null
+    $events=[Collections.Generic.HashSet[string]]::new()
     $testPid=$null
     do{
         Start-Sleep -Seconds 2
@@ -77,11 +88,47 @@ try{
         # A passing negative test may describe a "failed write" in its name.
         # Only trust explicit terminal records, and give failures precedence.
         if($lines -cmatch 'OneClashQA\s*:\s*FAILED\b|AndroidRuntime\s*:\s*FATAL EXCEPTION\b'){$lines;throw 'Android test failure'}
+        if($PrepareProtection -and $lines -cmatch 'PROTECTION prepare READY'){
+            $lines
+            return
+        }
+        if($SoakSeconds){
+            # Retain first failures even after the device's ring buffer rotates.
+            foreach($event in ($lines -cmatch 'SOAK_MISS |SOAK_ERROR |SOAK_PATH ')){
+                if($events.Add($event)){$event}
+            }
+            $phase=$lines -cmatch 'SOAK_UI ' | Select-Object -Last 1
+            if($phase -and $phase -ne $lastPhase){
+                $lastPhase=$phase
+                if($phase -cmatch ' F\s*$'){
+                    Invoke-TestDevice shell input keyevent KEYCODE_WAKEUP
+                    Invoke-TestDevice shell am start --activity-reorder-to-front -n app.oneclash.sandbox/app.oneclash.MainActivity
+                }else{
+                    # Alternate real foreground activities. The fixture hosts
+                    # test traffic for longer than Android's dataSync limit.
+                    Invoke-TestDevice shell am start --activity-reorder-to-front -n app.oneclash.fixture/.Fixture
+                }
+            }
+            $summary=$lines -cmatch 'SOAK_TICK ' | Select-Object -Last 1
+            if($summary -and $lastReport -ne $summary){$lastReport=$summary;$summary}
+            $done=$lines -cmatch 'SOAK_DONE ' | Select-Object -Last 1
+            if($done){
+                $lines -cmatch 'SOAK_LAST |SOAK_DONE '
+                "Direct endpoint reached by $($listener.Ids -join ',')"
+                $result=($done -split 'SOAK_DONE ',2)[1] | ConvertFrom-Json
+                if($result.sent -ne $SoakSeconds -or $result.errors -or $result.orphan -or $listener.Ids.Count -or
+                    $result.absent -or $result.wrongEndpoint -or $result.normalAfter -or
+                    $result.leaked -or !$result.bg -or !$result.fg -or $result.down -lt $result.body -or
+                    $result.cycles -ne [math]::Floor(($SoakSeconds+4)/30)){throw 'Android soak failed.'}
+                return
+            }
+            continue
+        }
         if($Regression -and $lines -cmatch 'OneClashQA\s*:\s*REGRESSION DONE'){
             $lines
             "Direct endpoint reached by $($listener.Ids -join ',')"
             if(($listener.Ids -join ',') -cne '/vpn/explicit'){throw 'Unexpected VPN direct endpoint log.'}
-            if($lines -cmatch 'REGRESSION MISS' -or @($lines -cmatch 'OneClashQA\s*:\s*PASS ').Count -lt 60){throw 'Regression check failed.'}
+            if($lines -cmatch 'REGRESSION MISS' -or @($lines -cmatch 'OneClashQA\s*:\s*PASS ').Count -lt 70){throw 'Regression check failed.'}
             return
         }
         if(!$Regression -and $lines -cmatch 'OneClashQA\s*:\s*SUCCESS [1-9]\d* Android checks\s*$'){

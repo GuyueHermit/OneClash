@@ -1,0 +1,130 @@
+#requires -Version 7.2
+# Read local output only. Never treat a partial run or a missing direct log
+# as a zero. The first hour of a longer desktop run has its own time mark.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory,Position=0)][string[]]$Path,
+    [ValidateRange(60,86400)][int]$Seconds=3600,
+    [switch]$RequireClean
+)
+$ErrorActionPreference='Stop'
+if($Seconds%30){throw 'Use a whole number of 30-second cycles.'}
+function Get-SoakMedian($values){
+    $items=@($values|Where-Object { $null -ne $_ -and $_ -ge 0 }|Sort-Object)
+    if($items.Count){$items[[math]::Floor(($items.Count-1)/2)]}
+}
+function Get-SoakTiming($sample){
+    if($sample -is [string]){return $sample}
+    "$($sample.n)/$($sample.p50)/$($sample.p95)"
+}
+foreach($file in $Path){
+    $ticks=[Collections.Generic.List[object]]::new()
+    $ids=[Collections.Generic.List[int]]::new()
+    $desktop=$false
+    $mobile=$false
+    $end=$last=$null
+    $directLog=$false
+    $receiptBlocks=0
+    $receiptMismatch=0
+    $markers=0
+    foreach($line in (Get-Content -LiteralPath $file -Encoding utf8)){
+        if($line -cmatch '^direct (\d+)$'){
+            if([int]$Matches[1] -lt $Seconds){$ids.Add([int]$Matches[1])}
+        }elseif($line -cmatch '^\{"final":'){
+            $desktop=$true
+            $tick=$line|ConvertFrom-Json
+            if($tick.sent -gt $Seconds){continue}
+            if($tick.sent -eq $Seconds){
+                if(!$tick.final){$markers++}
+                # An ordinary sample at the endpoint is not the final port
+                # and orphan check. Only the explicit one-hour checkpoint
+                # is valid without the final disconnect in an ongoing run.
+                if($tick.seconds -ge $Seconds -and ($tick.final -or ($Seconds -eq 3600 -and $markers -eq 2))){
+                    $last=$end=$tick
+                }
+            }
+            if(!$tick.final -and (!$ticks.Count -or $ticks[-1].sent -ne $tick.sent)){$ticks.Add($tick)}
+        }elseif($line -cmatch 'OneClashQA\s*:\s*SOAK_PATH (\d+) ([AB.X]{30})/([AB.X]{30})/([AB.X]{30})$'){
+            if([int]$Matches[1] -ne $receiptBlocks*30){throw "Missing or duplicate proxy receipts in $file"}
+            $receiptBlocks++
+            for($step=0;$step -lt 30;$step++){
+                $expected=if($step -in 8,9,10){'.'}elseif($step -in 15,16){'A'}else{'B'}
+                $payload=if($step%6){'.'}else{'B'}
+                if($Matches[2][$step] -cne [char]$expected){$receiptMismatch++}
+                if($Matches[3][$step] -cne [char]$payload){$receiptMismatch++}
+                if($Matches[4][$step] -ne '.' -and $Matches[4][$step] -cne [char]$expected){$receiptMismatch++}
+            }
+        }elseif($line -cmatch 'OneClashQA\s*:\s*SOAK_(TICK|LAST|DONE) (\{.*\})$'){
+            $mobile=$true
+            $kind=$Matches[1]
+            $tick=$Matches[2]|ConvertFrom-Json
+            if($kind -eq 'TICK'){$ticks.Add($tick)}
+            if($kind -eq 'LAST'){$last=$tick}
+            if($kind -eq 'DONE'){$end=$tick}
+        }elseif($line -cmatch '^Direct endpoint reached by\s*(.*)$'){
+            $directLog=$true
+            if($Matches[1]){
+                foreach($id in ($Matches[1] -split ',')){
+                    if($id -cnotmatch '^/vpn/soak-(\d+)(?:-verify|/payload)?$'){throw "Unexpected route $id"}
+                    $ids.Add([int]$Matches[1])
+                }
+            }
+        }
+    }
+    if($desktop -eq $mobile -or !$last -or !$end -or $last.sent -ne $Seconds -or $end.sent -ne $Seconds -or
+       ($mobile -and (!$directLog -or $last.ms -lt 1000*$Seconds)) -or $end.cycles -ne $Seconds/30){
+        throw "Missing or incomplete run for $Seconds seconds in $file"
+    }
+    if($mobile -and ($receiptBlocks -or $null -ne $end.receivedA) -and
+       ($receiptBlocks -ne $Seconds/30 -or $receiptMismatch -ne ($end.absent+$end.wrongEndpoint))){
+        throw "Proxy receipt totals disagree in $file"
+    }
+    if($ticks.Count -ne $Seconds/30){throw "Missing or duplicate periodic reports in $file"}
+    for($i=0;$i -lt $ticks.Count;$i++){
+        if($ticks[$i].sent -ne ($i+1)*30){throw "Unexpected sample order in $file"}
+    }
+    $outside=@($ids|Where-Object { $_%30 -notin 8,9,10 })
+    $n=[math]::Min(120,[math]::Floor($ticks.Count/2))
+    $first=$ticks.GetRange(0,$n)
+    $final=$ticks.GetRange($ticks.Count-$n,$n)
+    $window=if($mobile){'rssKiB'}else{'currentRss'}
+    $handles=if($mobile){'currentFd'}else{'currentHandles'}
+    $unit=if($mobile){1}else{1024}
+    $earlier=Get-SoakMedian $first.$window
+    $later=Get-SoakMedian $final.$window
+    $timing=if($mobile){$last.ms/1000}else{$last.seconds}
+    $total=if($mobile){$end.ledger}else{$end.ledger.Down}
+    $clean=$end.errors -eq 0 -and $end.leaked -eq 0 -and $ids.Count -eq 0 -and $end.orphan -eq 0 -and
+        $end.viaA -eq 2*$end.cycles -and $end.viaB -eq 25*$end.cycles -and $end.blocked -eq 3*$end.cycles -and
+        $end.refreshFailures -eq $end.cycles -and $end.down -ge $end.body -and
+        ($mobile -or $end.samples -eq $Seconds/5) -and
+        (!$mobile -or ($end.bg -gt 0 -and $end.fg -gt 0 -and ($end.bg+$end.fg) -eq $Seconds -and
+            $last.normalAfter -eq 0 -and $receiptBlocks -eq $end.cycles -and !$receiptMismatch))
+    [pscustomobject]@{
+        File=[IO.Path]::GetFileName($file)
+        Platform=if($desktop){'Windows'}else{'Android'}
+        Seconds=$timing; Requests=$end.sent; Reports=$ticks.Count; Cycles=$end.cycles; ChildKills=$end.crashes
+        ReceiptBlocks=$receiptBlocks; MissingAtProxy=$end.absent; WrongEndpoint=$end.wrongEndpoint
+        ReceivedA=$end.receivedA; ReceivedB=$end.receivedB; ReceivedPayload=$end.receivedPayload
+        A=$end.viaA; B=$end.viaB; Blocked=$end.blocked; Direct=$end.leaked; DirectIDs=$ids.Count
+        OutsideWindow=$outside.Count; DistinctIDs=@($ids|Sort-Object -Unique).Count
+        Errors=$end.errors; RetryOK=$end.retryOK; Orphans=$end.orphan; Late=$end.late; Feed503=$end.refreshFailures
+        Foreground=$end.fg; Background=$end.bg
+        Launch=Get-SoakTiming $end.launch; Recovery=Get-SoakTiming $end.recovery; ReturnOfB=Get-SoakTiming $end.returnOfB
+        PeakKiB=if($mobile){$end.peakKiB}else{[math]::Ceiling($end.peak/1024)}
+        CorePeakKiB=if($mobile){$end.coreKiB}else{[math]::Ceiling($end.corePeak/1024)}
+        Handles=if($mobile){$end.fds}else{$end.handles}
+        CoreHandles=if($mobile){$end.coreFds}else{$end.coreHandles}
+        WindowMinutes=$n/2
+        FirstKiB=if($null -ne $earlier){[math]::Round($earlier/$unit)}
+        LastKiB=if($null -ne $later){[math]::Round($later/$unit)}
+        FirstHandles=Get-SoakMedian $first.$handles; LastHandles=Get-SoakMedian $final.$handles
+        Body=$end.body; HTTPBytes=$end.httpResponses; Down=$end.down; Up=$end.up
+        LedgerDown=$total; LedgerUp=if($desktop){$end.ledger.Up}
+        DeltaDown=if($null -ne $total){$end.down-$total}
+        DeltaUp=if($desktop -and $end.ledger){$end.up-$end.ledger.Up}
+        Displayed=$last.displayed; NormalGap=$last.normalAfter; CrashTail=$last.crashTail
+        Clean=$clean
+    }
+    if($RequireClean -and !$clean){throw "Unexpected result in $file"}
+}

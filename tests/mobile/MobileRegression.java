@@ -34,7 +34,7 @@ final class MobileRegression {
     }
     void serial(OneClash.Task action)throws Exception{app.onControl(action);}
     void start()throws Exception{
-        screen.runOnUiThread(()->screen.startForegroundService(new Intent(app,Tunnel.class).setAction(Tunnel.START)));
+        screen.runOnUiThread(()->screen.startForegroundService(Tunnel.connect(app,app.ticket())));
         if(!waitFor(app::online,15000))throw new AssertionError(app.phase+" "+app.error);
     }
     void stop()throws Exception{
@@ -222,6 +222,7 @@ final class MobileRegression {
             metrics.calendar();
             large();
             new MobileGuardWindow(this).run();
+            new MobileRecovery(this).check();
         }finally{stop();serial(()->app.save(before));}
     }
     static Object field(Engine probe,String name)throws Exception{

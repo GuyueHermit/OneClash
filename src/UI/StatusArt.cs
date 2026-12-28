@@ -108,8 +108,8 @@ internal sealed partial class MainShell
     {
         string label=state switch {
             LinkState.Online=>Client.Describe(C.Prefs.Transport)+" · "+Ui.RouteName(C.Prefs.Mode),
-            LinkState.Linking=>C.Recovering?"重连中":"连接中",
-            _=>C.Testing?"未连接 · 测速中":"未连接"
+            LinkState.Linking=>C.Recovering?"正在恢复":"连接中",
+            _=>C.Testing?C.IdleState+" · 测速中":C.IdleState
         };
         string title="OneClash · "+label;
         if(!_artUnavailable&&TaskbarItemInfo!=null&&TaskbarItemInfo.Description!=title)TaskbarItemInfo.Description=title;

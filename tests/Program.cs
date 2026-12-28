@@ -47,6 +47,16 @@ internal static partial class Program
                 CheckPublished(args.ElementAtOrDefault(1)).GetAwaiter().GetResult();
                 return 0;
             }
+            if(args is ["--crash-owner"])
+            {
+                RunCrashOwner(vault).GetAwaiter().GetResult();return 0;
+            }
+            if(args is ["--recovery"])
+            {
+                CheckRecovery(vault).GetAwaiter().GetResult();
+                Console.WriteLine($"PASS {passed} recovery checks");
+                return 0;
+            }
             if(args is ["--usage"])
             {
                 CheckUsage(vault).GetAwaiter().GetResult();
@@ -148,6 +158,7 @@ internal static partial class Program
             CheckMeasurements(vault).GetAwaiter().GetResult();
             CheckBenchmarks(vault).GetAwaiter().GetResult();
             CheckUsage(vault).GetAwaiter().GetResult();
+            CheckRecovery(vault).GetAwaiter().GetResult();
             CheckUpdates(vault).GetAwaiter().GetResult();
             CheckWebImport().GetAwaiter().GetResult();
             Console.WriteLine($"PASS {passed} checks");

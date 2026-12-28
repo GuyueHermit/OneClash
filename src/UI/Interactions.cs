@@ -49,7 +49,9 @@ internal sealed partial class MainShell
             var title=T(label,15,"Ink",true);
             var spinner=new ProgressBar {IsIndeterminate=true,Height=3,BorderThickness=new(0),Foreground=B("Solid"),Background=B("Selected")};
             _busyProgress=p=>{spinner.IsIndeterminate=false;spinner.Value=p;title.Text=label+"   "+p.ToString("0")+"%";};
-            var panel=VStack(Columns("* auto",title,IBtn("close","取消操作",cts.Cancel).M(left:14)),spinner.M(0,16,0));
+            var stop=C.CanStop&&label!="正在断开连接"
+                ?Btn("断开连接",StopDuringOperation,style:"link",height:30,inset:6):null;
+            var panel=VStack(Columns("* auto auto",title,stop,IBtn("close","取消操作",cts.Cancel).M(left:14)),spinner.M(0,16,0));
             _busy.Children.Clear();
             var container=Card(panel,new Thickness(24),16).At(Horizontal.Center);
             container.Width=365;container.Effect=Shadow();
@@ -119,10 +121,21 @@ internal sealed partial class MainShell
     void Ask(string title,string body,string accept,Action execute,bool danger=false)
         =>Modal(title,P(body,14,"Sub"),()=>{Dismiss();execute();},accept,430,danger:danger);
 
+    async void StopDuringOperation()
+    {
+        try
+        {
+            var stop=C.Disconnect();
+            _operation?.Cancel();
+            await stop;
+        }
+        catch(Exception error){Report(error);}
+    }
     void ToggleConnection()
     {
-        if(!_ready||_operation!=null)return;
-        if(C.Connected||C.Recovering) Run(_=>C.Disconnect(),"正在断开连接");
+        if(!_ready||_exiting)return;
+        if(_operation!=null){if(C.CanStop)StopDuringOperation();return;}
+        if(C.CanStop) Run(_=>C.Disconnect(),"正在断开连接");
         else _=ConnectFlow(true);
     }
     async Task ConnectFlow(bool interactive)

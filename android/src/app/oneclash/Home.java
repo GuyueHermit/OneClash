@@ -32,16 +32,26 @@ final class Home {
         int horizontal=large?29:16;
         d.pad(content,horizontal,8,horizontal,8);hero.addView(content,new FrameLayout.LayoutParams(MATCH,MATCH));
         LinearLayout info=d.row();
-        boolean online=app.online();int diameter=large?80:a.width<355?49:57;
+        int diameter=large?80:a.width<355?49:57;
         FrameLayout halo=new FrameLayout(a);halo.setBackground(new InkPaper(d,InkPaper.POWER));
         int sz=d.dp(diameter*.44f);
         halo.addView(d.symbol("power",d.white),new FrameLayout.LayoutParams(sz,sz,Gravity.CENTER));
         Tunnel service=app.service;
-        d.add(info,d.click(halo,a::connect,service!=null&&service.alwaysOn()?"管理常开 VPN":online?"断开连接":"开始连接"),diameter,diameter);
+        d.add(info,d.click(halo,a::connect,service!=null&&(service.alwaysOn()||service.blocked())?"管理常开 VPN":service!=null?"断开连接":"开始连接"),diameter,diameter);
         d.gap(info,large?17:10);
         LinearLayout state=d.col();
         d.put(state,d.label(app.phase,large?31:a.width<355?20:22,d.ink,true),0);
         time=d.label("",large?14:11.5f,d.sub,false);d.put(state,time,large?4:2);
+        // Make the whole two-line prompt a touch target. A delayed tap
+        // cannot start a new VPN or cancel a connection that just recovered.
+        if(service!=null&&(service.blocked()||!app.online())){
+            boolean manage=service.blocked()||service.alwaysOn();
+            d.click(state,()->{
+                if(app.service!=service)return;
+                if(manage||service.blocked()||service.alwaysOn())a.dialogs.recovery();
+                else if(!app.online())service.requestStop();
+            },null);
+        }
         d.add(info,state,large?235:141,WRAP);
         d.put(content,info,0);d.space(content,large?24:28);
         if(profile==null){
@@ -134,7 +144,9 @@ final class Home {
         text.setSpan(new ForegroundColorSpan(d.muted),index,raw.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);label.setText(text);
     }
     void tick(){
-        time.setText(app.online()?(large?"连接时长   ":"")+clock((SystemClock.elapsedRealtime()-app.since)/1000):
+        Tunnel owner=app.service;
+        time.setText(owner!=null&&owner.blocked()?"点此重试或退出保护":owner!=null&&!app.online()?
+            (owner.alwaysOn()?"由系统管理":"点此断开"):app.online()?(large?"连接时长   ":"")+clock((SystemClock.elapsedRealtime()-app.since)/1000):
             profile==null?"先添加订阅":"点击电源连接");
         value(download,app.rx,true);value(upload,app.tx,true);value(total,app.down+app.up,false);
         connections.setText(String.valueOf(app.flows.length()));plot.invalidate();

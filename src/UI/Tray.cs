@@ -82,7 +82,7 @@ internal sealed partial class MainShell
         var body=new Grid{Width=317};
         var hero=new Grid{Height=102};
         hero.Children.Add(new Breeze{Mini=true,Radius=13});
-        string title=C.Recovering?"取消重连":C.Connected?"断开连接":C.Active==null?"添加订阅":"开始连接";
+        string title=C.Recovering?"取消重连":C.CanStop?"断开连接":C.Active==null?"添加订阅":"开始连接";
         var subtitle=T("",12.3,"HeroSub");
         void Finish(Action act){close();act();}
         var power=PowerCircle(()=>Finish(()=>{if(C.Active==null)BringBack();ToggleConnection();}),title,C.Connected,55);
@@ -90,7 +90,7 @@ internal sealed partial class MainShell
         _trayReadout=()=>
         {
             status.Text=C.Connected?(C.Prefs.Transport==Transport.Local?"本地代理":"已连接"):
-                C.Recovering?"重连中":C.Connecting?"连接中":"未连接";
+                C.Recovering?"正在恢复":C.Connecting?"连接中":C.IdleState;
             subtitle.Text=C.Connected&&C.StartedAt is {} t?Duration(DateTimeOffset.Now-t):Client.Describe(C.Prefs.Transport);
         };
         _trayReadout();

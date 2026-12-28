@@ -386,7 +386,7 @@ public final class MobileChecks extends Activity {
         app.edit(other,before.title,before.url,before.hours);
     }
     private void resumeAndRollback(String first,String name,String selected)throws Exception{
-        runOnUiThread(()->startForegroundService(new Intent(this,Tunnel.class).setAction(Tunnel.START)));
+        runOnUiThread(()->startForegroundService(Tunnel.connect(this,app.ticket())));
         waitFor(app::online,40);
         Profile fresh=app.store.load().active();
         ok(!fresh.staged&&fresh.body.contains("回环节点 C")&&fresh.alternate.contains("回环节点 A")&&
@@ -412,7 +412,7 @@ public final class MobileChecks extends Activity {
             Profile p=app.copy(first);p.alternate="proxies: []";p.staged=true;
             Store.State s=new Store.State(app.state);s.put(p,false);app.save(s);
         });
-        runOnUiThread(()->startForegroundService(new Intent(this,Tunnel.class).setAction(Tunnel.START)));
+        runOnUiThread(()->startForegroundService(Tunnel.connect(this,app.ticket())));
         waitFor(app::online,40);
         ok(app.connected.index.nodes.containsKey("回环节点 A")&&app.store.load().active().body.contains("回环节点 A"),
             "unstartable pending revision falls back to the saved working configuration");
@@ -473,6 +473,13 @@ public final class MobileChecks extends Activity {
             app=(OneClash)getApplication();
             waitFor(()->app.working.isEmpty(),30);
             if(app.failed)throw new IllegalStateException();
+            if(getIntent().hasExtra("control")){
+                android.util.Log.i("OneClashQA","PROTECTION run "+getIntent().getStringExtra("run"));
+                new ProtectionChecks(new MobileRegression(this,app)).execute(getIntent().getStringExtra("control"));
+                return;
+            }
+            int seconds=getIntent().getIntExtra("soak",0);
+            if(seconds!=0){new MobileSoak(new MobileRegression(this,app)).run(seconds);return;}
             if(getIntent().getBooleanExtra("regression",false)){
                 new MobileRegression(this,app).run();
                 android.util.Log.i("OneClashQA","REGRESSION DONE");
@@ -578,7 +585,7 @@ public final class MobileChecks extends Activity {
             String other=app.state.profiles.get(1).id;
             ok(VpnService.prepare(app)==null,"existing VPN permission retained");
             ok(app.state.active().index.sets.contains("onevpn-domestic"),"DNS references survive import");
-            runOnUiThread(()->startForegroundService(new Intent(this,Tunnel.class).setAction(Tunnel.START)));
+            runOnUiThread(()->startForegroundService(Tunnel.connect(this,app.ticket())));
             waitFor(()->app.online(),55);
             ok(app.statusMark()==R.drawable.mark,"active tunnel uses logo F");
             Engine old=app.connected;
@@ -667,6 +674,9 @@ public final class MobileChecks extends Activity {
                 "disabling all refresh schedules removes the pending wakeup");
             android.util.Log.i("OneClashQA","SUCCESS "+checks+" Android checks");
         }catch(Throwable e){android.util.Log.e("OneClashQA","FAILED",e);}
-        finally{if(app!=null&&app.service!=null)app.service.requestStop();runOnUiThread(this::finish);}
+        finally{
+            if(!getIntent().hasExtra("control")&&app!=null&&app.service!=null)app.service.requestStop();
+            runOnUiThread(this::finish);
+        }
     }
 }

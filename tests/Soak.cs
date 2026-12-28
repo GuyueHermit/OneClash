@@ -72,9 +72,10 @@ internal static partial class Program
         void Report(bool final)
         {
             self.Refresh();
+            var ledger=app.Usage.Read(DateTimeOffset.Now,true).Total;
             Console.WriteLine(JsonSerializer.Serialize(new {final,version=ProductInfo.Version,started,
                 seconds=Math.Round(run.Elapsed.TotalSeconds,2),sent,samples,cycles,viaA,viaB,leaked,blocked,errors,orphan,
-                crashes,refreshFailures,late,body,down,up,peak,handles,corePeak,coreHandles,
+                crashes,refreshFailures,late,body,down,up,ledger,peak,handles,corePeak,coreHandles,
                 httpResponses=a.RoutedWireBytes+b.RoutedWireBytes+direct.RoutedWireBytes,
                 currentRss=self.WorkingSet64,currentHandles=self.HandleCount,launch=Timing(launch),recovery=Timing(restore),
                 returnOfB=Timing(heal),response=Timing(response)}));
@@ -146,19 +147,22 @@ internal static partial class Program
                 int size=i%6==0?65536:4096;
                 string id=i.ToString("D6");
                 var request=Stopwatch.StartNew();
-                bool ok=await RouteRequest(prefs.Port,direct,id,"/chunk/"+size);
+                string status="";
+                bool ok=await RouteRequest(prefs.Port,direct,id,"/chunk/"+size,value=>status=value);
                 response.Add(request.Elapsed.TotalMilliseconds);sent++;
                 bool Hit(LocalServer s)=>s.Seen.TryDequeue(out var seen)&&seen==id+"/chunk/"+size;
                 bool aa=Hit(a),bb=Hit(b),dd=Hit(direct);
                 if(aa)viaA++;if(bb)viaB++;if(dd)leaked++;
                 if(dd)Console.WriteLine("direct "+id);
                 if(ok)body+=size;
-                if(step is >=8 and <=10)
+                if(step is >=8 and <=10&&!ok&&!aa&&!bb&&!dd)blocked++;
+                else if(step is >=8 and <=10 ? !dd : !ok||dd||aa==bb||aa!=(step is 15 or 16))
                 {
-                    if(!ok&&!aa&&!bb&&!dd)blocked++;
-                    else if(!dd)errors++;
+                    errors++;
+                    Console.WriteLine($"miss {DateTimeOffset.UtcNow:O} tick={id} step={step} ms={request.Elapsed.TotalMilliseconds:F2} "+
+                        $"ok={ok} A={aa} B={bb} direct={dd} status=[{status}] Main={app.Catalog.Nodes["Main"].Now} "+
+                        $"GLOBAL={app.Catalog.Nodes["GLOBAL"].Now} pid={pid} connected={app.Connected}");
                 }
-                else if(!ok||dd||aa==bb||aa!=(step is 15 or 16))errors++;
                 if(back!=null&&bb)heal.Add(back.Elapsed.TotalMilliseconds);
                 await app.Poll(i%5==0);
                 var counters=app.Traffic;

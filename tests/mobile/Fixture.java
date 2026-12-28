@@ -35,13 +35,56 @@ public class Fixture extends Activity {
     static final AtomicInteger[] probes={new AtomicInteger(),new AtomicInteger(),new AtomicInteger()};
     static final AtomicInteger slowNext=new AtomicInteger();
     static volatile int hostPort;
+    static volatile String lastError="";
+    // Record arrivals on the two actual proxy listeners. Keep the three
+    // request types separate so a retry cannot erase a failed first attempt.
+    static final char[][] arrivals=new char[3][86400];
+    static synchronized void arrived(int port,String path){
+        if(!path.startsWith("/vpn/soak-")||port<18901||port>18902)return;
+        int kind=path.endsWith("/payload")?1:path.endsWith("-verify")?2:0;
+        int index;
+        try{index=Integer.parseInt(path.substring(10,path.length()-(kind==1?8:kind==2?7:0)));}
+        catch(RuntimeException invalid){return;}
+        if(index<0||index>=arrivals[kind].length)return;
+        arrivals[kind][index]=arrivals[kind][index]!=0?'X':port==18901?'A':'B';
+    }
+    static synchronized byte[] receipt(int start){
+        StringBuilder out=new StringBuilder();
+        for(char[] row:arrivals){
+            if(start<0||start>row.length-30)return new byte[0];
+            if(out.length()!=0)out.append('/');
+            for(int i=start;i<start+30;i++)out.append(row[i]==0?'.':row[i]);
+        }
+        return out.toString().getBytes(StandardCharsets.US_ASCII);
+    }
+    // Never bind this control to a VPN Network. A dead VPN must still result
+    // in a real connect attempt from this separate application UID.
+    static String unbound(String id,int port){
+        try(Socket client=new Socket()){
+            client.setSoTimeout(2600);
+            client.connect(new InetSocketAddress("10.0.2.2",port),1800);
+            String path="/vpn/unbound-"+id;
+            client.getOutputStream().write(("GET "+path+" HTTP/1.1\r\nHost: 10.0.2.2:"+port+
+                "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+            BufferedReader in=new BufferedReader(new InputStreamReader(client.getInputStream(),StandardCharsets.US_ASCII));
+            String status=in.readLine(),line;
+            if(status==null)return "BLOCKED-eof";
+            if(!status.startsWith("HTTP/1.1 200"))return "HTTP_ERROR";
+            while((line=in.readLine())!=null&&!line.isEmpty()){}
+            String data=in.readLine();
+            return "verified 18902".equals(data)?"B":"DIRECT".equals(data)?"DIRECT":"INVALID";
+        }catch(IOException error){return "BLOCKED-"+error.getClass().getSimpleName();}
+    }
     static volatile ConnectivityManager manager;
     static byte[] dynamic(String uri)throws Exception{
+        if(uri.equals("/dynamic")&&revision.get()==4)Thread.sleep(250);
         if(uri.startsWith("/set/"))revision.set(Integer.parseInt(uri.substring(5)));
         if(uri.startsWith("/slow-port/"))slowPort.set(Integer.parseInt(uri.substring(11)));
         if(uri.startsWith("/fail-port/"))failPort.set(Integer.parseInt(uri.substring(11)));
         if(uri.equals("/slow-next"))slowNext.set(1);
         if(uri.equals("/slow-active"))return slowNext.toString().getBytes();
+        if(uri.equals("/last-issue"))return lastError.getBytes();
+        if(uri.startsWith("/audit/"))return receipt(Integer.parseInt(uri.substring(7)));
         if(uri.equals("/counts"))return (probes[0]+","+probes[1]+","+probes[2]+","+bigReads).getBytes();
         if(uri.startsWith("/vpn/")){
             Network vpn=manager.getActiveNetwork();
@@ -55,7 +98,10 @@ public class Fixture extends Activity {
                 byte[] buffer=new byte[16384];
                 for(int n;(n=input.read(buffer))!=-1;)out.write(buffer,0,n);
                 return out.size()>4096?Integer.toString(out.size()).getBytes():out.toByteArray();
-            }catch(IOException blocked){return "BLOCKED".getBytes();}
+            }catch(IOException blocked){
+                lastError=blocked.getClass().getSimpleName()+" "+blocked.getMessage();
+                return "BLOCKED".getBytes();
+            }
             finally{con.disconnect();}
         }
         if(uri.startsWith("/big/")){
@@ -70,8 +116,8 @@ public class Fixture extends Activity {
         if(revision.get()==5)return ("proxies:\n  - {name: A, type: http, server: 127.0.0.1, port: 18901}\n"+
             "  - {name: B, type: direct}\n").getBytes(StandardCharsets.UTF_8);
         return ("proxies:\n  - {name: sentinel, type: http, server: 127.0.0.1, port: 1}\n"+
-            (revision.get()<2?"  - {name: A, type: http, server: 127.0.0.1, port: 18901}\n":"")+
-            (revision.get()==0?"  - {name: B, type: http, server: 127.0.0.1, port: 18902}\n":"")).getBytes(StandardCharsets.UTF_8);
+            (revision.get()<2||revision.get()==4?"  - {name: A, type: http, server: 127.0.0.1, port: 18901}\n":"")+
+            (revision.get()==0||revision.get()==4?"  - {name: B, type: http, server: 127.0.0.1, port: 18902}\n":"")).getBytes(StandardCharsets.UTF_8);
     }
     static byte[] profile(boolean other){
         String name=other?"alternate-set":"onevpn-domestic";
@@ -112,6 +158,7 @@ public class Fixture extends Activity {
                             while((line=reader.readLine())!=null&&!line.isEmpty()){}
                         }
                         String uri=first.split(" ")[1];
+                        if(port>=18901)arrived(port,uri);
                         boolean paced=uri.endsWith("/paced-payload");
                         boolean delay=uri.endsWith("/delay"),hold=uri.endsWith("/hold"),payload=uri.endsWith("/payload")||paced;
                         if(uri.startsWith("/download-")){
@@ -128,7 +175,7 @@ public class Fixture extends Activity {
                         if(uri.endsWith("/slow"))Thread.sleep(1100);
                         byte[] data=port==18899?profile(uri.endsWith("/b")):delay?new byte[0]:payload?new byte[1024*1024]:("verified "+port).getBytes();
                         if(port==18899&&(uri.startsWith("/vpn/")||uri.startsWith("/set/")||uri.startsWith("/big/")||
-                            uri.startsWith("/fail-port/")||uri.equals("/counts")||uri.equals("/slow-next")||
+                            uri.startsWith("/fail-port/")||uri.startsWith("/audit/")||uri.equals("/counts")||uri.equals("/last-issue")||uri.equals("/slow-next")||
                             uri.equals("/slow-active")||uri.startsWith("/slow-port/")||uri.equals("/dynamic")||uri.equals("/slow-feed"))){
                             cached=false;data=dynamic(uri);
                         }
@@ -155,7 +202,7 @@ public class Fixture extends Activity {
                             client.getOutputStream().write("HTTP/1.1 302 Found\r\nLocation: /payload\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".getBytes());
                             client.getOutputStream().flush();return;
                         }
-                        String header="HTTP/1.1 "+(cached?"304 Not Modified":uri.endsWith("/unavailable")?"503 Service Unavailable":delay?"204 No Content":"200 OK")+"\r\n"+extra+"Content-Type: "+mime+"\r\nContent-Length: "+data.length+"\r\nConnection: close\r\n\r\n";
+                        String header="HTTP/1.1 "+(cached?"304 Not Modified":(uri.endsWith("/unavailable")||(uri.equals("/dynamic")&&revision.get()==3))?"503 Service Unavailable":delay?"204 No Content":"200 OK")+"\r\n"+extra+"Content-Type: "+mime+"\r\nContent-Length: "+data.length+"\r\nConnection: close\r\n\r\n";
                         client.getOutputStream().write(header.getBytes());
                         if(paced){
                             client.getOutputStream().write(data,0,32768);client.getOutputStream().flush();Thread.sleep(1250);
@@ -190,6 +237,11 @@ public class Fixture extends Activity {
         super.onNewIntent(i);
         manager=getSystemService(ConnectivityManager.class);
         hostPort=i.getIntExtra("hostPort",hostPort);
+        String id=i.getStringExtra("unbound");
+        if(id!=null&&id.matches("[0-9a-f]{12}")&&hostPort>1024&&"ranchu".equals(Build.HARDWARE)){
+            int port=hostPort;
+            jobs.execute(()->Log.i(LABEL,"DEFAULT "+id+" "+unbound(id,port)));
+        }
         String path=i.getStringExtra("path");
         if(path==null||!(path.equals("hold")||path.equals("payload")||path.equals("mixed")))return;
         jobs.execute(()->{

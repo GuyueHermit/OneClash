@@ -32,6 +32,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
     String group="",filter="",owner="",rulesFilter="";
     int offset,ruleOffset;
     boolean starred;
+    private long vpnRequest;
     private String requestedHash="";
     private Updates.Pending requestedPackage;
     private boolean resumed;
@@ -43,6 +44,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
         art=BitmapFactory.decodeResource(getResources(),R.drawable.breeze);
         root=new FrameLayout(this);
         if(saved!=null){
+            vpnRequest=saved.getLong("vpnRequest");
             page=saved.getInt("page",0);owner=saved.getString("owner","");group=saved.getString("group","");
             filter=saved.getString("filter","");starred=saved.getBoolean("starred");requestedHash=saved.getString("installHash","");
         }
@@ -93,7 +95,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
         }catch(Exception e){root.post(()->notice("导入链接无效，请从订阅页重新复制"));}
     }
     @Override protected void onSaveInstanceState(Bundle data){
-        super.onSaveInstanceState(data);data.putInt("page",page);data.putString("owner",owner);data.putString("group",group);
+        super.onSaveInstanceState(data);data.putLong("vpnRequest",vpnRequest);data.putInt("page",page);data.putString("owner",owner);data.putString("group",group);
         data.putString("filter",filter);data.putBoolean("starred",starred);data.putString("installHash",requestedHash);
     }
     @Override protected void onStart(){
@@ -178,20 +180,22 @@ public final class MainActivity extends Activity implements OneClash.Events {
     void connect(){
         Tunnel service=app.service;
         if(service!=null){
-            if(service.alwaysOn()){dialogs.background();return;}
+            if(service.alwaysOn()||service.blocked()){dialogs.recovery();return;}
             service.requestStop();return;
         }
         if(!app.working.isEmpty()){notice(app.working);return;}
         if(app.state.active()==null){dialogs.addProfile(0);return;}
         try{
+            long ticket=app.ticket();
             Intent prompt=android.net.VpnService.prepare(this);
-            if(prompt!=null)startActivityForResult(prompt,10);
-            else launchTunnel();
+            if(prompt!=null){vpnRequest=ticket;startActivityForResult(prompt,10);}
+            else launchTunnel(ticket);
         }catch(Exception e){notice("系统未提供 VPN 授权，请检查设备兼容性或系统限制");}
     }
-    void launchTunnel(){
+    void launchTunnel(long ticket){
+        if(ticket==0||app.ticket()!=ticket||app.service!=null)return;
         try{
-            startForegroundService(new Intent(this,Tunnel.class).setAction(Tunnel.START));
+            startForegroundService(Tunnel.connect(this,ticket));
             if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED
                 &&!getPreferences(MODE_PRIVATE).getBoolean("notification",false)){
                 getPreferences(MODE_PRIVATE).edit().putBoolean("notification",true).apply();
@@ -207,7 +211,11 @@ public final class MainActivity extends Activity implements OneClash.Events {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
-        if(request==10){if(result==RESULT_OK)launchTunnel();else notice("未授权 VPN，网络未变更");}
+        if(request==10){
+            long ticket=vpnRequest;vpnRequest=0;
+            if(result==RESULT_OK)launchTunnel(ticket);
+            else if(ticket==app.ticket())notice("未授权 VPN，网络未变更");
+        }
         if(request==12&&result==RESULT_OK&&data!=null&&data.getData()!=null){
             Uri uri=data.getData();
             if(!"content".equals(uri.getScheme())){notice("请选择本机文档");return;}

@@ -34,6 +34,17 @@ public final class OneClash extends Application {
     private volatile boolean usageWarning;
     volatile Engine connected;
     volatile Tunnel service;
+    // Each permission prompt and foreground-service command belongs to this
+    // process and to the current stop generation. Never replay old consent.
+    private final java.util.concurrent.atomic.AtomicLong connectionTicket=
+        new java.util.concurrent.atomic.AtomicLong(SystemClock.elapsedRealtimeNanos());
+    long ticket(){return connectionTicket.get();}
+    void invalidateStarts(){connectionTicket.incrementAndGet();}
+    void recovery(boolean enabled)throws Exception{
+        Store.State next=new Store.State(state);next.reconnect=enabled;save(next);
+        Tunnel current=service;
+        if(current!=null&&connected==null&&!enabled&&!current.alwaysOn())current.requestStop();
+    }
     volatile String working="正在读取配置",phase="未连接",error="";
     volatile int tested,total;
     volatile boolean testing;
@@ -183,7 +194,7 @@ public final class OneClash extends Application {
                 service.restart(next);save(next);phase="已连接";service.updateNotice();return;
             }catch(Exception e){
                 try{service.restart(old);phase="已连接";}
-                catch(Exception ignored){if(service!=null)service.stopEngine();}
+                catch(Exception ignored){if(service!=null)service.unavailable();}
                 throw e;
             }
         }

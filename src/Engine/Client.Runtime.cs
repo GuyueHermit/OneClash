@@ -26,6 +26,7 @@ internal sealed partial class Client
             settings.Sniff!=old.Sniff || settings.StrictRoute!=old.StrictRoute ||
             settings.TunStack!=old.TunStack || settings.UnifiedDelay!=old.UnifiedDelay || settings.Mtu!=old.Mtu ||
             settings.TestUrl!=old.TestUrl || settings.Level!=old.Level || settings.AutoGeo!=old.AutoGeo;
+        if(reload&&StopRequested)throw new OperationCanceledException();
         bool wasConnected=Connected, attempted=false;
         var priorProxy=wasConnected && old.Transport==Transport.SystemProxy ? Proxy.Previous : null;
         var expectedProxy=wasConnected && restart && settings.Transport==Transport.SystemProxy
