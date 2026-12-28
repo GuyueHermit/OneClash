@@ -73,6 +73,7 @@ internal static partial class Program
             var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));
             using var output=File.Create(Path.Combine(path,name+".png"));encoder.Save(output);
         }
+        DrawIcons(path);
         var clean=Shell(state);
         Tray(clean,"12-tray-new");
         Snapshot(clean,"01-home");

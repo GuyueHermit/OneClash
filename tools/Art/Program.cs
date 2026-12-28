@@ -1,14 +1,13 @@
-// Package the supplied OneClash icon at native Windows icon sizes.
+// Convert the square master paintings into the app's native Windows resources.
+// Usage: dotnet run --project tools/Art -- <artwork> <output directory>
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 
 if(args.Length!=2)throw new ArgumentException("Usage: Art <source directory> <app assets>");
 var assets=Path.GetFullPath(args[1]);
 Directory.CreateDirectory(assets);
-using var symbol=new Bitmap(Path.Combine(args[0],"symbol.png"));
-using var mascot=new Bitmap(Path.Combine(args[0],"mascot.png"));
 
-byte[] Scale(Bitmap source,int width)
+static byte[] Scale(Bitmap source,int width)
 {
     int height=(int)Math.Round((double)source.Height*width/source.Width);
     using var img=new Bitmap(width,height,PixelFormat.Format32bppArgb);
@@ -24,21 +23,38 @@ byte[] Scale(Bitmap source,int width)
     img.Save(stream,ImageFormat.Png);
     return stream.ToArray();
 }
-File.WriteAllBytes(Path.Combine(assets,"mascot.png"),Scale(mascot,560));
-File.WriteAllBytes(Path.Combine(assets,"mark.png"),Scale(symbol,256));
-int[] sizes=[16,20,24,32,40,48,64,96,128,256];
-var parts=sizes.Select(n=>Scale(symbol,n)).ToArray();
-using var writer = new BinaryWriter(File.Create(Path.Combine(assets,"OneClash.ico")));
-writer.Write((ushort)0); writer.Write((ushort)1); writer.Write((ushort)sizes.Length);
-int start = 6+16*sizes.Length;
-for (int i=0; i<sizes.Length; i++)
+static void Pack(string path,Bitmap symbol)
 {
-    writer.Write((byte)sizes[i]); writer.Write((byte)sizes[i]);
-    writer.Write((byte)0); writer.Write((byte)0);
-    writer.Write((ushort)1); writer.Write((ushort)32);
-    writer.Write(parts[i].Length); writer.Write(start);
-    start += parts[i].Length;
+    if(symbol.Width!=symbol.Height||symbol.Width<256)throw new ArgumentException("Expected a square 256px or larger icon");
+    // Windows notification area (16 DIP), taskbar (24 DIP), window switching
+    // and Explorer. Supply exact 125%, 150%, 175% and 200% sizes.
+    int[] sizes=[16,20,24,28,30,32,36,40,42,48,56,60,64,72,80,96,128,256];
+    var parts=sizes.Select(n=>{
+        if(n>28)return Scale(symbol,n);
+        using var drawing=SmallMark.Draw(Path.GetFileNameWithoutExtension(path),n);
+        return Scale(drawing,n);
+    }).ToArray();
+    using var writer=new BinaryWriter(File.Create(path));
+    writer.Write((ushort)0); writer.Write((ushort)1); writer.Write((ushort)sizes.Length);
+    int start=6+16*sizes.Length;
+    for(int i=0;i<sizes.Length;i++)
+    {
+        writer.Write((byte)sizes[i]); writer.Write((byte)sizes[i]);
+        writer.Write((byte)0); writer.Write((byte)0);
+        writer.Write((ushort)1); writer.Write((ushort)32);
+        writer.Write(parts[i].Length); writer.Write(start);
+        start+=parts[i].Length;
+    }
+    foreach(var p in parts)writer.Write(p);
 }
-foreach (var p in parts) writer.Write(p);
-
-
+foreach(string name in new[]{"OneClash","Idle","Linking"})
+{
+    using var symbol=new Bitmap(Path.Combine(args[0],name+".png"));
+    Pack(Path.Combine(assets,name+".ico"),symbol);
+    if(name=="OneClash")File.WriteAllBytes(Path.Combine(assets,"mark.png"),Scale(symbol,256));
+}
+if(File.Exists(Path.Combine(args[0],"mascot.png")))
+{
+    using var mascot=new Bitmap(Path.Combine(args[0],"mascot.png"));
+    File.WriteAllBytes(Path.Combine(assets,"mascot.png"),Scale(mascot,560));
+}

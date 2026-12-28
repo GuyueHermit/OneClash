@@ -11,11 +11,11 @@ internal sealed partial class MainShell
     Window? _flyout;
     Action? _trayReadout;
 
-    void SetupTray()
+    internal Forms.NotifyIcon SetupTray()
     {
-        using var stream=Application.GetResourceStream(new Uri("pack://application:,,,/OneClash;component/Art/OneClash.ico"))!.Stream;
-        _appIcon=new System.Drawing.Icon(stream,32,32);
-        _tray=new Forms.NotifyIcon{Icon=_appIcon,Text="OneClash",Visible=true};
+        if(_tray!=null)return _tray;
+        _tray=new Forms.NotifyIcon();
+        SyncStatus();
         _tray.MouseClick+=(_,e)=>
         {
             if(_exiting)return;
@@ -23,6 +23,7 @@ internal sealed partial class MainShell
             if(e.Button==Forms.MouseButtons.Right)Dispatcher.BeginInvoke(DispatcherPriority.Input,OpenTray);
         };
         _tray.BalloonTipClicked+=(_,_)=>BringBack();
+        return _tray;
     }
 
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int cx,int cy,uint flags);
@@ -151,8 +152,10 @@ internal sealed partial class MainShell
             if(!_preview)Dispatcher.BeginInvoke(DispatcherPriority.Input,()=>back.Focus());
         }
         PageInto(start);
+        var emblem=new Image{Source=StatusArt.WindowIcon(Status).Decoder!.Frames[^1],Width=22,Height=22};
+        RenderOptions.SetBitmapScalingMode(emblem,BitmapScalingMode.HighQuality);
         var bottom=Columns("auto * auto auto",
-            Click(HStack(new Image{Source=Bitmap("mark.png"),Width=22,Height=22}.M(right:8),T("OneClash",14.5,"Ink",true)),
+            Click(HStack(emblem.M(right:8),T("OneClash",14.5,"Ink",true)),
                 ()=>Finish(BringBack),height:34,padding:Pad(7),tip:"打开 OneClash"),
             null,IBtn("adjust","设置",()=>Finish(()=>{BringBack();Go(Section.Settings);}),iconSize:21),
             IBtn("exit","退出 OneClash",()=>Finish(Quit),"Bad",iconSize:18).M(left:4));
@@ -168,15 +171,11 @@ internal sealed partial class MainShell
     void UpdateTrayText()
     {
         _trayReadout?.Invoke();
-        if(_tray==null)return;
-        string status=C.Connected?Client.Describe(C.Prefs.Transport)+" · "+Ui.RouteName(C.Prefs.Mode):"未连接";
-        var node=C.Connected?C.Catalog.CurrentNode(C.Prefs.Mode):"";
-        var sample=C.History.LastOrDefault();
-        var speed=sample==null?"":$"\n↓ {Ui.Size(sample.Down,true)}   ↑ {Ui.Size(sample.Up,true)}";
-        _tray.Text=Ui.Limit("OneClash · "+status+(string.IsNullOrEmpty(node)?"":"\n"+Ui.Limit(node,42))+speed,120);
+        SyncStatus();
     }
-    void DisposeTray()
+    internal void DisposeTray()
     {
+        C.Changed-=SyncStatus;
         _flyout?.Close();
         if(_tray!=null)
         {

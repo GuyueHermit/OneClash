@@ -55,6 +55,15 @@ internal static partial class Program
         await using var client=new Client(vault,fake);
         await client.Initialize();
         var s=new MainShell(client,true);
+        CheckTaskbar(s);
+        var testTray=s.SetupTray(); // no real shell notification while testing
+        var sleeping=testTray.Icon;
+        Expect(!testTray.Visible&&sleeping!=null&&testTray.Text.Contains("未连接"),"hidden notification icon starts disconnected");
+        var idleSmall=NativeWindowPixels(s,0);
+        var idleLarge=NativeWindowPixels(s,1);
+        bool linking=false;
+        client.Changed+=()=>linking|=s.Status==LinkState.Linking&&s.Icon==StatusArt.WindowIcon(LinkState.Linking)
+            &&s.TaskbarItemInfo.Overlay==StatusArt.Badge(LinkState.Linking);
         var visual=s.Root;
         visual.Width=1096;visual.Height=730;
         void Layout()
@@ -184,9 +193,21 @@ internal static partial class Program
         Expect(!Has("选最快")&&!Has("恢复自动"),"node view exposes measurements and manual selection only");
         Press("批量测速");await Until(()=>!client.Testing&&client.Tested==2);
         Expect(client.Latencies.Count==2&&client.Latencies.Values.All(v=>v>0),"batch test action contacts both local upstreams");
+        Expect(client.Probing&&!linking&&s.Status==LinkState.Idle&&NativeWindowPixels(s,0).SequenceEqual(idleSmall),
+            "offline latency tests keep the idle Windows icon");
         Expect(client.Catalog.CurrentNode(Routing.Rule)=="回环测试 B"&&client.Active.Selection["手动选择"]=="回环测试 B","batch test never selects its own result");
         Press("概览");Press("开始连接");await Until(()=>client.Connected);
         Expect(client.Connected&&fake.Read()==original,"connect button starts local-only mode");
+        Expect(linking&&s.Status==LinkState.Online&&s.Icon==StatusArt.WindowIcon(LinkState.Online)&&
+            s.TaskbarItemInfo.Overlay==null&&!NativeWindowPixels(s,0).SequenceEqual(idleSmall)&&!NativeWindowPixels(s,1).SequenceEqual(idleLarge),
+            "the connection updates small and large native window icons and clears the pinned badge");
+        var online=testTray.Icon;
+        Expect(online!=null&&online!=sleeping&&testTray.Text.Contains("仅本地端口"),"live proxy updates tray artwork and tooltip");
+        linking=false;
+        var activeSession=client.Runtime;
+        await client.TestNodes(["回环测试 A","回环测试 B"]);
+        Expect(s.Status==LinkState.Online&&!linking&&testTray.Icon==online&&client.Runtime==activeSession&&
+            client.Catalog.CurrentNode(Routing.Rule)=="回环测试 B","online probes reuse the current session, node and notification icon");
         Expect(client.Catalog.Count==2,"built-in PASS-RULE is not counted as a proxy");
         s.Go(Section.Home);Layout();
         if(!TunService.Conflict)
@@ -274,6 +295,11 @@ internal static partial class Program
             Expect(client.Runtime?.ProcessId==enginePid && client.History.Count>=60 && client.Traffic.Up>5*1024*1024,"one minute of continuous mixed-port traffic, no restart");
         }
         Press("断开连接");await Until(()=>!client.Connected);
+        Expect(s.Status==LinkState.Idle&&s.TaskbarItemInfo.Description.Contains("未连接")&&
+            NativeWindowPixels(s,0).SequenceEqual(idleSmall)&&NativeWindowPixels(s,1).SequenceEqual(idleLarge),
+            "disconnect restores both native window icons and removes old connection details");
+        Expect(testTray.Icon!=null&&testTray.Icon!=online&&testTray.Text=="OneClash · 未连接",
+            "disconnect switches tray art and clears the node and speed from the tooltip");
         Expect(fake.Read()==original&&WindowsIntegration.PortAvailable(port),"disconnect button releases listener");
         s.Go(Section.Settings);Layout();
         Expect(Has("开机自启")&&Has("静默启动"),"startup controls live in general settings");
@@ -320,5 +346,6 @@ internal static partial class Program
         Expect(Has("切换节点"),"palette searches nodes");
         Press("回环测试 A");await Until(()=>client.Active.Selection.GetValueOrDefault("手动选择")=="回环测试 A");
         Expect(client.Catalog.CurrentNode(Routing.Rule)=="回环测试 A","command palette switches selected proxy");
+        s.DisposeTray();
     }
 }

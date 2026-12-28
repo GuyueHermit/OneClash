@@ -43,7 +43,9 @@ internal sealed partial class MainShell : Window
     internal MainShell(Client client,bool preview=false)
     {
         C=client;_preview=preview;
-        Title="OneClash";Icon=Bitmap("OneClash.ico");FontFamily=Ui.Font;
+        Title="OneClash";FontFamily=Ui.Font;
+        SyncStatus();
+        C.Changed+=SyncStatus;
         WindowStyle=WindowStyle.None; ResizeMode=ResizeMode.CanResize;
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
         SnapsToDevicePixels=true;UseLayoutRounding=true;
@@ -95,7 +97,7 @@ internal sealed partial class MainShell : Window
         };
         _maintenance.Tick+=async (_,_)=>await C.Maintenance();
         SystemEvents.UserPreferenceChanged+=ThemeChanged;
-        SetupTray();
+        SetupTray().Visible=true;
     }
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
     static extern int DwmSetWindowAttribute(IntPtr hwnd,int attr,ref int value,int size);
@@ -136,7 +138,7 @@ internal sealed partial class MainShell : Window
         Dispatcher.BeginInvoke(DispatcherPriority.Background,()=>
         {
             _renderPending=false;
-            if(!_exiting){Sidebar();Page(false);UpdateTrayText();}
+            if(!_exiting){Sidebar();Page(false);_trayReadout?.Invoke();}
         });
     }
     void RenderFrame()

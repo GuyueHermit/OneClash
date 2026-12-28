@@ -12,6 +12,7 @@ internal sealed partial class Client : IAsyncDisposable
     public Catalog Catalog {get;private set;}=Catalog.Empty;
     public IEngineSession? Runtime {get;private set;}
     public bool Connected=>Runtime is {Probe:false,Alive:true};
+    public bool Connecting {get;private set;}
     public bool Probing=>Runtime is {Probe:true,Alive:true};
     public DateTimeOffset? StartedAt {get;private set;}
     public bool Changing=>_gate.CurrentCount==0;
@@ -113,6 +114,18 @@ internal sealed partial class Client : IAsyncDisposable
         Traffic=Traffic.Zero;History.Clear();_lastStats=DateTimeOffset.Now;_lastCatalog=default;
     }
     async Task StartInternal(Profile p,Preferences settings,bool probe,CancellationToken ct)
+    {
+        // A measurement-only core must never make the desktop look connected.
+        if(probe){await OpenCore(p,settings,true,ct);return;}
+        Connecting=true;
+        try
+        {
+            Changed?.Invoke();
+            await OpenCore(p,settings,false,ct);
+        }
+        finally {Connecting=false;}
+    }
+    async Task OpenCore(Profile p,Preferences settings,bool probe,CancellationToken ct)
     {
         bool tun=!probe&&settings.Transport==Transport.Tun;
         if(tun&&NeedsTunnelSetup)throw new UserError("请先在设置中安装虚拟网卡服务。");
