@@ -4,18 +4,18 @@ namespace OneClash.Engine;
 
 internal static class ProductInfo
 {
-    public const string Version = "1.3.7";
+    public const string Version = "1.4.0";
     public const string CoreVersion = "v1.19.36";
     // The packaged build and an official upstream binary may have the
     // same base version. Never overwrite one with the other during updates.
-    public const string CoreFolder = CoreVersion+"-oneclash-route1";
-    public const string CoreBuild = CoreVersion+" · OneClash Route1";
+    public const string CoreFolder = CoreVersion+"-oneclash-route2";
+    public const string CoreBuild = CoreVersion+" · OneClash Route2";
 #if ONECLASH_ARM64
     public const string Platform="ARM64", Rid="win-arm64", CoreArch="arm64", CoreAsset="arm64";
-    public const string CoreSha256="BC31A0C81F59FE326FC1F6D6702201972E3FB64A12399C2BC122E247EB08AE13";
+    public const string CoreSha256="953E3575E6B76EEA5634C6AD48C4A0BF84C938827CCB35E653E3038CE904B90F";
 #else
     public const string Platform="x64", Rid="win-x64", CoreArch="amd64", CoreAsset="amd64-v1";
-    public const string CoreSha256 = "AB218C8C2F45058BDFEF5EC0F031A3EC4B50A95969182AF455C1148F52A61D2D";
+    public const string CoreSha256 = "3B04393EB893CBE51E7FBA4F4695B71369DDB60A6324AE4CC32CB126652CC860";
 #endif
     public const string ReleaseApi = "https://api.github.com/repos/MetaCubeX/mihomo/releases/latest";
     public const string DefaultTestUrl = "https://www.gstatic.com/generate_204";
@@ -177,8 +177,13 @@ internal sealed record Node(string Name, string Type, string[] Members, string N
 internal sealed record Policy(string Kind,string Match,string Target,int Index);
 internal sealed record Flow(string Id,string Host,string Ip,string Port,string Application,string Network,
                             string Rule,string Chain,long Down,long Up,DateTimeOffset Start);
+internal sealed record UsageCounter(long Epoch,string Node,string Provider,string App,long Down,long Up);
+internal sealed record UsageSnapshot(long Epoch,UsageCounter[] Values);
 internal sealed record Traffic(long Down, long Up, long Memory, int Count, IReadOnlyList<Flow> Flows)
 {
+    // An old service or desktop must still be able to read the v1 record.
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public UsageSnapshot? Usage {get;init;}
     public static readonly Traffic Zero = new(0,0,0,0,[]);
 }
 internal sealed record Sample(double Down, double Up, DateTimeOffset When);

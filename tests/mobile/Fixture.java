@@ -112,7 +112,8 @@ public class Fixture extends Activity {
                             while((line=reader.readLine())!=null&&!line.isEmpty()){}
                         }
                         String uri=first.split(" ")[1];
-                        boolean delay=uri.endsWith("/delay"),hold=uri.endsWith("/hold"),payload=uri.endsWith("/payload");
+                        boolean paced=uri.endsWith("/paced-payload");
+                        boolean delay=uri.endsWith("/delay"),hold=uri.endsWith("/hold"),payload=uri.endsWith("/payload")||paced;
                         if(uri.startsWith("/download-")){
                             boolean partial=range&&!uri.endsWith("restart");
                             String extra=partial?"Content-Range: bytes "+(uri.endsWith("mismatch")?5:6)+"-15/16\r\n":"";
@@ -150,9 +151,16 @@ public class Fixture extends Activity {
                         if(uri.endsWith("/challenge"))data="<!doctype html><title>Just a moment...</title>".getBytes(StandardCharsets.UTF_8);
                         String mime=uri.endsWith("/generic")||uri.endsWith("/wrong-mime")?"text/html":"text/plain";
                         String extra="ETag: \"fixed\"\r\nsubscription-userinfo: upload=5; download="+(cached?25:23)+"; total=1024; expire=2100000000\r\n";
+                        if(uri.endsWith("/redirect")){
+                            client.getOutputStream().write("HTTP/1.1 302 Found\r\nLocation: /payload\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".getBytes());
+                            client.getOutputStream().flush();return;
+                        }
                         String header="HTTP/1.1 "+(cached?"304 Not Modified":uri.endsWith("/unavailable")?"503 Service Unavailable":delay?"204 No Content":"200 OK")+"\r\n"+extra+"Content-Type: "+mime+"\r\nContent-Length: "+data.length+"\r\nConnection: close\r\n\r\n";
                         client.getOutputStream().write(header.getBytes());
-                        if(!first.startsWith("HEAD"))client.getOutputStream().write(data);
+                        if(paced){
+                            client.getOutputStream().write(data,0,32768);client.getOutputStream().flush();Thread.sleep(1250);
+                            client.getOutputStream().write(data,32768,data.length-32768);
+                        }else if(!first.startsWith("HEAD"))client.getOutputStream().write(data);
                         client.getOutputStream().flush();
                     }catch(Exception e){Log.w(LABEL,"response failed "+e.getClass().getSimpleName());}
                 });

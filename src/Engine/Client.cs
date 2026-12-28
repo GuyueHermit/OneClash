@@ -55,6 +55,7 @@ internal sealed partial class Client : IAsyncDisposable
     public Client(Vault vault,IProxyBackend? backend=null,TunnelLauncher? tunnel=null)
     {
         Vault=vault; State=vault.Load(); _sandbox=backend!=null;
+        Usage=new UsageLedger(vault.Root);
         if(tunnel!=null&&!_sandbox)throw new ArgumentException("A test tunnel requires an isolated proxy backend.");
         _sandboxTunnel=tunnel;
         Proxy=new ProxyLease(vault,backend??new InternetOptions(),!_sandbox);
@@ -69,6 +70,7 @@ internal sealed partial class Client : IAsyncDisposable
             try { if(Proxy.Restore())Log.Add("已恢复上次中断前的系统代理设置。"); }
             catch(Exception e){Log.Add(Journal.Friendly(e),"warning");}
         }
+        if(Usage.Unreadable)Alert?.Invoke("流量统计暂时无法读取，已保留原文件。",true);
         if(Vault.Recovered) Alert?.Invoke("已从最近的备份恢复配置。",false);
         if(State.Upgrade!=null)
         {
@@ -192,6 +194,7 @@ internal sealed partial class Client : IAsyncDisposable
         {
             Log.Add("系统代理暂时无法恢复，已保留恢复记录。","warning");
         }
+        if(old is {Probe:false})await SettleUsage(old);
         Runtime=null;
         StartedAt=null;
         if(old!=null)
@@ -407,6 +410,7 @@ internal sealed partial class Client : IAsyncDisposable
                 if(Probing)await StopInternal();
                 if(Connected)
                 {
+                    await SettleUsage(Runtime!);
                     reloaded=true;
                     await Runtime!.Reload(p,Prefs,ct);
                     parsed=Runtime.Catalog;

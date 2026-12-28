@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Http;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using System.Text.Json;
 using OneClash.Engine;
 
 namespace OneClash.Tests;
@@ -34,6 +35,9 @@ internal static partial class Program
               proxy-providers:
                 Feed: {type: inline, payload: [{name: X, type: http, server: 127.0.0.1, port: 8}]}
               """),new Preferences{Mode=Routing.Global},true)),"dynamic profiles require a capable service before starting TUN");
+        var v137=new TunService.HostStatus("1.3.7.0",4,false);
+        Expect(v137.Supported&&v137.HasRouteGuard&&v137.HasUdpIsolation&&v137.Modern,
+            "1.3.7 remains a compatible guarded host");
         var latest=new TunService.HostStatus(ProductInfo.Version+".0",4,false);
         var unknown=new TunService.HostStatus("C:\\private-token",0,true);
         Expect(legacy.Supported&&legacy.LegacyGeo&&!legacy.Modern&&legacy.Summary=="服务 1.1.0 · 运行中"&&
@@ -184,6 +188,8 @@ internal static partial class Program
                 var payload=await http.GetByteArrayAsync("http://broker-test.invalid/payload",ct);
                 var stats=await client.Stats(true,ct);
                 Expect(payload.Length==1048576&&stats.Down>0,"service communication with real proxy traffic and counters");
+                Expect(stats.Usage is {Epoch:>0} snapshot&&snapshot.Values.Any(x=>x.Node=="节点 A"&&x.Down>=1048576)&&
+                    snapshot.Values.Sum(x=>x.Down)==stats.Down,"authenticated service exports the actual node on request");
                 await Task.WhenAll(Enumerable.Range(0,9).Select(_=>client.Stats(false,ct)));
                 Expect(client.Alive,"concurrent UI commands remain serialized");
                 await client.DisposeAsync();
@@ -208,8 +214,27 @@ internal static partial class Program
                 _=>"a crashed service session releases resources"});
         }
         Expect(launches==3,"connect, disconnect and reconnect use one desktop process");
+        // Exercise the old caller shape against the real new broker. A v1
+        // reader rejects any extra JSON member, even when its value is null.
+        {
+            string name="OneClash.Legacy.Test."+Guid.NewGuid().ToString("N");
+            using var listener=TunBroker.Listen(name,sid);
+            var waiting=listener.WaitForConnectionAsync(ct);
+            using var old=TunService.NewPipe(name);
+            await old.ConnectAsync(3000,ct);await waiting;
+            var handling=TunBroker.Serve(listener,sid,LocalOnly,ct);
+            await TunProtocol.Write(old,new TunRequest("start",start),ct);
+            var connected=await TunProtocol.Read<TunReply>(old,ct);
+            await TunProtocol.Write(old,new TunRequest("stats"),ct);
+            var legacyTraffic=await TunProtocol.Read<Dictionary<string,JsonElement>>(old,ct);
+            Expect(connected.Pid>0&&legacyTraffic["Traffic"].TryGetProperty("Down",out _)&&
+                !legacyTraffic["Traffic"].TryGetProperty("Usage",out _),"1.3 desktop stats wire shape is unchanged");
+            old.Dispose();
+            await handling.WaitAsync(TimeSpan.FromSeconds(7),ct);
+        }
 
         // An invalid operation cannot start a core or dispatch a control API request.
+        int beforeInvalid=launches;
         string isolated="OneClash.Test."+Guid.NewGuid().ToString("N");
         using var invalid=TunBroker.Listen(isolated,sid);
         var pending=invalid.WaitForConnectionAsync(ct);
@@ -218,7 +243,7 @@ internal static partial class Program
         var serving=TunBroker.Serve(invalid,sid,LocalOnly,ct);
         await TunProtocol.Write(caller,new TunRequest("unsupported"),ct);
         var response=await TunProtocol.Read<TunReply>(caller,ct);
-        Expect(response.Error!=null&&launches==3,"invalid command is refused without launching an executable");
+        Expect(response.Error!=null&&launches==beforeInvalid,"invalid command is refused without launching an executable");
         await serving;
 
         // Exercise the actual Client transition logic over the pipe. Only the

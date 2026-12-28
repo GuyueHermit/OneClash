@@ -14,7 +14,7 @@ import org.json.*;
 
 final class Util {
     static final String CORE="v1.19.36", TEST_URL="https://www.gstatic.com/generate_204";
-    static final String CORE_BUILD=CORE+" · OneClash Route1";
+    static final String CORE_BUILD=CORE+" · OneClash Route2";
     static final int MAX_CONFIG=6*1024*1024;
     static final class Problem extends IOException {
         Problem(String message){super(message);}

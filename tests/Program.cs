@@ -47,6 +47,16 @@ internal static partial class Program
                 CheckPublished(args.ElementAtOrDefault(1)).GetAwaiter().GetResult();
                 return 0;
             }
+            if(args is ["--usage"])
+            {
+                CheckUsage(vault).GetAwaiter().GetResult();
+                return 0;
+            }
+            if(args is ["--benchmark"])
+            {
+                CheckBenchmarks(vault).GetAwaiter().GetResult();
+                return 0;
+            }
             if(args is ["--integrity"])
             {
                 CheckIntegrity(vault).GetAwaiter().GetResult();
@@ -119,6 +129,8 @@ internal static partial class Program
             CheckRouteWindow(vault).GetAwaiter().GetResult();
             CheckTunnel(vault).GetAwaiter().GetResult();
             CheckMeasurements(vault).GetAwaiter().GetResult();
+            CheckBenchmarks(vault).GetAwaiter().GetResult();
+            CheckUsage(vault).GetAwaiter().GetResult();
             CheckUpdates(vault).GetAwaiter().GetResult();
             CheckWebImport().GetAwaiter().GetResult();
             Console.WriteLine($"PASS {passed} checks");

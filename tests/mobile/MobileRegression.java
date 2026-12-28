@@ -141,6 +141,7 @@ final class MobileRegression {
                 "P1-01 restored auto, steady foreground full requests="+(app.connected.fullReads-fullBefore));
             serial(()->{app.choose("GLOBAL","Main");app.choose("Main","DIRECT");});
             check("DIRECT".equals(call("vpn/explicit")),"P0 deliberate DIRECT reaches host loopback");
+            new MobileMetrics(this).controls(main);
             screen.runOnUiThread(()->main.onActivityResult(12,Activity.RESULT_OK,new Intent().setData(
                 android.net.Uri.parse("content://app.oneclash.sandbox.document/hold"))));
             if(!waitFor(()->SlowDocument.reading,3000))throw new AssertionError("document never opened");
@@ -191,18 +192,22 @@ final class MobileRegression {
             testNames(Arrays.asList(one,two,"HK"),true,true,true);
             start();
             serial(()->{app.favorite(two);app.favorite("HK");app.choose("M",two);app.choose("GLOBAL","M");app.mode("global");});
+            MobileMetrics metrics=new MobileMetrics(this);
+            metrics.measure(one,two);
+            metrics.live(one,two);
             Engine original=app.connected;
             serial(()->app.service.networkChanged());
             check(!original.alive()&&app.state.active().favorites.contains(two)&&app.state.active().favorites.contains("⟦⟧ HK")&&
                 two.equals(app.index().selected("global"))&&"verified 18902".equals(call("vpn/duplicate")),
                 "P1-02 source-specific selection and favorites on restart");
             check(app.store.load().active().favorites.equals(app.state.active().favorites),"P1-02 encrypted favorites round trip");
-            Profile without=profile("Gone",same.body.replace("use: [One, Two]","use: [One]"));
+            Profile without=profile("Gone",same.body.replace("use: [One, Two]","use: [One]").replaceAll("(?m)^  Two: .*\\n",""));
             without.selected.putAll(app.state.active().selected);
             stop();install(without);start();
             serial(()->app.mode("global"));
             check(app.index().needsChoice(app.state.active())&&"BLOCKED".equals(call("vpn/missing-duplicate")),
                 "P1-02 lost provider never silently uses a homonym");
+            metrics.missing(two);
             serial(()->app.choose("M","HK"));
             check("verified 18903".equals(call("vpn/explicit-static")),"P1-02 choosing static after provider loss");
             stop();
@@ -214,6 +219,7 @@ final class MobileRegression {
             try{serial(()->app.use(staged.id));}catch(Exception e){log("staged error "+problem(e));}
             check(app.state.activeId.equals(staged.id)&&app.state.active().staged&&app.state.active().rules.size()==1,
                 "P1-06 latest personal rules invalidate staged version, retain both");
+            metrics.calendar();
             large();
         }finally{stop();serial(()->app.save(before));}
     }

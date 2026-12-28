@@ -15,6 +15,8 @@ import static app.oneclash.Util.*;
 
 final class Engine implements AutoCloseable {
     final int port;
+    final String profileId;
+    final Object meter=new Object();
     final NetworkPath path;
     private final String secret;
     private final int pid;
@@ -27,6 +29,7 @@ final class Engine implements AutoCloseable {
     private final AtomicReference<IOException> writeError=new AtomicReference<>();
 
     private Engine(Context c,File dir,Profile p,Store.State prefs,ParcelFileDescriptor tunnel,boolean check)throws Exception{
+        profileId=p.id;
         if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException();
         if(check)port=0;
         else try(ServerSocket reserve=new ServerSocket(0,1,InetAddress.getByName("127.0.0.1"))){port=reserve.getLocalPort();}
@@ -290,6 +293,31 @@ final class Engine implements AutoCloseable {
         node.now=get(route,3000).getString("now");
         }finally{synchronized(this){revision++;}}
     }
+    void run(Benchmark plan,Probe job,Frame event)throws Exception{
+        job.check();
+        HttpURLConnection c=(HttpURLConnection)new URL("http://127.0.0.1:"+port+"/oneclash/measure").openConnection(Proxy.NO_PROXY);
+        try{
+            c.setConnectTimeout(1500);c.setReadTimeout(plan.timeout*3+32000);
+            c.setUseCaches(false);c.setInstanceFollowRedirects(false);
+            c.setRequestMethod("POST");c.setRequestProperty("Authorization","Bearer "+secret);
+            byte[] body=bytes(plan.request(epoch).toString());
+            c.setRequestProperty("Content-Type","application/json");c.setDoOutput(true);c.setFixedLengthStreamingMode(body.length);
+            try(OutputStream stream=c.getOutputStream()){stream.write(body);}
+            int code=c.getResponseCode();
+            if(code!=200)throw new Problem(code==409?"测速环境已变化，请重试":"内核测速请求失败（"+code+"）");
+            try(BufferedReader reader=new BufferedReader(new InputStreamReader(c.getInputStream(),java.nio.charset.StandardCharsets.UTF_8))){
+                for(int i=0;i<=plan.names.size();i++){
+                    String line=reader.readLine();job.check();
+                    if(line==null||line.length()>32768)break;
+                    JSONObject frame=new JSONObject(line);
+                    event.accept(frame);
+                    if(frame.getBoolean("End"))return;
+                }
+            }
+            throw new Problem("测速意外中断");
+        }finally{c.disconnect();}
+    }
+    interface Frame {void accept(JSONObject frame)throws Exception;}
     int delay(String name,String address){
         try{
             Config.Node node=index.nodes.get(name);

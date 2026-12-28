@@ -27,15 +27,38 @@ function Add-OneClashRouteOverlay([hashtable]$Mapping,[string]$Module,[string]$S
     foreach($item in @(@('adapter\outboundgroup','selection'),@('tunnel','gate'),@('hub\route','catalog'))){
         $Mapping[(Join-Path $Module "$($item[0])\oneclash.go")]=Join-Path $PSScriptRoot "mihomo\$($item[1]).go"
     }
+    $Mapping[(Join-Path $Module 'hub\route\oneclash_measure.go')]=Join-Path $PSScriptRoot 'mihomo\measure.go'
+    $Mapping[(Join-Path $Module 'tunnel\statistic\oneclash.go')]=Join-Path $PSScriptRoot 'mihomo\usage.go'
     $nl=[char]10
     $s=Read-OverlayTarget 'tunnel\tunnel.go'
-    $s=Replace-GuardText $s 'proxies = newProxies' ("ocEpoch++"+$nl+'    proxies = newProxies')
+    $s=Replace-GuardText $s 'proxies = newProxies' ("ocEpoch++"+$nl+'    statistic.OCEpoch.Store(ocEpoch)'+$nl+'    proxies = newProxies')
     $s=Replace-GuardText $s 'proxy = proxies["GLOBAL"]' 'proxy = ocGlobal()'
     Write-OverlayTarget 'tunnel\tunnel.go' $s
     $s=Read-OverlayTarget 'hub\route\server.go'
     $s=Replace-GuardText $s 'r.Get("/version", version)' ('r.Get("/version", version)'+$nl+
-        '        r.Get("/oneclash", ocController)'+$nl+'        r.Post("/oneclash", ocController)')
+        '        r.Get("/oneclash", ocController)'+$nl+'        r.Post("/oneclash", ocController)'+$nl+'        r.Post("/oneclash/measure", ocMeasure)')
     Write-OverlayTarget 'hub\route\server.go' $s
+
+    # Mirror exactly the byte paths contributing to Mihomo's manager totals,
+    # including both unwrapped TCP callbacks and the initial peek buffer.
+    $s=Read-OverlayTarget 'tunnel\statistic\tracker.go'
+    $s=Replace-GuardText $s 'type TrackerInfo struct {' ('type TrackerInfo struct {'+$nl+'    oc *ocCount')
+    foreach($who in 't','ut'){
+        $join='manager.Join('+$who+')'
+        $s=Replace-GuardText $s $join ('if pushToManager { '+$who+'.oc = ocMeter('+$who+'.TrackerInfo); '+
+            $who+'.oc.down.Add(downloadTotal); '+$who+'.oc.up.Add(uploadTotal) }'+$nl+$join)
+    }
+    foreach($who in 'tt','ut'){
+        $down=$who+'.manager.PushDownloaded(download)'
+        $up=$who+'.manager.PushUploaded(upload)'
+        $s=Replace-GuardText $s $down ($down+$nl+$who+'.oc.down.Add(download)')
+        $s=Replace-GuardText $s $up ($up+$nl+$who+'.oc.up.Add(upload)')
+    }
+    Write-OverlayTarget 'tunnel\statistic\tracker.go' $s
+    $s=Read-OverlayTarget 'tunnel\statistic\manager.go'
+    $s=Replace-GuardText $s 'type Snapshot struct {' ('type Snapshot struct {'+$nl+'    Usage []ocShare')
+    $s=Replace-GuardText $s 'return &Snapshot{' ('return &Snapshot{'+$nl+'    Usage: ocReadUsage(),')
+    Write-OverlayTarget 'tunnel\statistic\manager.go' $s
 
     $base='adapter\outboundgroup\'
     $s=Read-OverlayTarget ($base+'groupbase.go')

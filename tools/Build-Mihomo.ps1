@@ -111,7 +111,7 @@ try {
     $envs=@{GOROOT="$cache\go";GOPATH="$cache\go-path";GOCACHE="$cache\go-cache";GOTOOLCHAIN='local';GOENV='off';GOWORK='off';
         GOOS='windows';GOARCH=$spec[0];GOAMD64='v1';GOARM64='v8.0';GOEXPERIMENT='';CGO_ENABLED='0';
         GOPROXY='https://proxy.golang.org';GOSUMDB='sum.golang.org';GOFLAGS='-mod=readonly';PATH="$cache\go\bin;$env:PATH";GOTMPDIR=$stage}
-    $ld="-X github.com/metacubex/mihomo/constant.Version=v$version -X github.com/metacubex/mihomo/constant.BuildTime=OneClash-Route1 -w -s -buildid="
+    $ld="-X github.com/metacubex/mihomo/constant.Version=v$version -X github.com/metacubex/mihomo/constant.BuildTime=OneClash-Route2 -w -s -buildid="
     if(!$desktop){
         Add-OneClashAndroidOverlay $mapping $module $stage
         $cc=Join-Path $project '.cache\android\ndk\android-ndk-r30\toolchains\llvm\prebuilt\windows-x86_64\bin\clang.exe'
@@ -164,7 +164,7 @@ try {
     } else {
         [IO.File]::Move($binary,"$cache\core-$Target",$true)
     }
-    "Mihomo v$version · OneClash-Route1 · $Target · $digest"
+    "Mihomo v$version · OneClash-Route2 · $Target · $digest"
 } finally {
     foreach($k in $prior.Keys){[Environment]::SetEnvironmentVariable($k,$prior[$k])}
     Remove-OneClashBuildStage $stage
