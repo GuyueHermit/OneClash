@@ -113,7 +113,11 @@ try{
     Copy-Item -Path "$root\res\*" -Destination "$build\res" -Recurse -Force
     Export-OneClashSketches "$project\assets\Sketches.xml" $build
     foreach($file in @('mark.png','mark_idle.png','mark_linking.png','breeze.png')){Copy-Item -LiteralPath "$project\assets\$file" -Destination "$build\res\drawable-nodpi"}
-    foreach($file in @('update-key.txt','LICENSE-mihomo.txt','LICENSE-SnakeYAML.txt')){
+    & (Join-Path $PSScriptRoot 'GeoData.ps1')
+    foreach($name in 'geoip.metadb','GeoIP.dat','GeoSite.dat','ASN.mmdb'){
+        Copy-Item -LiteralPath "$project\vendor\geodata\$name" -Destination "$build\common"
+    }
+    foreach($file in @('update-key.txt','LICENSE-mihomo.txt','LICENSE-SnakeYAML.txt','NOTICES-geodata.txt','geodata.json')){
         Copy-Item -LiteralPath "$project\vendor\$file" -Destination "$build\common"
     }
     if($EmulatorCheck){Copy-Item -LiteralPath "$project\tests\OneVPN.example.yaml" -Destination "$build\common"}
@@ -165,6 +169,15 @@ try{
             '--ks-pass','env:OC_APKSIGN','--key-pass','env:OC_APKSIGN','--v4-signing-enabled','false','--out',$apk,"$build\$arch-aligned.apk")
         Invoke-AndroidTool "$java\java.exe" @('-jar',"$bt\lib\apksigner.jar",'verify','--verbose','--print-certs',$apk)
         Invoke-AndroidTool "$bt\zipalign.exe" @('-c','-P','16','4',$apk)
+        $archive=[IO.Compression.ZipFile]::OpenRead($apk)
+        try{
+            $pins=(Get-Content "$project\vendor\geodata.json" -Raw|ConvertFrom-Json -AsHashtable).files
+            foreach($entry in $pins.Keys){
+                $stream=$archive.GetEntry("assets/$entry").Open()
+                try{if((Get-FileHash -InputStream $stream).Hash -ne $pins[$entry]){throw "Invalid APK GEO asset $entry"}}
+                finally{$stream.Dispose()}
+            }
+        }finally{$archive.Dispose()}
         "$arch verified · $((Get-Item -LiteralPath $apk).Length) bytes · $((Get-FileHash -LiteralPath $apk).Hash)"
     }
 }

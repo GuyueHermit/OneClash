@@ -39,6 +39,47 @@ public final class MobileChecks extends Activity {
         super.onActivityResult(req,result,data);
         if(result==RESULT_OK)runChecks();else finish();
     }
+    void geoChecks()throws Exception{
+        // No real subscription credentials or internet destination is used.
+        Profile p=new Profile();
+        p.title="Offline Geo";
+        StringBuilder input=new StringBuilder("proxies:\n  - {name: Local, type: http, server: 127.0.0.1, port: 18899}\n"+
+            "proxy-groups:\n  - {name: Telegram, type: select, proxies: [Local]}\nrules:\n");
+        for(int i=0;i<3872;i++)input.append("  - DOMAIN,local").append(i).append(".invalid,REJECT\n");
+        input.append("  - GEOIP,telegram,Telegram,no-resolve\n  - GEOSITE,telegram,Telegram\n  - IP-ASN,13335,Telegram,no-resolve\n  - GEOIP,CN,REJECT,no-resolve\n  - MATCH,REJECT\n");
+        p.body=input.toString();
+        java.io.File work=app.store.dir(p.id,"check"),database=new java.io.File(work,"geoip.metadb");
+        try{
+            if(!work.mkdirs())throw new AssertionError("fresh GEO test directory");
+            try(java.io.FileOutputStream f=new java.io.FileOutputStream(database)){f.write(new byte[]{10,1});}
+            Engine.validate(app,p,app.state);
+            ok(database.length()>1000000 && p.index.rules.get(3872).equals("GEOIP,telegram,Telegram,no-resolve"),
+                "GEOIP telegram at 3872, truncated cache recovered, no rule substitution");
+            try(Engine probe=Engine.start(app,p,app.state,null)){
+                ok(new java.io.File(app.store.dir(p.id,"probe"),"GeoSite.dat").length()>1000000&&
+                   probe.index.nodes.containsKey("Telegram"),"GEO assets in isolated Android probe");
+            }
+            java.io.File asn=new java.io.File(work,"ASN.mmdb");
+            java.nio.file.Files.delete(asn.toPath());
+            String node="proxies:\n  - {name: Local, type: http, server: 127.0.0.1, port: 18899}\n";
+            p.body=node+"rules:\n  - IP-ASN,13335,Local,no-resolve\n  - SRC-IP-ASN,13335,Local\n  - MATCH,REJECT\n";
+            Engine.validate(app,p,app.state);
+            ok(asn.length()>1000000,"ASN-only rules on Android");
+            java.nio.file.Files.delete(database.toPath());
+            p.body=node+"dns:\n  fallback: [127.0.0.2]\nrules:\n  - MATCH,REJECT\n";
+            Engine.validate(app,p,app.state);
+            ok(database.length()>1000000,"DNS fallback uses offline data without a GEOIP rule");
+            p.body="geodata-mode: true\n"+input;
+            Engine.validate(app,p,app.state);
+            ok(new java.io.File(work,"GeoIP.dat").length()>1000000,"GEOIP DAT and GEOSITE on Android");
+            java.io.File main=app.store.dir(p.id,"main");
+            if(!main.mkdirs())throw new AssertionError("fresh main home");
+            OfflineGeo.ensure(app,main,p.body);
+            ok(new java.io.File(main,"geoip.metadb").length()==database.length(),"VPN home receives the same verified public data");
+        }finally{app.store.clearCache(p);}
+        ok(!app.store.profileDir(p).exists()&&new java.io.File(app.getNoBackupFilesDir(),"geo/geoip.metadb").isFile(),
+            "clearing profile cache preserves the read-only GEO seed");
+    }
     void runChecks(){new Thread(this::check,"emulator-tests").start();}
     void check(){
         try{
@@ -59,6 +100,7 @@ public final class MobileChecks extends Activity {
                     "transparent status mark "+i+" uses the expected hair color");
                 mark.recycle();
             }
+            geoChecks();
             Profile generic=new Profile();
             generic.title="Generic";generic.body=Util.subscription(origin+"generic");
             Engine.validate(app,generic,app.state);
@@ -115,6 +157,14 @@ public final class MobileChecks extends Activity {
             ok(old==app.connected&&old.alive()&&b.equals(old.get("/proxies",2500).getJSONObject("proxies").getJSONObject(name).getString("now")),
                 "no test changed live core or selection");
             serial(()->app.favorite(b));serial(()->app.refresh(other,false));
+            Profile saved=app.state.profile(other);
+            boolean unavailable=false;
+            try{serial(()->app.edit(other,saved.title,origin+"unavailable",saved.hours));}
+            catch(java.util.concurrent.ExecutionException e){
+                unavailable=e.getCause() instanceof Util.Problem&&e.getCause().getMessage().contains("503");
+            }
+            ok(unavailable&&app.store.load().profile(other).url.equals(saved.url)&&app.state.profile(other).body.equals(saved.body)
+                &&app.connected==old&&old.alive(),"HTTP 503 preserves subscription, saved URL and live VPN");
             Store.State loaded=app.store.load();
             ok(loaded.active().favorites.contains(b)&&loaded.active().selected.get(name).equals(b)&&
                 loaded.profile(other).rules.get(0).contains("isolated")&&loaded.profile(other).index.sets.contains("alternate-set"),

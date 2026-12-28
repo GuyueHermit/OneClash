@@ -61,6 +61,8 @@ internal sealed class CoreSession : IEngineSession
         var lines=raw.Split(['\n','\r'],StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries);
         var msg=lines.LastOrDefault(l=>l.Contains("level=error")||l.Contains("level=fatal")||l.Contains("error:",StringComparison.OrdinalIgnoreCase));
         if(msg==null) return "配置未通过 Mihomo 校验，请检查节点、策略组及规则引用。";
+        if(OfflineGeo.DownloadFailed(msg))
+            return "Mihomo 无法加载离线 IP 或域名规则库，请检查数据目录并尝试重新安装。";
         msg=Extract(msg);
         if(msg.Length>240)msg=msg[..240]+"…";
         return "Mihomo 校验失败 · "+msg;
@@ -75,6 +77,7 @@ internal sealed class CoreSession : IEngineSession
     {
         var config=await Task.Run(()=>Configuration.Build(profile,prefs),ct);
         await pkg.Verify(ct);
+        await OfflineGeo.Ensure(vault.EngineFolder,config.Yaml,ct);
         using var job=new ChildJob();
         using var p=NewProcess(pkg.PathToExe,vault.EngineFolder,true);
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -123,6 +126,7 @@ internal sealed class CoreSession : IEngineSession
         do { port=WindowsIntegration.FreePort(); } while(port==prefs.Port);
         var secret=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         var config=await Task.Run(()=>Configuration.Build(profile,prefs,port,secret,probe,measurement),ct);
+        await OfflineGeo.Ensure(vault.EngineFolder,config.Yaml,ct);
         var session=new CoreSession(pkg.PathToExe,vault.EngineFolder,log,port,secret,probe,config.Catalog);
         try
         {
@@ -151,6 +155,7 @@ internal sealed class CoreSession : IEngineSession
         string level=s.Contains("level=error")||s.Contains("level=fatal")?"error":
             s.Contains("level=warning")?"warning":s.Contains("level=debug")?"debug":"info";
         string line=Extract(s.Replace(_secret,"•••",StringComparison.Ordinal));
+        if(OfflineGeo.DownloadFailed(line))line="加载 IP 或域名规则库失败，请检查本地数据目录和可用空间。";
         if(level=="error")_lastError=line;
         _log.Add(line,level);
     }
@@ -189,6 +194,7 @@ internal sealed class CoreSession : IEngineSession
         timeout.CancelAfter(TimeSpan.FromSeconds(95));
         ct=timeout.Token;
         var config=await Task.Run(()=>Configuration.Build(profile,prefs,ApiPort,_secret,_probe),ct);
+        await OfflineGeo.Ensure(_process.StartInfo.WorkingDirectory,config.Yaml,ct);
         await Send(HttpMethod.Put,"configs?force=true",new{payload=config.Yaml},ct);
         _tun=!_probe&&prefs.Transport==Transport.Tun;
         Catalog=config.Catalog;

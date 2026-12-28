@@ -340,6 +340,8 @@ internal static partial class Program
         Expect(Has("检查软件更新")&&Has("检查内核更新"),"client and engine release checks have separate buttons");
         Press("查看许可");Layout();
         Expect(Children<TextBox>(visual).Any(x=>x.Text.Contains("GNU GENERAL PUBLIC LICENSE")),"embedded GPL text is accessible in settings");
+        Press("GEO 数据");Layout();
+        Expect(Children<TextBox>(visual).Any(x=>x.Text.Contains("MetaCubeX")&&x.Text.Contains("ASN.mmdb")),"offline GEO sources and licenses are readable");
         Press("YamlDotNet · MIT");Layout();
         Expect(Children<TextBox>(visual).Any(x=>x.Text.Contains("Permission is hereby granted")),"embedded MIT text is accessible in settings");
         Press(".NET · MIT");Layout();

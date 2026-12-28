@@ -205,8 +205,9 @@ final class Dialogs {
         dialog("活动连接 · "+list.length(),v,null,null);
     }
     void licenses(){
-        choose("开源组件",Arrays.asList("Mihomo · GPL-3.0","SnakeYAML · Apache-2.0"),-1,i->{
-            try{text(i==0?"Mihomo":"SnakeYAML",asset(a,i==0?"LICENSE-mihomo.txt":"LICENSE-SnakeYAML.txt"));}
+        choose("开源组件",Arrays.asList("Mihomo · GPL-3.0","SnakeYAML · Apache-2.0","GEO 数据来源与许可"),-1,i->{
+            try{text(i==0?"Mihomo":i==1?"SnakeYAML":"GEO 数据",
+                asset(a,i==0?"LICENSE-mihomo.txt":i==1?"LICENSE-SnakeYAML.txt":"NOTICES-geodata.txt"));}
             catch(Exception e){a.notice(problem(e));}
         });
     }

@@ -4,6 +4,13 @@
     <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.16" />
     <EmbeddedResource Condition="'$(RuntimeIdentifier)' != 'win-arm64'" Include="$(MSBuildThisFileDirectory)..\vendor\mihomo.zip" LogicalName="OneClash.PackedCore" />
     <EmbeddedResource Condition="'$(RuntimeIdentifier)' == 'win-arm64'" Include="$(MSBuildThisFileDirectory)..\vendor\mihomo-arm64.zip" LogicalName="OneClash.PackedCore" />
+    <!-- Both desktop and the separate, elevated tunnel worker have their own verified seed. -->
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\vendor\geodata.json" LogicalName="OneClash.Geo.manifest" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\vendor\geodata\geoip.metadb" LogicalName="OneClash.Geo.geoip.metadb" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\vendor\geodata\GeoIP.dat" LogicalName="OneClash.Geo.GeoIP.dat" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\vendor\geodata\GeoSite.dat" LogicalName="OneClash.Geo.GeoSite.dat" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\vendor\geodata\ASN.mmdb" LogicalName="OneClash.Geo.ASN.mmdb" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\vendor\NOTICES-geodata.txt" LogicalName="OneClash.GeoNotices" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\vendor\LICENSE-mihomo.txt" LogicalName="OneClash.MihomoLicense" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\vendor\LICENSE-YamlDotNet.txt" LogicalName="OneClash.YamlLicense" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\vendor\LICENSE-dotnet.txt" LogicalName="OneClash.RuntimeLicense" />

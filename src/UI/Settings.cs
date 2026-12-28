@@ -91,7 +91,7 @@ internal sealed partial class MainShell
                         Btn("Fake IP",()=>RuntimeWork((s,t)=>s.Flush(true,t),"清理 Fake IP 缓存")).M(left:8)))));
                 Add(PanelCard(
                     ToggleSetting("自动更新 GEO 数据","连接时启用内核的 GeoIP 与 GeoSite 定期更新。",prefs.AutoGeo,v=>prefs with{AutoGeo=v}),
-                    Setting("手动更新 GEO","使用 Mihomo 默认数据源，下载过程可能需要一些时间。",Btn("立即更新",()=>RuntimeWork((s,t)=>s.UpdateGeo(t),"更新 GEO 数据"),"refresh")),
+                    Setting("手动更新 GEO","已内置 IP、域名与 ASN 离线库。连接后可从 Mihomo 默认源更新。",Btn("立即更新",()=>RuntimeWork((s,t)=>s.UpdateGeo(t),"更新 GEO 数据"),"refresh")),
                     Setting("内核日志级别","调试日志可能包含访问记录。",Choice(LogOptions,prefs.Level,value=>ApplySettings(prefs with{Level=value}),145))));
                 break;
             default:
@@ -109,7 +109,7 @@ internal sealed partial class MainShell
                     Setting("订阅与配置备份","含收藏、节点选择和规则，仅能在本机同一 Windows 账户恢复。",HStack(
                         Btn("备份",SaveBackup,"download"),Btn("恢复",RestoreBackup,"refresh").M(left:8))),
                     Setting("本机数据","配置与订阅使用 Windows DPAPI 保存，内核缓存位于 engine。",Btn("打开目录",()=>OpenPath(C.Vault.Root),"folder")),
-                    Setting("开源组件","Mihomo、YamlDotNet 与 .NET 运行库许可。",Btn("查看许可",()=>ShowLicense("MihomoLicense"),"logs")),
+                    Setting("开源组件","Mihomo、GEO 数据、YamlDotNet 与 .NET 许可。",Btn("查看许可",()=>ShowLicense("MihomoLicense"),"logs")),
                     Setting("官方内核仓库","github.com/MetaCubeX/mihomo",Btn("访问",()=>OpenPath("https://github.com/MetaCubeX/mihomo"),"corner"))));
                 break;
         }
@@ -140,7 +140,7 @@ internal sealed partial class MainShell
     {
         var body=EditBox(CorePackage.License(component),true,370);
         body.FontFamily=Mono;body.IsReadOnly=true;body.FontSize=12.5;
-        var tabs=Segment(new[]{("Mihomo · GPL-3.0","MihomoLicense"),("YamlDotNet · MIT","YamlLicense"),(".NET · MIT","Runtime")},component,ShowLicense).M(bottom:15);
+        var tabs=Segment(new[]{("Mihomo · GPL-3.0","MihomoLicense"),("GEO 数据","GeoNotices"),("YamlDotNet · MIT","YamlLicense"),(".NET · MIT","Runtime")},component,ShowLicense).M(bottom:15);
         Modal("开源许可",VStack(tabs,body),width:680);
     }
     static int Number(TextBox input)=>int.TryParse(input.Text.Trim(),out int value)?value:-1;
@@ -185,7 +185,8 @@ internal sealed partial class MainShell
         if(TunService.Conflict)
             return Setting("虚拟网卡服务","已有其他账户或程序的同名服务，请联系该电脑的管理员。",Badge("不可用","Bad","Rose"));
         bool installed=TunService.Installed,ready=TunService.Ready;
-        string tip=ready?"已安装 · Mihomo "+ProductInfo.CoreVersion+" · 连接时按需启动，无需重启应用。":
+        string tip=ready&&TunService.LegacyGeo?"已安装旧版服务。需要离线 GEO 规则库时，断开后点「修复」升级一次。":
+            ready?"已安装 · Mihomo "+ProductInfo.CoreVersion+" · 连接时按需启动，无需重启应用。":
             installed?"服务需要更新，修复后即可使用。":"首次安装需授权，之后可直接连接，无需重启应用。";
         return Setting("虚拟网卡服务",tip,HStack(
             Btn(installed?"修复":"安装服务",()=>ServiceDialog(false),installed?null:"shield",installed?"outline":"soft"),

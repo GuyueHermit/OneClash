@@ -12,6 +12,7 @@ internal sealed class LocalServer : IDisposable
     public string Url=>$"http://127.0.0.1:{Port}";
     public string Body="";
     public int ProxyRequests;
+    public volatile bool Unavailable;
     public string? LastRequest,LastAgent,LastAccept;
     public readonly TaskCompletionSource<bool> Hold=new(TaskCreationOptions.RunContinuationsAsynchronously);
     public LocalServer()
@@ -73,6 +74,7 @@ internal sealed class LocalServer : IDisposable
             if(line.Contains("/payload"))content=new string('z',1024*1024);
             if(line.Contains("/chunk/") && int.TryParse(line.Split("/chunk/")[1].Split(' ')[0],out var length))
                 content=new string('a',Math.Clamp(length,0,2*1024*1024));
+            if(Unavailable&&line.Contains("/subscription")){status="503 Service Unavailable";content="offline";}
             var bytes=Encoding.UTF8.GetBytes(content);
             await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 "+status+"\r\nContent-Length: "+bytes.Length+"\r\n"+extra+"Connection: close\r\n\r\n"));
             await stream.WriteAsync(bytes);

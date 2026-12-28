@@ -160,7 +160,7 @@ final class Config {
         }
         return result;
     }
-    static byte[] build(Profile p,Store.State settings,int port,String secret,boolean tun)throws Exception{
+    static String build(Profile p,Store.State settings,int port,String secret,boolean tun)throws Exception{
         JSONObject out=base(p);
         JSONArray rules=new JSONArray(p.rules);
         for(String item:strings(out.optJSONArray("rules")))rules.put(item);
@@ -183,6 +183,6 @@ final class Config {
         }
         // Android's JSONStringer escapes slashes. Mihomo's YAML decoder
         // treats that JSON escape as invalid, including in tcp://any:53.
-        return bytes(out.toString().replace("\\/", "/"));
+        return out.toString().replace("\\/", "/");
     }
 }

@@ -15,7 +15,7 @@ if ($SourceArchive) {
     $temp = $archive + '.' + [Guid]::NewGuid().ToString('N') + '.part'
     $entries = @('README.md','THIRD-PARTY.md','.gitignore','global.json','assets/Sketches.xml','assets/mark.png','assets/mark_idle.png','assets/mark_linking.png','assets/OneClash.ico','assets/Idle.ico','assets/Linking.ico','assets/breeze.png','assets/mascot.png')
     $entries += 'assets/masters/OneClash.png','assets/masters/Idle.png','assets/masters/Linking.png'
-    $entries += 'vendor/update-key.txt','tests/OneVPN.example.yaml','tools/OneClash-Check.cmd','docs/windows-startup.md'
+    $entries += 'vendor/geodata.json','vendor/update-key.txt','tests/OneVPN.example.yaml','tools/OneClash-Check.cmd','docs/windows-startup.md'
     foreach ($folder in @('src','tests','tools','vendor','android','docs')) {
         if (!(Test-Path -LiteralPath (Join-Path $project $folder))) { continue }
         foreach ($file in (Get-ChildItem -LiteralPath (Join-Path $project $folder) -File -Recurse)) {

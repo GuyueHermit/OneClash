@@ -12,13 +12,17 @@ internal static partial class Bootstrap
         {
             var vault=new Vault(root);
             var package=new CorePackage(vault);
-            var p=new Profile { Title="安装检查", Body="proxies:\n  - {name: Local, type: http, server: 127.0.0.1, port: 1080}" };
+            // Check the actual embedded GEO resources in both published binaries.
+            // The local test never forwards a packet or changes network settings.
+            var p=new Profile { Title="安装检查", Body="proxies:\n  - {name: Local, type: http, server: 127.0.0.1, port: 1080}"+
+                "\nrules:\n  - GEOIP,telegram,Local,no-resolve\n  - IP-ASN,13335,Local,no-resolve\n  - GEOSITE,telegram,Local\n  - MATCH,REJECT" };
             var prefs=new Preferences {Transport=Transport.Local};
             using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(25));
             await CoreSession.Validate(package,vault,p,prefs,timeout.Token);
             await using var engine=await CoreSession.Start(package,vault,new Journal(),p,prefs,true,timeout.Token);
             if(!engine.Catalog.Nodes.ContainsKey("Local") || !engine.Probe)throw new InvalidDataException();
             if(!CorePackage.License("MihomoLicense").Contains("GENERAL PUBLIC LICENSE") ||
+               !CorePackage.License("GeoNotices").Contains("MetaCubeX") ||
                !CorePackage.License("YamlLicense").Contains("Permission is hereby granted") ||
                !CorePackage.License("Runtime").Contains(".NET Foundation"))
                 throw new InvalidDataException();

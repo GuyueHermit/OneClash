@@ -83,7 +83,11 @@ internal sealed class TunSession : IEngineSession
     public static async Task<TunSession> Connect(Journal log,Profile p,Preferences settings,CancellationToken ct)
     {
         var pipe=await TunService.Open(ct);
-        return await Start(pipe,log,p,settings,ct);
+        try{return await Start(pipe,log,p,settings,ct);}
+        catch(UserError ex) when(OfflineGeo.DownloadFailed(ex.Message))
+        {
+            throw new UserError("旧版虚拟网卡服务未能获取规则库。请到「设置 → 网络」修复服务一次以启用离线规则库。");
+        }
     }
     internal static async Task<TunSession> Start(NamedPipeClientStream pipe,Journal log,Profile p,Preferences settings,CancellationToken ct)
     {

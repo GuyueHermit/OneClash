@@ -83,6 +83,11 @@ internal static partial class Program
             await app.Delete(alternate.Id);
             await Reject(()=>app.Import(alternate,false,Ct,alternate,true),"an open editor cannot recreate a removed profile");
             var old=app.Active;
+            server.Unavailable=true;
+            await Reject(()=>app.Refresh(profile.Id,true),"HTTP 503 on a subscription refresh is reported");
+            Expect(app.Active!.Body==old!.Body && app.Active.Error.Contains("503") && app.Runtime?.ProcessId==liveId
+                && app.Connected && vault.Load().Active?.Body==old.Body,"outage retains saved subscription, live nodes and process");
+            server.Unavailable=false;
             server.Body="proxies:\n  - name: missing-type";
             await Reject(()=>app.Refresh(profile.Id,true),"invalid remote update reported");
             Expect(app.Active!.Error.Length>0 && old!.Body==app.Active.Body && app.Connected, "failed subscription leaves good version running");
@@ -188,7 +193,8 @@ internal static partial class Program
               - {name: Local, type: http, server: 127.0.0.1, port: {{server.Port}}}
             """;
         prefs=prefs with{TestUrl=server.Url+"/delay"};
-        await using(var probe=await CoreSession.Start(package,vault,new Journal(),Single(external),prefs,true,Ct))
+        var remote=Single(external);
+        await using(var probe=await CoreSession.Start(package,vault,new Journal(),remote,prefs,true,Ct))
         {
             if(!probe.Catalog.Nodes.ContainsKey("Local"))
             {
@@ -198,6 +204,17 @@ internal static partial class Program
             Expect(probe.Catalog.Nodes["Local"].Provider=="nodes","real HTTP provider fetch, import path ignored");
             var delay=await probe.Test(probe.Catalog.Nodes["Local"],prefs,Ct);
             Expect(delay>0,"measure a provider-only node with dedicated healthcheck API");
+        }
+        server.Unavailable=true;
+        await using(var cachedProbe=await CoreSession.Start(package,vault,new Journal(),remote,prefs,true,Ct))
+        {
+            if(!cachedProbe.Catalog.Nodes.ContainsKey("Local"))
+            {
+                await Task.Delay(400);
+                await cachedProbe.Nodes(Ct);
+            }
+            Expect(cachedProbe.Catalog.Nodes.TryGetValue("Local",out var cached)&&cached.Provider=="nodes",
+                "cached HTTP proxy provider usable after source outage");
         }
     }
 }

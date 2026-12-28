@@ -74,7 +74,7 @@ public class Fixture extends Activity {
                         if(uri.endsWith("/login"))data="\uFEFF <html><input type=password>never-echo".getBytes(StandardCharsets.UTF_8);
                         if(uri.endsWith("/challenge"))data="<!doctype html><title>Just a moment...</title>".getBytes(StandardCharsets.UTF_8);
                         String mime=uri.endsWith("/generic")||uri.endsWith("/wrong-mime")?"text/html":"text/plain";
-                        String header="HTTP/1.1 "+(delay?"204 No Content":"200 OK")+"\r\nContent-Type: "+mime+"\r\nContent-Length: "+data.length+"\r\nConnection: close\r\n\r\n";
+                        String header="HTTP/1.1 "+(uri.endsWith("/unavailable")?"503 Service Unavailable":delay?"204 No Content":"200 OK")+"\r\nContent-Type: "+mime+"\r\nContent-Length: "+data.length+"\r\nConnection: close\r\n\r\n";
                         client.getOutputStream().write(header.getBytes());
                         if(!first.startsWith("HEAD"))client.getOutputStream().write(data);
                         client.getOutputStream().flush();

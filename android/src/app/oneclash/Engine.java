@@ -29,7 +29,9 @@ final class Engine implements AutoCloseable {
         if(check)port=0;
         else try(ServerSocket reserve=new ServerSocket(0,1,InetAddress.getByName("127.0.0.1"))){port=reserve.getLocalPort();}
         secret=nonce();index=p.index;
-        byte[] data=Config.build(p,prefs,port,secret,tunnel!=null);
+        String configText=Config.build(p,prefs,port,secret,tunnel!=null);
+        OfflineGeo.ensure(c,dir,configText);
+        byte[] data=bytes(configText);
         File bin=new File(c.getApplicationInfo().nativeLibraryDir,"libmihomo.so");
         if(!bin.canExecute())throw new Problem("系统未解压对应架构内核，请安装通用版 APK");
         final ParcelFileDescriptor[] config,logs;
@@ -62,7 +64,9 @@ final class Engine implements AutoCloseable {
                 if(lower.contains("not found rule-set"))detail="订阅引用了缺失的规则集";
                 else if(lower.contains("unsupported proxy")||lower.contains("unsupport proxy"))detail="订阅含当前内核不支持的节点";
                 else if(lower.contains("proxy")&&lower.contains("not found"))detail="规则或分组引用了不存在的节点";
-                else if(lower.contains("geo")&&(lower.contains("error")||lower.contains("failed")))detail="无法获取地理规则库，请检查网络";
+                else if(lower.contains("can't download mmdb")||lower.contains("can't download asn")||lower.contains("can't download geoip.dat")||lower.contains("can't download geosite.dat"))
+                    detail="无法加载 IP 或域名规则库，请检查可用空间并更新 OneClash";
+                else if(lower.contains("geo")&&(lower.contains("error")||lower.contains("failed")))detail="地理规则校验失败，请检查规则分类与数据库";
                 else if(lower.contains("tun")&&(lower.contains("start tun listening error")||lower.contains("start tun listener error")||lower.contains("create tun failed")||
                     lower.contains("start tun listener failed")||lower.contains("start tun error"))){
                     tunFailure=true;detail="VPN 设备初始化失败";

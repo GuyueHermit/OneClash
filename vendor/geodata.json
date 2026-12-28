@@ -1,0 +1,10 @@
+{
+  "revision": "5c441ce8182db57b8b7ae07faf36e5a95505a419",
+  "snapshot": "2026-12-28",
+  "files": {
+    "geoip.metadb": "a36c3a86af84f2d10c76dd05c96b77fb71b30ea7aa67ea906bbc699caf65b414",
+    "GeoIP.dat": "ee2eef2e340ee28729eb2a81929e20fc4662a98151f893f1a04bf4b275606ffc",
+    "GeoSite.dat": "a483b587fb5662dbe383b0c96af7284e43992bc6d2aefff322e4005993bb51bc",
+    "ASN.mmdb": "397f7c0549849a70463779c0710aa17c098ab705d98d0231f97e4cf4127a88c8"
+  }
+}

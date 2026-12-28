@@ -41,6 +41,12 @@ internal static partial class Program
                 CheckPublished(args.ElementAtOrDefault(1)).GetAwaiter().GetResult();
                 return 0;
             }
+            if(args is ["--geo"])
+            {
+                CheckOfflineGeo(vault).GetAwaiter().GetResult();
+                Console.WriteLine($"PASS {passed} offline GEO checks");
+                return 0;
+            }
             if(args.Length>0 && args[0]=="--measurement")
             {
                 CheckMeasurements(vault).GetAwaiter().GetResult();
@@ -76,6 +82,7 @@ internal static partial class Program
                 Console.WriteLine($"PASS {passed} launch and update checks");
                 return 0;
             }
+            CheckOfflineGeo(vault).GetAwaiter().GetResult();
             Check(vault).GetAwaiter().GetResult();
             CheckClient(vault).GetAwaiter().GetResult();
             CheckFormats(vault).GetAwaiter().GetResult();
