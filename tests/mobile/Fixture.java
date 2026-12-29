@@ -40,6 +40,7 @@ public class Fixture extends Activity {
     // request types separate so a retry cannot erase a failed first attempt.
     static final char[][] arrivals=new char[3][86400];
     static synchronized void arrived(int port,String path){
+        if(path.startsWith("/vpn/local-"))portReceipts.computeIfPresent(path,(key,prior)->prior==0?port:-1);
         if(!path.startsWith("/vpn/soak-")||port<18901||port>18902)return;
         int kind=path.endsWith("/payload")?1:path.endsWith("-verify")?2:0;
         int index;
@@ -63,17 +64,70 @@ public class Fixture extends Activity {
         try(Socket client=new Socket()){
             client.setSoTimeout(2600);
             client.connect(new InetSocketAddress("10.0.2.2",port),1800);
-            String path="/vpn/unbound-"+id;
-            client.getOutputStream().write(("GET "+path+" HTTP/1.1\r\nHost: 10.0.2.2:"+port+
-                "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
-            BufferedReader in=new BufferedReader(new InputStreamReader(client.getInputStream(),StandardCharsets.US_ASCII));
-            String status=in.readLine(),line;
-            if(status==null)return "BLOCKED-eof";
-            if(!status.startsWith("HTTP/1.1 200"))return "HTTP_ERROR";
-            while((line=in.readLine())!=null&&!line.isEmpty()){}
-            String data=in.readLine();
-            return "verified 18902".equals(data)?"B":"DIRECT".equals(data)?"DIRECT":"INVALID";
+            return probeReply(client,"/vpn/unbound-"+id,port);
         }catch(IOException error){return "BLOCKED-"+error.getClass().getSimpleName();}
+    }
+    static String probeReply(Socket client,String path,int port)throws IOException{
+        client.getOutputStream().write(("GET "+path+" HTTP/1.1\r\nHost: 10.0.2.2:"+port+
+            "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+        BufferedReader in=new BufferedReader(new InputStreamReader(client.getInputStream(),StandardCharsets.US_ASCII));
+        String status=in.readLine(),line;
+        if(status==null)return "BLOCKED-eof";
+        if(!status.startsWith("HTTP/1.1 200"))return "HTTP_ERROR";
+        while((line=in.readLine())!=null&&!line.isEmpty()){}
+        String data=in.readLine();
+        return "verified 18902".equals(data)?"B":"DIRECT".equals(data)?"DIRECT":"INVALID";
+    }
+    // Separate from the unbound lockdown control. Use fresh sockets on one
+    // VPN Network and the same target. Only bind the immediately prior port
+    // after the peer sent EOF and the first socket was closed.
+    static final ConcurrentMap<String,Integer> portReceipts=new ConcurrentHashMap<>();
+    static void sourcePorts(String id,int port,boolean reuse){
+        int good=0,timeouts=0,bindErrors=0,other=0,repeated=0;
+        Set<Integer> used=new HashSet<>();
+        InetSocketAddress previous=null;
+        try{
+            Network network=manager.getActiveNetwork();
+            NetworkCapabilities caps=network==null?null:manager.getNetworkCapabilities(network);
+            if(caps==null||!caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))throw new IOException("no VPN");
+            for(int j=0;j<(reuse?6:900);j++){
+                boolean rebind=reuse&&j%3==1;
+                String path="/vpn/local-"+id+"-"+j;
+                int local=0;
+                long t=SystemClock.elapsedRealtime();
+                String phase="bind",result="";
+                portReceipts.put(path,0);
+                try(Socket s=network.getSocketFactory().createSocket()){
+                    if(reuse)s.setReuseAddress(true);
+                    if(rebind){
+                        if(previous==null)throw new BindException("missing first socket");
+                        s.bind(previous);
+                        local=s.getLocalPort();
+                        if(local!=previous.getPort())throw new BindException("port changed");
+                    }
+                    phase="connect";
+                    s.setSoTimeout(3000);
+                    s.connect(new InetSocketAddress("10.0.2.2",port),2500);
+                    local=s.getLocalPort();
+                    phase="read";
+                    result=probeReply(s,path,port);
+                    if("B".equals(result)&&portReceipts.get(path)==18902){
+                        good++;
+                        if(reuse&&j%3==0)previous=(InetSocketAddress)s.getLocalSocketAddress();
+                    }else{other++;result="receipt-mismatch";}
+                }catch(SocketTimeoutException timeout){timeouts++;result="timeout-"+phase;}
+                catch(BindException busy){bindErrors++;result="bind-rejected";}
+                catch(IOException error){other++;result=phase+"-"+error.getClass().getSimpleName();}
+                finally{portReceipts.remove(path);}
+                if(local>0&&!used.add(local))repeated++;
+                if(reuse||!"B".equals(result))
+                    Log.i(LABEL,"PORT "+id+" index="+j+" rebind="+rebind+" local="+local+
+                        " ms="+(SystemClock.elapsedRealtime()-t)+" "+result);
+                if(other>0||bindErrors>0||timeouts>8)break;
+                if(reuse)SystemClock.sleep(30);
+            }
+            Log.i(LABEL,"PORT "+id+" DONE viaB="+good+" repeated="+repeated+" timeout="+timeouts+" bind="+bindErrors+" other="+other);
+        }catch(Exception failure){Log.e(LABEL,"PORT "+id+" ERROR "+failure.getClass().getSimpleName());}
     }
     static volatile ConnectivityManager manager;
     static byte[] dynamic(String uri)throws Exception{
@@ -246,6 +300,12 @@ public class Fixture extends Activity {
         if(id!=null&&id.matches("[0-9a-f]{12}")&&hostPort>1024&&"ranchu".equals(Build.HARDWARE)){
             int port=hostPort;
             jobs.execute(()->Log.i(LABEL,"DEFAULT "+id+" "+unbound(id,port)));
+        }
+        String cycle=i.getStringExtra("sourcePorts");
+        if(cycle!=null&&cycle.matches("[0-9a-f]{12}")&&hostPort>1024&&hostPort<65536&&
+            Build.VERSION.SDK_INT==36&&"ranchu".equals(Build.HARDWARE)){
+            int destination=hostPort;
+            jobs.execute(()->sourcePorts(cycle,destination,i.getBooleanExtra("reuse",false)));
         }
         String path=i.getStringExtra("path");
         if(path==null||!(path.equals("hold")||path.equals("payload")||path.equals("mixed")))return;

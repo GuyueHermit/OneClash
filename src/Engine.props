@@ -12,6 +12,7 @@
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\vendor\geodata\ASN.mmdb.br" LogicalName="OneClash.Geo.ASN.mmdb.br" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\vendor\NOTICES-geodata.txt" LogicalName="OneClash.GeoNotices" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\vendor\LICENSE-mihomo.txt" LogicalName="OneClash.MihomoLicense" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\vendor\LICENSE-gVisor.txt" LogicalName="OneClash.GVisorLicense" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\vendor\LICENSE-YamlDotNet.txt" LogicalName="OneClash.YamlLicense" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\vendor\LICENSE-dotnet.txt" LogicalName="OneClash.RuntimeLicense" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\vendor\LICENSE-WindowsDesktop.txt" LogicalName="OneClash.DesktopLicense" />

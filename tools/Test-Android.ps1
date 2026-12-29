@@ -137,7 +137,7 @@ try{
         }
         if(!$Regression -and $lines -cmatch 'OneClashQA\s*:\s*SUCCESS [1-9]\d* Android checks\s*$'){
             $lines
-            if(@($lines -cmatch 'OneClashQA\s*:\s*PASS ').Count -lt 138){throw 'Incomplete Android checks.'}
+            if(@($lines -cmatch 'OneClashQA\s*:\s*PASS ').Count -lt 139){throw 'Incomplete Android checks.'}
             return
         }
     }while([datetime]::UtcNow -lt $end)

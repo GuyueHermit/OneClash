@@ -10,7 +10,9 @@ param(
     [ValidateSet('start','stop','check','direct','proxy','exhaust','retry','roam','prompt','crash')][string]$Action,
     [Parameter(Mandatory,ParameterSetName='Probe')]
     [ValidateSet('DIRECT','B','BLOCKED','Guarded')][string]$Expect,
-    [Parameter(ParameterSetName='Probe')][ValidateRange(1,30)][int]$Samples=1
+    [Parameter(ParameterSetName='Probe')][ValidateRange(1,30)][int]$Samples=1,
+    [Parameter(Mandatory,ParameterSetName='Ports')]
+    [ValidateSet('Fresh','Reuse')][string]$SourcePorts
 )
 $ErrorActionPreference='Stop'
 function Invoke-ProtectionDevice {
@@ -41,6 +43,26 @@ if($Action){
 Add-Type -Path "$PSScriptRoot\..\tests\mobile\Loopback.cs"
 $listener=[OneClash.Tests.AndroidLoopback]::new()
 try{
+    if($SourcePorts){
+        $id=[guid]::NewGuid().ToString('N').Substring(0,12)
+        $reuse=($SourcePorts -eq 'Reuse')
+        $arg=$reuse.ToString().ToLowerInvariant()
+        $end=[datetime]::UtcNow.AddSeconds(120)
+        Invoke-ProtectionDevice shell am start --activity-reorder-to-front -n app.oneclash.fixture/.Fixture --ei hostPort $listener.Port --es sourcePorts $id --ez reuse $arg | Out-Null
+        do{
+            Start-Sleep -Milliseconds 550
+            $events=@(Invoke-ProtectionDevice logcat -d -s OneClashFixture:I | Where-Object {$_ -cmatch "PORT $id "})
+            $done=@($events -cmatch "PORT $id (DONE|ERROR)")
+        }while(!$done.Count -and [datetime]::UtcNow -lt $end)
+        $events
+        "Direct endpoint reached by $($listener.Ids -join ',')"
+        $expected=if($reuse){'viaB=6 repeated=2'}else{'viaB=900 repeated=\d+'}
+        if($done.Count -ne 1 -or $done[0] -cnotmatch "PORT $id DONE $expected timeout=0 bind=0 other=0$" -or
+            $listener.Ids.Count -or ($reuse -and @($events -cmatch 'rebind=true local=[1-9]\d* ms=\d+ B$').Count -ne 2)){
+            throw 'TCP port reuse check failed. Inspect individual connects and proxy receipts.'
+        }
+        return
+    }
     $expectedIds=@()
     foreach($n in 1..$Samples){
         $id=[guid]::NewGuid().ToString('N').Substring(0,12)

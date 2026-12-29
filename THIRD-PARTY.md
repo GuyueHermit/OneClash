@@ -2,7 +2,7 @@
 
 ## Mihomo v1.19.36
 
-OneClash 1.5.0 在 Windows 和 Android 上均从 MetaCubeX 的 v1.19.36 源码构建随附内核，标识为 `OneClash-Route2`。Mihomo 作为独立子进程运行。OneClash 通过标准输入传递配置，使用回环地址的 [REST API](https://wiki.metacubex.one/api/) 管理进程。Windows 用户手动更新桌面内核时下载的是上游发布的版本，虚拟网卡服务仍使用随附版本。
+OneClash 1.5.0 在 Windows 和 Android 上均从 MetaCubeX 的 v1.19.36 源码构建随附内核，标识为 `OneClash-Route3`。Mihomo 作为独立子进程运行。OneClash 通过标准输入传递配置，使用回环地址的 [REST API](https://wiki.metacubex.one/api/) 管理进程。Windows 用户手动更新桌面内核时下载的是上游发布的版本，虚拟网卡服务仍使用随附版本。
 
 - [官方发布页](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.36) · [上游代码](https://github.com/MetaCubeX/mihomo/tree/v1.19.36) · [GPL 第 3 版全文](vendor/LICENSE-mihomo.txt)
 - 沿用 1.3.6 的未修改 [Mihomo 源码存档](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.6/mihomo-v1.19.36-source.zip)，依赖见其中的 `go.mod` 和 `go.sum`。也可从[上游下载](https://codeload.github.com/MetaCubeX/mihomo/zip/refs/tags/v1.19.36)。
@@ -10,6 +10,8 @@ OneClash 1.5.0 在 Windows 和 Android 上均从 MetaCubeX 的 v1.19.36 源码�
 
 ### 随附版本的修改
 
+- Route3 修复 gVisor 接收短连接时，旧连接进入 TIME_WAIT 后相同端口的新连接超时。修改仅用于由转发器接收的连接。沿用原来的序列号检查、监听端口优先级和超时计时器，额外核对时间戳和旧响应占用的序列空间。见[构建补丁](tools/Build-Forwarder.ps1)、[转发条件](tools/mihomo/reopen.go)和[双栈回归](tests/mihomo/tcp_test.go)。
+- [MetaCubeX/gVisor](https://github.com/MetaCubeX/gvisor/tree/e2cbcd6e7400) 版本 v0.0.0-20260922041103-e2cbcd6e7400 来自 Mihomo 锁定的 Go 模块。上游[许可与声明](vendor/LICENSE-gVisor.txt)随两端应用提供。构建时校验 Go 模块摘要和 ZIP 的 SHA-256，以独立临时副本应用修改。原存档和模块缓存保持原样。
 - Route2 增加 [独立测速](tools/mihomo/measure.go)和[流量汇总](tools/mihomo/usage.go)。前者仅在独立探测子进程开启，复用同一出站适配器和全批预算。后者按连接绑定节点、集合与可识别进程，随内核统计快照返回累计字节。两者都使用鉴权控制器。
 - 沿用 Route1，以来源区分集合成员。在每次建立连接时重新解析手选项，缺失时拒绝转发。通过受原控制器鉴权保护的选线接口返回精简目录、集合版本和配置代次，客户端恢复选择并确认本代配置后，才处理外部应用的全局和规则分流请求。控制接口在内核仅允许内部连接时先返回未就绪状态。Windows 用轻量请求确认转发状态，Android 在同一接口获取目录。只有内核进入可处理外部连接的状态，才接受配置确认。内核用于拉取集合的内部连接仍可建立。未固定的自动策略继续由内核选择。
 
@@ -21,11 +23,12 @@ OneClash 1.5.0 在 Windows 和 Android 上均从 MetaCubeX 的 v1.19.36 源码�
 | 文件 | SHA-256 |
 | --- | --- |
 | 上游源码 ZIP | `fad45cd58fb5f1633daada332d7441a2f8235f7ae0183261ca80acadd2297f1c` |
-| Windows x64 内核 | `2e5dc2b82850e49fcefe927a7ced1b1dc25de2fe87541e3a58b562393538b2fb` |
-| Windows ARM64 内核 | `6eb8cc658a828c4b8ea235ac9e0b3b85aa4d7ad893ab2c452a3d62cd0d7d05ae` |
-| Android arm64-v8a 内核 | `519661628d55c024c89c178c09c9b4b672df48684470e3028de80d3aa6baa665` |
-| Android armeabi-v7a 内核 | `94f28a87b281356355164ed82b8a205fecffeefec7656a9576d7c38f7458d40f` |
-| Android x86_64 内核 | `6249b8886728761a8f2d7e619b99362c33d475f3b86e16310348ea25aeccc8f5` |
+| gVisor 依赖 ZIP | `6679b838ea3de94250bd6c29ecf3008029992e54ca7a6bb3f762dd1d8276b680` |
+| Windows x64 内核 | `34c0f94d17e4fd54a030bc0ec8396e1612b6d2c77be9d42f9af708d6351685bd` |
+| Windows ARM64 内核 | `3893a11434aba17e41483164cc34345c1b3efbb27ad74e116a2f439e05fcb41a` |
+| Android arm64-v8a 内核 | `da559588e4b13a3807c66e958f001ddb324a33fd3ad5fbea16509e96d003a4e0` |
+| Android armeabi-v7a 内核 | `4ffe3ad01b7a42b0a808e6b80fc590277d8430665b153155c51b09401fff94d0` |
+| Android x86_64 内核 | `fb74c48e26d9bd08bd4ca69aca4d8fd9f98b95ec718e54ddcbedd5a4af700c5c` |
 
 ## GeoIP、GeoSite 与 ASN 数据
 

@@ -67,6 +67,38 @@ try {
 
 最终账本另用 `LedgerMatches` 核对。Windows 比较上下行，Android 比较下载，强杀时只接受与实测尾差相等的缺口。Windows 长轮的首小时检查点还在线，其余完整轮次在断开后读取。基线没有账本，这一项留空。测试用每月汇总核对，若测试跨过本机月界，需分月复核。首尾资源窗口各取不超过一小时的半程数据。采样过程有波动，不能凭单个峰值判断泄漏。
 
+## 短连接复用端口
+
+Android 使用 gVisor，Windows 虚拟网卡可选 gVisor。前期一小时试验中，有 3 个常规请求和 2 个额外下载超时。它们都处于 TCP 建连阶段，代理端未收到对应编号。测试进程仅在模拟器上查看了独立夹具 UID 到本机测试端口的连接状态，观察到 SYN_SENT 和重传。常规请求换用新连接复核时均到达 B。
+
+随后把选线固定为 B，保持目标地址与端口不变。旧构建两批各 900 个系统分配端口的连接全部到达 B。另两批每批 6 个连接，指定重用刚刚关闭的源端口时，两批共 4 次连接全部超时，其余 8 次经 B。直达端四批均未收到请求。这组受控试验可以单独触发症状。原长测没有保存全部成功连接的源端口，无法断言历史每次超时均由端口复用引起。
+
+`TestOneClashTCP` 在内存中连接两个真实 IP 栈。由服务端先关闭，查到 TIME_WAIT 后再重用源端口。每次都核对新连接的编号，同时确认另一条长连接仍在收发。未修改的上游在 IPv4 和 IPv6 普通监听组通过，在两个转发器组都等到超时。原因是原来的重新建连逻辑只查找监听端口，透明转发器没有这种监听端口。Route3 只把已经通过新 SYN 判断、接口和序列空间检查的请求交回接收过该连接的转发器。已建立的流、普通监听优先级和等待时长保持原样。对最终补丁独立重跑 64 轮，每轮四组都通过。这里验证两种地址族的内存协议栈，Windows 实体 TUN 和 Android 系统级 IPv6 流量另需实测。
+
+```powershell
+# 原始上游对照，预期两个 Forwarder 子项失败。此命令不替换内核。
+.\tools\Build-Mihomo.ps1 -BootstrapSdk -Target win-x64 -TcpControl
+# 同一回归用例与 6 个 UDP 用例，使用随附补丁。
+.\tools\Build-Mihomo.ps1 -BootstrapSdk -Target win-x64 -Check
+```
+
+使用上述一次性模拟器单独复查。开始前关闭该测试应用的常开 VPN 和阻止绕过开关，不能与长测同时执行。两组均用独立应用绑定到当前 VPN 的套接字，使用测试代理的逐条到达记录、返回值和独立直达端三方核对。Fresh 使用系统分配的端口，Reuse 会在两次读到对端关闭后，关闭旧套接字，等待 30 ms，再把新套接字绑定到刚才的端口。端口未成功绑定也判为失败。系统级阻断请使用[普通套接字测试](recovery.md)。
+
+```powershell
+.\tools\Test-Android.ps1 @device -BootstrapSdk -PrepareProtection
+.\tools\Test-Protection.ps1 @device -Action start
+try {
+    .\tools\Test-Protection.ps1 @device -Expect B -Samples 2
+    .\tools\Test-Protection.ps1 @device -SourcePorts Reuse
+    .\tools\Test-Protection.ps1 @device -SourcePorts Fresh
+} finally {
+    .\tools\Test-Protection.ps1 @device -Action stop
+}
+.\tools\Test-Protection.ps1 @device -Expect DIRECT -Samples 2
+```
+
+## 清理对照目录
+
 结束后先保存必要的汇总并关闭临时进程。确认 `$lab` 是本次创建的独立目录且没有需要保留的文件，再执行下列清理。该函数会拒绝意外路径和联接点。
 
 ```powershell

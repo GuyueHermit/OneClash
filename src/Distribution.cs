@@ -22,6 +22,7 @@ internal static partial class Bootstrap
             await using var engine=await CoreSession.Start(package,vault,new Journal(),p,prefs,true,timeout.Token);
             if(!engine.Catalog.Nodes.ContainsKey("Local") || !engine.Probe)throw new InvalidDataException();
             if(!CorePackage.License("MihomoLicense").Contains("GENERAL PUBLIC LICENSE") ||
+               !CorePackage.License("GVisorLicense").Contains("Apache License") ||
                !CorePackage.License("GeoNotices").Contains("MetaCubeX") ||
                !CorePackage.License("YamlLicense").Contains("Permission is hereby granted") ||
                !CorePackage.License("Runtime").Contains(".NET Foundation"))
