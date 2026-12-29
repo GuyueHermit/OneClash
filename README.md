@@ -2,11 +2,18 @@
 
 中文代理客户端，支持 Windows 和 Android 手机、平板。基于 [Mihomo v1.19.36](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.36)。第一次打开时保持未连接，请添加自己的可信订阅。
 
-**本地候选 1.5.0**　[断线恢复与保护范围](docs/recovery.md)说明普通恢复、自动重连和 Android 系统保护的区别。Windows 三种接入方式均未开启系统级阻断。[逐项验收](docs/acceptance.md)和[长测结果](docs/longrun-results.md)列出可回退版本、测试证据和仍需独立设备核实的范围。[测速、用量与升级说明](docs/measurements.md)介绍两端新增的综合测速、流量统计和可选提醒。[1.3.7 修复记录](docs/stability.md)包含集合更新时的选线保护、同名节点迁移、Android 断开与目录刷新、Windows 代理归属与备份修复。正式下载仍指向已发布版本。候选 APK 使用开发证书，不能覆盖正式版。动态集合、手选自动组成员及规则模式下恢复非默认手选项需要随附内核。Windows 网卡服务也需升级到带选线保护的版本。
+**OneClash 1.5.0**　手选的集合节点消失或同名节点更换来源时，对应组会阻止新连接或提示重选。在只有静态节点的配置中，如果直接在 GLOBAL 选中的节点失效，仍可按原策略选择其他代理。主动选择的 DIRECT 和规则直连仍然生效。新增综合测速、今日和本月用量，以及可选的自动重连。
 
-[下载 1.3.6](https://github.com/GuyueHermit/OneClash/releases/tag/v1.3.6) · [最新稳定版](https://github.com/GuyueHermit/OneClash/releases/latest) · [OneVPN 服务端](https://github.com/GuyueHermit/OneVPN) · [第三方组件及对应源码](THIRD-PARTY.md)
+- [选线与稳定性修复](docs/stability.md)介绍失效后的处理、同名节点迁移和旧服务兼容范围。动态集合、手选自动组成员及规则模式下恢复非默认手选项需要随附内核。
+- [测速和流量统计](docs/measurements.md)说明流量预算、结果判读和用量提醒。
+- [断线恢复与保护范围](docs/recovery.md)说明如何开关 Android 的系统保护。Windows 三种接入方式都不提供全设备断网保护。
+- [逐项验收与升级](docs/acceptance.md)和[长测对照](docs/longrun-results.md)列出实测结果、适用范围、未验证设备和源码回退点。
 
-**已有 Windows 虚拟网卡服务的用户**　升级后，请点首页「接入方式 → 更新服务」或「设置 → 网络 → 更新服务」，确认一次管理员授权。正在使用虚拟网卡时，可选「更新并重连」。在「运行诊断」中确认虚拟网卡服务与当前桌面客户端同版。Android 仅支持签名匹配且版本码不低于当前安装版本的 APK 覆盖安装。
+[下载 1.5.0](https://github.com/GuyueHermit/OneClash/releases/tag/v1.5.0) · [最新稳定版](https://github.com/GuyueHermit/OneClash/releases/latest) · [OneVPN 服务端](https://github.com/GuyueHermit/OneVPN) · [第三方组件及对应源码](THIRD-PARTY.md)
+
+**已有 Windows 虚拟网卡服务的用户**　升级后，请点首页「接入方式 → 更新服务」或「设置 → 网络 → 更新服务」，确认一次管理员授权。正在使用虚拟网卡时，可选「更新并重连」。在「运行诊断」中确认虚拟网卡服务与当前桌面客户端同版。
+
+**Android 用户**　正式包沿用原签名，可直接覆盖 1.3.6。请保留应用和数据。系统要求签名匹配、版本码不低于已安装版本。开发包无法覆盖正式版。
 
 ![Windows 实时流量与接入方式](docs/desktop.png)
 
@@ -24,12 +31,12 @@ Windows 任务栏、托盘和窗口内的图标会同步切换。断开时是淡
 
 | 设备 | 选择一个文件 |
 | --- | --- |
-| Windows x64，Intel / AMD | [x64 安装包，含运行库](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.6/OneClash-1.3.6-win-x64-setup.exe) |
-| Windows ARM64 | [ARM64 安装包，含运行库](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.6/OneClash-1.3.6-win-arm64-setup.exe) |
-| Android 9 及以上，不确定处理器型号 | [通用 APK](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.6/OneClash-1.3.6-android-universal.apk) |
-| Android 分架构包 | [ARM64](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.6/OneClash-1.3.6-android-arm64-v8a.apk) · [ARMv7](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.6/OneClash-1.3.6-android-armeabi-v7a.apk) · [x86_64](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.6/OneClash-1.3.6-android-x86_64.apk) |
+| Windows x64，Intel / AMD | [x64 安装包，含运行库](https://github.com/GuyueHermit/OneClash/releases/download/v1.5.0/OneClash-1.5.0-win-x64-setup.exe) |
+| Windows ARM64 | [ARM64 安装包，含运行库](https://github.com/GuyueHermit/OneClash/releases/download/v1.5.0/OneClash-1.5.0-win-arm64-setup.exe) |
+| Android 9 及以上，不确定处理器型号 | [通用 APK](https://github.com/GuyueHermit/OneClash/releases/download/v1.5.0/OneClash-1.5.0-android-universal.apk) |
+| Android 分架构包 | [ARM64](https://github.com/GuyueHermit/OneClash/releases/download/v1.5.0/OneClash-1.5.0-android-arm64-v8a.apk) · [ARMv7](https://github.com/GuyueHermit/OneClash/releases/download/v1.5.0/OneClash-1.5.0-android-armeabi-v7a.apk) · [x86_64](https://github.com/GuyueHermit/OneClash/releases/download/v1.5.0/OneClash-1.5.0-android-x86_64.apk) |
 
-Windows 10 和 11 安装到 `%LOCALAPPDATA%\Programs\OneClash\app`。安装后可移动或删除下载的安装包，请保留程序目录中的文件。1.2.4 及更早版本请直接运行上面的安装包，或先升级到 [1.3.5](https://github.com/GuyueHermit/OneClash/releases/tag/v1.3.5)。发布的 EXE 未做 Authenticode 签名，下载后可用 `Get-FileHash` 对照 [SHA-256 清单](https://github.com/GuyueHermit/OneClash/releases/download/v1.3.6/SHA256SUMS.txt)。安卓安装时请核对应用名称和来源，官方 APK 签名证书的 SHA-256 指纹为 `9b61162d659a3110f9039d02af8b30d345ee44719f9aad26b66bee0b5d928f5f`。
+Windows 10 和 11 安装到 `%LOCALAPPDATA%\Programs\OneClash\app`。安装后可移动或删除下载的安装包，请保留程序目录中的文件。1.2.4 及更早版本请直接运行上面的安装包，或先升级到 [1.3.5](https://github.com/GuyueHermit/OneClash/releases/tag/v1.3.5)。发布的 EXE 未做 Authenticode 签名，下载后可用 `Get-FileHash` 对照 [SHA-256 清单](https://github.com/GuyueHermit/OneClash/releases/download/v1.5.0/SHA256SUMS.txt)。安卓安装时请核对应用名称和来源，官方 APK 签名证书的 SHA-256 指纹为 `9b61162d659a3110f9039d02af8b30d345ee44719f9aad26b66bee0b5d928f5f`。
 
 ## 导入并连接
 
@@ -44,10 +51,10 @@ Windows 10 和 11 安装到 `%LOCALAPPDATA%\Programs\OneClash\app`。安装后�
 
 ## Android 手机与平板
 
-需要 Android 9 或以上、支持对应 APK 架构及系统 [VpnService](https://developer.android.com/develop/connectivity/vpn)。兼容具备这些功能的华为手机和平板，不依赖 Google Play 服务。仅支持鸿蒙原生应用的设备不能直接使用这个 APK。
+需要 Android 9 或以上、支持对应 APK 架构及系统 [VpnService](https://developer.android.com/develop/connectivity/vpn)。应用不依赖 Google Play 服务。华为手机和平板需支持 Android APK 和系统 VPN，具体机型的后台限制需在设备上确认。仅支持鸿蒙原生应用的设备不能直接使用这个 APK。
 
 1. 导入 HTTPS 订阅、本地配置或节点链接。内容上限 6 MiB。每份订阅可单独设置更新时间，支持服务商提供的流量、到期时间和条件请求。定时任务只预约最近一次更新，系统可能因休眠或断网而延后。失败后保留原配置，按 15、30、60 分钟间隔重试。仅手动的订阅不会安排后台更新。
-2. 连接时允许系统 VPN 请求。连接期间自动使用前台服务，离开应用、锁屏或清理最近任务后仍可使用，通知可以管理连接。「设置 → 断线恢复与严格保护」可选普通恢复或自动重连。普通恢复会在内核异常时断开。自动重连保留原有行为，内核意外退出时按 1、2、4 秒间隔最多重试三次，系统重建服务时核实上次连接意图。主动断开会取消重试和未完成的授权。若系统设置为常开，请先在系统 VPN 设置中关闭阻止绕过与常开。内核进程仍在时还会检查本机 VPN 接口，连续三次异常才恢复。切换节点或模式时若无法保存，会尝试还原之前的选择。
+2. 连接时允许系统 VPN 请求。连接期间自动使用前台服务，可通过通知管理连接。锁屏或退出界面后的持续连接受系统后台策略影响。「设置 → 断线恢复与严格保护」可选普通恢复或自动重连。普通恢复会在内核异常时断开。自动重连保留原有行为，内核意外退出时按 1、2、4 秒间隔最多重试三次，系统重建服务时核实上次连接意图。主动断开会取消重试和未完成的授权。若系统设置为常开，请先在系统 VPN 设置中关闭阻止绕过与常开。内核进程仍在时还会检查本机 VPN 接口，连续三次异常才恢复。切换节点或模式时若无法保存，会尝试还原之前的选择。
 3. 系统强制停止、取消 VPN 授权、其他 VPN 接管和某些厂商的省电策略可能导致连接中断。如需恢复原网络，请到系统 VPN 设置中关闭「阻止未使用 VPN 的连接」和「始终开启」，再断开。遇到异常请看「设置 → 使用帮助 → 断线排查」。常规连接不需要打开额外的后台选项。
 4. 在「设置 → 快捷开关」添加 OneClash，也可从系统[快捷设置](https://developer.android.com/develop/ui/views/quicksettings-tiles)的编辑面板手动添加。解锁后点一下即可连接或断开。首次仍需 VPN 授权。系统托管的常开 VPN 由 Android 管理。
 5. 当前订阅在线时也能更新。新内容经独立内核校验后暂存，等下次主动连接或切回此订阅时应用。自动重连仍用当前版本。可在订阅卡片点「立即应用」，会短暂重载当前连接。若新配置启动失败，客户端会尝试上次可用配置。
