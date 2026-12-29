@@ -82,7 +82,7 @@ public class Fixture extends Activity {
     // VPN Network and the same target. Only bind the immediately prior port
     // after the peer sent EOF and the first socket was closed.
     static final ConcurrentMap<String,Integer> portReceipts=new ConcurrentHashMap<>();
-    static void sourcePorts(String id,int port,boolean reuse){
+    static String sourcePorts(String id,int port,boolean reuse){
         int good=0,timeouts=0,bindErrors=0,other=0,repeated=0;
         Set<Integer> used=new HashSet<>();
         InetSocketAddress previous=null;
@@ -126,8 +126,14 @@ public class Fixture extends Activity {
                 if(other>0||bindErrors>0||timeouts>8)break;
                 if(reuse)SystemClock.sleep(30);
             }
-            Log.i(LABEL,"PORT "+id+" DONE viaB="+good+" repeated="+repeated+" timeout="+timeouts+" bind="+bindErrors+" other="+other);
-        }catch(Exception failure){Log.e(LABEL,"PORT "+id+" ERROR "+failure.getClass().getSimpleName());}
+            String totals="DONE viaB="+good+" repeated="+repeated+" timeout="+timeouts+" bind="+bindErrors+" other="+other;
+            Log.i(LABEL,"PORT "+id+" "+totals);
+            return totals;
+        }catch(Exception failure){
+            String message="ERROR "+failure.getClass().getSimpleName();
+            Log.e(LABEL,"PORT "+id+" "+message);
+            return message;
+        }
     }
     static volatile ConnectivityManager manager;
     static byte[] dynamic(String uri)throws Exception{
@@ -135,6 +141,11 @@ public class Fixture extends Activity {
         if(uri.startsWith("/set/"))revision.set(Integer.parseInt(uri.substring(5)));
         if(uri.startsWith("/slow-port/"))slowPort.set(Integer.parseInt(uri.substring(11)));
         if(uri.startsWith("/fail-port/"))failPort.set(Integer.parseInt(uri.substring(11)));
+        if(uri.equals("/port-reuse")){
+            if(hostPort<=1024||hostPort>65535||!"ranchu".equals(Build.HARDWARE))throw new IOException("no emulator host");
+            String cycle=UUID.randomUUID().toString().replace("-","").substring(0,12);
+            return sourcePorts(cycle,hostPort,true).getBytes(StandardCharsets.US_ASCII);
+        }
         if(uri.equals("/slow-next"))slowNext.set(1);
         if(uri.equals("/late-rules")){
             Thread.sleep(1600);lateRules.incrementAndGet();
@@ -233,7 +244,7 @@ public class Fixture extends Activity {
                         if(hold)Thread.sleep(35000);
                         if(uri.endsWith("/slow"))Thread.sleep(1100);
                         byte[] data=port==18899?profile(uri.endsWith("/b")):delay?new byte[0]:payload?new byte[1024*1024]:("verified "+port).getBytes();
-                        if(port==18899&&(uri.startsWith("/vpn/")||uri.startsWith("/set/")||uri.startsWith("/big/")||
+                        if(port==18899&&(uri.equals("/port-reuse")||uri.startsWith("/vpn/")||uri.startsWith("/set/")||uri.startsWith("/big/")||
                             uri.startsWith("/fail-port/")||uri.startsWith("/audit/")||uri.equals("/counts")||uri.equals("/last-issue")||uri.equals("/slow-next")||
                             uri.equals("/late-rules")||uri.equals("/late-count")||uri.equals("/slow-active")||uri.startsWith("/slow-port/")||uri.equals("/dynamic")||uri.equals("/slow-feed"))){
                             cached=false;data=dynamic(uri);
