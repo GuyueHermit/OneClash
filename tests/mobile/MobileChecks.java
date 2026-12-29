@@ -479,7 +479,10 @@ public final class MobileChecks extends Activity {
             waitFor(()->app.working.isEmpty(),30);
             if(app.failed)throw new IllegalStateException();
             if(getIntent().getBooleanExtra("regression",false)){
+                String priorProfiles=app.state.json().toString();
                 new MobileRegression(this,app).run();
+                ok(priorProfiles.equals(app.state.json().toString())&&priorProfiles.equals(app.store.load().json().toString()),
+                    "regression restores original sandbox profiles in memory and on disk");
                 android.util.Log.i("OneClashQA","REGRESSION DONE");
                 return;
             }
