@@ -111,10 +111,19 @@ foreach($file in $Path){
                     if($Matches[4][$step] -cne [char]$expected){$receiptMismatch++}
                 }
             }
-        }elseif($line -cmatch 'OneClashQA\s*:\s*SOAK_(TICK|LAST|DONE) (\{.*\})$'){
+        }elseif($line -cmatch 'OneClashQA\s*:\s*SOAK_(TICK|HOUR|LAST|DONE) (\{.*\})$'){
             $mobile=$true
             $kind=$Matches[1]
             $tick=$Matches[2]|ConvertFrom-Json
+            if($kind -eq 'HOUR'){
+                # A single logcat read can contain both this event and the
+                # 120th tick. Validate its position by elapsed time below.
+                if($hour -or $last -or $Seconds -le 3600 -or $tick.sent -ne 3600 -or $tick.ms -lt 3600000){
+                    throw "Duplicate or premature mobile checkpoint in $file"
+                }
+                $hour=$tick
+                continue
+            }
             if($tick.ms -lt $elapsed){throw "Nonmonotonic mobile time in $file"}
             $elapsed=$tick.ms
             if($end -or ($last -and $kind -ne 'DONE') -or (!$last -and $kind -eq 'DONE')){
@@ -143,8 +152,31 @@ foreach($file in $Path){
         throw "Proxy receipt totals disagree in $file"
     }
     if($ticks.Count -ne $Seconds/30){throw "Missing or duplicate periodic reports in $file"}
+    $checkpoint=$null
+    if($Seconds -gt 3600){
+        if(!$hour){throw "Missing first hour checkpoint in $file"}
+        $mark=if($mobile){'ms'}else{'seconds'}
+        if($hour.$mark -lt $ticks[119].$mark -or $hour.$mark -gt $ticks[120].$mark){
+            throw "Checkpoint time outside the hour boundary in $file"
+        }
+        # No numbered operation occurs between the two snapshots.
+        foreach($field in 'sent','cycles','viaA','viaB','blocked','leaked','orphan','errors','crashes',
+                          'refreshFailures','body','down','up','fg','bg','absent','wrongEndpoint','crashTail','normalAfter'){
+            if($hour.$field -ne $ticks[119].$field){throw "Inconsistent first hour $field in $file"}
+        }
+        $initial=@($ids|Where-Object {$_ -lt 3600})
+        $checkpoint=[pscustomobject]@{
+            Seconds=if($mobile){$hour.ms/1000}else{$hour.seconds}
+            Requests=$hour.sent; Cycles=$hour.cycles; ChildKills=$hour.crashes
+            A=$hour.viaA; B=$hour.viaB; Blocked=$hour.blocked; Errors=$hour.errors; Orphans=$hour.orphan
+            Direct=$hour.leaked; DirectIDs=$initial.Count; DistinctIDs=@($initial|Sort-Object -Unique).Count
+            Foreground=$hour.fg; Background=$hour.bg; MissingAtProxy=$hour.absent; WrongEndpoint=$hour.wrongEndpoint
+            Launch=Get-SoakTiming $hour.launch; Recovery=Get-SoakTiming $hour.recovery; ReturnOfB=Get-SoakTiming $hour.returnOfB
+            Down=$hour.down; Up=$hour.up; Body=$hour.body; NormalGap=$hour.normalAfter; CrashTail=$hour.crashTail
+        }
+    }
     $consistent=(Test-SoakCounts $last $mobile) -and (Test-SoakCounts $end $mobile) -and
-        (!$hour -or (Test-SoakCounts $hour $false))
+        (!$hour -or (Test-SoakCounts $hour $mobile))
     for($i=0;$i -lt $ticks.Count;$i++){
         if($ticks[$i].sent -ne ($i+1)*30){throw "Unexpected sample order in $file"}
         if(!(Test-SoakCounts $ticks[$i] $mobile)){$consistent=$false}
@@ -202,7 +234,7 @@ foreach($file in $Path){
         DeltaUp=if($desktop -and $end.ledger){$end.up-$end.ledger.Up}
         Displayed=$last.displayed; NormalGap=$last.normalAfter; CrashTail=$last.crashTail
         FailureRecords=$failures; VerificationReceipts=$followUps; LedgerMatches=$accounted
-        Clean=$clean
+        FirstHour=$checkpoint; Clean=$clean
     }
     if($RequireClean -and !$clean){throw "Unexpected result in $file"}
 }

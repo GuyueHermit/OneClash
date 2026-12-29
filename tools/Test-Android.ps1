@@ -98,7 +98,7 @@ try{
         }
         if($SoakSeconds){
             # Retain first failures even after the device's ring buffer rotates.
-            foreach($event in ($lines -cmatch 'SOAK_MISS |SOAK_ERROR |SOAK_PATH ')){
+            foreach($event in ($lines -cmatch 'SOAK_MISS |SOAK_ERROR |SOAK_PATH |SOAK_HOUR ')){
                 if($events.Add($event)){$event}
             }
             $phase=$lines -cmatch 'SOAK_UI ' | Select-Object -Last 1

@@ -85,6 +85,23 @@ final class MobileSoak {
             .put("normalBefore",deltaBefore).put("normalAfter",deltaAfter).put("crashTail",tail)
             .put("launch",percentile(launch)).put("recovery",percentile(recovery)).put("returnOfB",percentile(restored)));
     }
+    // A failed networkChanged can schedule recovery and publish null.
+    // Still send that step's request before waiting. Keep its result and
+    // the first restart failure, even when the automatic retry succeeds.
+    Engine pending;
+    long pendingStart;
+    void finishPending(int id)throws Exception{
+        Engine old=pending;
+        if(old==null)return;
+        if(!lab.waitFor(()->lab.recovered(old),12000))
+            throw new AssertionError("network recovery "+app.phase+" tick="+id);
+        long elapsed=now()-pendingStart;
+        launch.add(elapsed);
+        errors++;
+        lab.log("SOAK_ERROR "+id+" network-retry ms="+elapsed);
+        pending=null;
+        shownStart=app.down;
+    }
     void restart(boolean crash)throws Exception{
         Engine old=app.connected;
         int child=pid(old);
@@ -101,7 +118,9 @@ final class MobileSoak {
             recovery.add(now()-t);tail+=Math.max(0,previousDown-(app.down-shownStart));
         }else{
             lab.serial(()->app.service.networkChanged());
-            launch.add(now()-t);deltaBefore+=Math.max(0,previousDown-(before-shownStart));
+            if(lab.recovered(old))launch.add(now()-t);
+            else{pending=old;pendingStart=t;}
+            deltaBefore+=Math.max(0,previousDown-(before-shownStart));
             deltaAfter+=Math.max(0,previousDown-(app.down-shownStart));
         }
         if(old.alive()||new File("/proc/"+child).exists())orphan++;
@@ -160,6 +179,7 @@ final class MobileSoak {
                         if("1048576".equals(received))body+=1048576;
                         else{errors++;lab.log("SOAK_MISS "+i+" payload="+received+" "+lab.call("last-issue"));}
                     }
+                    finishPending(i);
                     sample(app.connected);
                     if(app.screen==null)bg++;else fg++;
                     if(i%5==0){
@@ -172,8 +192,14 @@ final class MobileSoak {
                 }catch(Exception problem){
                     lab.log("SOAK_ERROR "+i+" "+problem.getClass().getSimpleName());
                     if(++errors>12)throw problem;
+                    finishPending(i);
                 }
                 if(step==29){receipts(i-29);report("SOAK_TICK");}
+                if(i==3599&&seconds>3600){
+                    long untilHour=3600000L-(now()-start);
+                    if(untilHour>0)Thread.sleep(untilHour);
+                    report("SOAK_HOUR");
+                }
             }
             long left=seconds*1000L-(now()-start);
             if(left>0)Thread.sleep(left);

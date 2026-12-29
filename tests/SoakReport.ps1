@@ -53,6 +53,10 @@ function Test-SoakFile([string]$Name,[string[]]$Rows,[int]$Seconds=120,[switch]$
     try{
         $result=& $reader -Path $file -Seconds $Seconds -RequireClean
         if(!$Good -or !$result.Clean -or $result.Requests -ne $Seconds){$failed.Add($Name)}
+        if($Seconds -gt 3600 -and $Good -and ($result.FirstHour.Requests -ne 3600 -or
+            $result.FirstHour.Cycles -ne 120 -or $result.FirstHour.DirectIDs -ne 0)){
+            $failed.Add("$Name (missing first hour)")
+        }
     }catch{
         if($Good){$failed.Add("$Name ($($_.Exception.Message))")}
     }
@@ -111,6 +115,21 @@ try{
     Test-SoakFile backward-phone ($android -replace '"ms":90000,','"ms":59000,') 150
     Test-SoakFile erased-miss (@(($qa+'MISS 25 BLOCKED'))+$android) 150
     Test-SoakFile extra-verify ($android -replace '/\.{30}$','/B.............................') 150
+    # logcat can return the 120th TICK and the HOUR in a single batch.
+    # Test-Android emits events first, including HOUR, then the latest TICK.
+    $firstHour=@(1..120|ForEach-Object {
+        $qa+'PATH '+(($_-1)*30)+' '+$path
+        $qa+'TICK '+(New-SoakRow $_ -Handset)
+    })
+    $boundary=$qa+'HOUR '+(New-SoakRow 120 -Handset)
+    $tail=@(($qa+'PATH 3600 '+$path),($qa+'TICK '+(New-SoakRow 121 -Handset)),
+        ($qa+'LAST '+(New-SoakRow 121 -Handset)),($qa+'DONE '+(New-SoakRow 121 -Handset)),'Direct endpoint reached by ')
+    Test-SoakFile mobile-full ($firstHour+@($boundary)+$tail) 3630 -Good
+    Test-SoakFile mobile-batch ($firstHour[0..238]+@($boundary,$firstHour[239])+$tail) 3630 -Good
+    Test-SoakFile mobile-early ($firstHour+@(($boundary -replace '"ms":3600000','"ms":3599999'))+$tail) 3630
+    Test-SoakFile mobile-double-hour ($firstHour+@($boundary,$boundary)+$tail) 3630
+    Test-SoakFile mobile-tampered-hour ($firstHour+@(($boundary -replace '"down":\d+','"down":1'))+$tail) 3630
+    Test-SoakFile mobile-no-hour ($firstHour+$tail) 3630
     if($failed.Count){throw "Incorrect report verdicts — $($failed -join ', ')"}
     "PASS $checks synthetic soak reader checks"
 }finally{
