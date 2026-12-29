@@ -486,7 +486,10 @@ public final class MobileChecks extends Activity {
             int seconds=getIntent().getIntExtra("soak",0);
             if(seconds!=0){new MobileSoak(new MobileRegression(this,app)).run(seconds);return;}
             if(getIntent().getBooleanExtra("regression",false)){
+                String priorProfiles=app.state.json().toString();
                 new MobileRegression(this,app).run();
+                ok(priorProfiles.equals(app.state.json().toString())&&priorProfiles.equals(app.store.load().json().toString()),
+                    "regression restores original sandbox profiles in memory and on disk");
                 android.util.Log.i("OneClashQA","REGRESSION DONE");
                 return;
             }

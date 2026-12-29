@@ -92,12 +92,14 @@ final class MobileRegression {
     }
     void run()throws Exception{
         stop();
-        new MobileGuardWindow(this).lateRules();
-        new MobileGuardWindow(this).rapidRestart();
-        int[] reads={0};
-        check(waitFor(()->++reads[0]==1,100)&&reads[0]==1,"wait condition consumes a successful observation once");
+        // Both startup checks install their own temporary profiles.
+        // Save the original list before either check, even on an early failure.
         Store.State before=app.state;
         try{
+            new MobileGuardWindow(this).lateRules();
+            new MobileGuardWindow(this).rapidRestart();
+            int[] reads={0};
+            check(waitFor(()->++reads[0]==1,100)&&reads[0]==1,"wait condition consumes a successful observation once");
             String dynamic="proxy-providers:\n  Feed: {type: http, proxy: DIRECT, url: '"+origin+"dynamic'}\n"+
                 "proxy-groups:\n  - {name: Main, type: select, proxies: [DIRECT], use: [Feed], filter: '^(A|B)$'}\n"+
                 "  - {name: Fast, type: url-test, use: [Feed], filter: '^(A|B)$', url: '"+origin+"delay', interval: 3600}\n"+
