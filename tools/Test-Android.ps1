@@ -87,7 +87,11 @@ try{
         $lines=Invoke-TestDevice logcat -d "--pid=$testPid" -s OneClashQA:I AndroidRuntime:E
         # A passing negative test may describe a "failed write" in its name.
         # Only trust explicit terminal records, and give failures precedence.
-        if($lines -cmatch 'OneClashQA\s*:\s*FAILED\b|AndroidRuntime\s*:\s*FATAL EXCEPTION\b'){$lines;throw 'Android test failure'}
+        if($lines -cmatch 'OneClashQA\s*:\s*FAILED\b|AndroidRuntime\s*:\s*FATAL EXCEPTION\b'){
+            $lines
+            if($SoakSeconds -or $Regression){"Direct endpoint reached by $($listener.Ids -join ',')"}
+            throw 'Android test failure'
+        }
         if($PrepareProtection -and $lines -cmatch 'PROTECTION prepare READY'){
             $lines
             return
@@ -128,12 +132,12 @@ try{
             $lines
             "Direct endpoint reached by $($listener.Ids -join ',')"
             if(($listener.Ids -join ',') -cne '/vpn/explicit'){throw 'Unexpected VPN direct endpoint log.'}
-            if($lines -cmatch 'REGRESSION MISS' -or @($lines -cmatch 'OneClashQA\s*:\s*PASS ').Count -lt 70){throw 'Regression check failed.'}
+            if($lines -cmatch 'REGRESSION MISS' -or @($lines -cmatch 'OneClashQA\s*:\s*PASS ').Count -lt 81){throw 'Regression check failed.'}
             return
         }
         if(!$Regression -and $lines -cmatch 'OneClashQA\s*:\s*SUCCESS [1-9]\d* Android checks\s*$'){
             $lines
-            if(@($lines -cmatch 'OneClashQA\s*:\s*PASS ').Count -lt 137){throw 'Incomplete Android checks.'}
+            if(@($lines -cmatch 'OneClashQA\s*:\s*PASS ').Count -lt 138){throw 'Incomplete Android checks.'}
             return
         }
     }while([datetime]::UtcNow -lt $end)

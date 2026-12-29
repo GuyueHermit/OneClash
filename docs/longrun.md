@@ -41,6 +41,12 @@ $device = @{ Serial = 'emulator-5582' }  # 替换为本人一次性 AOSP 实例�
 .\tools\Read-Soak.ps1 -Path "$lab\win-old.log","$lab\win-new.log" -Seconds $seconds
 ```
 
+要单独复测就绪时刻，完成上面的本地构建后再运行下列命令。它在 1.5.0 上重用每轮余数为 25 的编号，500 次连接成功后都立刻请求 4 KiB。任一次未到 B、到 A 或直达、断开后端口未释放都判为失败。诊断请求带独立后缀，不能抵消原始失败。这个加速用例单独计数，不折算成长测时长。
+
+```powershell
+& .\tests\bin\Release\net10.0-windows\OneClash.Tests.exe --first-requests
+```
+
 只在一次性模拟器同意 OneClash Sandbox 的 VPN 请求。先测旧版再测新版。两轮间先核对 VPN 已停止、没有残留内核、系统保护已关闭。用全新的测试数据，不要清除个人应用。旧版直达会使测试失败，仍要读取错误和端点记录。脚本终止或缺少完整数据时不能算通过。
 
 ```powershell

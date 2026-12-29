@@ -122,6 +122,7 @@ public final class Tunnel extends VpnService {
                 // with today's rules and filters and require real VPN readiness
                 // before recording it as the active version.
                 fresh.index=Config.index(fresh);
+                fresh.index.preserveSources(active,fresh);
                 Store.State next=new Store.State(current);next.put(fresh,false);
                 restart(next);
                 if(closing)throw new Problem("连接已取消");

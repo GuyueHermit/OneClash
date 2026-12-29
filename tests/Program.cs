@@ -72,6 +72,11 @@ internal static partial class Program
                 CheckIntegrity(vault).GetAwaiter().GetResult();
                 return 0;
             }
+            if(args is ["--first-requests"])
+            {
+                FirstAfterStart(vault).GetAwaiter().GetResult();
+                return 0;
+            }
             if(args is ["--soak",var length])
             {
                 Soak(vault,int.Parse(length)).GetAwaiter().GetResult();
@@ -86,6 +91,10 @@ internal static partial class Program
             {
                 RuleToGlobal(vault).GetAwaiter().GetResult();
                 RemovedStatic(vault).GetAwaiter().GetResult();
+                ReusedName(vault).GetAwaiter().GetResult();
+                LostAutomatic(vault).GetAwaiter().GetResult();
+                UnknownGlobalFeed(vault).GetAwaiter().GetResult();
+                LateRules(vault).GetAwaiter().GetResult();
                 return 0;
             }
             if(args is ["--rule-window"])

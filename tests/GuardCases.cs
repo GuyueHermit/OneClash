@@ -7,6 +7,221 @@ namespace OneClash.Tests;
 
 internal static partial class Program
 {
+    static async Task LateRules(Vault root)
+    {
+        using var a=new LocalServer();
+        using var b=new LocalServer();
+        using var direct=new LocalServer();
+        using var feed=new LocalServer{Body=RouteFeed(a,b,"AB")};
+        using var delayed=new LocalServer{Body="payload:\n  - 'late.invalid'\n",FeedPause=1600};
+        var vault=new Vault(Path.Combine(root.Root,"late-rule-provider"));
+        var prefs=new Preferences{Transport=Transport.Local,Mode=Routing.Global,Port=WindowsIntegration.FreePort(),IdentifyProcesses=false};
+        var p=Single($$"""
+            proxy-providers:
+              Lab: {type: http, proxy: DIRECT, url: '{{feed.Url}}/subscription', interval: 86400}
+            proxy-groups:
+              - {name: Main, type: select, proxies: [DIRECT], use: [Lab], filter: '^(A|B)$'}
+            rule-providers:
+              Late: {type: http, behavior: domain, proxy: DIRECT, url: '{{delayed.Url}}/subscription', interval: 86400}
+            rules: ['RULE-SET,Late,DIRECT','MATCH,Main']
+            """) with {Selection=new(){{"GLOBAL","Main"},{"Main","B"}}};
+        vault.Save(new ClientState{Settings=prefs}.Put(p));
+        await using var app=new Client(vault,new FakeInternet());
+        await app.Initialize();
+        var run=Stopwatch.StartNew();
+        await app.Connect();
+        long ready=run.ElapsedMilliseconds;
+        string status="";
+        bool ok=await RouteRequest(prefs.Port,direct,"first","/chunk/4096",s=>status=s);
+        bool online=app.Connected;
+        await Task.Delay(1700);
+        bool next=await RouteRequest(prefs.Port,direct,"after","/chunk/4096");
+        Console.WriteLine($"late rules ready={ready}ms online={online} responses={status} next={next} rule calls={delayed.SubscriptionRequests} A={string.Join(',',a.Seen)} B={string.Join(',',b.Seen)} direct={string.Join(',',direct.Seen)}");
+        Expect(delayed.SubscriptionRequests==1&&online&&ok&&next&&b.Seen.SequenceEqual(["first/chunk/4096","after/chunk/4096"])&&a.Seen.IsEmpty&&direct.Seen.IsEmpty,
+            "connected means the rule provider is loaded and the first request can use B");
+    }
+
+    static async Task LostAutomatic(Vault root)
+    {
+        foreach (var mode in new[]{Routing.Global,Routing.Rule})
+        {
+            using var a=new LocalServer();
+            using var b=new LocalServer();
+            using var direct=new LocalServer();
+            var prefs=new Preferences{Transport=Transport.Local,Mode=mode,Port=WindowsIntegration.FreePort(),
+                TestUrl=direct.Url+"/delay",Timeout=1000};
+            var p=Single($$"""
+                proxies:
+                  - {name: A, type: http, server: 127.0.0.1, port: {{a.Port}}}
+                  - {name: B, type: http, server: 127.0.0.1, port: {{b.Port}}}
+                proxy-groups:
+                  - {name: Auto, type: fallback, proxies: [A, DIRECT], url: '{{prefs.TestUrl}}', interval: 86400}
+                  - {name: GLOBAL, type: select, proxies: [B, Auto, A, DIRECT]}
+                rules: ['MATCH,GLOBAL']
+                """) with {Selection=new(){{"GLOBAL","B"}}};
+            if(mode==Routing.Rule)
+                p=p with{Body=p.Body.Replace("  - {name: GLOBAL","  - {name: Outer, type: select, proxies: [Auto, DIRECT]}\n  - {name: GLOBAL")
+                    .Replace("B, Auto, A, DIRECT","B, Outer, A, DIRECT")};
+            var vault=new Vault(Path.Combine(root.Root,"lost-auto-"+mode));
+            vault.Save(new ClientState{Settings=prefs}.Put(p));
+            await using var app=new Client(vault,new FakeInternet());
+            await app.Initialize();await app.Connect();
+            await RouteRequest(prefs.Port,direct,"before");
+            string revised=p.Body.Replace("name: B,", "name: C,").Replace("[B, Auto, A, DIRECT]","[Auto, A, DIRECT]")
+                .Replace("[B, Outer, A, DIRECT]","[Outer, A, DIRECT]");
+            int accepted=0;
+            foreach(bool service in new[]{false,true})
+            {
+                try{Configuration.CheckLegacy(p with{Body=revised},prefs,service);accepted++;}
+                catch(UserError){}
+            }
+            await app.Edit(p.Id,x=>x with{Body=revised});
+            await Task.Delay(300);
+            await RouteRequest(prefs.Port,direct,"lost");
+            a.FailHealth=true;
+            var core=(CoreSession)app.Runtime!;
+            int delay=await core.Test(app.Catalog.Nodes["A"],prefs,Ct);
+            await Task.Delay(450);
+            await RouteRequest(prefs.Port,direct,"auto-failed");
+            var catalog=await core.Nodes(Ct);
+            a.FailHealth=false;
+            int restored=await core.Test(app.Catalog.Nodes["A"],prefs,Ct);
+            await Task.Delay(350);
+            await RouteRequest(prefs.Port,direct,"healthy");
+            await app.Edit(p.Id,x=>x with{Body=p.Body});
+            await RouteRequest(prefs.Port,direct,"back");
+            Console.WriteLine($"stale to auto {mode} health={delay}/{restored} root={catalog.Nodes["GLOBAL"].Now} auto={catalog.Nodes["Auto"].Now} "+
+              $"A={string.Join(',',a.Seen)} B={string.Join(',',b.Seen)} direct={string.Join(',',direct.Seen)}");
+            Console.WriteLine($"old engines accepting stale {mode}={accepted}");
+            Expect(delay==0&&restored>0&&catalog.Nodes["Auto"].Now=="DIRECT"&&catalog.Nodes["GLOBAL"].Now=="A"&&
+                a.Seen.SequenceEqual(["lost","auto-failed","healthy"])&&b.Seen.SequenceEqual(["before","back"])&&direct.Seen.IsEmpty,
+                "recovery of a missing "+mode+" exit cannot delegate to an automatic group that can switch to DIRECT");
+            Expect(accepted==0,"legacy "+mode+" handoff cannot start with a stale global exit");
+            await app.Choose("GLOBAL",mode==Routing.Global?"Auto":"Outer");
+            await Task.Delay(300);
+            a.FailHealth=true;
+            await ((CoreSession)app.Runtime!).Test(app.Catalog.Nodes["A"],prefs,Ct);
+            await Task.Delay(350);
+            await RouteRequest(prefs.Port,direct,"explicit-auto");
+            Expect(direct.Seen.SequenceEqual(["explicit-auto"]),"an explicit fallback remains automatic in "+mode);
+        }
+    }
+
+    static async Task UnknownGlobalFeed(Vault root)
+    {
+        using var a=new LocalServer();
+        using var b=new LocalServer();
+        using var direct=new LocalServer();
+        using var feed=new LocalServer{Body=RouteFeed(a,b,"AB")};
+        var prefs=new Preferences{Transport=Transport.Local,Mode=Routing.Rule,Port=WindowsIntegration.FreePort()};
+        var p=Single($$"""
+            proxy-providers:
+              Feed: {type: http, proxy: DIRECT, url: '{{feed.Url}}/subscription', interval: 86400}
+            proxy-groups:
+              - {name: Main, type: select, use: [Feed], filter: '^B$'}
+              - {name: GLOBAL, type: select, proxies: [Main, DIRECT]}
+            rules: ['MATCH,GLOBAL']
+            """) with {Selection=new(){{"GLOBAL","Gone"}}};
+        var vault=new Vault(Path.Combine(root.Root,"unknown-global-feed"));
+        vault.Save(new ClientState{Settings=prefs}.Put(p));
+        await using var app=new Client(vault,new FakeInternet());
+        await app.Initialize();await app.Connect();
+        await RouteRequest(prefs.Port,direct,"unknown");
+        bool held=app.Catalog.NeedsChoice(app.Active!);
+        feed.Body=RouteFeed(a,b,"A")+"  - {name: B, type: direct}\n";
+        await app.RefreshProvider("Feed",false);
+        await RouteRequest(prefs.Port,direct,"unknown-changed");
+        feed.Body=RouteFeed(a,b,"AB");
+        await app.RefreshProvider("Feed",false);
+        await app.Choose("Main",Node.SourceKey("Feed","B"));
+        await app.Choose("GLOBAL","Main");
+        await RouteRequest(prefs.Port,direct,"chosen");
+        Console.WriteLine($"lost feed held={held} A={string.Join(',',a.Seen)} B={string.Join(',',b.Seen)} direct={string.Join(',',direct.Seen)}");
+        Expect(held&&a.Seen.IsEmpty&&b.Seen.SequenceEqual(["chosen"])&&direct.Seen.IsEmpty,
+            "a missing legacy GLOBAL must not adopt the current member of a changing feed");
+    }
+
+    static async Task ReusedName(Vault root)
+    {
+        using var a=new LocalServer();
+        using var b=new LocalServer();
+        using var direct=new LocalServer();
+        var vault=new Vault(Path.Combine(root.Root,"reused-name"));
+        var prefs=new Preferences{Transport=Transport.Local,Mode=Routing.Rule,Port=WindowsIntegration.FreePort()};
+        var p=Single($$"""
+            proxies:
+              - {name: A, type: http, server: 127.0.0.1, port: {{a.Port}}}
+              - {name: B, type: http, server: 127.0.0.1, port: {{b.Port}}}
+            proxy-groups:
+              - {name: Main, type: select, proxies: [DIRECT, A, B]}
+            rules: ['MATCH,Main']
+            """);
+        string group=$$"""
+            proxies:
+              - {name: A, type: http, server: 127.0.0.1, port: {{a.Port}}}
+            proxy-groups:
+              - {name: B, type: select, proxies: [DIRECT, A]}
+              - {name: Main, type: select, proxies: [DIRECT, A, B]}
+            rules: ['MATCH,Main']
+            """;
+        string feed=$$"""
+            proxies:
+              - {name: A, type: http, server: 127.0.0.1, port: {{a.Port}}}
+            proxy-providers:
+              Other: {type: inline, payload: [{name: B, type: http, server: 127.0.0.1, port: {{a.Port}}}]}
+            proxy-groups:
+              - {name: Main, type: select, proxies: [DIRECT, A], use: [Other]}
+            rules: ['MATCH,Main']
+            """;
+        vault.Save(new ClientState{Settings=prefs}.Put(p));
+        await using var app=new Client(vault,new FakeInternet());
+        await app.Initialize();await app.Connect();
+        await app.Choose("Main","B");await app.Star("B");await app.Choose("GLOBAL","Main");
+        await RouteRequest(prefs.Port,direct,"before");
+        await app.Edit(p.Id,x=>x with {Body=group});
+        await RouteRequest(prefs.Port,direct,"group");
+        bool groupHeld=app.Catalog.NeedsChoice(app.Active!);
+        await app.Disconnect();await app.Connect();
+        await RouteRequest(prefs.Port,direct,"group-restart");
+        await app.Edit(p.Id,x=>x with {Body=p.Body});
+        await RouteRequest(prefs.Port,direct,"back");
+        await app.Disconnect();
+        await app.Edit(p.Id,x=>x with {Body=feed});
+        await app.Connect();
+        await RouteRequest(prefs.Port,direct,"other-source");
+        bool feedHeld=app.Catalog.NeedsChoice(app.Active!);
+        bool shared=app.Active!.Stars.Contains(Node.SourceKey("Other","B"));
+        await app.Edit(p.Id,x=>x with {Body=p.Body});
+        await RouteRequest(prefs.Port,direct,"again");
+        bool refused=false;
+        var frozen=app.Active!;
+        try{await app.Edit(p.Id,x=>x with {Body="proxies: [{name: Main, type: direct}]\nrules: ['MATCH,Main']\n"});}
+        catch(UserError){refused=true;}
+        await RouteRequest(prefs.Port,direct,"selector");
+        bool restored=app.Active!.Stars.Contains(app.Catalog.StoreKey("B"));
+        Console.WriteLine($"static reuse A={string.Join(',',a.Seen)} B={string.Join(',',b.Seen)} direct={string.Join(',',direct.Seen)} held={groupHeld}/{feedHeld} shared={shared} restored={restored} refused={refused}");
+        Expect(groupHeld&&feedHeld&&!shared&&restored&&a.Seen.IsEmpty&&b.Seen.Take(3).SequenceEqual(["before","back","again"])&&direct.Seen.IsEmpty,
+            "a new group or feed cannot inherit a static proxy selection or favorite");
+        Expect(refused&&app.Active!.Body==frozen.Body&&b.Seen.Last()=="selector",
+            "replacing a pinned selector with a direct alias must leave the previous configuration online");
+        await app.Choose("GLOBAL","B");
+        await app.Customize(prefs with {Mode=Routing.Global});
+        await app.Edit(p.Id,x=>x with {Body=group});
+        await RouteRequest(prefs.Port,direct,"root-reuse");
+        bool rootHeld=app.Catalog.NeedsChoice(app.Active!)&&app.Catalog.CurrentNode(Routing.Global)=="REJECT";
+        await app.Edit(p.Id,x=>x with {Body=p.Body});
+        await RouteRequest(prefs.Port,direct,"root-back");
+        Expect(rootHeld&&b.Seen.Last()=="root-back"&&direct.Seen.IsEmpty&&a.Seen.IsEmpty,
+            "GLOBAL cannot mistake a same-name nested selector for its previous static exit");
+        await app.Choose("Main","DIRECT");await app.Choose("GLOBAL","Main");
+        await app.Edit(p.Id,x=>x with {Body=feed});
+        await RouteRequest(prefs.Port,direct,"authorized");
+        await app.Choose("Main",Node.SourceKey("Other","B"));
+        await RouteRequest(prefs.Port,direct,"selected-other");
+        Expect(direct.Seen.SequenceEqual(["authorized"])&&a.Seen.SequenceEqual(["selected-other"]),
+            "authorized DIRECT survives adding a provider and the replacement proxy is explicitly selectable");
+    }
+
     static async Task RemovedStatic(Vault root)
     {
         using var a=new LocalServer();

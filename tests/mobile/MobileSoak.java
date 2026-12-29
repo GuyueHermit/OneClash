@@ -96,7 +96,8 @@ final class MobileSoak {
             method.setAccessible(true);
             if(!old.alive()||child<=1||!app.getPackageName().equals("app.oneclash.sandbox"))throw new AssertionError("child");
             method.invoke(old,9);crashes++;
-            if(!lab.waitFor(()->app.online()&&app.connected!=old,12000))throw new AssertionError("recovery "+app.phase);
+            if(!lab.waitFor(()->lab.recovered(old),12000))
+                throw new AssertionError("recovery "+app.phase+" after "+(now()-t)+" ms, old="+child+" tick="+sent);
             recovery.add(now()-t);tail+=Math.max(0,previousDown-(app.down-shownStart));
         }else{
             lab.serial(()->app.service.networkChanged());

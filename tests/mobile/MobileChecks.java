@@ -94,12 +94,17 @@ public final class MobileChecks extends Activity {
                 String member="⟦测试来源⟧ 集合节点 A";
                 ok("测试来源".equals(probe.index.nodes.get(member).provider)&&probe.delay(member,origin+"delay")>0,
                     "provider nodes use their own encoded health-check endpoint");
+                ok("REJECT".equals(probe.get("/proxies/GLOBAL",2500).getString("now"))&&probe.index.needsChoice(p),
+                    "an unresolved legacy GLOBAL waits for a choice when a provider can change its members");
+                p.selected.put("GLOBAL","Main");probe.restoreGlobal(p,true);
                 ok("Main".equals(probe.get("/proxies/GLOBAL",2500).getString("now"))&&member.equals(probe.index.selected("global")),
-                    "removed GLOBAL entry falls back through a provider-backed primary group");
+                    "an explicitly chosen provider-backed primary group still routes normally");
                 p.selected.put("GLOBAL","DIRECT");probe.restoreGlobal(p,true);
                 ok("DIRECT".equals(probe.get("/proxies/GLOBAL",2500).getString("now")),"explicit GLOBAL DIRECT is preserved");
             }
-            p.body+="  - {name: GLOBAL, type: select, proxies: [DIRECT]}\n";
+            p.body="proxies: [{name: A, type: http, server: 127.0.0.1, port: 18901}]\n"+
+                "proxy-groups:\n  - {name: Main, type: select, proxies: [A]}\n"+
+                "  - {name: GLOBAL, type: select, proxies: [DIRECT]}\n";
             p.selected.put("GLOBAL","Removed");
             groups=new org.json.JSONObject(Config.build(p,settings,0,"",true,NetworkPath.DUAL)).getJSONArray("proxy-groups");
             ok(groups.length()==2&&"REJECT".equals(groups.getJSONObject(1).getJSONArray("proxies").getString(0)),

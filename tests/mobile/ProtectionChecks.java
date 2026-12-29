@@ -64,7 +64,7 @@ final class ProtectionChecks {
                         for(int i=0;i<4&&!owner.blocked();i++){
                             Engine previous=app.connected;
                             new MobileRecovery(lab).kill(previous);
-                            require(lab.waitFor(()->owner.blocked()||(app.online()&&app.connected!=previous),14000),"child recovery");
+                            require(lab.waitFor(()->owner.blocked()||lab.recovered(previous),14000),"child recovery");
                         }
                         require(app.service==owner&&owner.blocked()&&app.connected==null&&
                             "已阻止流量".equals(app.phase),"protected pause");

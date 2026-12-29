@@ -51,6 +51,61 @@ internal sealed partial record Catalog
     }
     internal bool NeedsChoice(Profile p)=>Nodes.Values.Any(n=>n.Group&&IsHeld(n,p));
 
+    // A legacy bare name is only unambiguous in its original subscription.
+    // Preserve that identity *before* the replacement can become live, even
+    // for an inactive profile edited before the first provider lookup.
+    const string AbsentGroup="⟦⟧# ";
+    internal static bool LocalKey(string key)=>Unwrap(key).StartsWith(Static,StringComparison.Ordinal)||
+        key.StartsWith(AbsentGroup,StringComparison.Ordinal);
+    internal Profile PreserveSources(Catalog? prior,Profile previous,Profile p)
+    {
+        bool sameFeeds=prior!=null&&prior.Providers.Count==Providers.Count&&!prior.Providers.Except(Providers).Any();
+        string Keep(string saved)
+        {
+            string key=Unwrap(saved);
+            string grant=Granted(saved)?Grant:"";
+            if(key.StartsWith(AbsentGroup,StringComparison.Ordinal))
+            {
+                string raw=key[AbsentGroup.Length..];
+                return Nodes.GetValueOrDefault(raw)?.Group==true?raw:saved;
+            }
+            if(key.StartsWith(Static,StringComparison.Ordinal))
+            {
+                string raw=key[Static.Length..];
+                return Nodes.GetValueOrDefault(raw) is {Group:false,BuiltIn:false,Provider:null}
+                    ? grant+StoreKey(raw) : saved;
+            }
+            if(Qualified(key))return saved;
+            var next=Nodes.GetValueOrDefault(key);
+            if(next?.BuiltIn==true)return saved;
+            if(prior==null)return Missing(key);
+            var old=prior.Nodes.GetValueOrDefault(key);
+            if(old?.BuiltIn==true)return saved;
+            if(old?.Group==true)return next?.Group==true?saved:AbsentGroup+key;
+            if(old==null&&prior.Providers.Count!=0)
+            {
+                // A pre-upgrade feed choice is still unbound. If the source
+                // set changed, no lookup in the new directory can prove it.
+                if(next!=null||!sameFeeds)return Missing(key);
+                return saved;
+            }
+            // Preserve plain static-only settings on the legacy wire. On a
+            // collision a group must never impersonate a proxy, or vice versa.
+            return Providers.Count!=0||next?.Group==true ? grant+Static+key : saved;
+        }
+
+        var pins=new Dictionary<string,string>(p.Selection);
+        foreach(var (group,old) in p.Selection)
+        {
+            if(Nodes.TryGetValue(group,out var node)&&!node.Selectable)
+                throw new UserError("原手选分组已变为不可选项，已保留旧配置。请检查订阅，或将新配置单独导入。");
+            if(previous.Selection.GetValueOrDefault(group)==old)pins[group]=Keep(old);
+        }
+        var known=previous.Stars.ToHashSet(StringComparer.Ordinal);
+        var stars=p.Stars.Select(star=>known.Contains(star)?Keep(star):star).Distinct(StringComparer.Ordinal).ToList();
+        return pins.SequenceEqual(p.Selection)&&stars.SequenceEqual(p.Stars)?p:p with {Selection=pins,Stars=stars};
+    }
+
     internal Profile BindSources(Profile profile)
     {
         if(Providers.Count==0)return profile;
@@ -79,7 +134,7 @@ internal static partial class Configuration
         foreach(var (name,key) in p.Selection)
         {
             if(!catalog.Nodes.TryGetValue(name,out var node)||!node.Selectable)continue;
-            if(name!="GLOBAL"&&!node.Members.Contains(key))throw LegacyError(service);
+            if(!node.Members.Contains(key))throw LegacyError(service);
             CheckLegacyPin(catalog,name,key,service);
             if(prefs.Mode==Routing.Rule&&node.Members.FirstOrDefault()!=key)
                 throw LegacyError(service);

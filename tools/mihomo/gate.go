@@ -19,7 +19,7 @@ func OCSnapshot() (uint64, map[string]C.Proxy, map[string]P.ProxyProvider) {
 func OCReady(epoch uint64) bool {
 	configMux.Lock()
 	defer configMux.Unlock()
-	if epoch == 0 || ocEpoch != epoch || proxies["GLOBAL"] == nil {
+	if Status() != Running || epoch == 0 || ocEpoch != epoch || proxies["GLOBAL"] == nil {
 		return false
 	}
 	ocReady = epoch

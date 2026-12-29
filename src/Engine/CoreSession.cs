@@ -188,6 +188,9 @@ internal sealed partial class CoreSession : IEngineSession
             {
                 try
                 {
+                    // Do not announce a connection during the core's internal-only
+                    // loading phase. A listening port alone can still return 502.
+                    if(_guard)await Get("oneclash?ready=1",ct);
                     var cfg=await Get("configs",ct);
                     if(_probe) { if(cfg.Num("mixed-port")!=0) throw new UserError("测速环境异常，已停止内核。"); return; }
                     apiClock??=Stopwatch.StartNew();
