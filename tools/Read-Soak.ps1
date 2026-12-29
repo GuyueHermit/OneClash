@@ -45,9 +45,14 @@ foreach($file in $Path){
     $directLog=$false
     $receiptBlocks=0
     $receiptMismatch=0
+    $followUps=0
+    $failures=0
     $hour=$null
     foreach($line in (Get-Content -LiteralPath $file -Encoding utf8)){
-        if($line -cmatch '^direct (\d+)$'){
+        if($line -cmatch '^(?:miss .*?\btick=|error tick=)(\d+)\b' -or
+           $line -cmatch 'OneClashQA\s*:\s*SOAK_(?:MISS|ERROR) (\d+)\b'){
+            if([int]$Matches[1] -lt $Seconds){$failures++}
+        }elseif($line -cmatch '^direct (\d+)$'){
             if([int]$Matches[1] -lt $Seconds){$ids.Add([int]$Matches[1])}
         }elseif($line -cmatch '^\{"final":'){
             $desktop=$true
@@ -74,7 +79,10 @@ foreach($file in $Path){
                 $payload=if($step%6){'.'}else{'B'}
                 if($Matches[2][$step] -cne [char]$expected){$receiptMismatch++}
                 if($Matches[3][$step] -cne [char]$payload){$receiptMismatch++}
-                if($Matches[4][$step] -ne '.' -and $Matches[4][$step] -cne [char]$expected){$receiptMismatch++}
+                if($Matches[4][$step] -ne '.'){
+                    $followUps++
+                    if($Matches[4][$step] -cne [char]$expected){$receiptMismatch++}
+                }
             }
         }elseif($line -cmatch 'OneClashQA\s*:\s*SOAK_(TICK|LAST|DONE) (\{.*\})$'){
             $mobile=$true
@@ -123,8 +131,20 @@ foreach($file in $Path){
     $later=Get-SoakMedian $final.$window
     $timing=if($mobile){$last.ms/1000}else{$last.seconds}
     $total=if($mobile){$end.ledger}else{$end.ledger.Down}
-    $clean=$consistent -and $ids.Count -eq 0 -and $end.down -ge $end.body -and
-        (!$mobile -or ($end.bg -gt 0 -and $end.fg -gt 0 -and
+    # Read the settled ledger after disconnect. The old control has no
+    # ledger. A hard-killed mobile core can lose the measured, unsampled
+    # tail, but neither a retry nor an unexplained gap is a clean result.
+    $accounted=if($null -eq $total){$null}
+        elseif($mobile){
+            $null -ne $end.crashTail -and $end.crashTail -ge 0 -and $total -ge 0 -and
+                $end.crashTail -eq $last.crashTail -and $end.down -eq $last.down -and
+                ($end.down-$total) -eq $end.crashTail
+        }else{
+            $null -ne $end.ledger.Up -and $end.ledger.Up -eq $end.up -and $end.up -ge 0 -and $total -eq $end.down
+        }
+    $clean=$consistent -and $accounted -and !$failures -and !$followUps -and
+        $ids.Count -eq 0 -and $end.down -ge $end.body -and
+        (!$mobile -or ($end.bg -gt 0 -and $end.fg -gt 0 -and $end.retryOK -eq 0 -and
             $receiptBlocks -eq $end.cycles -and !$receiptMismatch))
     [pscustomobject]@{
         File=[IO.Path]::GetFileName($file)
@@ -150,6 +170,7 @@ foreach($file in $Path){
         DeltaDown=if($null -ne $total){$end.down-$total}
         DeltaUp=if($desktop -and $end.ledger){$end.up-$end.ledger.Up}
         Displayed=$last.displayed; NormalGap=$last.normalAfter; CrashTail=$last.crashTail
+        FailureRecords=$failures; VerificationReceipts=$followUps; LedgerMatches=$accounted
         Clean=$clean
     }
     if($RequireClean -and !$clean){throw "Unexpected result in $file"}
