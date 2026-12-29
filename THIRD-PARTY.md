@@ -11,7 +11,7 @@ OneClash 1.4.0 在 Windows 和 Android 上均从 MetaCubeX 的 v1.19.36 源码�
 ### 随附版本的修改
 
 - Route2 增加 [独立测速](tools/mihomo/measure.go)和[流量汇总](tools/mihomo/usage.go)。前者仅在独立探测子进程开启，复用同一出站适配器和全批预算。后者按连接绑定节点、集合与可识别进程，随内核统计快照返回累计字节。两者都使用鉴权控制器。
-- 沿用 Route1，以来源区分集合成员。在每次建立连接时重新解析手选项，缺失时拒绝转发。通过受原控制器鉴权保护的选线接口返回精简目录、集合版本和配置代次，客户端恢复选择并确认本代配置后，才处理外部应用的全局和规则分流请求。内核用于拉取集合的内部连接仍可建立。未固定的自动策略继续由内核选择。
+- 沿用 Route1，以来源区分集合成员。在每次建立连接时重新解析手选项，缺失时拒绝转发。通过受原控制器鉴权保护的选线接口返回精简目录、集合版本和配置代次，客户端恢复选择并确认本代配置后，才处理外部应用的全局和规则分流请求。控制接口在内核仅允许内部连接时先返回未就绪状态。Windows 用轻量请求确认转发状态，Android 在同一接口获取目录。只有内核进入可处理外部连接的状态，才接受配置确认。内核用于拉取集合的内部连接仍可建立。未固定的自动策略继续由内核选择。
 
 - `tunnel/tunnel.go` 对虚拟网卡及 SOCKS5 入口发往 Fake IP 的 UDP 443 数据报，在原有 NAT 键中加入虚拟目标地址。隔离不同地址的解析队列和回包映射。同一目标仍顺序发送，其他流量沿用原有逻辑。
 - Android 另在 `listener/sing_tun/server_android.go` 的 `buildAndroidRules` 增加条件判断。Android VpnService 已提供有效文件描述符且关闭内核自动路由时，由系统 VPN 负责应用排除和路由配置，跳过需要系统权限的包列表读取。
@@ -21,11 +21,11 @@ OneClash 1.4.0 在 Windows 和 Android 上均从 MetaCubeX 的 v1.19.36 源码�
 | 文件 | SHA-256 |
 | --- | --- |
 | 上游源码 ZIP | `fad45cd58fb5f1633daada332d7441a2f8235f7ae0183261ca80acadd2297f1c` |
-| Windows x64 内核 | `88d411f8d656a02978369d3b2d6be9642e272932ee7872a4ee82afdf8f343b87` |
-| Windows ARM64 内核 | `8793ea14507626c614ad975e226dc4a5544ae05c26a34dd6372a268f21aee66a` |
-| Android arm64-v8a 内核 | `f119843f3e40e81380dfaad3fa3a6ee02d8878c173b23731624d51b3ef357edb` |
-| Android armeabi-v7a 内核 | `adf86e505de7fbc935ff4eefd0efb1d2c3a35389e78b7f0549fcf68a1e16de20` |
-| Android x86_64 内核 | `47241ccdcc5dbf651e9f7e295e48dbe95f2546c739381068c4a26b90b27c4a52` |
+| Windows x64 内核 | `2e5dc2b82850e49fcefe927a7ced1b1dc25de2fe87541e3a58b562393538b2fb` |
+| Windows ARM64 内核 | `6eb8cc658a828c4b8ea235ac9e0b3b85aa4d7ad893ab2c452a3d62cd0d7d05ae` |
+| Android arm64-v8a 内核 | `519661628d55c024c89c178c09c9b4b672df48684470e3028de80d3aa6baa665` |
+| Android armeabi-v7a 内核 | `94f28a87b281356355164ed82b8a205fecffeefec7656a9576d7c38f7458d40f` |
+| Android x86_64 内核 | `6249b8886728761a8f2d7e619b99362c33d475f3b86e16310348ea25aeccc8f5` |
 
 ## GeoIP、GeoSite 与 ASN 数据
 

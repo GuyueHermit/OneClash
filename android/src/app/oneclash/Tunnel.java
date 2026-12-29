@@ -103,6 +103,7 @@ public final class Tunnel extends VpnService {
                 // with today's rules and filters and require real VPN readiness
                 // before recording it as the active version.
                 fresh.index=Config.index(fresh);
+                fresh.index.preserveSources(active,fresh);
                 Store.State next=new Store.State(current);next.put(fresh,false);
                 restart(next);
                 if(closing)throw new Problem("连接已取消");
@@ -188,10 +189,14 @@ public final class Tunnel extends VpnService {
             Engine e=app.connected;
             if(e!=null)app.settle(e);
             app.connected=null;if(e!=null)e.close();
-            app.service=null;app.phase="未连接";app.resetTraffic();app.record("VPN 已断开");
+            app.phase="未连接";app.resetTraffic();app.record("VPN 已断开");
         }
         if(device!=null){try{device.close();}catch(Exception ignored){}device=null;}
-        stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();app.change();
+        if(app.service==this||app.service==null){
+            stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();
+            if(app.service==this)app.service=null;
+            app.change();
+        }
         app.flushUsage(true);
     }
     @Override public void onRevoke(){requestStop();}

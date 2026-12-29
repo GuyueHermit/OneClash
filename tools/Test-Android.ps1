@@ -81,12 +81,12 @@ try{
             $lines
             "Direct endpoint reached by $($listener.Ids -join ',')"
             if(($listener.Ids -join ',') -cne '/vpn/explicit'){throw 'Unexpected VPN direct endpoint log.'}
-            if($lines -cmatch 'REGRESSION MISS' -or @($lines -cmatch 'OneClashQA\s*:\s*PASS ').Count -lt 60){throw 'Regression check failed.'}
+            if($lines -cmatch 'REGRESSION MISS' -or @($lines -cmatch 'OneClashQA\s*:\s*PASS ').Count -lt 71){throw 'Regression check failed.'}
             return
         }
         if(!$Regression -and $lines -cmatch 'OneClashQA\s*:\s*SUCCESS [1-9]\d* Android checks\s*$'){
             $lines
-            if(@($lines -cmatch 'OneClashQA\s*:\s*PASS ').Count -lt 137){throw 'Incomplete Android checks.'}
+            if(@($lines -cmatch 'OneClashQA\s*:\s*PASS ').Count -lt 138){throw 'Incomplete Android checks.'}
             return
         }
     }while([datetime]::UtcNow -lt $end)

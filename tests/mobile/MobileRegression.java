@@ -21,8 +21,11 @@ final class MobileRegression {
     void check(boolean ok,String what){log((ok?"PASS ":"REGRESSION MISS ")+what);}
     boolean waitFor(BooleanSupplier f,int ms)throws Exception{
         long end=SystemClock.elapsedRealtime()+ms;
-        while(!f.getAsBoolean()&&SystemClock.elapsedRealtime()<end)Thread.sleep(50);
-        return f.getAsBoolean();
+        while(!f.getAsBoolean()){
+            if(SystemClock.elapsedRealtime()>=end)return false;
+            Thread.sleep(50);
+        }
+        return true;
     }
     String call(String command)throws Exception{
         HttpURLConnection h=(HttpURLConnection)new URL(origin+command).openConnection(Proxy.NO_PROXY);
@@ -83,6 +86,10 @@ final class MobileRegression {
     }
     void run()throws Exception{
         stop();
+        new MobileGuardWindow(this).lateRules();
+        new MobileGuardWindow(this).rapidRestart();
+        int[] reads={0};
+        check(waitFor(()->++reads[0]==1,100)&&reads[0]==1,"wait condition consumes a successful observation once");
         Store.State before=app.state;
         try{
             String dynamic="proxy-providers:\n  Feed: {type: http, proxy: DIRECT, url: '"+origin+"dynamic'}\n"+

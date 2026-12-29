@@ -9,7 +9,7 @@ namespace OneClash.Tests;
 internal static partial class Program
 {
     // One socket per ID. No OS proxy inheritance, connection pool or HTTP retry.
-    static async Task<bool> RouteRequest(int port,LocalServer direct,string id,string suffix="")
+    static async Task<bool> RouteRequest(int port,LocalServer direct,string id,string suffix="",Action<string>? trace=null)
     {
         using var limit=new CancellationTokenSource(suffix=="/hold"?12000:3500);
         try
@@ -20,11 +20,27 @@ internal static partial class Program
             string request=$"GET {direct.Url}/route/{id}{suffix} HTTP/1.1\r\nHost: 127.0.0.1:{direct.Port}\r\nConnection: close\r\n\r\n";
             await stream.WriteAsync(Encoding.ASCII.GetBytes(request),limit.Token);
             using var reader=new StreamReader(stream);
-            bool ok=(await reader.ReadLineAsync(limit.Token))?.Contains(" 200 ")==true;
-            if(ok)await reader.ReadToEndAsync(limit.Token);
-            return ok;
+            string? status=await reader.ReadLineAsync(limit.Token);
+            trace?.Invoke(status??"EOF");
+            if(status?.Contains(" 200 ")!=true)return false;
+            if(suffix.StartsWith("/chunk/",StringComparison.Ordinal))
+            {
+                while(await reader.ReadLineAsync(limit.Token) is {Length:>0}){}
+                var data=await reader.ReadToEndAsync(limit.Token);
+                if(data.Length!=int.Parse(suffix[7..])||data.AsSpan().ContainsAnyExcept('a'))
+                {
+                    trace?.Invoke($"bad payload, received {data.Length}");
+                    return false;
+                }
+            }
+            else await reader.ReadToEndAsync(limit.Token);
+            return true;
         }
-        catch(Exception ex) when(ex is SocketException or IOException or OperationCanceledException){return false;}
+        catch(Exception ex) when(ex is SocketException or IOException or OperationCanceledException)
+        {
+            trace?.Invoke(ex.GetType().Name+" "+ex.GetBaseException().Message);
+            return false;
+        }
     }
 
     static string RouteFeed(LocalServer a,LocalServer b,string members)
@@ -134,6 +150,10 @@ internal static partial class Program
         }
         await RuleWindow(root);
         await RemovedStatic(root);
+        await ReusedName(root);
+        await LostAutomatic(root);
+        await UnknownGlobalFeed(root);
+        await LateRules(root);
         await RuleToGlobal(root);
         await ReplacedType(root);
         await StartupWindows(root);

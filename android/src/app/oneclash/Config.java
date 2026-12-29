@@ -39,6 +39,57 @@ final class Config {
             return !providers.isEmpty()&&n!=null&&n.provider==null&&!n.group&&!BUILT_INS.contains(key)?"⟦⟧ "+key:key;
         }
         static final String GRANT="⟦⟧! ";
+        // A new subscription may reuse a static proxy's bare name for a
+        // group or a member of a new feed. Bind against the old directory
+        // before turning the replacement into the active configuration.
+        static final String STATIC="⟦⟧ ",ABSENT_GROUP="⟦⟧# ";
+        static boolean localKey(String value){
+            if(value==null)return false;
+            if(value.startsWith(GRANT))value=value.substring(GRANT.length());
+            return value.startsWith(STATIC)||value.startsWith(ABSENT_GROUP);
+        }
+        String keep(Index prior,String saved,boolean sameFeeds){
+            String grant=saved.startsWith(GRANT)?GRANT:"";
+            String key=saved.substring(grant.length());
+            if(key.startsWith(ABSENT_GROUP)){
+                String raw=key.substring(ABSENT_GROUP.length());Node n=nodes.get(raw);
+                return n!=null&&n.group?raw:saved;
+            }
+            if(key.startsWith(STATIC)){
+                String raw=key.substring(STATIC.length());Node n=nodes.get(raw);
+                return n!=null&&!n.group&&n.provider==null&&!BUILT_INS.contains(raw)?grant+storeKey(raw):saved;
+            }
+            if(key.startsWith("⟦")||BUILT_INS.contains(key)||"GLOBAL".equals(key))return saved;
+            if(prior==null)return "⟦⟧? "+key;
+            Node previous=prior.nodes.get(key),next=nodes.get(key);
+            if(previous!=null&&previous.group)return next!=null&&next.group?saved:ABSENT_GROUP+key;
+            if(previous==null&&!prior.providers.isEmpty())
+                return next!=null||!sameFeeds?"⟦⟧? "+key:saved;
+            return !providers.isEmpty()||(next!=null&&next.group)?grant+STATIC+key:saved;
+        }
+        void checkTargets(Profile p)throws Problem{
+            for(String group:p.selected.keySet()){
+                Node node=nodes.get(group);
+                if(node!=null&&!node.selectable())
+                    throw new Problem("原手选分组已变为不可选项，已保留旧配置。请检查订阅，或将新配置单独导入");
+            }
+        }
+        void preserveSources(Profile previous,Profile p)throws Exception{
+            checkTargets(p);
+            Index prior=previous.index;
+            boolean sameFeeds=prior!=null&&new HashSet<>(providers).equals(new HashSet<>(prior.providers));
+            boolean changed=false;
+            for(Map.Entry<String,String> pin:p.selected.entrySet()){
+                String saved=pin.getValue();
+                if(!saved.equals(previous.selected.get(pin.getKey())))continue;
+                String kept=keep(prior,saved,sameFeeds);
+                if(!kept.equals(saved)){pin.setValue(kept);changed=true;}
+            }
+            Set<String> stars=new LinkedHashSet<>();
+            for(String star:p.favorites)stars.add(previous.favorites.contains(star)?keep(prior,star,sameFeeds):star);
+            p.favorites.clear();p.favorites.addAll(stars);
+            if(changed)p.index=Config.index(p);
+        }
         boolean directAlias(String key){
             Node n=nodes.get(key);
             if(n==null||n.group||BUILT_INS.contains(key))return false;
@@ -78,11 +129,7 @@ final class Config {
             for(Map.Entry<String,String> pin:copy.selected.entrySet()){
                 Node g=nodes.get(pin.getKey());
                 if(g==null)continue;
-                String bound=bind(pin.getValue(),g);
-                if(g.manual&&"GLOBAL".equals(g.name)&&!pin.getValue().startsWith("⟦")&&
-                    bound.startsWith("⟦⟧? ")&&!"REJECT".equals(g.now)&&g.members.contains(g.now))
-                    bound=storeKey(g.now);
-                pin.setValue(bound);
+                pin.setValue(bind(pin.getValue(),g));
             }
             copy.favorites.clear();
             for(String star:original.favorites)copy.favorites.add(bind(star,null));
@@ -114,12 +161,15 @@ final class Config {
             }
             return n;
         }
-        private boolean allowedPath(String name,Map<String,String> pins,boolean requireProxy){
+        private boolean allowedPath(String name,Map<String,String> pins,boolean requireProxy,boolean stale){
             for(int i=0;i<16;i++){
                 Node n=nodes.get(name);
                 if(n==null||BUILT_INS.contains(name))return !requireProxy;
-                if(!n.group)return !requireProxy||!("direct".equalsIgnoreCase(n.type)||"reject".equalsIgnoreCase(n.type)
-                    ||"pass".equalsIgnoreCase(n.type)||"compatible".equalsIgnoreCase(n.type));
+                if(!n.group)return !requireProxy||!(directAlias(name)||"reject".equalsIgnoreCase(n.type)
+                    ||"reject-drop".equalsIgnoreCase(n.type));
+                // Never recover a removed exit through a transient winner. A
+                // nested fallback or load balancer can change on the next dial.
+                if(stale&&!n.manual)return false;
                 if(held(n,pins))return true;
                 if(n.selectable()&&pins.containsKey(name)&&restore(pins.get(name),n)==null)requireProxy=true;
                 if(n.now.isEmpty())return !requireProxy;
@@ -133,13 +183,15 @@ final class Config {
             Node g=nodes.get("GLOBAL");
             if(g==null||!g.manual)return "";
             String saved=pins.get("GLOBAL"),primary=primary();
-            String restored=restore(saved,g);if(restored!=null)saved=restored;
+            String restored=restore(saved,g);
+            if(saved!=null&&restored==null&&(localKey(saved)||!providers.isEmpty()))return "";
+            if(restored!=null)saved=restored;
             boolean stale=saved!=null&&!g.members.contains(saved);
             String preferred=saved;
             if(saved==null||stale)preferred=g.members.contains(primary)?primary:globalDefault.isEmpty()?g.now:globalDefault;
-            if(g.members.contains(preferred)&&allowedPath(preferred,pins,stale))return preferred;
-            if(g.members.contains(primary)&&allowedPath(primary,pins,true))return primary;
-            for(String candidate:g.members)if(allowedPath(candidate,pins,true))return candidate;
+            if(g.members.contains(preferred)&&allowedPath(preferred,pins,stale,stale))return preferred;
+            if(g.members.contains(primary)&&allowedPath(primary,pins,true,stale))return primary;
+            for(String candidate:g.members)if(allowedPath(candidate,pins,true,stale))return candidate;
             return "";
         }
         void put(Node n){
@@ -278,7 +330,8 @@ final class Config {
             }
         }
         if(!result.nodes.containsKey("GLOBAL"))result.put(new Node("GLOBAL","select",globalMembers(data),null,false));
-        if(result.providers.isEmpty())for(Map.Entry<String,String> pin:p.selected.entrySet()){
+        for(Map.Entry<String,String> pin:p.selected.entrySet()){
+            if(!result.providers.isEmpty()&&!Index.localKey(pin.getValue()))continue;
             Node group=result.nodes.get(pin.getKey());
             if(group==null||!group.selectable()||"GLOBAL".equals(group.name))continue;
             String key=result.restore(pin.getValue(),group);
@@ -288,7 +341,8 @@ final class Config {
         if(global.manual){
             if(!global.members.isEmpty())result.globalDefault=global.members.get(0);
             global.now=result.globalChoice(p.selected);
-            if(global.now.isEmpty()&&p.selected.containsKey("GLOBAL")&&result.providers.isEmpty())global.now="REJECT";
+            if(global.now.isEmpty()&&p.selected.containsKey("GLOBAL")&&
+                (result.providers.isEmpty()||Index.localKey(p.selected.get("GLOBAL"))))global.now="REJECT";
         }
         return result;
     }

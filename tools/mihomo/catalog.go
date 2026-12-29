@@ -21,6 +21,16 @@ type ocNode struct {
 }
 
 func ocController(w http.ResponseWriter, r *http.Request) {
+	// Both the API and the mixed listener start before rule providers.
+	// An accepted socket during Inner still cannot carry client traffic.
+	if tunnel.Status() != tunnel.Running {
+		http.Error(w, "engine initializing", http.StatusConflict)
+		return
+	}
+	if r.Method == "GET" && r.URL.Query().Get("ready") == "1" {
+		render.NoContent(w, r)
+		return
+	}
 	epoch, proxies, providers := tunnel.OCSnapshot()
 	if r.Method == "POST" {
 		var req struct {
