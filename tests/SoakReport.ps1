@@ -7,16 +7,25 @@ $reader=Join-Path $tools 'Read-Soak.ps1'
 $failed=[Collections.Generic.List[string]]::new()
 $checks=0
 
+function New-SoakTiming([int]$Count,[switch]$Handset) {
+    $value=[int]($Count -gt 0)
+    if($Handset){return "$Count/$value/$value"}
+    return @{n=$Count; p50=$value; p95=$value; max=$value}
+}
+
 function New-SoakRow([int]$Cycles,[switch]$Handset,[switch]$Last) {
     $seconds=30*$Cycles
     $sample=[ordered]@{
-        final=[bool]$Last; seconds=$seconds; sent=$seconds; samples=$seconds/5; cycles=$Cycles
+        final=[bool]$Last; version='1.5.0'; started='2026-12-28T20:00:00.0000000+00:00'
+        seconds=$seconds; sent=$seconds; samples=$seconds/5; cycles=$Cycles
         viaA=2*$Cycles; viaB=25*$Cycles; blocked=3*$Cycles; leaked=0; errors=0; orphan=0
         crashes=[math]::Floor($Cycles/4); refreshFailures=$Cycles; body=417792*$Cycles
         down=420000*$Cycles; up=1200*$Cycles; late=0
     }
     if($Handset){
         $sample.ms=1000*$seconds
+        $sample.peakKiB=140000; $sample.coreKiB=50000; $sample.fds=160; $sample.coreFds=32
+        $sample.rssKiB=120000; $sample.currentFd=150
         $sample.fg=15*$Cycles; $sample.bg=15*$Cycles
         $sample.body=5MB*$Cycles; $sample.down=$sample.body+3000*$Cycles
         $sample.crashes=[math]::Floor($Cycles/5)
@@ -27,7 +36,13 @@ function New-SoakRow([int]$Cycles,[switch]$Handset,[switch]$Last) {
         $sample.ledger=$sample.down-$sample.crashTail
     }else{
         $sample.ledger=@{Down=$sample.down;Up=$sample.up}
+        $sample.peak=100MB; $sample.corePeak=30MB; $sample.handles=500; $sample.coreHandles=200
+        $sample.currentRss=90MB; $sample.currentHandles=400
+        $sample.response=New-SoakTiming $seconds
     }
+    $sample.launch=New-SoakTiming (1+$Cycles-$sample.crashes) -Handset:$Handset
+    $sample.recovery=New-SoakTiming $sample.crashes -Handset:$Handset
+    $sample.returnOfB=New-SoakTiming $Cycles -Handset:$Handset
     $sample | ConvertTo-Json -Compress
 }
 
@@ -60,6 +75,13 @@ try{
     Test-SoakFile missing-ledger ($reports+@(($finish -replace ',"ledger":\{[^}]+\}','')))
     Test-SoakFile wrong-upload ($reports+@(($finish -creplace '"Up":\d+','"Up":1')))
     Test-SoakFile wrong-download ($reports+@(($finish -creplace '"Down":\d+','"Down":1')))
+    Test-SoakFile mixed-run ($reports+@(($finish -replace '20:00:00','21:00:00')))
+    Test-SoakFile mixed-version ($reports+@(($finish -replace '"version":"1.5.0"','"version":"1.3.6"')))
+    Test-SoakFile missing-launch ($reports+@(($finish -replace ',"launch":\{[^}]+\}','')))
+    Test-SoakFile reversed-time ($reports+@(($finish -replace '"p95":1','"p95":0')))
+    Test-SoakFile missing-peak ($complete -replace ',"corePeak":\d+','')
+    Test-SoakFile missing-handles ($complete -replace ',"currentHandles":\d+','')
+    Test-SoakFile backward-tick ($complete -replace '"seconds":90,','"seconds":29,')
     Test-SoakFile unmatched-miss (@('miss 2026-12-29 tick=000025 step=25')+$complete)
     $hour=@(1..120|ForEach-Object {New-SoakRow $_})
     Test-SoakFile unfinished-hour $hour 3600
@@ -82,6 +104,11 @@ try{
     Test-SoakFile missing-mobile-ledger ($android -replace ',"ledger":\d+','') 150
     Test-SoakFile unexplained-tail ($android -replace '"crashTail":1000','"crashTail":0') 150
     Test-SoakFile missing-tail ($android -replace ',"crashTail":\d+','') 150
+    Test-SoakFile missing-mobile-timing ($android -replace ',"returnOfB":"[^"]+"','') 150
+    Test-SoakFile wrong-kill-count ($android -replace '"recovery":"1/1/1"','"recovery":"2/1/1"') 150
+    Test-SoakFile missing-fds ($android -replace ',"coreFds":\d+','') 150
+    Test-SoakFile missing-mobile-rss ($android -replace ',"rssKiB":\d+','') 150
+    Test-SoakFile backward-phone ($android -replace '"ms":90000,','"ms":59000,') 150
     Test-SoakFile erased-miss (@(($qa+'MISS 25 BLOCKED'))+$android) 150
     Test-SoakFile extra-verify ($android -replace '/\.{30}$','/B.............................') 150
     if($failed.Count){throw "Incorrect report verdicts — $($failed -join ', ')"}

@@ -17,6 +17,14 @@ function Get-SoakTiming($sample){
     if($sample -is [string]){return $sample}
     "$($sample.n)/$($sample.p50)/$($sample.p95)"
 }
+function Test-SoakTiming($Sample,[int]$Count,[bool]$Handset){
+    if($Handset){
+        if($Sample -cnotmatch '^(\d+)/(\d+)/(\d+)$'){return $false}
+        return [long]$Matches[1] -eq $Count -and [long]$Matches[2] -le [long]$Matches[3]
+    }
+    return $Sample.n -eq $Count -and $Sample.p50 -ge 0 -and
+        $Sample.p95 -ge $Sample.p50 -and $Sample.max -ge $Sample.p95
+}
 # Validate the actual cumulative schedule, including intermediate samples.
 # The diagnostic reader can still summarize a failed control. Only a full,
 # consistent run can satisfy -RequireClean.
@@ -25,7 +33,12 @@ function Test-SoakCounts($Tick,[bool]$Handset){
     if($n -lt 1 -or $Tick.sent -ne 30*$n -or $Tick.errors -ne 0 -or $Tick.leaked -ne 0 -or
        $Tick.orphan -ne 0 -or $Tick.refreshFailures -ne $n -or $Tick.viaA -ne 2*$n -or
        $Tick.viaB -ne 25*$n -or $Tick.blocked -ne 3*$n){return $false}
+    if(!(Test-SoakTiming $Tick.launch (1+$n-$Tick.crashes) $Handset) -or
+       !(Test-SoakTiming $Tick.recovery $Tick.crashes $Handset) -or
+       !(Test-SoakTiming $Tick.returnOfB $n $Handset)){return $false}
     if($Handset){
+        if($Tick.peakKiB -le 0 -or $Tick.coreKiB -le 0 -or $Tick.fds -le 0 -or
+           $Tick.coreFds -le 0 -or $Tick.rssKiB -le 0 -or $Tick.currentFd -le 0){return $false}
         return $Tick.crashes -eq [math]::Floor($n/5) -and $Tick.body -eq 5MB*$n -and
             ($Tick.fg+$Tick.bg) -eq $Tick.sent -and $Tick.normalAfter -eq 0 -and
             $Tick.receivedA -eq $Tick.viaA -and $Tick.receivedB -eq $Tick.viaB -and
@@ -33,6 +46,9 @@ function Test-SoakCounts($Tick,[bool]$Handset){
     }
     # Five 64 KiB and 22 small 4 KiB bodies per round. The three
     # deliberately blocked requests must contribute no payload.
+    if($Tick.peak -le 0 -or $Tick.corePeak -le 0 -or $Tick.handles -le 0 -or
+       $Tick.coreHandles -le 0 -or $Tick.currentRss -le 0 -or $Tick.currentHandles -le 0 -or
+       !(Test-SoakTiming $Tick.response $Tick.sent $false)){return $false}
     return $Tick.crashes -eq [math]::Floor($n/4) -and $Tick.samples -eq 6*$n -and
         $Tick.body -eq (5*64KB+22*4KB)*$n
 }
@@ -46,12 +62,17 @@ foreach($file in $Path){
     $receiptBlocks=0
     $receiptMismatch=0
     $followUps=0
-    $failures=0
+    $failures=$exceptions=0
+    $source=$null
+    $elapsed=0
     $hour=$null
     foreach($line in (Get-Content -LiteralPath $file -Encoding utf8)){
         if($line -cmatch '^(?:miss .*?\btick=|error tick=)(\d+)\b' -or
            $line -cmatch 'OneClashQA\s*:\s*SOAK_(?:MISS|ERROR) (\d+)\b'){
-            if([int]$Matches[1] -lt $Seconds){$failures++}
+            if([int]$Matches[1] -lt $Seconds){
+                $failures++
+                if($line -cmatch '^error tick=|OneClashQA\s*:\s*SOAK_ERROR '){$exceptions++}
+            }
         }elseif($line -cmatch '^direct (\d+)$'){
             if([int]$Matches[1] -lt $Seconds){$ids.Add([int]$Matches[1])}
         }elseif($line -cmatch '^\{"final":'){
@@ -59,6 +80,12 @@ foreach($file in $Path){
             $tick=$line|ConvertFrom-Json
             if($tick.sent -gt $Seconds){continue}
             if($end){throw "Extra desktop record after completion in $file"}
+            if(!$tick.version -or !$tick.started){throw "Missing desktop source in $file"}
+            if(!$source){$source=$tick}
+            if($tick.version -cne $source.version -or $tick.started -ne $source.started -or $tick.seconds -lt $elapsed){
+                throw "Different desktop run or nonmonotonic time in $file"
+            }
+            $elapsed=$tick.seconds
             if($tick.final){
                 if($tick.sent -eq $Seconds -and $tick.seconds -ge $Seconds){$last=$end=$tick}
                 else {throw "Unexpected desktop completion in $file"}
@@ -88,6 +115,8 @@ foreach($file in $Path){
             $mobile=$true
             $kind=$Matches[1]
             $tick=$Matches[2]|ConvertFrom-Json
+            if($tick.ms -lt $elapsed){throw "Nonmonotonic mobile time in $file"}
+            $elapsed=$tick.ms
             if($end -or ($last -and $kind -ne 'DONE') -or (!$last -and $kind -eq 'DONE')){
                 throw "Unexpected mobile completion sequence in $file"
             }
@@ -155,7 +184,9 @@ foreach($file in $Path){
         A=$end.viaA; B=$end.viaB; Blocked=$end.blocked; Direct=$end.leaked; DirectIDs=$ids.Count
         OutsideWindow=$outside.Count; DistinctIDs=@($ids|Sort-Object -Unique).Count
         Errors=$end.errors; RetryOK=$end.retryOK; Orphans=$end.orphan; Late=$end.late; Feed503=$end.refreshFailures
+        MissRecords=$failures-$exceptions; ExceptionRecords=$exceptions
         Foreground=$end.fg; Background=$end.bg
+        Unclassified=if($mobile){$end.sent-$end.fg-$end.bg}
         Launch=Get-SoakTiming $end.launch; Recovery=Get-SoakTiming $end.recovery; ReturnOfB=Get-SoakTiming $end.returnOfB
         PeakKiB=if($mobile){$end.peakKiB}else{[math]::Ceiling($end.peak/1024)}
         CorePeakKiB=if($mobile){$end.coreKiB}else{[math]::Ceiling($end.corePeak/1024)}
