@@ -419,6 +419,8 @@ internal static partial class Program
         Capture("36-diagnostics");Press("取消");Layout();
         Press("查看许可");Layout();
         Expect(Children<TextBox>(visual).Any(x=>x.Text.Contains("GNU GENERAL PUBLIC LICENSE")),"embedded GPL text is accessible in settings");
+        Press("gVisor 许可");Layout();
+        Expect(Children<TextBox>(visual).Any(x=>x.Text.Contains("Apache License")&&x.Text.Contains("Google Inc.")),"gVisor license and notices are readable offline");
         Press("GEO 数据");Layout();
         Expect(Children<TextBox>(visual).Any(x=>x.Text.Contains("MetaCubeX")&&x.Text.Contains("ASN.mmdb")),"offline GEO sources and licenses are readable");
         Press("YamlDotNet · MIT");Layout();

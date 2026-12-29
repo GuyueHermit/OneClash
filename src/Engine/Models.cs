@@ -8,14 +8,14 @@ internal static class ProductInfo
     public const string CoreVersion = "v1.19.36";
     // The packaged build and an official upstream binary may have the
     // same base version. Never overwrite one with the other during updates.
-    public const string CoreFolder = CoreVersion+"-oneclash-route1";
-    public const string CoreBuild = CoreVersion+" · OneClash Route1";
+    public const string CoreFolder = CoreVersion+"-oneclash-route1-tcp";
+    public const string CoreBuild = CoreVersion+" · OneClash Route1-TCP";
 #if ONECLASH_ARM64
     public const string Platform="ARM64", Rid="win-arm64", CoreArch="arm64", CoreAsset="arm64";
-    public const string CoreSha256="FE3DB9B10F71B62A62712E95AFB7875C8245CFE26E979F162168137E4E688733";
+    public const string CoreSha256="920B81B09E559A6D7AB1D56B2C2B94CDDA4B52305D5974543EA141ED96224093";
 #else
     public const string Platform="x64", Rid="win-x64", CoreArch="amd64", CoreAsset="amd64-v1";
-    public const string CoreSha256 = "A7B28D179A49D65072235B5937FD5382C7CE89C8C667627A2AEB74152BC29A75";
+    public const string CoreSha256 = "E8CEE12224092DFB585BB5F48DE04BCB1828FEFF5A0BEF6A116E541C9BF71C7C";
 #endif
     public const string ReleaseApi = "https://api.github.com/repos/MetaCubeX/mihomo/releases/latest";
     public const string DefaultTestUrl = "https://www.gstatic.com/generate_204";

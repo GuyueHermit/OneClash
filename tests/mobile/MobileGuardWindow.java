@@ -55,6 +55,9 @@ final class MobileGuardWindow {
                 if(app.connected!=old&&lab.call("vpn/reconnect-"+i).equals("verified 18902"))viaB++;
             }
             lab.check(released==8&&viaB==8,"P1-03 immediate reconnect closed="+released+" B="+viaB);
+            String ports=lab.call("port-reuse");
+            lab.check(ports.equals("DONE viaB=6 repeated=2 timeout=0 bind=0 other=0"),
+                "TCP source port reuse "+ports);
         }finally{lab.stop();}
     }
 

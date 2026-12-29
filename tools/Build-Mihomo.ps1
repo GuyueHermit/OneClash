@@ -1,11 +1,12 @@
 #requires -Version 7.2
 # Build from one pinned upstream archive for Windows and Android. Go overlays
-# keep the original tree intact. The complete changes are in this script.
+# keep upstream sources intact. See also Build-Guard and Build-Forwarder.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidateSet('win-x64','win-arm64','arm64-v8a','armeabi-v7a','x86_64')][string]$Target,
     [switch]$BootstrapSdk,
-    [switch]$Check
+    [switch]$Check,
+    [switch]$TcpControl
 )
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
@@ -91,6 +92,7 @@ func (l *Listener) buildAndroidRules(tunOptions *tun.Options) error {
     $Mapping[$target]=$changed
 }
 
+if($TcpControl -and $Target -ne 'win-x64'){throw 'Run the TCP control with native Windows x64.'}
 $stage=New-OneClashBuildStage
 $prior=@{}
 try {
@@ -111,7 +113,7 @@ try {
     $envs=@{GOROOT="$cache\go";GOPATH="$cache\go-path";GOCACHE="$cache\go-cache";GOTOOLCHAIN='local';GOENV='off';GOWORK='off';
         GOOS='windows';GOARCH=$spec[0];GOAMD64='v1';GOARM64='v8.0';GOEXPERIMENT='';CGO_ENABLED='0';
         GOPROXY='https://proxy.golang.org';GOSUMDB='sum.golang.org';GOFLAGS='-mod=readonly';PATH="$cache\go\bin;$env:PATH";GOTMPDIR=$stage}
-    $ld="-X github.com/metacubex/mihomo/constant.Version=v$version -X github.com/metacubex/mihomo/constant.BuildTime=OneClash-Route1 -w -s -buildid="
+    $ld="-X github.com/metacubex/mihomo/constant.Version=v$version -X github.com/metacubex/mihomo/constant.BuildTime=OneClash-Route1-TCP -w -s -buildid="
     if(!$desktop){
         Add-OneClashAndroidOverlay $mapping $module $stage
         $cc=Join-Path $project '.cache\android\ndk\android-ndk-r30\toolchains\llvm\prebuilt\windows-x86_64\bin\clang.exe'
@@ -122,21 +124,30 @@ try {
         $ld+=' -extldflags=-Wl,-z,max-page-size=16384'
     }
     $overlay=Join-Path $stage 'overlay.json'
-    [IO.File]::WriteAllText($overlay,(@{Replace=$mapping}|ConvertTo-Json -Compress))
+    . (Join-Path $PSScriptRoot 'Build-Forwarder.ps1')
     foreach($k in $envs.Keys){$prior[$k]=[Environment]::GetEnvironmentVariable($k);[Environment]::SetEnvironmentVariable($k,$envs[$k])}
     $binary=Join-Path $stage 'mihomo.exe'
     Push-Location -LiteralPath $module
     try {
+        if($TcpControl){
+            # Reproduce the pre-fix behavior. Do not produce a candidate binary.
+            & $go test -p 6 -buildvcs=false -trimpath -tags with_gvisor -v -count=1 -timeout 30s (Join-Path $project 'tests\mihomo\tcp_test.go')
+            if($LASTEXITCODE -ne 0){throw 'TCP control failed on unmodified upstream.'}
+            return
+        }
+        $mod=New-OneClashTcpOverlay $mapping $module $stage $go
+        [IO.File]::WriteAllText($overlay,(@{Replace=$mapping}|ConvertTo-Json -Compress))
         if($Check){
             if($Target -ne 'win-x64'){throw 'Run the in-memory TUN check with the native Windows x64 build.'}
             $testOverlay=Join-Path $stage 'test-overlay.json'
             $tests=$mapping.Clone()
             $tests[(Join-Path $module 'tunnel\oneclash_test.go')]=Join-Path $project 'tests\mihomo\udp_test.go'
+            $tests[(Join-Path $module 'tunnel\oneclash_tcp_test.go')]=Join-Path $project 'tests\mihomo\tcp_test.go'
             [IO.File]::WriteAllText($testOverlay,(@{Replace=$tests}|ConvertTo-Json -Compress))
-            & $go test -p 6 -buildvcs=false -trimpath -overlay $testOverlay -tags with_gvisor -v -count=1 -run '^TestOneClashUDP$' ./tunnel
-            if($LASTEXITCODE -ne 0){throw 'Mihomo TUN datagram test failed.'}
+            & $go test -p 6 -buildvcs=false -trimpath -modfile $mod -overlay $testOverlay -tags with_gvisor -v -count=1 -run '^TestOneClash(UDP|TCP)$' ./tunnel
+            if($LASTEXITCODE -ne 0){throw 'Mihomo TUN forwarding test failed.'}
         }
-        & $go build -p 6 -buildvcs=false -trimpath -overlay $overlay -tags with_gvisor -ldflags $ld -o $binary .
+        & $go build -p 6 -buildvcs=false -trimpath -modfile $mod -overlay $overlay -tags with_gvisor -ldflags $ld -o $binary .
         if($LASTEXITCODE -ne 0){throw "Mihomo build failed for $Target"}
     } finally {Pop-Location}
     $digest=(Get-FileHash -LiteralPath $binary).Hash
@@ -164,7 +175,7 @@ try {
     } else {
         [IO.File]::Move($binary,"$cache\core-$Target",$true)
     }
-    "Mihomo v$version · OneClash-Route1 · $Target · $digest"
+    "Mihomo v$version · OneClash-Route1-TCP · $Target · $digest"
 } finally {
     foreach($k in $prior.Keys){[Environment]::SetEnvironmentVariable($k,$prior[$k])}
     Remove-OneClashBuildStage $stage

@@ -109,7 +109,7 @@ internal sealed partial class MainShell
                     Setting("订阅与配置备份","含收藏、节点选择和规则，仅能在本机同一 Windows 账户恢复。",HStack(
                         Btn("备份",SaveBackup,"download"),Btn("恢复",RestoreBackup,"refresh").M(left:8))),
                     Setting("本机数据","配置与订阅使用 Windows DPAPI 保存，内核缓存位于 engine。",Btn("打开目录",()=>OpenPath(C.Vault.Root),"folder")),
-                    Setting("开源组件","Mihomo、GEO 数据、YamlDotNet 与 .NET 许可。",Btn("查看许可",()=>ShowLicense("MihomoLicense"),"logs")),
+                    Setting("开源组件","Mihomo、gVisor、GEO 数据、YamlDotNet 与 .NET 许可。",Btn("查看许可",()=>ShowLicense("MihomoLicense"),"logs")),
                     Setting("官方内核仓库","github.com/MetaCubeX/mihomo",Btn("访问",()=>OpenPath("https://github.com/MetaCubeX/mihomo"),"corner"))));
                 break;
         }
@@ -140,7 +140,7 @@ internal sealed partial class MainShell
     {
         var body=EditBox(CorePackage.License(component),true,370);
         body.FontFamily=Mono;body.IsReadOnly=true;body.FontSize=12.5;
-        var tabs=Segment(new[]{("Mihomo · GPL-3.0","MihomoLicense"),("GEO 数据","GeoNotices"),("YamlDotNet · MIT","YamlLicense"),(".NET · MIT","Runtime")},component,ShowLicense).M(bottom:15);
+        var tabs=Segment(new[]{("Mihomo · GPL-3.0","MihomoLicense"),("gVisor 许可","GVisorLicense"),("GEO 数据","GeoNotices"),("YamlDotNet · MIT","YamlLicense"),(".NET · MIT","Runtime")},component,ShowLicense).M(bottom:15);
         Modal("开源许可",VStack(tabs,body),width:680);
     }
     static int Number(TextBox input)=>int.TryParse(input.Text.Trim(),out int value)?value:-1;

@@ -121,7 +121,7 @@ try{
     foreach($name in 'geoip.metadb','GeoIP.dat','GeoSite.dat','ASN.mmdb'){
         Copy-Item -LiteralPath "$project\vendor\geodata\$name" -Destination "$build\common"
     }
-    foreach($file in @('update-key.txt','LICENSE-mihomo.txt','LICENSE-SnakeYAML.txt','NOTICES-geodata.txt','geodata.json')){
+    foreach($file in @('update-key.txt','LICENSE-mihomo.txt','LICENSE-gVisor.txt','LICENSE-SnakeYAML.txt','NOTICES-geodata.txt','geodata.json')){
         Copy-Item -LiteralPath "$project\vendor\$file" -Destination "$build\common"
     }
     if($EmulatorCheck){Copy-Item -LiteralPath "$project\tests\OneVPN.example.yaml" -Destination "$build\common"}

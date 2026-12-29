@@ -35,11 +35,84 @@ public class Fixture extends Activity {
     static final AtomicInteger[] probes={new AtomicInteger(),new AtomicInteger(),new AtomicInteger()};
     static final AtomicInteger slowNext=new AtomicInteger(),lateRules=new AtomicInteger();
     static volatile int hostPort;
+    static String probeReply(Socket client,String path,int port)throws IOException{
+        client.getOutputStream().write(("GET "+path+" HTTP/1.1\r\nHost: 10.0.2.2:"+port+
+            "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+        BufferedReader in=new BufferedReader(new InputStreamReader(client.getInputStream(),StandardCharsets.US_ASCII));
+        String status=in.readLine(),line;
+        if(status==null)return "BLOCKED-eof";
+        if(!status.startsWith("HTTP/1.1 200"))return "HTTP_ERROR";
+        while((line=in.readLine())!=null&&!line.isEmpty()){}
+        String data=in.readLine();
+        return "verified 18902".equals(data)?"B":"DIRECT".equals(data)?"DIRECT":"INVALID";
+    }
+    // Separate from the unbound lockdown control. Use fresh sockets on one
+    // VPN Network and the same target. Only bind the immediately prior port
+    // after the peer sent EOF and the first socket was closed.
+    static final ConcurrentMap<String,Integer> portReceipts=new ConcurrentHashMap<>();
+    static String sourcePorts(String id,int port,boolean reuse){
+        int good=0,timeouts=0,bindErrors=0,other=0,repeated=0;
+        Set<Integer> used=new HashSet<>();
+        InetSocketAddress previous=null;
+        try{
+            Network network=manager.getActiveNetwork();
+            NetworkCapabilities caps=network==null?null:manager.getNetworkCapabilities(network);
+            if(caps==null||!caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))throw new IOException("no VPN");
+            for(int j=0;j<(reuse?6:900);j++){
+                boolean rebind=reuse&&j%3==1;
+                String path="/vpn/local-"+id+"-"+j;
+                int local=0;
+                long t=SystemClock.elapsedRealtime();
+                String phase="bind",result="";
+                portReceipts.put(path,0);
+                try(Socket s=network.getSocketFactory().createSocket()){
+                    if(reuse)s.setReuseAddress(true);
+                    if(rebind){
+                        if(previous==null)throw new BindException("missing first socket");
+                        s.bind(previous);
+                        local=s.getLocalPort();
+                        if(local!=previous.getPort())throw new BindException("port changed");
+                    }
+                    phase="connect";
+                    s.setSoTimeout(3000);
+                    s.connect(new InetSocketAddress("10.0.2.2",port),2500);
+                    local=s.getLocalPort();
+                    phase="read";
+                    result=probeReply(s,path,port);
+                    if("B".equals(result)&&portReceipts.get(path)==18902){
+                        good++;
+                        if(reuse&&j%3==0)previous=(InetSocketAddress)s.getLocalSocketAddress();
+                    }else{other++;result="receipt-mismatch";}
+                }catch(SocketTimeoutException timeout){timeouts++;result="timeout-"+phase;}
+                catch(BindException busy){bindErrors++;result="bind-rejected";}
+                catch(IOException error){other++;result=phase+"-"+error.getClass().getSimpleName();}
+                finally{portReceipts.remove(path);}
+                if(local>0&&!used.add(local))repeated++;
+                if(reuse||!"B".equals(result))
+                    Log.i(LABEL,"PORT "+id+" index="+j+" rebind="+rebind+" local="+local+
+                        " ms="+(SystemClock.elapsedRealtime()-t)+" "+result);
+                if(other>0||bindErrors>0||timeouts>8)break;
+                if(reuse)SystemClock.sleep(30);
+            }
+            String totals="DONE viaB="+good+" repeated="+repeated+" timeout="+timeouts+" bind="+bindErrors+" other="+other;
+            Log.i(LABEL,"PORT "+id+" "+totals);
+            return totals;
+        }catch(Exception failure){
+            String message="ERROR "+failure.getClass().getSimpleName();
+            Log.e(LABEL,"PORT "+id+" "+message);
+            return message;
+        }
+    }
     static volatile ConnectivityManager manager;
     static byte[] dynamic(String uri)throws Exception{
         if(uri.startsWith("/set/"))revision.set(Integer.parseInt(uri.substring(5)));
         if(uri.startsWith("/slow-port/"))slowPort.set(Integer.parseInt(uri.substring(11)));
         if(uri.startsWith("/fail-port/"))failPort.set(Integer.parseInt(uri.substring(11)));
+        if(uri.equals("/port-reuse")){
+            if(hostPort<=1024||hostPort>65535||!"ranchu".equals(Build.HARDWARE))throw new IOException("no emulator host");
+            String cycle=UUID.randomUUID().toString().replace("-","").substring(0,12);
+            return sourcePorts(cycle,hostPort,true).getBytes(StandardCharsets.US_ASCII);
+        }
         if(uri.equals("/slow-next"))slowNext.set(1);
         if(uri.equals("/late-rules")){
             Thread.sleep(1600);lateRules.incrementAndGet();
@@ -117,6 +190,7 @@ public class Fixture extends Activity {
                             while((line=reader.readLine())!=null&&!line.isEmpty()){}
                         }
                         String uri=first.split(" ")[1];
+                        if(port>=18901&&uri.startsWith("/vpn/local-"))portReceipts.computeIfPresent(uri,(key,prior)->prior==0?port:-1);
                         boolean delay=uri.endsWith("/delay"),hold=uri.endsWith("/hold"),payload=uri.endsWith("/payload");
                         if(uri.startsWith("/download-")){
                             boolean partial=range&&!uri.endsWith("restart");
@@ -131,7 +205,7 @@ public class Fixture extends Activity {
                         if(hold)Thread.sleep(35000);
                         if(uri.endsWith("/slow"))Thread.sleep(1100);
                         byte[] data=port==18899?profile(uri.endsWith("/b")):delay?new byte[0]:payload?new byte[1024*1024]:("verified "+port).getBytes();
-                        if(port==18899&&(uri.startsWith("/vpn/")||uri.startsWith("/set/")||uri.startsWith("/big/")||
+                        if(port==18899&&(uri.equals("/port-reuse")||uri.startsWith("/vpn/")||uri.startsWith("/set/")||uri.startsWith("/big/")||
                             uri.startsWith("/fail-port/")||uri.equals("/counts")||uri.equals("/slow-next")||
                             uri.equals("/late-rules")||uri.equals("/late-count")||uri.equals("/slow-active")||uri.startsWith("/slow-port/")||uri.equals("/dynamic")||uri.equals("/slow-feed"))){
                             cached=false;data=dynamic(uri);
@@ -187,6 +261,12 @@ public class Fixture extends Activity {
         super.onNewIntent(i);
         manager=getSystemService(ConnectivityManager.class);
         hostPort=i.getIntExtra("hostPort",hostPort);
+        String cycle=i.getStringExtra("sourcePorts");
+        if(cycle!=null&&cycle.matches("[0-9a-f]{12}")&&hostPort>1024&&hostPort<65536&&
+            Build.VERSION.SDK_INT==36&&"ranchu".equals(Build.HARDWARE)){
+            int destination=hostPort;
+            jobs.execute(()->sourcePorts(cycle,destination,i.getBooleanExtra("reuse",false)));
+        }
         String path=i.getStringExtra("path");
         if(path==null||!(path.equals("hold")||path.equals("payload")||path.equals("mixed")))return;
         jobs.execute(()->{
