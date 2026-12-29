@@ -517,6 +517,8 @@ public final class MobileChecks extends Activity {
                 catch(Util.Problem e){ok(e.getMessage().contains(kind.equals("login")?"登录页":"安全验证页")&&
                     !e.getMessage().contains("never-echo"),"classify HTML privately "+kind);}
             }
+            String license=Util.asset(app,"LICENSE-gVisor.txt");
+            ok(license.contains("Apache License")&&license.contains("Google Inc."),"bundled gVisor license and notices");
             Profile example=new Profile();
             example.title="Example";example.body=Util.asset(app,"OneVPN.example.yaml");
             example.selected.put("OneVPN","Trojan TLS");
