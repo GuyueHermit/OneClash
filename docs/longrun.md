@@ -1,6 +1,6 @@
 # 混合负载的复现与判读
 
-结果见[候选验收](acceptance.md)。在同一台 Windows 电脑上对比两个 Windows 版本，在同一个一次性 AOSP x86_64 实例中依次对比两个 Android 版本。每个平台内部沿用相同的输入、端点和调度。Windows 经本地混合端口，Android 由第二个应用经 VpnService 发起。两端的请求正文大小和系统计量边界不同，不能用这里的数字比较两种设备的网络性能。
+结果见[实测对照](longrun-results.md)和[逐项验收](acceptance.md)。在同一台 Windows 电脑上对比两个 Windows 版本，在同一个一次性 AOSP x86_64 实例中依次对比两个 Android 版本。每个平台内部沿用相同的输入、端点和调度。Windows 经本地混合端口，Android 由第二个应用经 VpnService 发起。两端的请求正文大小和系统计量边界不同，不能用这里的数字比较两种设备的网络性能。
 
 ## 每 30 个编号做什么
 

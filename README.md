@@ -2,7 +2,7 @@
 
 中文代理客户端，支持 Windows 和 Android 手机、平板。基于 [Mihomo v1.19.36](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.36)。第一次打开时保持未连接，请添加自己的可信订阅。
 
-**本地候选 1.5.0**　[断线恢复与保护范围](docs/recovery.md)说明普通恢复、自动重连和 Android 系统保护的区别。Windows 三种接入方式均未开启系统级阻断。[逐项验收与长测](docs/acceptance.md)列出可回退版本、测试证据和仍需独立设备核实的范围。[测速、用量与升级说明](docs/measurements.md)介绍两端新增的综合测速、流量统计和可选提醒。[1.3.7 修复记录](docs/stability.md)包含集合更新时的选线保护、同名节点迁移、Android 断开与目录刷新、Windows 代理归属与备份修复。正式下载仍指向已发布版本。候选 APK 使用开发证书，不能覆盖正式版。动态集合、手选自动组成员及规则模式下恢复非默认手选项需要随附内核。Windows 网卡服务也需升级到带选线保护的版本。
+**本地候选 1.5.0**　[断线恢复与保护范围](docs/recovery.md)说明普通恢复、自动重连和 Android 系统保护的区别。Windows 三种接入方式均未开启系统级阻断。[逐项验收](docs/acceptance.md)和[长测结果](docs/longrun-results.md)列出可回退版本、测试证据和仍需独立设备核实的范围。[测速、用量与升级说明](docs/measurements.md)介绍两端新增的综合测速、流量统计和可选提醒。[1.3.7 修复记录](docs/stability.md)包含集合更新时的选线保护、同名节点迁移、Android 断开与目录刷新、Windows 代理归属与备份修复。正式下载仍指向已发布版本。候选 APK 使用开发证书，不能覆盖正式版。动态集合、手选自动组成员及规则模式下恢复非默认手选项需要随附内核。Windows 网卡服务也需升级到带选线保护的版本。
 
 [下载 1.3.6](https://github.com/GuyueHermit/OneClash/releases/tag/v1.3.6) · [最新稳定版](https://github.com/GuyueHermit/OneClash/releases/latest) · [OneVPN 服务端](https://github.com/GuyueHermit/OneVPN) · [第三方组件及对应源码](THIRD-PARTY.md)
 
