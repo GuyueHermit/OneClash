@@ -11,6 +11,26 @@ final class MobileGuardWindow {
     final OneClash app;
     MobileGuardWindow(MobileRegression test){lab=test;app=test.app;}
 
+    void lateRules()throws Exception{
+        lab.stop();
+        Profile p=lab.profile("Late rules","proxies: [{name: B, type: http, server: 127.0.0.1, port: 18902}]\n"+
+            "rule-providers:\n  Late: {type: http, proxy: DIRECT, behavior: domain, url: '"+lab.origin+"late-rules', interval: 86400}\n"+
+            "rules: ['RULE-SET,Late,DIRECT','MATCH,B']\n");
+        lab.install(p);
+        int prior=Integer.parseInt(lab.call("late-count"));
+        long start=SystemClock.elapsedRealtime();
+        lab.start();
+        try{
+            long ready=SystemClock.elapsedRealtime()-start;
+            String first=lab.call("vpn/rule-first");
+            int loaded=Integer.parseInt(lab.call("late-count"))-prior;
+            Thread.sleep(1700);
+            String second=lab.call("vpn/rule-after");
+            lab.check(loaded==1&&first.equals("verified 18902")&&first.equals(second),
+                "P0 delayed rules ready="+ready+"ms loaded="+loaded+" "+first+" / "+second);
+        }finally{lab.stop();}
+    }
+
     void rapidRestart()throws Exception{
         lab.stop();
         Profile p=lab.profile("Immediate reconnect",
@@ -221,8 +241,25 @@ final class MobileGuardWindow {
             boolean held=app.index().needsChoice(app.state.active());
             lab.update(5);
             String changed=lab.call("vpn/unknown-changed");
+            // The fixture updates the controller directly. Explicitly fetch
+            // both revisions before acting on what the client displays.
+            String key="⟦Feed⟧ B";
+            boolean[] refused={false};
+            lab.serial(()->{
+                app.connected.refresh(app);
+                if(app.index().directAlias(key)){
+                    try{app.choose("Main",key);}
+                    catch(Util.Problem expected){refused[0]=true;}
+                }
+            });
+            lab.check(refused[0]&&app.index().needsChoice(app.state.active()),
+                "P0 unconfirmed provider direct alias cannot inherit a lost exit");
             lab.update(0);
-            lab.serial(()->{app.choose("Main","⟦Feed⟧ B");app.choose("GLOBAL","Main");});
+            lab.serial(()->{
+                app.connected.refresh(app);
+                if(app.index().directAlias(key))throw new AssertionError("stale provider type");
+                app.choose("Main",key);app.choose("GLOBAL","Main");
+            });
             String chosen=lab.call("vpn/unknown-chosen");
             lab.check(held&&first.equals("BLOCKED")&&first.equals(changed)&&chosen.equals("verified 18902"),
                 "P0 unknown GLOBAL feed "+first+" / "+changed+" / "+chosen+" held="+held);

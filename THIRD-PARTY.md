@@ -10,7 +10,7 @@ OneClash 1.3.7 在 Windows 和 Android 上均从 MetaCubeX 的 v1.19.36 源码�
 
 ### 随附版本的修改
 
-- Route1 以来源区分集合成员。在每次建立连接时重新解析手选项，缺失时拒绝转发。通过受原控制器鉴权保护的选线接口返回精简目录、集合版本和配置代次，客户端恢复选择并确认本代配置后，才处理外部应用的全局和规则分流请求。内核用于拉取集合的内部连接仍可建立。未固定的自动策略继续由内核选择。
+- Route1 以来源区分集合成员。在每次建立连接时重新解析手选项，缺失时拒绝转发。通过受原控制器鉴权保护的选线接口返回精简目录、集合版本和配置代次，客户端恢复选择并确认本代配置后，才处理外部应用的全局和规则分流请求。控制接口在内核仅允许内部连接时先返回未就绪状态。Windows 用轻量请求确认转发状态，Android 在同一接口获取目录。只有内核进入可处理外部连接的状态，才接受配置确认。内核用于拉取集合的内部连接仍可建立。未固定的自动策略继续由内核选择。
 
 - `tunnel/tunnel.go` 对虚拟网卡及 SOCKS5 入口发往 Fake IP 的 UDP 443 数据报，在原有 NAT 键中加入虚拟目标地址。隔离不同地址的解析队列和回包映射。同一目标仍顺序发送，其他流量沿用原有逻辑。
 - Android 另在 `listener/sing_tun/server_android.go` 的 `buildAndroidRules` 增加条件判断。Android VpnService 已提供有效文件描述符且关闭内核自动路由时，由系统 VPN 负责应用排除和路由配置，跳过需要系统权限的包列表读取。
@@ -20,11 +20,11 @@ OneClash 1.3.7 在 Windows 和 Android 上均从 MetaCubeX 的 v1.19.36 源码�
 | 文件 | SHA-256 |
 | --- | --- |
 | 上游源码 ZIP | `fad45cd58fb5f1633daada332d7441a2f8235f7ae0183261ca80acadd2297f1c` |
-| Windows x64 内核 | `9cd008c148751087b333715a5bec77f81f46ef4f4f75e359b06f50fdbc9133ee` |
-| Windows ARM64 内核 | `4a6e290a78ea98bce693c942d96b436b3652ca45a8563a49ffd4efddb7ad0b74` |
-| Android arm64-v8a 内核 | `c98409b0c9abdac29b8ef4767a69e4a7655e9336c30753a7751f66b1e573c3ef` |
-| Android armeabi-v7a 内核 | `248cea5de320966cd0b8aa845b4ba503c230823eb583df280a5f6da828cabcd1` |
-| Android x86_64 内核 | `84ecefa3272441c05cecad3750843ac027c3b4f05c149856aa115304464571c8` |
+| Windows x64 内核 | `a7b28d179a49d65072235b5937fd5382c7ce89c8c667627a2aeb74152bc29a75` |
+| Windows ARM64 内核 | `fe3db9b10f71b62a62712e95afb7875c8245cfe26e979f162168137e4e688733` |
+| Android arm64-v8a 内核 | `eec6a896e908f3d30ef75d07fdc0a998884aadfc1541cdc0800a54239417ea38` |
+| Android armeabi-v7a 内核 | `4ff0283db7c03eb3340fa30dbceff5a4989a6e8562195df25bd3ec4a58ba6801` |
+| Android x86_64 内核 | `e5723d0052178dadbb5fbe969b2ac43f27fb3e7311e06a626764b7ad60f5cf51` |
 
 ## GeoIP、GeoSite 与 ASN 数据
 

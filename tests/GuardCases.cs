@@ -7,6 +7,40 @@ namespace OneClash.Tests;
 
 internal static partial class Program
 {
+    static async Task LateRules(Vault root)
+    {
+        using var a=new LocalServer();
+        using var b=new LocalServer();
+        using var direct=new LocalServer();
+        using var feed=new LocalServer{Body=RouteFeed(a,b,"AB")};
+        using var delayed=new LocalServer{Body="payload:\n  - 'late.invalid'\n",FeedPause=1600};
+        var vault=new Vault(Path.Combine(root.Root,"late-rule-provider"));
+        var prefs=new Preferences{Transport=Transport.Local,Mode=Routing.Global,Port=WindowsIntegration.FreePort(),IdentifyProcesses=false};
+        var p=Single($$"""
+            proxy-providers:
+              Lab: {type: http, proxy: DIRECT, url: '{{feed.Url}}/subscription', interval: 86400}
+            proxy-groups:
+              - {name: Main, type: select, proxies: [DIRECT], use: [Lab], filter: '^(A|B)$'}
+            rule-providers:
+              Late: {type: http, behavior: domain, proxy: DIRECT, url: '{{delayed.Url}}/subscription', interval: 86400}
+            rules: ['RULE-SET,Late,DIRECT','MATCH,Main']
+            """) with {Selection=new(){{"GLOBAL","Main"},{"Main","B"}}};
+        vault.Save(new ClientState{Settings=prefs}.Put(p));
+        await using var app=new Client(vault,new FakeInternet());
+        await app.Initialize();
+        var run=Stopwatch.StartNew();
+        await app.Connect();
+        long ready=run.ElapsedMilliseconds;
+        string status="";
+        bool ok=await RouteRequest(prefs.Port,direct,"first","/chunk/4096",s=>status=s);
+        bool online=app.Connected;
+        await Task.Delay(1700);
+        bool next=await RouteRequest(prefs.Port,direct,"after","/chunk/4096");
+        Console.WriteLine($"late rules ready={ready}ms online={online} responses={status} next={next} rule calls={delayed.SubscriptionRequests} A={string.Join(',',a.Seen)} B={string.Join(',',b.Seen)} direct={string.Join(',',direct.Seen)}");
+        Expect(delayed.SubscriptionRequests==1&&online&&ok&&next&&b.Seen.SequenceEqual(["first/chunk/4096","after/chunk/4096"])&&a.Seen.IsEmpty&&direct.Seen.IsEmpty,
+            "connected means the rule provider is loaded and the first request can use B");
+    }
+
     static async Task LostAutomatic(Vault root)
     {
         foreach (var mode in new[]{Routing.Global,Routing.Rule})

@@ -86,6 +86,7 @@ final class MobileRegression {
     }
     void run()throws Exception{
         stop();
+        new MobileGuardWindow(this).lateRules();
         new MobileGuardWindow(this).rapidRestart();
         int[] reads={0};
         check(waitFor(()->++reads[0]==1,100)&&reads[0]==1,"wait condition consumes a successful observation once");

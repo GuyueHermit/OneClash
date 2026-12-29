@@ -69,6 +69,7 @@ internal static partial class Program
                 ReusedName(vault).GetAwaiter().GetResult();
                 LostAutomatic(vault).GetAwaiter().GetResult();
                 UnknownGlobalFeed(vault).GetAwaiter().GetResult();
+                LateRules(vault).GetAwaiter().GetResult();
                 return 0;
             }
             if(args is ["--rule-window"])

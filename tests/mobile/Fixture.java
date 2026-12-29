@@ -33,7 +33,7 @@ public class Fixture extends Activity {
     static final AtomicInteger started=new AtomicInteger(),revision=new AtomicInteger(),slowPort=new AtomicInteger();
     static final AtomicInteger failPort=new AtomicInteger(),bigReads=new AtomicInteger();
     static final AtomicInteger[] probes={new AtomicInteger(),new AtomicInteger(),new AtomicInteger()};
-    static final AtomicInteger slowNext=new AtomicInteger();
+    static final AtomicInteger slowNext=new AtomicInteger(),lateRules=new AtomicInteger();
     static volatile int hostPort;
     static volatile ConnectivityManager manager;
     static byte[] dynamic(String uri)throws Exception{
@@ -41,6 +41,11 @@ public class Fixture extends Activity {
         if(uri.startsWith("/slow-port/"))slowPort.set(Integer.parseInt(uri.substring(11)));
         if(uri.startsWith("/fail-port/"))failPort.set(Integer.parseInt(uri.substring(11)));
         if(uri.equals("/slow-next"))slowNext.set(1);
+        if(uri.equals("/late-rules")){
+            Thread.sleep(1600);lateRules.incrementAndGet();
+            return "payload:\n  - 'late.invalid'\n".getBytes(StandardCharsets.UTF_8);
+        }
+        if(uri.equals("/late-count"))return lateRules.toString().getBytes();
         if(uri.equals("/slow-active"))return slowNext.toString().getBytes();
         if(uri.equals("/counts"))return (probes[0]+","+probes[1]+","+probes[2]+","+bigReads).getBytes();
         if(uri.startsWith("/vpn/")){
@@ -128,7 +133,7 @@ public class Fixture extends Activity {
                         byte[] data=port==18899?profile(uri.endsWith("/b")):delay?new byte[0]:payload?new byte[1024*1024]:("verified "+port).getBytes();
                         if(port==18899&&(uri.startsWith("/vpn/")||uri.startsWith("/set/")||uri.startsWith("/big/")||
                             uri.startsWith("/fail-port/")||uri.equals("/counts")||uri.equals("/slow-next")||
-                            uri.equals("/slow-active")||uri.startsWith("/slow-port/")||uri.equals("/dynamic")||uri.equals("/slow-feed"))){
+                            uri.equals("/late-rules")||uri.equals("/late-count")||uri.equals("/slow-active")||uri.startsWith("/slow-port/")||uri.equals("/dynamic")||uri.equals("/slow-feed"))){
                             cached=false;data=dynamic(uri);
                         }
                         if(uri.startsWith("/vpn/"))Log.i(LABEL,"route "+port+" "+uri);
