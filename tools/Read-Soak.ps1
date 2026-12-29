@@ -17,6 +17,25 @@ function Get-SoakTiming($sample){
     if($sample -is [string]){return $sample}
     "$($sample.n)/$($sample.p50)/$($sample.p95)"
 }
+# Validate the actual cumulative schedule, including intermediate samples.
+# The diagnostic reader can still summarize a failed control. Only a full,
+# consistent run can satisfy -RequireClean.
+function Test-SoakCounts($Tick,[bool]$Handset){
+    $n=$Tick.cycles
+    if($n -lt 1 -or $Tick.sent -ne 30*$n -or $Tick.errors -ne 0 -or $Tick.leaked -ne 0 -or
+       $Tick.orphan -ne 0 -or $Tick.refreshFailures -ne $n -or $Tick.viaA -ne 2*$n -or
+       $Tick.viaB -ne 25*$n -or $Tick.blocked -ne 3*$n){return $false}
+    if($Handset){
+        return $Tick.crashes -eq [math]::Floor($n/5) -and $Tick.body -eq 5MB*$n -and
+            ($Tick.fg+$Tick.bg) -eq $Tick.sent -and $Tick.normalAfter -eq 0 -and
+            $Tick.receivedA -eq $Tick.viaA -and $Tick.receivedB -eq $Tick.viaB -and
+            $Tick.receivedPayload -eq 5*$n -and $Tick.absent -eq 0 -and $Tick.wrongEndpoint -eq 0
+    }
+    # Five 64 KiB and 22 small 4 KiB bodies per round. The three
+    # deliberately blocked requests must contribute no payload.
+    return $Tick.crashes -eq [math]::Floor($n/4) -and $Tick.samples -eq 6*$n -and
+        $Tick.body -eq (5*64KB+22*4KB)*$n
+}
 foreach($file in $Path){
     $ticks=[Collections.Generic.List[object]]::new()
     $ids=[Collections.Generic.List[int]]::new()
@@ -26,7 +45,7 @@ foreach($file in $Path){
     $directLog=$false
     $receiptBlocks=0
     $receiptMismatch=0
-    $markers=0
+    $hour=$null
     foreach($line in (Get-Content -LiteralPath $file -Encoding utf8)){
         if($line -cmatch '^direct (\d+)$'){
             if([int]$Matches[1] -lt $Seconds){$ids.Add([int]$Matches[1])}
@@ -34,16 +53,19 @@ foreach($file in $Path){
             $desktop=$true
             $tick=$line|ConvertFrom-Json
             if($tick.sent -gt $Seconds){continue}
-            if($tick.sent -eq $Seconds){
-                if(!$tick.final){$markers++}
-                # An ordinary sample at the endpoint is not the final port
-                # and orphan check. Only the explicit one-hour checkpoint
-                # is valid without the final disconnect in an ongoing run.
-                if($tick.seconds -ge $Seconds -and ($tick.final -or ($Seconds -eq 3600 -and $markers -eq 2))){
-                    $last=$end=$tick
+            if($end){throw "Extra desktop record after completion in $file"}
+            if($tick.final){
+                if($tick.sent -eq $Seconds -and $tick.seconds -ge $Seconds){$last=$end=$tick}
+                else {throw "Unexpected desktop completion in $file"}
+            }elseif($ticks.Count -and $ticks[-1].sent -eq $tick.sent){
+                # Only the first hour has a second, timed checkpoint in a
+                # longer desktop run. An ordinary tick cannot end the run.
+                if($tick.sent -ne 3600 -or $hour -or $tick.seconds -lt 3600){
+                    throw "Duplicate or premature desktop report in $file"
                 }
-            }
-            if(!$tick.final -and (!$ticks.Count -or $ticks[-1].sent -ne $tick.sent)){$ticks.Add($tick)}
+                $hour=$tick
+                if($Seconds -eq 3600){$last=$end=$hour}
+            }else{$ticks.Add($tick)}
         }elseif($line -cmatch 'OneClashQA\s*:\s*SOAK_PATH (\d+) ([AB.X]{30})/([AB.X]{30})/([AB.X]{30})$'){
             if([int]$Matches[1] -ne $receiptBlocks*30){throw "Missing or duplicate proxy receipts in $file"}
             $receiptBlocks++
@@ -58,10 +80,14 @@ foreach($file in $Path){
             $mobile=$true
             $kind=$Matches[1]
             $tick=$Matches[2]|ConvertFrom-Json
+            if($end -or ($last -and $kind -ne 'DONE') -or (!$last -and $kind -eq 'DONE')){
+                throw "Unexpected mobile completion sequence in $file"
+            }
             if($kind -eq 'TICK'){$ticks.Add($tick)}
             if($kind -eq 'LAST'){$last=$tick}
             if($kind -eq 'DONE'){$end=$tick}
         }elseif($line -cmatch '^Direct endpoint reached by\s*(.*)$'){
+            if($directLog){throw "Duplicate direct log in $file"}
             $directLog=$true
             if($Matches[1]){
                 foreach($id in ($Matches[1] -split ',')){
@@ -72,7 +98,7 @@ foreach($file in $Path){
         }
     }
     if($desktop -eq $mobile -or !$last -or !$end -or $last.sent -ne $Seconds -or $end.sent -ne $Seconds -or
-       ($mobile -and (!$directLog -or $last.ms -lt 1000*$Seconds)) -or $end.cycles -ne $Seconds/30){
+       ($mobile -and (!$directLog -or $last.ms -lt 1000*$Seconds -or $end.ms -lt $last.ms)) -or $end.cycles -ne $Seconds/30){
         throw "Missing or incomplete run for $Seconds seconds in $file"
     }
     if($mobile -and ($receiptBlocks -or $null -ne $end.receivedA) -and
@@ -80,8 +106,11 @@ foreach($file in $Path){
         throw "Proxy receipt totals disagree in $file"
     }
     if($ticks.Count -ne $Seconds/30){throw "Missing or duplicate periodic reports in $file"}
+    $consistent=(Test-SoakCounts $last $mobile) -and (Test-SoakCounts $end $mobile) -and
+        (!$hour -or (Test-SoakCounts $hour $false))
     for($i=0;$i -lt $ticks.Count;$i++){
         if($ticks[$i].sent -ne ($i+1)*30){throw "Unexpected sample order in $file"}
+        if(!(Test-SoakCounts $ticks[$i] $mobile)){$consistent=$false}
     }
     $outside=@($ids|Where-Object { $_%30 -notin 8,9,10 })
     $n=[math]::Min(120,[math]::Floor($ticks.Count/2))
@@ -94,12 +123,9 @@ foreach($file in $Path){
     $later=Get-SoakMedian $final.$window
     $timing=if($mobile){$last.ms/1000}else{$last.seconds}
     $total=if($mobile){$end.ledger}else{$end.ledger.Down}
-    $clean=$end.errors -eq 0 -and $end.leaked -eq 0 -and $ids.Count -eq 0 -and $end.orphan -eq 0 -and
-        $end.viaA -eq 2*$end.cycles -and $end.viaB -eq 25*$end.cycles -and $end.blocked -eq 3*$end.cycles -and
-        $end.refreshFailures -eq $end.cycles -and $end.down -ge $end.body -and
-        ($mobile -or $end.samples -eq $Seconds/5) -and
-        (!$mobile -or ($end.bg -gt 0 -and $end.fg -gt 0 -and ($end.bg+$end.fg) -eq $Seconds -and
-            $last.normalAfter -eq 0 -and $receiptBlocks -eq $end.cycles -and !$receiptMismatch))
+    $clean=$consistent -and $ids.Count -eq 0 -and $end.down -ge $end.body -and
+        (!$mobile -or ($end.bg -gt 0 -and $end.fg -gt 0 -and
+            $receiptBlocks -eq $end.cycles -and !$receiptMismatch))
     [pscustomobject]@{
         File=[IO.Path]::GetFileName($file)
         Platform=if($desktop){'Windows'}else{'Android'}
