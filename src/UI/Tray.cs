@@ -244,7 +244,7 @@ internal sealed partial class MainShell
             if(closed)return;
             var view=AccessView.Read(C);
             status.Text=view.Title;
-            subtitle.Text=C.Connected&&C.StartedAt is {} t?Duration(DateTimeOffset.Now-t):view.Action;
+            subtitle.Text=C.Connected&&C.StartedAt is {} t?Duration(DisplayNow-t):view.Action;
             info.Tip(view.Title+" · "+view.Scope+" · 打开 OneClash");
             if(outer.IsMouseCaptureWithin||outer.IsStylusCaptureWithin||
                 outer.IsKeyboardFocusWithin&&Keyboard.FocusedElement is ButtonBase {IsPressed:true})return;

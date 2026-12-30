@@ -13,6 +13,9 @@ internal sealed partial class MainShell : Window
 {
     internal readonly Client C;
     readonly bool _preview;
+    // Freeze only the visual snapshot. Session and retry clocks stay live.
+    readonly DateTimeOffset? _snapshotAt;
+    DateTimeOffset DisplayNow=>_snapshotAt??DateTimeOffset.Now;
     internal readonly Grid Root=new();
     Grid _shell=null!;
     Border _body=null!,_header=null!,_side=null!;
@@ -47,9 +50,9 @@ internal sealed partial class MainShell : Window
     static readonly (string Label,Routing Key)[] Modes=[("规则",Routing.Rule),("全局",Routing.Global),("直连",Routing.Direct)];
     static readonly (string Label,Transport Key)[] Transports=[("系统代理",Transport.SystemProxy),("虚拟网卡",Transport.Tun),("仅本地端口",Transport.Local)];
 
-    internal MainShell(Client client,bool preview=false)
+    internal MainShell(Client client,bool preview=false,DateTimeOffset? snapshotAt=null)
     {
-        C=client;_preview=preview;
+        C=client;_preview=preview;_snapshotAt=preview?snapshotAt:null;
         Title="OneClash";FontFamily=Ui.Font;
         SyncStatus();
         C.Changed+=SyncStatus;

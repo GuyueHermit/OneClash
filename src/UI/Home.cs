@@ -133,7 +133,7 @@ internal sealed partial class MainShell
         _tick=()=>
         {
             if(configured)elapsed.Text=online&&C.StartedAt is {} t?
-                "已连接   "+Duration(DateTimeOffset.Now-t):view.Action;
+                "已连接   "+Duration(DisplayNow-t):view.Action;
             if(configured)
             {
                 var route=Route();

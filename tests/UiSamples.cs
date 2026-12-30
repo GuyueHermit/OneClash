@@ -50,6 +50,7 @@ internal static partial class Program
         int Number(string key)=>sample.GetProperty(key).GetInt32();
         var members=sample.GetProperty("nodes").EnumerateArray().ToArray();
         string main=Text("group"),side=Text("other");
+        var now=new DateTimeOffset(new DateTime(2026,12,30,12,0,0,DateTimeKind.Local));
         MainShell Scene(bool held=false,int count=8,bool online=true,bool reject=false,bool art=true,int samples=60)
         {
             var prefs=new Preferences {Theme=Ui.Dark?Appearance.Dark:Appearance.Light,Mode=Routing.Rule,Transport=Transport.SystemProxy};
@@ -91,7 +92,6 @@ internal static partial class Program
             foreach(var n in catalog.Nodes.Values)if(n.Delay is {} delay)c.Latencies[n.Name]=delay;
             if(online)
             {
-                var now=DateTimeOffset.Now;
                 Set(nameof(Client.Runtime),new DisplaySession(catalog));
                 Set(nameof(Client.StartedAt),now.AddSeconds(-Number("seconds")));
                 if(samples>1)
@@ -106,7 +106,7 @@ internal static partial class Program
                     c.History.Add(new(wave*1048576,(.32+.24*Math.Cos(i*.54))*1048576,now.AddSeconds(i-59)));
                 }
             }
-            return new MainShell(c,true);
+            return new MainShell(c,true,now);
         }
         static bool Visible(DependencyObject child)
         {
@@ -145,6 +145,9 @@ internal static partial class Program
         {
             var panel=shell.TrayPanel(()=>{},page);
             panel.Measure(new Size(349,670));panel.Arrange(new Rect(new Point(),panel.DesiredSize));panel.UpdateLayout();
+            var elapsed=Ui.Duration(TimeSpan.FromSeconds(Number("seconds")));
+            if(!Children<TextBlock>(panel).Any(t=>t.Text==elapsed))
+                throw new InvalidOperationException("Tray duration differs from the frozen scene");
             Save(panel,name,2);
         }
         static Button Find(MainShell s,string label)=>Children<Button>(s.Root).Last(x=>Visible(x)&&
@@ -265,6 +268,9 @@ internal static partial class Program
             target.Cover();Capture(target,"covered");
             target.Uncover();target.Notify("更新失败，已保留上次配置。请检查网络后重试。",true);
             Capture(target,"problem",890,605);
+            if(!Children<TextBlock>(target.Root).Any(t=>AutomationProperties.GetAutomationId(t)=="issue.text"&&
+                t.Text.StartsWith(now.ToString("HH:mm"),StringComparison.Ordinal)))
+                throw new InvalidOperationException("Issue timestamp differs from the frozen scene");
             var actions=Scene(online:false);
             actions.Go(Section.Nodes);Layout(actions);
             Find(actions,"更多测速").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Capture(actions,"measurements");

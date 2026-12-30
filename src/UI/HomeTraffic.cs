@@ -57,7 +57,7 @@ internal sealed partial class MainShell
             wait.Visibility=sampled||failed?Visibility.Collapsed:Visibility.Visible;
             plot.Visibility=sampled?Visibility.Visible:Visibility.Collapsed;
             if(sampled)plot.InvalidateVisual();
-            var sums=C.Usage.Summary(DateTimeOffset.Now);
+            var sums=C.Usage.Summary(DisplayNow);
             today.Text=C.Usage.Unreadable?"未知":Size(sums.Today);
             month.Text=C.Usage.Unreadable?"未知":Size(sums.Month);
         };

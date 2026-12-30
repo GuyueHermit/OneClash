@@ -12,7 +12,7 @@ internal sealed partial class MainShell
         if(missing)ShowNotice(Client.ChoiceReminder,true,IssueSource.Choice);
         else Resolve(IssueSource.Choice);
     }
-    sealed record Issue(IssueSource Source,string Message,DateTime At,int Dialog);
+    sealed record Issue(IssueSource Source,string Message,DateTimeOffset At,int Dialog);
     readonly List<Issue> _issues=[];
     Border? _attention,_inDialog;
     int _dialogNumber;
@@ -39,7 +39,7 @@ internal sealed partial class MainShell
     {
         string safe=Journal.Clean(text);
         _issues.RemoveAll(i=>source==IssueSource.General?i.Message==safe:i.Source==source);
-        _issues.Add(new(source,safe,DateTime.Now,_inDialog==null?0:_dialogNumber));
+        _issues.Add(new(source,safe,DisplayNow,_inDialog==null?0:_dialogNumber));
         DrawIssues();
         Announce(Covered?"有操作需要处理，请关闭遮罩后查看。":safe,true);
     }

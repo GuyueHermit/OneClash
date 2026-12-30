@@ -108,7 +108,7 @@ internal sealed partial class MainShell
             }
             bool sampled=C.Connected&&C.History.Count>0;
             updated.Text=(C.Testing?ProgressText():"OneClash "+ProductInfo.Version+"   ·   Windows "+ProductInfo.Platform)+
-                (C.Connected&&C.StartedAt is {} when?"   ·   "+Duration(DateTimeOffset.Now-when):"");
+                (C.Connected&&C.StartedAt is {} when?"   ·   "+Duration(DisplayNow-when):"");
             counts.Text=$"{C.State.Profiles.Count} 份配置    ·    {C.Catalog.Count} 个节点    ·    {C.Catalog.Rules.Count} 条订阅规则"+
                 (sampled?$"    ·    {C.Traffic.Count} 条活动连接":"");
             if(lastLog!=C.Log.Version)
