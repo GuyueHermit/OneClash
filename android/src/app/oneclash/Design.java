@@ -267,29 +267,42 @@ final class Design {
         final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
         Plot(){super(c);setContentDescription("最近 60 秒下载和上传曲线");}
         protected void onDraw(Canvas x){
-            List<long[]> samples=c.app.samples();
+            long now=android.os.SystemClock.elapsedRealtime();
+            List<TrafficWindow.Point> samples=c.app.samples(now);
             int h=getHeight()-dp(2),w=getWidth();
             p.setColor(line);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(Math.max(1,density*.65f));
             p.setPathEffect(new DashPathEffect(new float[]{dp(3),dp(3)},0));
             for(int i=0;i<=3;i++)x.drawLine(0,dp(1)+h*i/3f,w,dp(1)+h*i/3f,p);
             p.setPathEffect(null);
-            double max=1024;for(long[] sample:samples)max=Math.max(max,Math.max(sample[0],sample[1]));
+            double max=1024;
+            for(TrafficWindow.Point sample:samples)max=Math.max(max,Math.max(sample.down,sample.up));
+            if(samples.isEmpty()||h<=0||w<=0)return;
             for(int j=0;j<2;j++){
                 int tint=j==0?downLine:upLine;
-                if(samples.isEmpty())return;
-                p.setPathEffect(j==1?new DashPathEffect(new float[]{dp(6),dp(4)},0):null);
-                Path path=new Path();float last=h,first=0;
+                Path stroke=new Path(),fill=new Path();
+                TrafficWindow.Point prior=null;
+                float prevX=0,prevY=0,first=0;
+                int segment=0;
+                p.setColor(tint);p.setStyle(Paint.Style.FILL);
                 for(int k=0;k<samples.size();k++){
-                    float y=(float)(h-(h*.91*samples.get(k)[j]/max));
-                    float at=w*(61-samples.size()+k)/60f,mid=at-w/120f;
-                    if(k==0){first=at;path.moveTo(at,y);}
-                    else path.cubicTo(mid,last,mid,y,at,y);
-                    last=y;
+                    TrafficWindow.Point value=samples.get(k);
+                    float y=(float)(h-h*.91*(j==0?value.down:value.up)/max);
+                    float at=w*value.fraction(now),mid=(prevX+at)*.5f;
+                    if(!value.follows(prior)){
+                        segment=1;first=at;stroke.moveTo(at,y);fill.moveTo(at,y);
+                    }else{
+                        segment++;stroke.cubicTo(mid,prevY,mid,y,at,y);fill.cubicTo(mid,prevY,mid,y,at,y);
+                    }
+                    if(k+1==samples.size()||!samples.get(k+1).follows(value)){
+                        if(segment==1)x.drawCircle(at,y,dp(1.5f),p);
+                        fill.lineTo(at,h);fill.lineTo(first,h);fill.close();
+                    }
+                    prevY=y;prevX=at;prior=value;
                 }
-                p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(2));p.setColor(tint);x.drawPath(path,p);
-                p.setPathEffect(null);path.lineTo(w,h);path.lineTo(first,h);path.close();p.setStyle(Paint.Style.FILL);
                 p.setShader(new LinearGradient(0,0,0,h,tint&0x2fffffff,tint&0x0affffff,Shader.TileMode.CLAMP));
-                x.drawPath(path,p);p.setShader(null);
+                x.drawPath(fill,p);p.setShader(null);
+                p.setPathEffect(j==1?new DashPathEffect(new float[]{dp(6),dp(4)},0):null);
+                p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(2));x.drawPath(stroke,p);p.setPathEffect(null);
             }
         }
     }

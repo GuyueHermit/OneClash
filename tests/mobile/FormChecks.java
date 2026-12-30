@@ -1,43 +1,21 @@
 package app.oneclash;
 
 import android.app.job.*;
-import android.os.SystemClock;
 import android.view.*;
 import android.widget.*;
 import java.util.*;
-import java.util.concurrent.*;
 import static app.oneclash.UiSamples.*;
 import static app.oneclash.UiChecks.check;
 import static app.oneclash.ImportChecks.source;
 
 /** Actual Views and activity recreation. Only the test-only emulator runs this. */
-final class FormChecks {
-    final OneClash app;
-    MainActivity a;
-    FormChecks(MainActivity initial){a=initial;app=a.app;}
+final class FormChecks extends SceneDriver {
+    FormChecks(MainActivity initial){super(initial);}
     void start(){
         new Thread(()->{
             try{exercise();log("READY check-forms");}
             catch(Throwable e){android.util.Log.e(TAG,"FAILED check-forms",e);}
         },"OneClash-check-forms").start();
-    }
-    void ui(Runnable action)throws Exception{
-        FutureTask<Void> task=new FutureTask<>(action,null);
-        app.main.post(task);task.get(8,TimeUnit.SECONDS);
-    }
-    void waitFor(Callable<Boolean> test,String what)throws Exception{
-        long end=SystemClock.elapsedRealtime()+15000;
-        while(SystemClock.elapsedRealtime()<end){
-            FutureTask<Boolean> probe=new FutureTask<>(test);app.main.post(probe);
-            if(probe.get(4,TimeUnit.SECONDS))return;
-            Thread.sleep(35);
-        }
-        throw new AssertionError("Timeout "+what+" / "+app.working+" / "+app.error);
-    }
-    void rotated()throws Exception{
-        MainActivity old=a;ui(old::recreate);
-        waitFor(()->app.screen instanceof MainActivity&&app.screen!=old&&((MainActivity)app.screen).root.isLaidOut(),"rotation");
-        a=(MainActivity)app.screen;
     }
     void saved()throws Exception{
         waitFor(()->app.working.isEmpty()&&a.dialogs.form==null,"save");

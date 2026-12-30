@@ -652,6 +652,7 @@ public final class MobileChecks extends Activity {
             ok(!app.online(),"tunnel recovery uses the yellow linking mark");
             waitFor(()->app.connected!=old&&app.online(),35);
             ok(app.connected.index.selected("rule").equals(b),"foreground VPN recovers child failure with the same choice");
+            ok(!app.usage.missing(java.time.LocalDate.now(),false).isEmpty(),"F08 unexpected child exit marks the interval incomplete");
             ok(app.since==started&&app.down>=8888&&app.up>=555&&app.state.active().staged&&
                 app.connected.index.nodes.containsKey("回环节点 A"),"recovery preserves timer, totals and current revision while an update is pending");
             OneClash.Readiness w=new OneClash.Readiness();

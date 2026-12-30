@@ -20,14 +20,18 @@ final class Dialogs {
     Dialog visible;
     ScrollView area;
     Consumer<Dialogs> reopen;
+    Runnable pulse,captureReading;
+    private boolean touching;
+    void tick(){if(!touching&&pulse!=null)pulse.run();}
     PanelState capture(){
         if(visible==null||!visible.isShowing()||reopen==null||area==null)return null;
+        if(captureReading!=null)captureReading.run();
         PanelState panel=new PanelState(reopen);panel.capture(area);return panel;
     }
     Dialogs(MainActivity owner){a=owner;app=a.app;}
     void dismiss(){
         if(visible!=null){visible.dismiss();visible=null;}
-        reopen=null;area=null;form=null;
+        reopen=null;area=null;form=null;pulse=captureReading=null;touching=false;
     }
     ImportEditor editor;
     FormEditor form;
@@ -37,6 +41,17 @@ final class Dialogs {
         dismiss();Design d=a.ui;
         Dialog window=new Dialog(a,d.dark?android.R.style.Theme_Material_Dialog_NoActionBar:
                 android.R.style.Theme_Material_Light_Dialog_NoActionBar){
+            @Override public boolean dispatchTouchEvent(MotionEvent event){
+                int action=event.getActionMasked();
+                if(visible==this&&action==MotionEvent.ACTION_DOWN)touching=true;
+                try{return super.dispatchTouchEvent(event);}
+                finally{
+                    if(visible==this&&(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL)){
+                        touching=false;
+                        if(pulse!=null)app.main.post(Dialogs.this::tick);
+                    }
+                }
+            }
             @Override public void cancel(){
                 if(visible==this&&form!=null)requestDismiss();
                 else super.cancel();
@@ -71,7 +86,7 @@ final class Dialogs {
             d.stretch(buttons,d.button(ok,true,fn),WRAP).setTag("dialog.ok");d.put(panel,buttons,12);
         }
         window.setContentView(panel);window.setCanceledOnTouchOutside(true);
-        window.setOnDismissListener(unused->{if(visible==window){visible=null;area=null;reopen=null;form=null;}});
+        window.setOnDismissListener(unused->{if(visible==window){visible=null;area=null;reopen=null;form=null;pulse=captureReading=null;touching=false;}});
         Window w=window.getWindow();w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));w.setDimAmount(.34f);
         w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);window.show();
         w.setLayout(d.dp(Math.min(490,a.width-32)),WindowManager.LayoutParams.WRAP_CONTENT);

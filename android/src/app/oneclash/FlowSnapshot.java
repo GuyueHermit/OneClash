@@ -22,6 +22,27 @@ final class FlowSnapshot {
             entries=online?app.flows:new JSONArray();time=online?app.flowsAt:0;
         }
     }
+    private FlowSnapshot(FlowSnapshot owner,JSONArray rows,long stamp,boolean failure){
+        child=owner.child;this.owner=owner.owner;online=owner.online;
+        entries=rows;time=stamp;failed=failure;
+    }
+    interface Reader {JSONObject read(Engine engine)throws Exception;}
+    // Always read after the tap, independent of the background sampler's
+    // schedule. Never re-date cached data or copy it into another session.
+    FlowSnapshot read(OneClash app,FlowSnapshot prior,Reader reader){
+        Engine engine=child.get();
+        if(engine==null||!current(app))return this;
+        try{
+            JSONObject result=reader.read(engine);
+            JSONArray rows=result.optJSONArray("connections");
+            if(rows==null&&!result.has("connections"))throw new Problem("未收到连接列表");
+            if(!current(app))return this;
+            return new FlowSnapshot(this,rows==null?new JSONArray():rows,System.currentTimeMillis(),false);
+        }catch(Exception unavailable){
+            FlowSnapshot keep=prior.current(app)&&prior.time>=time?prior:this;
+            return new FlowSnapshot(keep,keep.entries,keep.time,true);
+        }
+    }
     static String value(JSONObject o,String key){
         return o==null||o.isNull(key)?"":o.optString(key,"").trim();
     }
@@ -40,7 +61,8 @@ final class FlowSnapshot {
             chain=route.toString();started=value(data,"start");
             down=data.optLong("download",-1);up=data.optLong("upload",-1);
         }
-        boolean usable(){return !id.isEmpty()&&!id.equals(".")&&!id.equals("..");}
+        boolean usable(){return !id.isEmpty()&&!id.equals(".")&&!id.equals("..")&&!started.isEmpty()&&
+            (!host.isEmpty()||!address.isEmpty());}
         boolean same(Item other){
             return usable()&&id.equals(other.id)&&host.equals(other.host)&&address.equals(other.address)&&
                 port.equals(other.port)&&network.equals(other.network)&&started.equals(other.started);

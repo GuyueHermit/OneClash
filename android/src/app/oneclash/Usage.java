@@ -51,6 +51,18 @@ final class Usage {
     private final Object writes=new Object();
     private final TreeMap<String,Period> days=new TreeMap<>();
     private final ArrayList<String> notified=new ArrayList<>();
+    static final class Reminder {
+        final String month;
+        final long threshold;
+        Reminder(String month,long threshold){this.month=month;this.threshold=threshold;}
+        String text(LocalDate now){
+            String when=date(now).startsWith(month)?"本月":month.substring(0,4)+"-"+month.substring(4);
+            return when+"已观测 "+threshold+" MiB 以上";
+        }
+    }
+    private final LinkedHashMap<String,Reminder> pending=new LinkedHashMap<>();
+    private final TreeMap<String,Long> gaps=new TreeMap<>();
+    private long opened,lastSample;
     private final Map<String,Amount> counters=new HashMap<>();
     private final Map<String,String> labels=new HashMap<>();
     private Object owner;
@@ -74,9 +86,45 @@ final class Usage {
                 days.put(key,Period.parse(calendar.getJSONObject(key)));
             }
             for(int i=0;i<alerts.length();i++)notified.add(alerts.getString(i));
-        }catch(Exception e){days.clear();notified.clear();limit=0;unreadable=true;}
+            JSONObject reminders=data.optJSONObject("unread"),missing=data.optJSONObject("gaps");
+            if(reminders!=null)for(String month:notified){
+                long mark=reminders.optLong(month);
+                if(month.matches("[0-9]{6}")&&mark>0&&mark<=MAX)pending.put(month,new Reminder(month,mark));
+            }
+            if(missing!=null)for(String day:names(missing))if(day.matches("[0-9]{8}")&&gaps.size()<64)
+                gaps.put(day,Math.max(0,missing.optLong(day)));
+            opened=data.optLong("opened");lastSample=data.optLong("sample");
+            if(opened>0)end(false,fromTime(lastSample>0?lastSample:opened));
+        }catch(Exception e){days.clear();notified.clear();pending.clear();gaps.clear();limit=0;opened=lastSample=0;unreadable=true;}
     }
     private static String date(LocalDate when){return when.format(DateTimeFormatter.BASIC_ISO_DATE);}
+    private static LocalDate fromTime(long epoch){
+        return java.time.Instant.ofEpochMilli(epoch).atZone(java.time.ZoneId.systemDefault()).toLocalDate();
+    }
+    synchronized Reminder reminder(){return pending.isEmpty()?null:pending.values().iterator().next();}
+    synchronized boolean reached(LocalDate now){return notified.contains(date(now).substring(0,6));}
+    synchronized void acknowledge(Reminder item){
+        if(item!=null&&pending.remove(item.month,item)){urgent=true;revision++;}
+    }
+    synchronized void begin(){
+        opened=System.currentTimeMillis();lastSample=0;revision++;urgent=true;
+    }
+    synchronized void end(boolean complete,LocalDate now){
+        if(!complete){
+            gaps.put(date(now),lastSample);
+            while(gaps.size()>64)gaps.pollFirstEntry();
+        }
+        opened=0;lastSample=0;revision++;urgent=true;
+    }
+    synchronized String missing(LocalDate now,boolean monthly){
+        String prefix=date(now);if(monthly)prefix=prefix.substring(0,6);
+        for(Map.Entry<String,Long> row:gaps.descendingMap().entrySet())if(row.getKey().startsWith(prefix)){
+            long at=row.getValue();
+            return "记录可能不完整"+(at<=0?" · 未取得结束读数":" · 中断前采样 "+
+                new java.text.SimpleDateFormat("MM-dd HH:mm:ss",Locale.ROOT).format(new Date(at)));
+        }
+        return "";
+    }
     private static String tag(String value){
         try{return hex(MessageDigest.getInstance("SHA-256").digest(bytes(value))).substring(0,10).toUpperCase(Locale.ROOT);}
         catch(Exception e){throw new IllegalStateException(e);}
@@ -121,6 +169,7 @@ final class Usage {
     }
     synchronized boolean observe(Object child,String profile,JSONObject data,LocalDate now){
         if(owner!=child){owner=child;counters.clear();labels.clear();}
+        lastSample=System.currentTimeMillis();
         String day=date(now),month=day.substring(0,6);
         JSONArray list=data.optJSONArray("Usage");
         if(list==null)accumulate(day,"","","","",data.optLong("downloadTotal"),data.optLong("uploadTotal"));
@@ -135,13 +184,17 @@ final class Usage {
         long used=0;
         for(Map.Entry<String,Period> e:days.entrySet())if(e.getKey().startsWith(month))used+=e.getValue().total.sum();
         if(used<limit*Benchmark.MIB)return false;
-        notified.add(month);if(notified.size()>12)notified.remove(0);
+        notified.add(month);pending.put(month,new Reminder(month,limit));
+        if(notified.size()>12)pending.remove(notified.remove(0));
         urgent=true;revision++;return true;
     }
     private JSONObject snapshot(long threshold,boolean clear)throws Exception{
         JSONObject calendar=new JSONObject();
         if(!clear)for(Map.Entry<String,Period> day:days.entrySet())calendar.put(day.getKey(),day.getValue().encode());
-        return object("schema",1,"limit",threshold,"days",calendar,"notified",clear?new JSONArray():new JSONArray(notified));
+        JSONObject unread=new JSONObject();
+        if(!clear&&threshold>0)for(Reminder item:pending.values())unread.put(item.month,item.threshold);
+        return object("schema",1,"limit",threshold,"days",calendar,"notified",clear?new JSONArray():new JSONArray(notified),
+            "unread",unread,"opened",opened,"sample",clear?0:lastSample,"gaps",clear?new JSONObject():new JSONObject(gaps));
     }
     // File I/O is never under the application or counter lock. A late sample
     // remains dirty until a subsequent write. Clear retains current watermarks.
@@ -166,7 +219,8 @@ final class Usage {
             }
             store.saveUsage(next);
             synchronized(this){
-                if(clear){days.clear();notified.clear();unreadable=false;version=revision;}
+                if(clear||threshold==0)pending.clear();
+                if(clear){days.clear();notified.clear();gaps.clear();lastSample=0;unreadable=false;version=revision;}
                 saved=version;if(version==revision)urgent=false;
                 limit=threshold;lastWrite=SystemClock.elapsedRealtime();
             }

@@ -210,12 +210,13 @@ public final class UiSamples extends Activity {
             a.dialogs.usage();
             View root=dialog(a);EditText amount=root.findViewWithTag("usage.threshold");
             amount.requestFocus();amount.setText("123");amount.setSelection(1,2);
-            tap(root,"本月");tap(root,"按应用");tap(root,"清零本机统计");tap(root,"取消清零");
+            tap(root,"本月");tap(root,"按应用 · 不可用");tap(root,"清零本机统计");tap(root,"取消清零");
             if(amount!=root.findViewWithTag("usage.threshold")||amount.getSelectionStart()!=1||
                 !amount.getText().toString().equals("123"))throw new AssertionError("A09 draft control");
             afterFrame(root,()->{a.recreate();retry(()->afterUsage(a,before,total));});return;
         }
         if(scene.equals("check-import")){new ImportChecks(app).start(a);return;}
+        if(scene.equals("check-data")){new DataChecks(a).start();return;}
         if(scene.equals("check-forms")){new FormChecks(a).start();return;}
         if(scene.equals("check-state")){
             try{UiChecks.visuals(a,data);UiChecks.state(a);}catch(Exception e){throw new AssertionError(e);}
@@ -309,7 +310,7 @@ public final class UiSamples extends Activity {
             EditText amount=root.findViewWithTag("usage.threshold");
             if(!amount.getText().toString().equals("123")||amount.getSelectionStart()!=1||amount.getSelectionEnd()!=2||
                 all(root,TextView.class).stream().filter(v->v.isSelected()&&
-                    ("本月".contentEquals(v.getText())||"按应用".contentEquals(v.getText()))).count()!=2||
+                    ("本月".contentEquals(v.getText())||"按应用 · 不可用".contentEquals(v.getText()))).count()!=2||
                 app.usage.limit()!=before||app.usage.read(java.time.LocalDate.now(),true).total.sum()!=total)
                 throw new AssertionError("A09 usage restore");
             log("PASS A09 period, dimension, cancel, recreation retain draft, caret and unmodified ledger");

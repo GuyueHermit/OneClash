@@ -66,29 +66,5 @@ final class ReportPanel {
         });
         owner.reopen=next->show(next,report,expanded);
     }
-    static void logs(Dialogs owner){
-        Design d=owner.a.ui;
-        LinearLayout content=d.col();
-        List<String> snapshot=new ArrayList<>(owner.app.log);Collections.reverse(snapshot);
-        EditText search=d.input("搜索日志","",false);search.setTag("logs.search");
-        d.put(content,search,0);
-        if(!snapshot.isEmpty())d.put(content,d.body((snapshot.size()==180?"最近 180 条 · ":"")+
-            "日志可能含域名和应用信息，分享前请检查。",d.sub),9);
-        d.put(content,d.button("运行诊断",false,owner::diagnostics),10);
-        TextView lines=d.body("",d.ink);lines.setTextIsSelectable(true);d.put(content,lines,14);
-        Runnable filter=()->{
-            String query=search.getText().toString().trim().toLowerCase(Locale.ROOT);
-            StringJoiner found=new StringJoiner("\n\n");
-            for(String line:snapshot)if(line.toLowerCase(Locale.ROOT).contains(query))found.add(line);
-            lines.setText(snapshot.isEmpty()?"暂无日志":found.length()==0?"没有匹配的日志":found.toString());
-        };
-        search.addTextChangedListener(new TextWatcher(){
-            public void beforeTextChanged(CharSequence s,int b,int n,int r){}
-            public void afterTextChanged(Editable s){filter.run();}
-            public void onTextChanged(CharSequence s,int start,int before,int count){}
-        });
-        filter.run();
-        owner.dialog("运行日志",content,null,null);
-        owner.reopen=ReportPanel::logs;
-    }
+    static void logs(Dialogs owner){new LogPanel(owner,new LogPanel.Visit(owner.app));}
 }

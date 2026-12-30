@@ -102,13 +102,14 @@ final class FeedbackScreen {
         java.util.StringJoiner stats=new java.util.StringJoiner("  ·  ");
         if(sampled)stats.add(app.flows.length()+" 条活动连接");
         if(!app.log.isEmpty())stats.add(app.log.size()+" 条日志");
+        if(app.usage!=null&&app.usage.reminder()!=null)stats.add("有待查看的提醒");
         if(app.testing)stats.add(app.loadingNodes()?"正在读取集合":"测速 "+app.tested+" / "+app.total);
         activity.setText(stats.toString());
         activity.setVisibility(stats.length()>0?View.VISIBLE:View.GONE);
         metrics.setVisibility(online||!app.state.profiles.isEmpty()||stats.length()>0?View.VISIBLE:View.GONE);
         live.setVisibility(online?View.VISIBLE:View.GONE);
         if(!online)return;
-        rate.setText(sampled?"下载 "+size(app.rx)+"/s    上传 "+size(app.tx)+"/s"+
+        rate.setText(sampled&&app.rates()?"下载 "+size(app.rx)+"/s    上传 "+size(app.tx)+"/s"+
             (app.sampleFailed?"  ·  读取失败，显示上次结果":""):app.sampleFailed?"读取失败":"等待首次采样");
         plot.setVisibility(sampled?View.VISIBLE:View.GONE);if(sampled)plot.invalidate();
     }

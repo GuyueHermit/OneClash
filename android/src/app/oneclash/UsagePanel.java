@@ -19,6 +19,21 @@ final class UsagePanel {
     boolean monthly,apps;
     int page;
 
+    static void reminder(MainActivity a,LinearLayout parent){
+        OneClash app=a.app;
+        Usage.Reminder due=app.usage==null?null:app.usage.reminder();
+        if(due==null||app.covered)return;
+        Design d=a.ui;
+        LinearLayout box=d.round(d.row(),d.mint,12,0);d.pad(box,12,4,6,4);box.setTag("usage.due");
+        TextView value=d.body(due.text(LocalDate.now()),d.accent);
+        value.setAccessibilityHeading(true);
+        d.stretch(box,d.click(value,()->{
+            if(app.usage.reminder()==due){app.readReminder(due);open(a.dialogs);}
+        },"查看流量统计 · "+value.getText()),WRAP);
+        d.gap(box,6);
+        TextView read=d.button("知道了",false,()->app.readReminder(due));read.setTag("usage.read");
+        d.add(box,read,WRAP,WRAP);d.put(parent,box,0);d.space(parent,10);
+    }
     static void open(Dialogs dialogs){
         if(dialogs.app.usage==null){dialogs.a.notice("请等待本机统计就绪");return;}
         new UsagePanel(dialogs,false,false,0);
@@ -29,7 +44,7 @@ final class UsagePanel {
         body=d.col();overview=d.col();details=d.col();confirm=d.col();
         if(ledger.unreadable())d.put(body,d.body("旧统计读取失败，原文件已保留。当前只有临时数据。清零会覆盖旧文件。",d.bad),0);
         d.put(body,overview,0);
-        d.put(body,d.body("本机统计在异常退出时可能漏计，计费以服务商账单为准。",d.sub),8);
+        d.put(body,d.body("计费以服务商账单为准。",d.sub),8);
         d.put(body,details,14);
         d.space(body,16);d.divider(body);
         TextView label=d.header("每月流量提醒 · MiB");
@@ -79,12 +94,14 @@ final class UsagePanel {
         d.put(overview,d.body(date+"  ·  本地时间",d.muted),12);
         d.put(overview,d.header("合计  "+Benchmark.binary(period.total.sum())),2);
         d.put(overview,d.body("下载 "+Benchmark.binary(period.total.down)+"    上传 "+Benchmark.binary(period.total.up),d.accent),4);
-        d.put(details,d.segment(new String[]{"按节点","按应用"},apps?1:0,i->{apps=i==1;page=0;display();}),0);
-        if(apps)d.put(details,d.body("无法识别应用，全部列为未知。",d.sub),8);
-        List<Map.Entry<String,Usage.Amount>> rows=new ArrayList<>(period.nodes.entrySet());
+        String gap=ledger.missing(now,monthly);
+        if(!gap.isEmpty())d.put(overview,d.body(gap,d.warn),6);
+        if(ledger.reached(now))d.put(overview,d.body("本月已达到提醒阈值",d.accent),5);
+        d.put(details,d.segment(new String[]{"按节点","按应用 · 不可用"},apps?1:0,i->{apps=i==1;page=0;display();}),0);
+        if(apps)d.put(details,d.body("未启用应用识别，无法按应用拆分流量。",d.sub),8);
+        List<Map.Entry<String,Usage.Amount>> rows=apps?new ArrayList<>():new ArrayList<>(period.nodes.entrySet());
         rows.sort((l,r)->{int n=Long.compare(r.getValue().sum(),l.getValue().sum());return n!=0?n:l.getKey().compareTo(r.getKey());});
-        if(apps&&period.total.sum()>0)rows=Collections.singletonList(new AbstractMap.SimpleEntry<>(Usage.UNKNOWN,period.total));
-        if(rows.isEmpty())d.put(details,d.body(period.total.sum()==0?"这段时间尚未观测到流量。":"暂未取得明细，以上为已观测总量。",d.muted),12);
+        if(!apps&&rows.isEmpty())d.put(details,d.body(period.total.sum()==0?"这段时间尚未观测到流量。":"暂未取得明细，以上为已观测总量。",d.muted),12);
         int pages=Math.max(1,(rows.size()+9)/10);page=Math.max(0,Math.min(page,pages-1));
         for(int i=page*10;i<Math.min(rows.size(),(page+1)*10);i++){
             Map.Entry<String,Usage.Amount> row=rows.get(i);Usage.Amount b=row.getValue();

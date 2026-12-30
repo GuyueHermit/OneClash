@@ -6,7 +6,7 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^emulator-\d+$')][string]$Serial,
     [ValidateRange(1024,65535)][int]$AdbPort=5037,
     [string]$Adb='adb.exe',
-    [ValidateSet('Check','Forms','Access','Back','Matrix','Perf','Stability')][string]$Suite='Check'
+    [ValidateSet('Check','Forms','Data','Access','Back','Matrix','Perf','Stability')][string]$Suite='Check'
 )
 $ErrorActionPreference='Stop'
 $package='app.oneclash.sandbox'
@@ -24,7 +24,7 @@ if(!(Invoke-UiDevice shell dumpsys package $package | Select-String 'flags=\[.*\
 }
 function Invoke-UiScene([string]$Name) {
     $run=[Guid]::NewGuid().ToString('N')
-    $live=if($Name -in 'check-flows','check-soak'){'true'}else{'false'}
+    $live=if($Name -in 'check-flows','check-soak','check-data'){'true'}else{'false'}
     $soak=$Name -eq 'check-soak'
     $timeout=if($soak){700}else{100}
     if($Name -in 'check-import','check-forms'){
@@ -168,8 +168,9 @@ function Invoke-UiBack {
 }
 $scenes=switch($Suite){
     'Check' { 'check-state','check-repair','check-home','check-access','check-navigation','check-usage','check-report',
-              'check-errors','check-update','check-privacy','check-flows','check-import','check-forms' }
+              'check-errors','check-update','check-privacy','check-flows','check-import','check-forms','check-data' }
     'Forms' { 'check-forms' }
+    'Data' { 'check-data' }
     'Access' { 'check-access' }
     'Perf' { 'perf' }
     'Stability' { 'check-soak' }

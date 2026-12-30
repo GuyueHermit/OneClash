@@ -52,11 +52,11 @@ final class MobileMetrics {
                 screen.go(0);
                 long before=app.usage.read(LocalDate.now(),true).total.sum();
                 if(!click(screen.root,"流量统计"))return false;
-                lab.check(find(dialog(screen),"今日")!=null&&click(dialog(screen),"本月")&&click(dialog(screen),"按应用")&&
-                    find(dialog(screen),"全部列为未知")!=null&&find(dialog(screen),"每月流量提醒")!=null&&
+                lab.check(find(dialog(screen),"今日")!=null&&click(dialog(screen),"本月")&&click(dialog(screen),"按应用 · 不可用")&&
+                    find(dialog(screen),"未启用应用识别")!=null&&find(dialog(screen),"100.0%")==null&&find(dialog(screen),"每月流量提醒")!=null&&
                     click(dialog(screen),"清零本机统计")&&click(dialog(screen),"取消")&&
                     before>0&&app.usage.read(LocalDate.now(),true).total.sum()>=before,
-                    "native usage periods, unknown apps, optional alert and cancel reset");
+                    "native usage periods, no artificial app ranking, optional alert and cancel reset");
                 return !app.testing;
             }finally{screen.dialogs.dismiss();screen.go(0);}
         });

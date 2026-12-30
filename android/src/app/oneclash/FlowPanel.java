@@ -12,7 +12,20 @@ import static app.oneclash.FlowSnapshot.Item;
 // detail sheet never starts referring to the next entry in a live array.
 final class FlowPanel {
     static final class Visit {
-        FlowSnapshot sample;
+        FlowSnapshot sample,next;
+        boolean loading;
+        void refresh(OneClash app,FlowSnapshot.Reader reader){
+            if(loading)return;
+            FlowSnapshot before=sample,now=new FlowSnapshot(app);
+            loading=true;next=null;
+            app.watch.execute(()->{
+                FlowSnapshot fresh=now.read(app,before,reader);
+                app.main.post(()->{
+                    loading=false;next=fresh;
+                    app.tick();
+                });
+            });
+        }
         String filter="";
         int page,y;
         Item selected;
@@ -23,7 +36,8 @@ final class FlowPanel {
     final OneClash app;
     final Visit visit;
     LinearLayout rows;
-    TextView summary;
+    TextView summary,refresh;
+    boolean shownCurrent,shownOnline;
     static void open(Dialogs owner,Visit state){
         FlowPanel panel=new FlowPanel(owner,state);
         if(state.selected==null)panel.list();else panel.detail(state.selected);
@@ -41,9 +55,12 @@ final class FlowPanel {
         d.put(v,search,0);
         LinearLayout actions=d.row();
         d.stretch(actions,d.button("清空筛选",false,()->search.setText("")),WRAP);d.gap(actions,8);
-        d.stretch(actions,d.button("刷新列表",false,()->{visit.sample=new FlowSnapshot(app);visit.page=0;draw();}),WRAP);
+        refresh=d.button("刷新列表",false,()->{
+            if(dialogs.pulse!=null&&refresh.isShown()&&!visit.loading){visit.refresh(app,Engine::stats);pulse();}
+        });
+        refresh.setTag("flows.refresh");d.stretch(actions,refresh,WRAP);
         d.put(v,actions,8);
-        summary=d.body("",d.sub);d.put(v,summary,11);
+        summary=d.body("",d.sub);summary.setTag("flows.status");d.put(v,summary,11);
         rows=d.col();d.put(v,rows,3);
         search.addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence s,int b,int n,int r){}
@@ -53,25 +70,36 @@ final class FlowPanel {
                 visit.filter=s.toString();visit.page=0;draw();
             }
         });
-        draw();dialogs.dialog("活动连接",v,null,null);reopen();
+        apply();draw();dialogs.dialog("活动连接",v,null,null);reopen();dialogs.pulse=this::pulse;
+        pulse();
         if(visit.y>0){
             ScrollView area=dialogs.area;int y=visit.y;visit.y=0;
             area.post(()->area.scrollTo(0,y));
         }
     }
+    boolean apply(){
+        if(visit.next==null)return false;
+        visit.sample=visit.next;visit.next=null;return true;
+    }
+    void pulse(){
+        if(app.covered||visit.selected!=null)return;
+        d.available(refresh,!visit.loading,"正在刷新列表");
+        String label=visit.loading?"刷新中…":"刷新列表";
+        if(!label.contentEquals(refresh.getText())){refresh.setText(label);refresh.setContentDescription(label);}
+        if(apply()||shownCurrent!=visit.sample.current(app)||shownOnline!=app.online())draw();
+    }
     void draw(){
         FlowSnapshot sample=visit.sample;
         String filter=visit.filter.trim().toLowerCase(Locale.ROOT);
         rows.removeAllViews();
-        boolean live=sample.current(app);
+        boolean live=sample.current(app);shownCurrent=live;shownOnline=app.online();
         String stamp=sample.time==0?"":new java.text.SimpleDateFormat("HH:mm:ss",Locale.ROOT).format(new Date(sample.time));
-        String status=!sample.online?"VPN 未连接":!live?"会话已更换，请刷新列表。":
-            sample.failed?"读取失败，保留上次结果。请刷新或运行诊断。":sample.time==0?"等待首次采样":"连接快照";
+        String status=!sample.online?(app.online()?"已连接，请刷新列表":"VPN 未连接"):!live?"会话已更换，请刷新列表":
+            sample.failed?(sample.time==0?"读取失败":"读取失败 · 上次结果"):sample.time==0?"等待首次采样":"连接快照";
         summary.setText(status+(stamp.isEmpty()?"":"  ·  "+stamp));
         summary.setTextColor(sample.failed||!live&&sample.online?d.bad:d.sub);
-        if(!sample.online||sample.time==0){
-            d.put(rows,d.button("运行诊断",false,dialogs::diagnostics),12);return;
-        }
+        if(sample.failed||!live||sample.time==0)d.put(rows,d.button("运行诊断",false,dialogs::diagnostics),12);
+        if(!sample.online||sample.time==0)return;
         ArrayList<Item> entries=new ArrayList<>();
         for(int i=0;i<sample.entries.length();i++){
             JSONObject raw=sample.entries.optJSONObject(i);if(raw==null)continue;
@@ -116,8 +144,8 @@ final class FlowPanel {
         }else{field(v,"进程",entry.process);field(v,"协议",entry.network);}
         field(v,"命中规则",entry.rule);field(v,"代理链",entry.chain);
         field(v,"流量",entry.traffic());field(v,"持续时间",entry.duration(visit.sample.time));
-        boolean canClose=entry.usable()&&visit.sample.current(app);
-        if(!canClose)d.put(v,d.body("连接标识缺失或会话已更换，请返回刷新。",d.sub),12);
+        boolean canClose=entry.usable()&&visit.sample.current(app)&&!visit.sample.failed;
+        if(!canClose)d.put(v,d.body("无法核对这条连接，请返回刷新。",d.sub),12);
         if(canClose)d.put(v,d.button("关闭此连接",false,()->confirm(entry)),12);
         d.put(v,d.button("返回列表",false,this::list),8);
         dialogs.dialog("连接详情",v,null,null);
@@ -132,7 +160,8 @@ final class FlowPanel {
         d.put(panel,d.body(message,d.sub),0);
         d.put(panel,d.button("取消",false,back),18);
         TextView yes=d.button(item==null?"确认关闭全部":"确认关闭此连接",false,()->{
-            if(app.task("正在关闭连接",()->original.close(app,item),item==null?"已关闭全部连接":"已关闭连接"))dialogs.dismiss();
+            String key="flow/"+app.session+"/"+(item==null?"all":item.id);
+            if(app.task(key,"正在关闭连接",()->original.close(app,item),item==null?"已关闭全部连接":"已关闭连接"))dialogs.dismiss();
         });
         yes.setTextColor(d.bad);d.put(panel,yes,8);
         dialogs.dialog(item==null?"关闭全部连接？":"关闭此连接？",panel,null,null);

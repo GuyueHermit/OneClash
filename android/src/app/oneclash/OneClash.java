@@ -46,7 +46,9 @@ public final class OneClash extends Application {
         for(String name:new ArrayList<>(measured.keySet()))delay(name);
     }
     final List<String> log=new CopyOnWriteArrayList<>();
-    final Deque<long[]> history=new ArrayDeque<>();
+    volatile long logRevision;
+    private final java.util.concurrent.atomic.AtomicBoolean logQueued=new java.util.concurrent.atomic.AtomicBoolean();
+    final TrafficWindow history=new TrafficWindow();
     volatile Store.State state=new Store.State();
     volatile Store store;
     volatile Usage usage;
@@ -260,8 +262,15 @@ public final class OneClash extends Application {
         },1000,1000,TimeUnit.MILLISECONDS);
     }
     void record(String message){
-        log.add(new java.text.SimpleDateFormat("HH:mm:ss",Locale.ROOT).format(new Date())+"   "+message);
-        if(log.size()>180)log.remove(0);
+        synchronized(log){
+            log.add(new java.text.SimpleDateFormat("HH:mm:ss",Locale.ROOT).format(new Date())+"   "+message);
+            if(log.size()>180)log.remove(0);
+            logRevision++;
+        }
+        if(screen!=null&&logQueued.compareAndSet(false,true))main.post(()->{
+            logQueued.set(false);
+            if(screen instanceof MainActivity)((MainActivity)screen).dialogs.tick();
+        });
     }
     void notice(String s){if(s.isEmpty())return;record(s);main.post(()->{if(screen!=null)screen.notice(s);});}
     void change(){main.post(()->{
@@ -625,9 +634,11 @@ public final class OneClash extends Application {
         // descriptor and the connection timer have never stopped.
         baseDown=down;baseUp=up;lastSample=SystemClock.elapsedRealtime();
         rx=tx=0;history.clear();flows=new JSONArray();flowsAt=0;sampleFailed=false;loaded=null;session++;connected=next;pruneSamples();
+        if(usage!=null){usage.begin();watch.execute(()->flushUsage(false));}
     }
-    synchronized boolean sampled(){return !history.isEmpty();}
-    synchronized List<long[]> samples(){return new ArrayList<>(history);}
+    synchronized boolean sampled(){return flowsAt>0;}
+    synchronized boolean rates(){return history.recent(SystemClock.elapsedRealtime(),lastSample);}
+    synchronized List<TrafficWindow.Point> samples(long now){return history.visible(now);}
     // Uses the existing monitor thread, without wake locks or external traffic.
     static final class Readiness {
         long next,last;
@@ -689,10 +700,20 @@ public final class OneClash extends Application {
     }
     private void observeUsage(Engine child,JSONObject data){
         if(usage!=null&&usage.observe(child.meter,child.profileId,data,java.time.LocalDate.now())){
-            String text="本月观测流量已达 "+usage.limit()+" MiB，可在流量统计中关闭提醒";
-            notice(text);Tunnel owner=service;
-            if(screen==null&&owner!=null)main.post(()->{if(service==owner)owner.updateNotice(text);});
+            // Posting (or masking) a notification is never proof of reading.
+            Usage.Reminder due=usage.reminder();
+            change();
+            if(screen==null&&due!=null)main.post(()->{
+                Tunnel owner=service;
+                if(owner!=null&&screen==null&&usage.reminder()==due)owner.updateNotice(due.text(java.time.LocalDate.now()));
+            });
         }
+    }
+    void readReminder(Usage.Reminder due){
+        if(covered||usage==null||usage.reminder()!=due)return;
+        usage.acknowledge(due);change();
+        watch.execute(()->flushUsage(false));
+        Tunnel owner=service;if(owner!=null)owner.updateNotice();
     }
     void flushUsage(boolean force){
         if(usage==null)return;
@@ -713,17 +734,27 @@ public final class OneClash extends Application {
         }
         usage.configure(threshold,clear);
     }
-    void settle(Engine old){
-        if(!old.alive())return;
+    void closeEngine(Engine old){
+        if(connected!=old)return;
+        boolean complete=settle(old);
+        synchronized(this){
+            if(connected!=old)return;
+            connected=null;
+            if(usage!=null)usage.end(complete,java.time.LocalDate.now());
+        }
+        old.close();flushUsage(true);
+    }
+    boolean settle(Engine old){
+        if(!old.alive())return false;
         try{
             JSONObject last=old.get("/connections",1000);
             synchronized(this){
-                if(connected!=old)return;
+                if(connected!=old)return false;
                 down=Math.max(down,baseDown+last.optLong("downloadTotal"));
                 up=Math.max(up,baseUp+last.optLong("uploadTotal"));
-                observeUsage(old,last);
+                observeUsage(old,last);return true;
             }
-        }catch(Exception ignored){record("未取得结束前的最后流量读数，已保留上次采样");}
+        }catch(Exception ignored){record("未取得结束前的最后流量读数，已保留上次采样");return false;}
     }
     private void sample(){
         if(testing||!latency.isEmpty()||results!=null)batches.observeNetwork();
@@ -755,8 +786,8 @@ public final class OneClash extends Application {
                 observeUsage(e,data);
                 flows=data.optJSONArray("connections");if(flows==null)flows=new JSONArray();
                 flowsAt=System.currentTimeMillis();sampleFailed=false;
-                if(elapsed>4500){history.clear();rx=tx=0;}
-                else{history.addLast(new long[]{rx,tx});if(history.size()>60)history.removeFirst();}
+                if(elapsed>4500)rx=tx=0; // no invented zero at wake-up
+                else history.append(now,rx,tx);
             }
             flushUsage(false);tick();
         }catch(Exception ignored){

@@ -179,7 +179,7 @@ public final class Tunnel extends VpnService {
     // restarting the app, mutating routing preferences or looping forever.
     void engineLost(Engine previous){
         if(closing||app.service!=this||app.connected!=previous)return;
-        app.connected=null;previous.close();app.flushUsage(true);
+        app.closeEngine(previous);
         long now=SystemClock.elapsedRealtime();
         if(now-lastFailure>120000)recoveryAttempts=0;
         lastFailure=now;
@@ -248,8 +248,7 @@ public final class Tunnel extends VpnService {
     void restart(Store.State s)throws Exception{
         if(device==null||closing)throw new Problem("VPN 已关闭");
         Engine old=app.connected;
-        if(old!=null)app.settle(old);
-        app.connected=null;if(old!=null){old.close();app.flushUsage(true);}
+        if(old!=null)app.closeEngine(old);
         Engine next=Engine.start(app,s.active(),s,device);
         if(closing){next.close();throw new Problem("连接已取消");}
         try{
@@ -280,8 +279,7 @@ public final class Tunnel extends VpnService {
         if(app.service==this){
             wanted(false);
             Engine e=app.connected;
-            if(e!=null)app.settle(e);
-            app.connected=null;if(e!=null)e.close();
+            if(e!=null)app.closeEngine(e);
             app.invalidateStarts();app.phase=Phase.STOPPED;app.resetTraffic();app.record("VPN 已断开");
         }
         if(device!=null){try{device.close();}catch(Exception ignored){}device=null;}

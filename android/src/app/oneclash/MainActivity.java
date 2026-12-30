@@ -228,6 +228,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
         if(testStatus!=null)testStatus.setText(measurementText());
         if(downloadInfo!=null)downloadInfo.setText(app.downloadStatus());
         if(pages!=null)pages.tick();
+        if(dialogs!=null)dialogs.tick();
     }
     @Override public void notice(String message){
         if(!foreground)return;
@@ -620,6 +621,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
             ui.add(panel,progress,MATCH,34);ui.space(panel,10);
         }
         app.attention.add(this,panel);
+        UsagePanel.reminder(this,panel);
         if(!app.failed)pages.show();
         if(!wide){ui.divider(outer);ui.add(outer,navigation(),MATCH,getResources().getConfiguration().fontScale>1.4?78:66);}
         ScrollView current=scroll;

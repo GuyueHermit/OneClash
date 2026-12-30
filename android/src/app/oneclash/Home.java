@@ -270,7 +270,8 @@ final class Home {
         time.setVisibility(detail.isEmpty()?View.GONE:View.VISIBLE);time.setText(detail);
         boolean sampled=access.online&&app.online()&&app.sampled();
         if(download!=null){
-            download.show(sampled,app.rx,true);upload.show(sampled,app.tx,true);total.show(sampled,app.down+app.up,false);
+            boolean rates=sampled&&app.rates();
+            download.show(rates,app.rx,true);upload.show(rates,app.tx,true);total.show(sampled,app.down+app.up,false);
             boolean failed=app.online()&&app.sampleFailed;
             waiting.setVisibility(sampled&&!failed?View.GONE:View.VISIBLE);
             waiting.setTextColor(failed?d.bad:d.muted);
