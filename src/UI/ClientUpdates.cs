@@ -12,7 +12,7 @@ internal sealed partial class MainShell
     ClientRelease? _offer;
     CancellationTokenSource? _recovery;
 
-    bool CanPromptUpdate=>!_exiting&&IsVisible&&IsActive&&_operation==null&&
+    bool CanPromptUpdate=>!Covered&&!_exiting&&IsVisible&&IsActive&&_operation==null&&
         _dialog.Visibility!=Visibility.Visible&&_current==Section.Settings;
 
     async Task RecoverUpdate()
@@ -35,6 +35,7 @@ internal sealed partial class MainShell
     FrameworkElement? DownloadIndicator()
     {
         _downloadStatus=null;
+        _feedbackTick?.Invoke();
         if(_download is { } download)
         {
             bool checking=_downloadPercent<0;

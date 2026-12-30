@@ -119,6 +119,10 @@ public final class UiSamples extends Activity {
             a.go(1);a.openGroup("GLOBAL",false);a.openGroup(app.index().primary(),true);
             a.pages.nodes.search.setText("东京");a.pages.nodes.measurements();
         }
+        if(scene.equals("check-privacy")){
+            new PrivacyChecks(this).run(a);return;
+        }
+        if(scene.equals("covered"))FeedbackScreen.enter(a);
         if(scene.equals("check-update")){
             try{new UpdateUiChecks(this).run(a);}catch(IOException e){throw new AssertionError(e);}
             return;

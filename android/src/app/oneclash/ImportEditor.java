@@ -46,6 +46,7 @@ final class ImportEditor {
     }
     static void open(MainActivity a,int tab){open(a,new Draft(a.app,tab));}
     static void open(MainActivity a,Draft draft){
+        if(a.app.covered)return;
         if(a.memory.add!=null&&a.memory.add!=draft&&!a.memory.add.closed){
             a.notice("请先完成当前导入");return;
         }

@@ -23,6 +23,7 @@ final class SettingsScreen {
             first=d.stretch(pair,d.col(),WRAP);d.gap(pair,14);last=d.stretch(pair,d.col(),WRAP);d.put(parent,pair,0);
         }
         LinearLayout general=section(first,"常用","general");
+        row(general,"privacy","临时遮罩","反馈时只显示状态与脱敏摘要",()->FeedbackScreen.enter(a),"privacy");
         row(general,"diagnostics","运行诊断","检查本机配置与 VPN 授权",dialogs::diagnostics,"diagnostics");
         row(general,"flows","活动连接","查看请求实际命中的规则和代理链",dialogs::flows,"connections");
         row(general,"logs","运行日志","仅显示本机记录，打开后可搜索",dialogs::logs,"terminal");

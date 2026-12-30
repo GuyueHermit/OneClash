@@ -16,14 +16,14 @@ internal sealed partial class MainShell
         CheckTopic.Control=>("无法确认当前连接状态。","检查内核运行情况，必要时断开后重新连接。"),
         _=>("这项状态尚未确认。","处理提示后重新检查。")
     };
+    bool? ShortcutStatus()=>_shortcutWarning!=null?false:ShortcutMap.Specs.Any(spec=>
+        ShortcutMap.Lookup(C.State.Shortcuts,spec.Action) is {Global:true,Key:not Key.None})?_globalKeys!=null:null;
     void Diagnostics()
     {
         if(_dialog.Visibility==Visibility.Visible){Notify("请先完成当前编辑，再运行诊断");return;}
         Run(async token=>
         {
-            bool? keys=_shortcutWarning!=null?false:ShortcutMap.Specs.Any(spec=>
-                ShortcutMap.Lookup(C.State.Shortcuts,spec.Action) is {Global:true,Key:not Key.None})?_globalKeys!=null:null;
-            var result=await LocalReport.Inspect(C,keys,token);
+            var result=await LocalReport.Inspect(C,ShortcutStatus(),token);
             ShowReport(result,DateTimeOffset.Now);
         },"正在检查本机状态");
     }

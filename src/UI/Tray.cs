@@ -87,6 +87,7 @@ internal sealed partial class MainShell
 
     internal FrameworkElement TrayPanel(Action close,int start=0)
     {
+        if(Covered)return CoveredTray(close);
         var outer=new Grid{Width=349};
         FocusManager.SetIsFocusScope(outer,true);
         var holder=new Border();

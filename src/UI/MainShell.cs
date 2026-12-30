@@ -95,7 +95,7 @@ internal sealed partial class MainShell : Window
         AllowDrop=true;
         PreviewDragOver+=(_,e)=>{e.Effects=e.Data.GetDataPresent(DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;e.Handled=true;};
         Drop+=(_,e)=>{
-            if(_dialog.IsVisible||_operation!=null)return;
+            if(Covered||_dialog.IsVisible||_operation!=null)return;
             if(e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length>0) OpenLocal(files[0]);
         };
         C.Changed+=RequestRedraw;
@@ -109,7 +109,7 @@ internal sealed partial class MainShell : Window
                 if(IsVisible&&WindowState!=WindowState.Minimized)
                 {
                     if(C.Connected)await C.Poll(_current==Section.Flows);
-                    else _tick?.Invoke();
+                    else ReadTick();
                 }
                 else if(C.Connected&&Environment.TickCount64-_lastHiddenPoll>=5000)
                 {
@@ -172,7 +172,7 @@ internal sealed partial class MainShell : Window
 
     internal void ReadTick()
     {
-        if(_preview||IsVisible&&WindowState!=WindowState.Minimized)_tick?.Invoke();
+        if(_preview||IsVisible&&WindowState!=WindowState.Minimized)(_feedbackTick??_tick)?.Invoke();
     }
     void AfterRelease()
     {
@@ -287,12 +287,13 @@ internal sealed partial class MainShell : Window
         var h=T(Areas[(int)_current].Label,22,"Ink",true);
         h.FontWeight=FontWeights.Bold;
         var title=Box(HStack(Painted(h,"marker"),Sticker("spark",17).M(8,0,0,5)),"Clear",0); DragArea(title);
-        var quick=IBtn("search","快捷操作",CommandPalette,iconSize:20);
+        var quick=Identify(IBtn("search","快捷操作",CommandPalette,iconSize:20),"palette.open");
+        var cover=Identify(IBtn("privacy","开启临时遮罩",Cover,iconSize:19),"privacy.enter");
         quick.ToolTip=WithHint("快捷操作",ShortcutAction.Palette);
         _headerProgress=C.Testing?T(ProgressText(),13,"Accent",true):null;
         var test=_headerProgress==null?null:Identify(Click(HStack(_headerProgress,Icon("stop",16,"Bad").M(left:6)),
             C.CancelTests,height:36,padding:Pad(8),tip:"停止测速"),"test.stop","停止测速");
-        var controls=HStack(test,DownloadIndicator(),quick.M(right:2),
+        var controls=HStack(test,DownloadIndicator(),quick.M(right:2),cover.M(right:2),
             IBtn(Dark?"sun":"moon",Dark?"切换浅色":"切换深色",()=>ChangeTheme(Dark?Appearance.Light:Appearance.Dark),iconSize:20),
             Line(true).M(11,8,11,8),
             IBtn("min","最小化",()=>WindowState=WindowState.Minimized,iconSize:16),
@@ -377,6 +378,7 @@ internal sealed partial class MainShell : Window
     void StopEvents()
     {
         if(_watchingPower){SystemEvents.PowerModeChanged-=PowerChanged;_watchingPower=false;}
+        _feedback?.Cancel();_feedback?.Dispose();_feedback=null;_feedbackTick=null;
         _globalKeys?.Dispose();_globalKeys=null;
         if(_watchingTheme){SystemEvents.UserPreferenceChanged-=ThemeChanged;_watchingTheme=false;}
         C.Changed-=SyncStatus;C.Changed-=RequestRedraw;C.TestProgress-=TestChanged;

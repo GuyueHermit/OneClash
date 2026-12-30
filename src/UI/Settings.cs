@@ -72,6 +72,8 @@ internal sealed partial class MainShell
         switch(group)
         {
             case SettingsGroup.Common:
+                Add(Row("privacy",Setting("临时遮罩","反馈时隐藏敏感内容，保留连接状态和脱敏诊断。本次运行有效。",
+                    Btn("开启遮罩",Cover,"privacy","soft"))));
                 if(C.StartupMoved)Add(Setting("更新开机启动项","启动项仍指向其他版本或旧的启动参数。",Btn("使用当前版本",
                     ()=>Run(_=>C.RepairStartup(),success:"开机启动项已更新"),"refresh","soft")));
                 Add(Row("startup",ToggleSetting("开机自启","下次登录 Windows 时自动运行 OneClash。",prefs.Autostart,v=>prefs with {Autostart=v})),

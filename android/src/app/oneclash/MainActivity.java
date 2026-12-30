@@ -17,13 +17,14 @@ import static app.oneclash.Util.*;
 public final class MainActivity extends Activity implements OneClash.Events {
     static final class Memory {
         ImportEditor.Draft add;
-        PanelState panel;
+        PanelState panel,coveredPanel;
         final Navigation nav=new Navigation();
     }
     Memory memory;
     @Override public Object onRetainNonConfigurationInstance(){
         remember();
-        if(dialogs!=null&&dialogs.editor!=null)dialogs.editor.capture();
+        if(app.covered)memory.coveredPanel=dialogs==null?null:dialogs.capture();
+        else if(dialogs!=null&&dialogs.editor!=null)dialogs.editor.capture();
         else if(dialogs!=null)memory.panel=dialogs.capture();
         return memory;
     }
@@ -31,6 +32,8 @@ public final class MainActivity extends Activity implements OneClash.Events {
     Design ui;
     Bitmap art;
     Pages pages;
+    FeedbackScreen feedback;
+    Toast currentNotice;
     Dialogs dialogs;
     FrameLayout root;
     ScrollView scroll;
@@ -83,17 +86,25 @@ public final class MainActivity extends Activity implements OneClash.Events {
             if(value>0&&width!=value){width=value;root.post(()->{if(width==value)render(true);});}
         });
         width=getResources().getConfiguration().screenWidthDp;
-        render(false);
+        render(false);restorePanel();
+        if(saved==null)incoming(getIntent());
+    }
+    void restorePanel(){
+        if(app.covered){
+            PanelState safe=memory.coveredPanel;memory.coveredPanel=null;
+            if(safe!=null)safe.restore(dialogs);
+            return;
+        }
         if(memory.add!=null)ImportEditor.open(this,memory.add);
         else if(memory.panel!=null){
             PanelState savedPanel=memory.panel;memory.panel=null;
             savedPanel.restore(dialogs);
         }
-        if(saved==null)incoming(getIntent());
     }
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);incoming(intent);}
     void incoming(Intent intent){
         if(intent==null||!Intent.ACTION_VIEW.equals(intent.getAction()))return;
+        if(app.covered){notice("遮罩已开启");return;}
         Uri u=intent.getData();
         try{
             if(u==null||u.toString().length()>9600||!"oneclash".equals(u.getScheme())||
@@ -109,6 +120,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
             root.post(()->{
                 if(isFinishing()||isDestroyed())return;
                 if(dialogs.visible!=null&&dialogs.visible.isShowing()){notice("请先完成当前操作，再从网页导入");return;}
+                if(app.covered)return;
                 ImportEditor.web(this,link,name,target.getProtocol()+"://"+target.getAuthority());
             });
         }catch(Exception e){root.post(()->notice("导入链接无效，请从订阅页重新复制"));}
@@ -135,14 +147,16 @@ public final class MainActivity extends Activity implements OneClash.Events {
     @Override protected void onDestroy(){
         if(dialogs!=null){
             if(!isChangingConfigurations()&&dialogs.editor!=null)dialogs.editor.dispose();
+            if(!isChangingConfigurations()&&memory.add!=null){memory.add.clear();memory.add=null;}
             dialogs.dismiss();
         }
         super.onDestroy();
     }
-    private void updateBack(){if(back!=null)back.enable(foreground&&page!=0);}
+    private void updateBack(){if(back!=null)back.enable(foreground&&!app.covered&&page!=0);}
     boolean returnInside(){
         if(dialogs.visible!=null&&dialogs.visible.isShowing()){dialogs.dismiss();return true;}
         remember();
+        if(app.covered)return false;
         int target=nav.back(page);
         if(target<0)return false;
         nav.leave(target);page=target;render(false);return true;
@@ -167,16 +181,24 @@ public final class MainActivity extends Activity implements OneClash.Events {
     private TextView downloadInfo;
     @Override public void tick(){
         if(!foreground)return;
+        if(feedback!=null){feedback.tick();return;}
         if(progress!=null)progress.setText(app.working);
         if(testStatus!=null)testStatus.setText(measurementText());
         if(downloadInfo!=null)downloadInfo.setText(app.downloadStatus());
         if(pages!=null)pages.tick();
     }
     @Override public void notice(String message){
-        if(foreground)Toast.makeText(this,message,Toast.LENGTH_SHORT).show();
+        if(!foreground)return;
+        if(app.covered){
+            if(feedback!=null)feedback.status.setText("已复制诊断摘要".equals(message)||"无法使用剪贴板".equals(message)?message:
+                "已遮盖通知详情，关闭遮罩后可查看日志或继续操作。");
+            return;
+        }
+        if(currentNotice!=null)currentNotice.cancel();
+        currentNotice=Toast.makeText(this,message,Toast.LENGTH_SHORT);currentNotice.show();
     }
     @Override public void checked(Updates.Release release){
-        if(!foreground||app.offer!=release||app.download!=null||app.installing)return;
+        if(app.covered||!foreground||app.offer!=release||app.download!=null||app.installing)return;
         if(page!=4||dialogs.visible!=null&&dialogs.visible.isShowing()){
             notice("发现 OneClash "+release.version+"，可在设置中查看");return;
         }
@@ -189,7 +211,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
         });
     }
     @Override public void ready(Updates.Pending update){
-        if(!foreground||app.pending!=update)return;
+        if(app.covered||!foreground||app.pending!=update)return;
         if(page!=4||dialogs.visible!=null&&dialogs.visible.isShowing()){notice("更新包已就绪，可在设置中继续安装");return;}
         String tip=canInstall()?"":"首次授权安装时，部分系统会重启应用，返回设置可继续安装。";
         dialogs.confirm("更新包已就绪","OneClash "+update.release.version+" 已通过文件、版本与签名校验。"+tip+
@@ -219,7 +241,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
     private void continueInstall(){
         // The permission change can restart our process on Android 11.
         // Await local verification and the foreground before using the result.
-        if(!resumed||requestedHash.isEmpty()||app.restoring||app.loading)return;
+        if(app.covered||!resumed||requestedHash.isEmpty()||app.restoring||app.loading)return;
         Updates.Pending original=requestedPackage,update=app.pending;
         String hash=requestedHash;requestedHash="";requestedPackage=null;
         boolean clear=page==4&&app.download==null&&(dialogs.visible==null||!dialogs.visible.isShowing());
@@ -325,7 +347,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
             if(result==RESULT_OK)launchTunnel(ticket);
             else if(app.validStart(ticket)){app.cancelStart(ticket);notice("未授权 VPN，网络未变更");}
         }
-        if(request==12)ImportEditor.document(this,result==RESULT_OK&&data!=null?data.getData():null);
+        if(request==12&&!app.covered)ImportEditor.document(this,result==RESULT_OK&&data!=null?data.getData():null);
         if(request==14)continueInstall();
     }
     private LinearLayout brand(){
@@ -383,6 +405,12 @@ public final class MainActivity extends Activity implements OneClash.Events {
         }
         ui.stretch(top,new Space(this),1);
         if(page==0){
+            if(!smallTitle()){
+                FrameLayout shield=new FrameLayout(this);
+                shield.addView(ui.symbol("privacy",ui.sub),new FrameLayout.LayoutParams(ui.dp(21),ui.dp(21),Gravity.CENTER));
+                shield.setTag("privacy.enter");
+                ui.add(top,ui.click(shield,()->FeedbackScreen.enter(this),"开启临时遮罩"),48,48);
+            }
             FrameLayout theme=new FrameLayout(this);
             theme.addView(ui.symbol(ui.dark?"sun":"moon",ui.sub),new FrameLayout.LayoutParams(ui.dp(21),ui.dp(21),Gravity.CENTER));
             ui.add(top,ui.click(theme,()->setPrefs(ui.dark?"light":"dark",app.state.test),"切换明暗主题"),42,42);
@@ -423,6 +451,11 @@ public final class MainActivity extends Activity implements OneClash.Events {
             (ui.dark?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR));
         if(Build.VERSION.SDK_INT<30)getWindow().setNavigationBarColor(ui.card);
         root.removeAllViews();root.setBackgroundColor(ui.bg);
+        if(app.covered){
+            pages=null;progress=testStatus=downloadInfo=null;
+            feedback=new FeedbackScreen(this);feedback.show();return;
+        }
+        feedback=null;
         LinearLayout outer=ui.box(wide);root.addView(outer,new FrameLayout.LayoutParams(MATCH,MATCH));
         if(wide){
             ScrollView rail=new ScrollView(this);rail.setFillViewport(true);rail.setVerticalScrollBarEnabled(false);

@@ -41,6 +41,11 @@ final class Dialogs {
         LinearLayout heading=d.row();
         TextView name=d.stretch(heading,d.label(title,18,d.ink,true),WRAP);name.setMaxLines(3);
         name.setAccessibilityHeading(true);
+        if(!app.covered){
+            FrameLayout mask=new FrameLayout(a);mask.setTag("privacy.dialog");
+            mask.addView(d.symbol("privacy",d.sub),new FrameLayout.LayoutParams(d.dp(21),d.dp(21),Gravity.CENTER));
+            d.add(heading,d.click(mask,()->FeedbackScreen.enter(a),"遮盖当前弹窗和主界面"),48,48);
+        }
         TextView close=d.label("×",24,d.muted,false);close.setGravity(Gravity.CENTER);
         d.add(heading,d.click(close,this::dismiss,"关闭"),36,36);d.put(panel,heading,0);d.space(panel,11);
         area=new ScrollView(a){
@@ -278,6 +283,7 @@ final class Dialogs {
             try{secure(value);}catch(Exception e){link.setError(problem(e));return;}
             dismiss();a.setPrefs(app.state.theme,value);
         });
+        reopen=Dialogs::testUrl;
     }
     void system(String action,boolean detail){
         try{
@@ -318,7 +324,7 @@ final class Dialogs {
         boolean always=service!=null&&service.alwaysOn();
         android.os.PowerManager pm=a.getSystemService(android.os.PowerManager.class);
         boolean free=pm.isIgnoringBatteryOptimizations(a.getPackageName());
-        d.put(v,d.body("连接后会自动保持 VPN，锁屏、切换应用或划走主界面都不需要额外设置。内核意外退出后是否重试取决于断线恢复设置。",d.sub),0);
+        d.put(v,d.body("连接后切换应用或锁屏时会尝试保持 VPN。设备的后台限制可能影响连接，内核意外退出后是否重试取决于断线恢复设置。",d.sub),0);
         d.put(v,d.action("始终开启的 VPN",always?"系统正管理连接。如需断开，请先在系统设置中关闭常开。":"在系统 VPN 设置中点击 OneClash 旁的齿轮，可让系统在开机时启动 VPN。",
             always?"已开启":"设置",()->system(android.provider.Settings.ACTION_VPN_SETTINGS,false)),0);d.divider(v);
         d.put(v,d.action("电池优化","若锁屏后断线，可在系统设置中将 OneClash 设为不优化。",free?"已豁免":"查看",

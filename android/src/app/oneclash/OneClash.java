@@ -100,7 +100,7 @@ public final class OneClash extends Application {
     volatile JSONArray flows=new JSONArray();
     volatile boolean sampleFailed;
     volatile long flowsAt;
-    volatile boolean failed,loading=true;
+    volatile boolean failed,covered,loading=true;
     QuickTile listening;
     volatile Updates.Pending pending;
     volatile boolean restoring=true,installing;

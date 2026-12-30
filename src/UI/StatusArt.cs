@@ -82,6 +82,7 @@ internal sealed partial class MainShell
             }
         }
         UpdateNotification(state);
+        _feedbackTick?.Invoke();
     }
     // The sidebar and tray popup may already be visible when a connection
     // changes. Share the current large frame, without adding event listeners.

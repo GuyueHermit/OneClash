@@ -244,7 +244,7 @@ internal sealed partial class MainShell
     internal async void WebImport(ImportLink link)
     {
         BringBack();
-        for(int i=0;!_ready||_operation!=null||_dialog.Visibility==Visibility.Visible;i++)
+        for(int i=0;Covered||!_ready||_operation!=null||_dialog.Visibility==Visibility.Visible;i++)
         {
             if(_exiting)return;
             if(i>=240){Notify("订阅导入已超时，请从网页重新发起。");return;}

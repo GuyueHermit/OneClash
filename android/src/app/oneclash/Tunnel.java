@@ -45,6 +45,7 @@ public final class Tunnel extends VpnService {
             PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
     }
     private Notification build(String text){
+        if(app.covered)text=ConnectionView.read(app).title+" · 临时遮罩已开启";
         NotificationManager manager=getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(CHANNEL,"VPN 连接",NotificationManager.IMPORTANCE_LOW));
         long token=app.ticket();

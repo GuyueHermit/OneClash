@@ -596,6 +596,34 @@ internal static partial class Program
             Expect(Visible(item)&&bounds.Top>=90&&bounds.Bottom<=visual.ActualHeight+1&&!client.Connected&&fake.Read()==original,
                 "palette locates the visible "+id+" row without running the setting or requesting authorization");
         }
+        s.Go(Section.Logs);Layout();
+        client.Log.Add(@"canary.example launch-canary.exe C:\Users\canary\example");s.ReadTick();Layout();
+        s.ProfileDialog(initial:2);Layout();
+        var sensitive=Children<TextBox>(visual).Single(t=>Visible(t)&&t.AcceptsReturn);
+        sensitive.Text="https://canary.example/import?token=CONFIDENTIAL";sensitive.Select(8,6);
+        var expected=sensitive.Text;
+        string[] secrets=[client.Active!.Title,client.Active.Url,"canary","CONFIDENTIAL","test-flow.invalid","127.0.0.1","回环测试 A","回环测试 B"];
+        bool Redacted(DependencyObject root)=>Children<FrameworkElement>(root).All(t=>
+        {
+            string[] labels=[t is TextBlock txt?txt.Text:"",t is TextBox field?field.Text:"",t.ToolTip?.ToString()??"",
+                AutomationProperties.GetName(t),AutomationProperties.GetAutomationId(t),AutomationProperties.GetHelpText(t),
+                AutomationProperties.GetItemStatus(t)];
+            return !secrets.Any(v=>v.Length>0&&labels.Any(l=>l.Contains(v,StringComparison.OrdinalIgnoreCase)));
+        });
+        Activate("privacy.dialog");Layout();s.ReadTick();Layout();
+        var coveredTray=s.TrayPanel(()=>{},2);coveredTray.Measure(new Size(380,720));
+        coveredTray.Arrange(new Rect(coveredTray.DesiredSize));coveredTray.UpdateLayout();
+        Expect(!visual.IsAncestorOf(sensitive)&&Redacted(visual)&&Redacted(coveredTray)&&Has("临时遮罩已开启"),
+            "A11 covered editor, page, tray, tips and automation names contain no canaries");
+        s.Notify("canary.example · confidential",true);
+        Activate("privacy.diagnostics");await Until(()=>Has("复制诊断摘要"));
+        Activate("privacy.copy");Layout();
+        Expect(Has("确认复制")&&Redacted(visual)&&!Has("导出筛选结果"),"A11 masked diagnostics ask separately and never expose raw logs");
+        Capture("43-covered");
+        Activate("privacy.leave");Layout();
+        Expect(visual.IsAncestorOf(sensitive)&&sensitive.Text==expected&&sensitive.SelectedText=="canary",
+            "A11 removing the mask returns to the original draft and selection");
+        Press("取消");Layout();
         s.Go(Section.Home);Press("快捷操作");Layout();
         Expect(Has("前往设置"),"command palette lists navigation");
         Capture("34-commands");

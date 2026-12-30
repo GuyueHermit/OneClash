@@ -15,6 +15,7 @@ internal sealed partial class MainShell
     internal void Notify(string text,bool problem=false)
     {
         if(_exiting)return;
+        if(Covered)return;
         if(!IsVisible&&!_preview && _tray!=null)
         {
             if(C.Prefs.ShowNotifications)
@@ -30,6 +31,7 @@ internal sealed partial class MainShell
     }
     void Copy(string text,string message="已复制")
     {
+        if(Covered)return;
         try {Clipboard.SetText(text);Notify(message);}
         catch { Notify("剪贴板正在使用，请稍后重试。",true); }
     }
@@ -92,8 +94,9 @@ internal sealed partial class MainShell
             "添加订阅" or "编辑订阅"=>"bow","键盘快捷键"=>"keys","添加规则" or "编辑规则"=>"score",
             "节点测速" or "下载测速"=>"gauge",_=>null
         }:null;
-        var heading=Columns("auto * auto",motif==null?null:Sticker(motif,23).M(right:9),
-            T(title,18,"Ink",true),IBtn("close","关闭",Dismiss).M(right:-6));
+        var heading=Columns("auto * auto auto",motif==null?null:Sticker(motif,23).M(right:9),
+            T(title,18,"Ink",true),Identify(IBtn("privacy","遮盖当前弹窗和主窗口",Cover),"privacy.dialog").M(right:3),
+            IBtn("close","关闭",Dismiss).M(right:-6));
         var top=VStack(heading,subtitle==null?null:P(subtitle,12.8,"Muted").M(top:5)).M(bottom:18);
         Grid? actions=null;
         if(submit!=null)
@@ -279,6 +282,7 @@ internal sealed partial class MainShell
             ("虚拟网卡 · TUN 选项","shield","定位设置",()=>SettingsTab(SettingsGroup.Network,"tun")),
             ("更新服务 · 虚拟网卡","shield","定位设置",()=>SettingsTab(SettingsGroup.Network,"service")),
             ("运行诊断","diagnostics","本机检查",Diagnostics),
+            ("开启临时遮罩","privacy","隐藏反馈中的敏感信息",Cover),
             ("流量统计","wave","今日与本月",()=>UsageDialog()),
             ("流量提醒","wave","定位设置",()=>SettingsTab(SettingsGroup.Measure,"usage")),
             ("断线恢复与保护范围","shield","定位设置",()=>SettingsTab(SettingsGroup.Network,"recovery")),

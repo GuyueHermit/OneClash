@@ -48,6 +48,13 @@ internal sealed partial class MainShell
     void HandleGlobalKey(ShortcutAction action,ShortcutKey binding)
     {
         if(!_ready||_exiting)return;
+        if(Covered)
+        {
+            if(action==ShortcutAction.Toggle&&C.CanStop)ToggleConnection();
+            else if(action==ShortcutAction.Cancel&&_operation!=null)_operation.Cancel();
+            else BringBack();
+            return;
+        }
         if(_recordShortcut!=null)
         {
             if(IsActive)_recordShortcut(binding with{Global=false});
@@ -101,6 +108,12 @@ internal sealed partial class MainShell
         input.Key!=Key.None&&ShortcutMap.SameChord(input,ShortcutMap.Lookup(C.State.Shortcuts,ShortcutAction.Cancel));
     internal bool HandleKey(ShortcutKey input,bool repeat=false,bool editing=false)
     {
+        if(Covered)
+        {
+            if(!repeat&&C.CanStop&&_globalKeys?.IdOf(input)==null&&
+                ShortcutMap.Resolve(C.State.Shortcuts,input,_current)==ShortcutAction.Toggle){ToggleConnection();return true;}
+            return false;
+        }
         if(_recordShortcut!=null)
         {
             if(!repeat&&!ShortcutMap.IsModifier(input.Key))_recordShortcut(input);
