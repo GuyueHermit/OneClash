@@ -190,59 +190,7 @@ final class Dialogs {
         });
         d.round(spinner,d.well,12,0);spinner.setSelection(Math.max(0,selected));return spinner;
     }
-    void usage(){usage(false,false,0);}
-    private void usage(boolean monthly,boolean applications,int page){
-        Usage ledger=app.usage;
-        if(ledger==null){a.notice("请等待本机统计就绪");return;}
-        java.time.LocalDate now=java.time.LocalDate.now();
-        Usage.Period period=ledger.read(now,monthly);
-        Design d=a.ui;LinearLayout v=d.col();
-        d.put(v,d.segment(new String[]{"今日","本月"},monthly?1:0,n->usage(n==1,applications,0)),0);
-        if(ledger.unreadable())d.put(v,d.body("旧统计文件无法读取，已保留。当前仅显示临时数据，确认清零后可重新保存。",d.bad),8);
-        String local=monthly?now.toString().substring(0,7):now.toString();
-        d.put(v,d.body(local+"  ·  本地时间",d.muted),13);
-        d.put(v,d.header("合计  "+Benchmark.binary(period.total.sum())),2);
-        d.put(v,d.body("下载 "+Benchmark.binary(period.total.down)+"    上传 "+Benchmark.binary(period.total.up),d.accent),3);
-        d.put(v,d.body("仅统计此设备经 OneClash VPN 观测的流量。订阅额度和服务器账单请分别查看提供方数据。",d.sub),9);
-        d.put(v,d.segment(new String[]{"按节点","按应用"},applications?1:0,n->usage(monthly,n==1,0)),13);
-        if(applications)d.put(v,d.body("当前 VPN 无法可靠归属应用，全部列为未知。",d.sub),8);
-        else d.put(v,d.body("节点后附订阅标识。名称含网址等信息时用摘要代替。",d.sub),8);
-        List<Map.Entry<String,Usage.Amount>> rows=new ArrayList<>(period.nodes.entrySet());
-        rows.sort((l,r)->{int n=Long.compare(r.getValue().sum(),l.getValue().sum());return n!=0?n:l.getKey().compareTo(r.getKey());});
-        if(applications&&period.total.sum()>0)rows=Collections.singletonList(new AbstractMap.SimpleEntry<>(Usage.UNKNOWN,period.total));
-        if(rows.isEmpty())d.put(v,d.body("该时段还没有观测流量。",d.muted),12);
-        int end=Math.min(rows.size(),page+10);
-        for(int i=page;i<end;i++){
-            Map.Entry<String,Usage.Amount> row=rows.get(i);Usage.Amount b=row.getValue();
-            d.put(v,d.body(row.getKey(),d.ink),13);
-            d.put(v,d.body("↓ "+Benchmark.binary(b.down)+"   ↑ "+Benchmark.binary(b.up)+"  ·  "+
-                String.format(Locale.ROOT,"%.1f%%",100.0*b.sum()/Math.max(1,period.total.sum())),d.accent),2);
-        }
-        if(page>0||end<rows.size()){
-            LinearLayout nav=d.row();
-            if(page>0)d.stretch(nav,d.button("上一页",false,()->usage(monthly,applications,page-10)),44);
-            if(end<rows.size()){d.gap(nav,8);d.stretch(nav,d.button("下一页",false,()->usage(monthly,applications,end)),44);}
-            d.put(v,nav,12);
-        }
-        d.space(v,14);d.divider(v);
-        d.put(v,d.action("每月流量提醒","本机每月最多提醒一次",ledger.limit()==0?"关闭":ledger.limit()+" MiB",()->{
-            LinearLayout panel=d.col();
-            d.put(panel,d.body("输入每月总量（MiB），0 为关闭。达到阈值后提醒一次，不会断开连接。",d.sub),0);
-            EditText setting=number(Long.toString(ledger.limit()));d.put(panel,setting,9);
-            dialog("每月流量提醒",panel,"保存",()->{
-                try{
-                    long threshold=Long.parseLong(setting.getText().toString());
-                    if(threshold>Usage.MAX)throw new NumberFormatException();
-                    if(app.task("正在保存提醒",()->app.configureUsage(threshold,false),threshold==0?"已关闭提醒":"已保存提醒"))dismiss();
-                }catch(NumberFormatException invalid){a.notice("请输入 0 至 10,485,760 之间的整数");}
-            });
-        }),0);
-        d.put(v,d.body("只在本机加密保存最近 64 个有流量的日期。通常每 30 秒写入一次，异常退出可能丢失尾差。",d.muted),3);
-        d.put(v,d.button("清零本机统计",false,()->confirm("确认清零","将清除所有日期的流量和提醒记录。订阅、连接与提醒上限保持不变。","清零",
-            ()->app.task("正在清零",()->app.configureUsage(ledger.limit(),true),"已清零本机统计"))),12);
-        dialog("流量统计",v,null,null);
-        reopen=next->next.usage(monthly,applications,page);
-    }
+    void usage(){UsagePanel.open(this);}
     private EditText number(String value){
         EditText box=a.ui.input("MiB",value,false);box.setInputType(InputType.TYPE_CLASS_NUMBER);
         box.setFilters(new InputFilter[]{new InputFilter.LengthFilter(8)});

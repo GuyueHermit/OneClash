@@ -119,6 +119,17 @@ public final class UiSamples extends Activity {
             a.go(1);a.openGroup("GLOBAL",false);a.openGroup(app.index().primary(),true);
             a.pages.nodes.search.setText("东京");a.pages.nodes.measurements();
         }
+        if(scene.equals("usage"))a.dialogs.usage();
+        if(scene.equals("check-usage")){
+            long before=app.usage.limit(),total=app.usage.read(java.time.LocalDate.now(),true).total.sum();
+            a.dialogs.usage();
+            View root=dialog(a);EditText amount=root.findViewWithTag("usage.threshold");
+            amount.requestFocus();amount.setText("123");amount.setSelection(1,2);
+            tap(root,"本月");tap(root,"按应用");tap(root,"清零本机统计");tap(root,"取消清零");
+            if(amount!=root.findViewWithTag("usage.threshold")||amount.getSelectionStart()!=1||
+                !amount.getText().toString().equals("123"))throw new AssertionError("A09 draft control");
+            afterFrame(root,()->{a.recreate();retry(()->afterUsage(a,before,total));});return;
+        }
         if(scene.equals("check-import")){new ImportChecks(app).start(a);return;}
         if(scene.equals("check-state")){
             try{UiChecks.visuals(a,data);UiChecks.state(a);}catch(Exception e){throw new AssertionError(e);}
@@ -151,6 +162,22 @@ public final class UiSamples extends Activity {
             a.go(4);a.go(1);log("OBS retained filter="+a.nav.visit().here().filter);
         }
         afterFrame(a.root,()->log("READY "+scene+" width="+a.width+" body="+a.bodyWidth+" split="+a.split));
+    }
+    void afterUsage(MainActivity old,long before,long total){
+        if(!(app.screen instanceof MainActivity)||old==app.screen){retry(()->afterUsage(old,before,total));return;}
+        MainActivity a=(MainActivity)app.screen;
+        if(a.dialogs.visible==null){retry(()->afterUsage(old,before,total));return;}
+        View root=dialog(a);
+        afterFrame(root,()->{
+            EditText amount=root.findViewWithTag("usage.threshold");
+            if(!amount.getText().toString().equals("123")||amount.getSelectionStart()!=1||amount.getSelectionEnd()!=2||
+                all(root,TextView.class).stream().filter(v->v.isSelected()&&
+                    ("本月".contentEquals(v.getText())||"按应用".contentEquals(v.getText()))).count()!=2||
+                app.usage.limit()!=before||app.usage.read(java.time.LocalDate.now(),true).total.sum()!=total)
+                throw new AssertionError("A09 usage restore");
+            log("PASS A09 period, dimension, cancel, recreation retain draft, caret and unmodified ledger");
+            log("READY check-usage");
+        });
     }
     static View dialog(MainActivity a){return a.dialogs.visible.getWindow().getDecorView();}
     static <T> List<T> all(View v,Class<T> type){

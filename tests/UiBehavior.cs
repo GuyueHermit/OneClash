@@ -129,7 +129,15 @@ internal static partial class Program
         Expect(client.State.Profiles.Count==0,"rejecting a web import leaves the vault untouched");
         Press("流量统计");Layout();
         Expect(Has("今日")&&Has("本月")&&Has("按节点")&&Has("按应用")&&Has("清零"),"local usage and controls remain accessible before connecting");
-        Press("按应用");Layout();Capture("41-usage");
+        TextBox Threshold()=>Children<TextBox>(visual).Single(t=>AutomationProperties.GetAutomationId(t)=="usage.threshold");
+        var threshold=Threshold();
+        threshold.Text="123";threshold.Select(1,1);
+        Press("今日");Layout();Press("按应用");Layout();Capture("41-usage");
+        Expect(ReferenceEquals(threshold,Threshold())&&threshold.SelectedText=="2"&&threshold.Text=="123",
+            "usage date and dimension changes retain the actual input, draft and selection");
+        Press("清零");Layout();Press("取消清零");Layout();
+        Expect(ReferenceEquals(threshold,Threshold())&&threshold.Text=="123"&&client.Usage.LimitMiB==0,
+            "cancel reset without dismissing the usage panel or applying the draft");
         Expect(Texts().Any(t=>t.Text.Contains("未知"))&&Has("保存提醒"),"application attribution limitation and opt-in local reminder");
         Press("清零");Layout();Press("取消");Layout();
         Expect(client.Usage.LimitMiB==0,"cancelling reset keeps reminders disabled");
