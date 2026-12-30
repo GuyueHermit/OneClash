@@ -276,6 +276,16 @@ internal static partial class Program
             target.Cover();Capture(target,"covered");
             target.Uncover();target.Notify("更新失败，已保留上次配置。请检查网络后重试。",true);
             Capture(target,"problem",890,605);
+            foreach(string id in new[]{"home.power","home.route","home.profile","home.diagnostics","home.port"})
+            {
+                var button=Children<Button>(target.Root).Single(b=>Visible(b)&&AutomationProperties.GetAutomationId(b)==id);
+                var rect=button.TransformToAncestor(target.Root).TransformBounds(new Rect(button.RenderSize));
+                if(rect.Y<0||rect.Bottom>605||rect.Height<32)
+                    throw new InvalidOperationException("Compact alert hides "+id);
+            }
+            if(Children<TextBlock>(target.Root).Any(t=>Visible(t)&&(t.Text==AccessView.Read(target.C).Scope||
+                t.Text.StartsWith("已连接 ")||t.Text.Contains("使用此入口")||t.Text.Contains("按规则选择代理"))))
+                throw new InvalidOperationException("Duplicate connection or mode copy on compact home");
             if(!Children<TextBlock>(target.Root).Any(t=>AutomationProperties.GetAutomationId(t)=="issue.text"&&
                 t.Text.StartsWith(now.ToString("HH:mm"),StringComparison.Ordinal)))
                 throw new InvalidOperationException("Issue timestamp differs from the frozen scene");

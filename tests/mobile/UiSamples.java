@@ -110,6 +110,10 @@ public final class UiSamples extends Activity {
             if(power==null||route==null||!power.isClickable()||!route.isClickable())throw new AssertionError("A11 missing controls");
             if(!"开始连接".contentEquals(power.getContentDescription()))throw new AssertionError("A05 offline power");
             if(!all(home,Design.Plot.class).isEmpty())throw new AssertionError("A10 empty chart");
+            View hero=home.findViewWithTag("home.hero");
+            if(all(hero,TextView.class).stream().filter(t->t.getVisibility()==View.VISIBLE).count()!=1||
+                MobileMetrics.find(home,"实时流量")!=null||MobileMetrics.find(home,"Android VPN")!=null)
+                throw new AssertionError("A10 ordinary offline home must not repeat the action or show a live placeholder");
             if(all(home,TextView.class).stream().noneMatch(t->t.getText().toString().startsWith("今日")))
                 throw new AssertionError("A10 usage unavailable");
             if(!new Store.State(app.state).illustration||!app.state.json().optBoolean("illustration"))

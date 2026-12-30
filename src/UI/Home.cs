@@ -15,9 +15,7 @@ internal sealed partial class MainShell
 
     Grid AccessSwitch(double height=42)
     {
-        var access=Segment(Transports.Select(o=>(o.Key==Transport.Local?"本地端口":o.Label,o.Key)),C.Prefs.Transport,SelectTransport,height);
-        access.ToolTip="一次仅使用一种接入方式。本地端口模式需要在应用中指定代理。";
-        return access;
+        return Segment(Transports.Select(o=>(o.Key==Transport.Local?"本地端口":o.Label,o.Key)),C.Prefs.Transport,SelectTransport,height);
     }
 
     FrameworkElement HomeView()
@@ -28,8 +26,13 @@ internal sealed partial class MainShell
         var art=new Breeze{Illustration=hasArt,Radius=20};
         var status=Identify(T(view.Title,28,"Title",true),"home.status");
         status.FontWeight=FontWeights.Bold;
-        var elapsed=T(configured?"":C.IdleState,14,"HeroSub");
-        var scope=T(view.Scope,14,"HeroSub");
+        AutomationProperties.SetHelpText(status,view.Scope);
+        var elapsed=Identify(T("",15,"HeroSub"),"home.detail");
+        // Ordinary states need only a title and the live timer. Keep a second
+        // line for progress, cancellation or the reason a command is disabled.
+        string progress=view.Mark==LinkState.Linking?view.Scope+" · "+view.Action:
+            view.Power==PowerAction.Wait&&view.Busy!=view.Title?view.Busy:
+            view.Power==PowerAction.Cancel?view.Action:"";
         var power=PowerCircle(BindPower(view),view.Action,online,74);
         if(power is Viewbox {Child:Button trigger})
         {
@@ -41,7 +44,7 @@ internal sealed partial class MainShell
                 AutomationProperties.SetHelpText(trigger,view.Busy);ToolTipService.SetShowOnDisabled(trigger,true);
             }
         }
-        var words=VStack(status,scope.M(top:4),elapsed.M(top:3)).At(Horizontal.Stretch);
+        var words=VStack(status,elapsed.M(top:4)).At(Horizontal.Stretch);
         var heading=Columns("auto *",view.Power==PowerAction.Add?null:power.M(right:18),words);
         var picked=LineName("",16,"Ink",true);
         var detail=LineName("",13,"Sub");
@@ -76,10 +79,10 @@ internal sealed partial class MainShell
         var controls=HomeControls();
         var lower=Columns("1.5* 16 *",graph,null,controls);
         lower.RowDefinitions.Add(new());lower.RowDefinitions.Add(new());
-        var title=LineName(C.Active?.Title??"支持拖入 YAML 配置",14,"Ink",true);
+        var title=LineName(C.Active?.Title??"",14,"Ink",true);
         var count=T("",13,"Sub");
         var profile=Identify(Click(Columns("auto auto * auto auto",Sticker("bow",22).M(right:10),
-            T(C.Active==null?"尚未添加订阅":C.Active.Remote?"当前订阅":"当前配置",13,"Sub").M(right:12),
+            T(C.Active==null?"订阅管理":C.Active.Remote?"当前订阅":"当前配置",13,"Sub").M(right:12),
             title,count.M(left:8),Icon("chevron",16,"Sub").M(left:10)),()=>Go(Section.Profiles),
             height:40,padding:Pad(6),tip:"查看订阅管理"),"home.profile");
         if(configured)profile.Tip("查看订阅管理 · "+title.Text);
@@ -97,7 +100,10 @@ internal sealed partial class MainShell
             bool compact=h<590,side=w>=SplitWidth,illustrated=hasArt&&w>=696;
             bool inline=!illustrated&&w>=696;
             double gap=compact?10:16;
-            double heroHeight=illustrated?(compact?190:Math.Clamp(h*.34,220,236)):inline?128:184;
+            bool shortView=h<500;
+            double heroHeight=illustrated?(shortView?158:compact?176:Math.Clamp(h*.33,208,232)):inline?120:166;
+            power.Width=power.Height=compact?62:74;
+            choose.Height=compact?60:70;
             hero.Height=heroHeight;
             double inset=compact?20:24;
             group.Margin=new(inset,0,0,0);
@@ -121,36 +127,37 @@ internal sealed partial class MainShell
             Grid.SetColumnSpan(graph,side?1:3);Grid.SetRow(graph,side?0:1);
             graph.Margin=new(0,side?0:gap,0,0);
             controls.Padding=compact?new(16,6,16,4):new(18,12,18,8);
-            controls.MinHeight=compact?240:264;
-            graph.MinHeight=online?compact?234:254:194;
+            controls.MinHeight=compact?208:232;
+            graph.MinHeight=online?compact?214:254:156;
             footer.Padding=Pad(12,compact?1:6);
             count.Visibility=w>=720?Visibility.Visible:Visibility.Collapsed;
-            body.MinHeight=online?h:Math.Min(h,heroHeight+392);
+            body.MinHeight=online?h:Math.Min(h,heroHeight+352);
             body.VerticalAlignment=Vertical.Top;
         }
         scroller.SizeChanged+=(_,_)=>Fit();
         scroller.ScrollChanged+=(_,args)=>{if(args.ViewportHeightChange!=0||args.ViewportWidthChange!=0)Fit();};
         _tick=()=>
         {
-            if(configured)elapsed.Text=online&&C.StartedAt is {} t?
-                "已连接   "+Duration(DisplayNow-t):view.Action;
+            elapsed.Text=online&&C.StartedAt is {} t?Duration(DisplayNow-t):progress;
+            elapsed.Visibility=elapsed.Text.Length==0?Visibility.Collapsed:Visibility.Visible;
             if(configured)
             {
                 var route=Route();
                 SetLineName(picked,route.Choice);
                 SetLineName(detail,route.Label);
                 choose.Tip(route.Label+" · "+route.Choice+" · 查看节点");
-                issue.Text=route.Warning(online);
+                issue.Text=route.Warning(online,actionInTitle:true);
                 warning.Visibility=route.Affected.Count>0?Visibility.Visible:Visibility.Collapsed;
-                if(route.Affected.Count>0)warning.Tip(issue.Text+" · 重选节点");
+                if(route.Affected.Count>0)warning.Tip(route.Warning(online)+" · 重选节点");
                 var ms=route.Leaf==null?null:C.Delay(route.Leaf);
                 delay.Text=ms.HasValue?Ping(ms):"";
                 delay.Foreground=B(PingColor(ms));
                 count.Text=C.Catalog.Count>0?C.Catalog.Count+" 个节点":"";
             }
             else warning.Visibility=Visibility.Collapsed;
-            summary.Text=online&&C.History.Count>0?C.Traffic.Count.ToString():"—";
-            AutomationProperties.SetName(flows,"活动连接 · "+(summary.Text=="—"?"暂未获取":summary.Text+" 个"));
+            summary.Text=online&&C.History.Count>0?C.Traffic.Count.ToString():"";
+            summary.Visibility=summary.Text.Length==0?Visibility.Collapsed:Visibility.Visible;
+            AutomationProperties.SetName(flows,"活动连接 · "+(summary.Text.Length==0?"暂未获取":summary.Text+" 个"));
             tick();
         };
         return scroller;
@@ -166,11 +173,12 @@ internal sealed partial class MainShell
         var image=Tile(icon,"Accent","Selected",58,27).M(bottom:16);
         var heading=T(title,17,"Ink",true).At(Horizontal.Center);
         var desc=P(subtitle,13.5,"Muted").M(0,8,0,0);
+        if(subtitle.Length==0)desc.Visibility=Visibility.Collapsed;
         desc.TextAlignment=TextAlignment.Center;desc.MaxWidth=410;
         var wrapper=VStack(image,heading,desc,
             action==null?null:Btn(action,execute??(()=>{}),action.Contains("订阅")?"add":null,"primary",39,18)
                 .At(Horizontal.Center).M(top:22)).At(Horizontal.Center);
         return Card(wrapper);
     }
-    FrameworkElement NoProfile()=>Empty("subscriptions","还没有订阅","添加订阅链接，或将本地 YAML 文件拖入窗口。","添加订阅",()=>ProfileDialog());
+    FrameworkElement NoProfile()=>Empty("subscriptions","还没有订阅","","添加订阅",()=>ProfileDialog());
 }

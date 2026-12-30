@@ -68,10 +68,12 @@ internal static partial class Program
         var watch=new Stopwatch();
         try
         {
-            shell.Show();shell.StartWatching();
+            shell.Show();shell.StartWatching();Layout();
+            if(Children<TrafficPlot>(shell.Root).Any())throw new Exception("offline chart mounted");
             await client.Connect();
             var session=client.Runtime;
             Layout();
+            if(!Children<TrafficPlot>(shell.Root).Any())throw new Exception("live chart missing after automatic redraw");
             int listeners=Listeners(),running=Running(),first=0,worst=0;
             if(running!=2||listeners<5)throw new Exception("missing timer or listener");
             watch.Start();

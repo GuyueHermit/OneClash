@@ -41,7 +41,7 @@ final class Home {
             LinearLayout warning=d.round(d.row(),d.tone("Peach"),14,0);
             d.pad(warning,12,8,12,8);
             d.add(warning,d.symbol("info",d.warn),18,18);d.gap(warning,8);
-            String reason=route.warning(access.online);
+            String reason=route.warning(access.online,true);
             d.stretch(warning,d.body(reason,d.warn),WRAP);d.gap(warning,8);
             TextView repair=d.label("重选节点",14,d.warn,true);repair.setMaxLines(2);
             d.add(warning,repair,scale>1.3f?66:WRAP,WRAP);
@@ -72,8 +72,12 @@ final class Home {
         TextView title=d.label(access.title,large?26:24,d.ink,true);
         title.setTag("home.status");title.setMaxLines(3);title.setAccessibilityHeading(true);
         title.setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED);
-        TextView scope=d.body(access.scope,d.tone("HeroSub"));
-        float claim=Math.max(title.getPaint().measureText(access.title),scope.getPaint().measureText(access.scope));
+        // Don't repeat the mode, the VPN type or the power action in the banner.
+        boolean explain=access.phase==ConnectionView.Phase.RETRY||app.awaitingPermission||
+            access.action==ConnectionView.Action.WAIT&&!app.loading&&access.phase!=ConnectionView.Phase.ENDING;
+        TextView scope=explain?d.body(access.scope,d.tone("HeroSub")):null;
+        float claim=title.getPaint().measureText(access.title);
+        if(explain)claim=Math.max(claim,scope.getPaint().measureText(access.scope));
         boolean showPower=access.action!=ConnectionView.Action.ADD;
         int needed=margin+(showPower?size+gap:0)+6+(int)Math.ceil(claim/d.density);
         int area=Math.min(a.bodyWidth-needed,Math.round(a.bodyWidth*.48f));
@@ -95,9 +99,9 @@ final class Home {
         }
         LinearLayout state=d.stretch(content,d.col(),WRAP);
         d.put(state,title,0);
-        d.put(state,scope,4);
+        if(scope!=null)d.put(state,scope,4);
         time=d.label("",14,d.tone("HeroSub"),false);time.setMaxLines(2);
-        d.put(state,time,2);
+        d.put(state,time,4);
         if(access.action==ConnectionView.Action.MANAGE||access.action==ConnectionView.Action.CANCEL)
             d.click(state,a.power(access),access.title+" · "+access.scope+" · "+access.button);
         hero.addView(content,new FrameLayout.LayoutParams(MATCH,WRAP,Gravity.CENTER_VERTICAL));
@@ -171,12 +175,6 @@ final class Home {
         });
         for(int i=0;i<modes.getChildCount();i++)modes.getChildAt(i).setContentDescription("代理模式 · "+a.modeLabels[i]);
         d.put(panel,modes,8);
-        if(a.split){
-            d.space(panel,10);d.divider(panel);
-            LinearLayout vpn=d.row();d.stretch(vpn,d.body("接入方式",d.sub),WRAP);
-            d.add(vpn,d.label("Android VPN",14,d.ink,true),WRAP,WRAP);
-            d.put(panel,vpn,12);
-        }
         return panel;
     }
     private LinearLayout connections(){
@@ -212,24 +210,27 @@ final class Home {
     }
     private LinearLayout traffic(){
         LinearLayout graph=d.panel(),title=d.row();d.pad(graph,14,4,14,12);
-        boolean compact=!a.split&&!access.online;
-        TextView label=d.label(compact?"流量概览":"实时流量",16,d.ink,true);label.setMaxLines(2);
-        d.stretch(title,label,WRAP);
-        TextView stats=d.label("流量统计",14,d.accent,true);
-        d.add(title,d.click(stats,a.dialogs::usage,"流量统计"),WRAP,WRAP);d.put(graph,title,0);
         boolean columns=scale<=1.3f||large&&!a.split;
-        if(!compact){
+        TextView stats=d.click(d.label("流量统计",access.online?14:16,access.online?d.accent:d.ink,true),
+            a.dialogs::usage,"流量统计");
+        if(!access.online){
+            stats.setCompoundDrawables(null,null,d.actionIcon("chevron",18,d.sub),null);
+            stats.setCompoundDrawablePadding(d.dp(8));d.put(graph,stats,0);
+        }else{
+            TextView label=d.label("实时流量",16,d.ink,true);label.setMaxLines(2);
+            d.stretch(title,label,WRAP);d.add(title,stats,WRAP,WRAP);d.put(graph,title,0);
             LinearLayout metrics=d.box(columns);d.put(graph,metrics,2);
             download=new Value(metrics,"下载","down",d.accent,columns);
             upload=new Value(metrics,"上传","up",d.pink,columns);
             total=new Value(metrics,"本次合计","refresh",d.sub,columns);
+            chart=d.col();plot=d.new Plot();d.add(chart,plot,MATCH,a.split?76:60);
+            LinearLayout axis=d.row();d.stretch(axis,d.label("60 秒前",13,d.sub,false),WRAP);
+            d.add(axis,d.label("现在",13,d.sub,false),WRAP,WRAP);d.put(chart,axis,4);
+            d.put(graph,chart,8);
+            waiting=d.body("等待首次采样",d.muted);d.put(graph,waiting,8);
+            d.space(graph,8);
         }
-        chart=d.col();plot=d.new Plot();d.add(chart,plot,MATCH,a.split?76:60);
-        LinearLayout axis=d.row();d.stretch(axis,d.label("60 秒前",13,d.sub,false),WRAP);
-        d.add(axis,d.label("现在",13,d.sub,false),WRAP,WRAP);d.put(chart,axis,4);
-        d.put(graph,chart,8);
-        waiting=d.body(access.online?"等待首次采样":"连接后显示实时流量",d.muted);d.put(graph,waiting,compact?0:8);
-        d.space(graph,8);d.divider(graph);
+        d.divider(graph);
         LinearLayout totals=d.box(columns);
         today=d.label("",13,d.sub,true);month=d.label("",13,d.sub,true);
         if(columns){d.stretch(totals,today,WRAP);d.stretch(totals,month,WRAP);}
@@ -239,23 +240,22 @@ final class Home {
     }
     void tick(){
         String detail=access.online&&app.online()?clock(Math.max(0,SystemClock.elapsedRealtime()-app.since)/1000):
-            access.action==ConnectionView.Action.WAIT||access.action==ConnectionView.Action.ADD||
-                access.action==ConnectionView.Action.START&&scale>1.3f?"":access.button;
+            access.action==ConnectionView.Action.MANAGE||access.action==ConnectionView.Action.CANCEL?access.button:"";
         time.setVisibility(detail.isEmpty()?View.GONE:View.VISIBLE);time.setText(detail);
         boolean sampled=access.online&&app.online()&&app.sampled();
         if(download!=null){
             download.show(sampled,app.rx,true);upload.show(sampled,app.tx,true);total.show(sampled,app.down+app.up,false);
+            boolean failed=app.online()&&app.sampleFailed;
+            waiting.setVisibility(sampled&&!failed?View.GONE:View.VISIBLE);
+            waiting.setTextColor(failed?d.bad:d.muted);
+            String state=failed?"读取失败 · "+(app.flowsAt==0?"":("上次采样 "+
+                new java.text.SimpleDateFormat("HH:mm:ss",Locale.ROOT).format(new Date(app.flowsAt))+" · "))+"正在重试":
+                "等待首次采样";
+            if(!state.contentEquals(waiting.getText()))waiting.setText(state);
+            chart.setVisibility(sampled?View.VISIBLE:View.GONE);
+            if(sampled)plot.invalidate();
         }
-        boolean failed=access.online&&app.online()&&app.sampleFailed;
-        waiting.setVisibility(sampled&&!failed?View.GONE:View.VISIBLE);
-        waiting.setTextColor(failed?d.bad:d.muted);
-        String state=failed?"读取失败 · "+(app.flowsAt==0?"":("上次采样 "+
-            new java.text.SimpleDateFormat("HH:mm:ss",Locale.ROOT).format(new Date(app.flowsAt))+" · "))+"正在重试":
-            access.online?"等待首次采样":"连接后显示实时流量";
-        if(!state.contentEquals(waiting.getText()))waiting.setText(state);
-        chart.setVisibility(sampled?View.VISIBLE:View.GONE);
-        if(sampled)plot.invalidate();
-        String count=sampled?String.valueOf(app.flows.length()):"—";
+        String count=sampled?String.valueOf(app.flows.length()):"";
         if(!count.contentEquals(connections.getText())){
             connections.setText(count);
             flows.setContentDescription("活动连接 · "+(sampled?count+" 个":"暂未获取"));

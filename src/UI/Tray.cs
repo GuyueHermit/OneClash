@@ -182,7 +182,7 @@ internal sealed partial class MainShell
                     Branch(2,"代理节点","nodes",route.Choice,route.Label);
                     Branch(3,p.Remote?"当前订阅":"当前配置","link",p.Title);
                 }
-                else rows.Children.Add(Entry("添加订阅","add",()=>Finish(()=>{BringBack();ProfileDialog();}),"导入配置",true));
+                else rows.Children.Add(Entry("添加订阅","add",()=>Finish(()=>{BringBack();ProfileDialog();}),next:true));
                 rows.Children.Add(Line().M(10,6,10,6));
                 if(C.State.Profiles.Any(x=>x.Remote))
                     rows.Children.Add(Entry(_batchRefresh==null?"更新全部订阅":BatchAction,"refresh",()=>Finish(RefreshAll)));
@@ -244,7 +244,9 @@ internal sealed partial class MainShell
             if(closed)return;
             var view=AccessView.Read(C);
             status.Text=view.Title;
-            subtitle.Text=C.Connected&&C.StartedAt is {} t?Duration(DisplayNow-t):view.Action;
+            subtitle.Text=C.Connected&&C.StartedAt is {} t?Duration(DisplayNow-t):
+                view.Power is PowerAction.Cancel or PowerAction.Wait?view.Action:"";
+            subtitle.Visibility=subtitle.Text.Length==0||subtitle.Text==status.Text?Visibility.Collapsed:Visibility.Visible;
             info.Tip(view.Title+" · "+view.Scope+" · 打开 OneClash");
             if(outer.IsMouseCaptureWithin||outer.IsStylusCaptureWithin||
                 outer.IsKeyboardFocusWithin&&Keyboard.FocusedElement is ButtonBase {IsPressed:true})return;

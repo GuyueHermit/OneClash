@@ -76,10 +76,12 @@ final class ConnectionView {
             this.label=label;this.choice=choice;this.group=group;this.member=member;this.leaf=leaf;
             affected=Collections.unmodifiableList(issues);this.mode=mode;
         }
-        String warning(boolean live){
+        String warning(boolean live){return warning(live,false);}
+        String warning(boolean live,boolean actionInTitle){
             if(affected.isEmpty())return "";
             Affected first=affected.get(0);
-            String action=affected.size()>1?affected.size()+" 个组需重选":"「"+first.name+"」组需重选";
+            String action=affected.size()>1?affected.size()+" 个组":"「"+first.name+"」组";
+            if(!actionInTitle)action+="需重选";
             if(!live||"direct".equals(mode))return action;
             if("global".equals(mode))return action+(first.onPath?" · GLOBAL 的新连接受阻":"");
             return action+(affected.size()>1?" · 相关组的新连接受阻":" · 仅此组的新连接受阻");

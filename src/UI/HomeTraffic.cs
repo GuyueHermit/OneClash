@@ -24,6 +24,7 @@ internal sealed partial class MainShell
     }
     Border HomeTraffic(bool online,out Action tick)
     {
+        if(!online)return HomeHistory(out tick);
         var down=new HomeMetric("下载","down","Accent");
         var up=new HomeMetric("上传","up","Up");
         var total=new HomeMetric("本次总流量","repeat","Sub");
@@ -32,11 +33,11 @@ internal sealed partial class MainShell
             n=>{_interval=n;Page(false);},122),"traffic.range","曲线范围");
         interval.Height=34;interval.Margin=new(0,0,-6,0);
         var stale=Identify(P("",13,"Bad"),"traffic.stale");
-        var title=VStack(Columns("* auto",T("实时流量",16,"Ink",true),online?interval:null),stale);
+        var title=VStack(Columns("* auto",T("实时流量",16,"Ink",true),interval),stale);
         var plot=new TrafficPlot{History=C.History,Seconds=_interval};
         var plotArea=new Grid();
         plotArea.Children.Add(plot);
-        var wait=T(online?"等待首次采样":"连接后显示实时流量",13,"Sub").At(Horizontal.Center);
+        var wait=T("等待首次采样",13,"Sub").At(Horizontal.Center);
         plotArea.Children.Add(wait);
         var today=T("",14,"Ink",true);
         var month=T("",14,"Ink",true);
@@ -47,9 +48,9 @@ internal sealed partial class MainShell
             plotArea,Line().M(top:8),summary.M(top:6));
         tick=()=>
         {
-            var last=online?C.History.LastOrDefault():null;
+            var last=C.History.LastOrDefault();
             bool sampled=last!=null;
-            bool failed=online&&C.TrafficReadFailed;
+            bool failed=C.TrafficReadFailed;
             stale.Visibility=failed?Visibility.Visible:Visibility.Collapsed;
             if(failed)stale.Text=last==null?"读取失败，正在重试，可运行诊断":$"读取失败 · 上次采样 {last.When:HH:mm:ss} · 正在重试";
             down.Update(last?.Down);up.Update(last?.Up);
@@ -62,6 +63,24 @@ internal sealed partial class MainShell
             month.Text=C.Usage.Unreadable?"未知":Size(sums.Month);
         };
         return Card(body,new(20,14,20,10));
+    }
+
+    Border HomeHistory(out Action tick)
+    {
+        var today=T("",24,"Ink",true);
+        var month=T("",24,"Ink",true);
+        var open=Identify(Click(Columns("auto * auto",Icon("wave",19,"Accent").M(right:8),
+            T("流量统计",16,"Ink",true),Icon("chevron",16,"Sub")),()=>UsageDialog(),height:36,tip:"流量统计"),"traffic.details");
+        var body=Rows("auto * auto *",open,
+            Columns("* auto",T("今日",14,"Sub"),today),Line(),
+            Columns("* auto",T("本月",14,"Sub"),month));
+        tick=()=>
+        {
+            var totals=C.Usage.Summary(DisplayNow);
+            today.Text=C.Usage.Unreadable?"未知":Size(totals.Today);
+            month.Text=C.Usage.Unreadable?"未知":Size(totals.Month);
+        };
+        return Card(body,new(20,12,20,8));
     }
 
     Border HomeControls()
@@ -77,20 +96,10 @@ internal sealed partial class MainShell
             T(address,14,local?"Accent":"Ink",true),Icon("copy",17,"Accent").M(left:10)),
             ()=>Copy("http://"+address,"已复制 HTTP 代理地址"),height:36,padding:Pad(2),
             tip:"复制 HTTP 代理地址  ·  SOCKS5 也使用此端口"),"home.port");
-        var explanation=prefs.Mode switch{
-            Routing.Rule=>"按规则选择代理、直连或拒绝",
-            Routing.Direct=>"直连模式下流量不经代理",
-            _=>"所有接入流量使用 GLOBAL 组的选择"
-        };
-        var access=prefs.Transport switch{
-            Transport.SystemProxy=>"遵循系统代理的应用使用此入口",
-            Transport.Tun=>"仅接管路由到虚拟网卡的流量",
-            _=>"应用需手动设置下方的代理地址"
-        };
-        var body=Rows("auto auto auto * auto auto auto * auto auto",
-            heading,AccessSwitch(40).M(top:4),T(access,13,"Sub").M(top:4),
-            null,T("代理模式",16,"Ink",true).M(top:8),Segment(Modes,prefs.Mode,SelectMode,40).M(top:6),
-            T(explanation,13,"Sub").M(top:4),null,Line().M(top:8),copy.M(top:2));
+        var body=Rows("auto auto * auto auto * auto auto",
+            heading,AccessSwitch(40).M(top:6),null,
+            T("代理模式",16,"Ink",true).M(top:8),Segment(Modes,prefs.Mode,SelectMode,40).M(top:8),
+            null,Line().M(top:10),copy.M(top:4));
         return Card(body,new(18,12,18,8));
     }
 }

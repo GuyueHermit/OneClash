@@ -129,7 +129,8 @@ internal static partial class Program
             using var output=File.Create(Path.Combine(outputs,name+".png"));encoder.Save(output);
         }
         Layout();
-        Expect(Has("未连接")&&Has("添加订阅"),"WPF clean start");
+        Expect(!client.Connected&&client.IdleState=="未连接"&&Has("添加第一份订阅")&&Has("添加订阅"),
+            "WPF clean start has no live connection and a clear first action");
         Expect(Children<Button>(visual).Count(b=>Visible(b)&&AutomationProperties.GetName(b)=="添加订阅")==1,
             "A01 one primary action for a first subscription");
         s.WebImport(ImportLink.Parse("oneclash://install-config?url=https%3A%2F%2Fportal.invalid%2Fprivate%2Fclash.yaml&name=OneVPN"));
@@ -152,7 +153,8 @@ internal static partial class Program
         Expect(Texts().Any(t=>t.Text.Contains("未知"))&&Has("保存提醒"),"application attribution limitation and opt-in local reminder");
         Press("清零");Layout();Press("取消");Layout();
         Expect(client.Usage.LimitMiB==0,"cancelling reset keeps reminders disabled");
-        Expect(Has("本次总流量")&&Has("实时流量"),"session consumption lives with the live traffic chart");
+        Expect(Has("今日")&&Has("本月")&&Has("流量统计")&&!Has("实时流量")&&!Has("本次总流量")&&
+            !Children<TrafficPlot>(visual).Any(Visible),"A10 disconnected home shows history without a placeholder session");
         Expect(Has("接入方式")&&Has("本地端口")&&!Has("开机启动")&&!Has("开机自启"),"home keeps access and startup controls separate");
         async Task SetTransport(string label,Transport value)
         {
@@ -315,6 +317,13 @@ internal static partial class Program
         var offlineTarget=client.NewTarget();
         Press("概览");Press("开始连接");await Until(()=>client.Connected);
         Expect(client.Connected&&fake.Read()==original,"connect button starts local-only mode");
+        // Preview shells do not subscribe to client redraws. UiStability
+        // exercises the automatic transition with live listeners and timers.
+        s.Go(Section.Home);Layout();
+        Expect(Has("等待首次采样")&&!Children<TrafficPlot>(visual).Any(Visible),
+            "A10 connection alone does not imply a sample or a zero");
+        Expect(!Has(AccessView.Read(client).Scope)&&Texts().Any(t=>AutomationProperties.GetAutomationId(t)=="home.status"&&
+            AutomationProperties.GetHelpText(t)==AccessView.Read(client).Scope),"access scope stays accessible without extra home copy");
         Expect(linking&&LiveArt(LinkState.Online),"the sidebar and taskbar change in sync from yellow chevrons to the mint smile");
         Expect(linking&&s.Status==LinkState.Online&&s.Icon==StatusArt.WindowIcon(LinkState.Online)&&
             s.TaskbarItemInfo.Overlay==null&&!NativeWindowPixels(s,0).SequenceEqual(idleSmall)&&!NativeWindowPixels(s,1).SequenceEqual(idleLarge),
@@ -487,6 +496,8 @@ internal static partial class Program
         }
         s.Go(Section.Home);
         Capture("32-live-session");
+        Expect(Has("本次总流量")&&Has("实时流量")&&Children<TrafficPlot>(visual).Any(Visible),
+            "session consumption lives with the live traffic chart");
         Expect(client.Traffic.Down>5*1024*1024 && client.History.Any(x=>x.Down>0),"real transfer counters feed the graph");
         var failedRead=typeof(Client).GetProperty(nameof(Client.TrafficReadFailed),System.Reflection.BindingFlags.Instance|
             System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Public)!;
