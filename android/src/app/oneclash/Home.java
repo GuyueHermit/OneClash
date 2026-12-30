@@ -48,13 +48,18 @@ final class Home {
             d.put(root,d.click(warning,()->a.repair(null),reason+" · 重选节点"),gap).setTag("home.repair");
         }
         if(a.split){
-            LinearLayout row=d.row();row.setGravity(Gravity.TOP);
-            LinearLayout settings=d.col();
-            d.put(settings,mode(),0);
-            d.put(settings,connections(),gap);
-            d.stretch(row,settings,WRAP);d.gap(row,gap);
+            LinearLayout row=access.online?d.row():summaryRow();
+            row.setGravity(Gravity.TOP);
+            if(access.online){
+                LinearLayout settings=d.col();
+                d.put(settings,mode(),0);
+                d.put(settings,connections(),gap);
+                d.stretch(row,settings,WRAP);
+            }else d.stretch(row,mode(),WRAP);
+            d.gap(row,gap);
             d.stretch(row,traffic(),WRAP);
             d.put(root,row,gap);
+            if(!access.online)d.put(root,connections(),gap);
         }else{
             d.put(root,mode(),gap);
             d.put(root,traffic(),gap);
@@ -62,6 +67,24 @@ final class Home {
         }
         // Initial rendering can precede onResume, especially when offline.
         tick();
+    }
+
+    // Within a ScrollView, two MATCH_PARENT children have no intrinsic row height.
+    // Measure both panels with their real text first, then expand the shorter one.
+    private LinearLayout summaryRow(){
+        LinearLayout row=new LinearLayout(a){
+            @Override protected void onMeasure(int width,int height){
+                super.onMeasure(width,height);
+                for(int i=0;i<getChildCount();i++){
+                    View child=getChildAt(i);
+                    if(child instanceof Space||child.getMeasuredHeight()>=getMeasuredHeight())continue;
+                    child.measure(MeasureSpec.makeMeasureSpec(child.getMeasuredWidth(),MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(getMeasuredHeight(),MeasureSpec.EXACTLY));
+                }
+            }
+        };
+        row.setBaselineAligned(false);
+        return row;
     }
 
     private FrameLayout hero(){
@@ -168,6 +191,7 @@ final class Home {
     }
     private LinearLayout mode(){
         LinearLayout panel=d.panel();d.pad(panel,14,12,14,12);
+        panel.setTag("home.mode");panel.setGravity(Gravity.CENTER_VERTICAL);
         d.put(panel,d.label("代理模式",16,d.ink,true),0);
         int choice=java.util.Arrays.asList(a.modes).indexOf(app.state.mode);
         LinearLayout modes=d.segment(a.modeLabels,choice,i->{
@@ -210,6 +234,7 @@ final class Home {
     }
     private LinearLayout traffic(){
         LinearLayout graph=d.panel(),title=d.row();d.pad(graph,14,4,14,12);
+        graph.setTag("home.traffic");
         boolean columns=scale<=1.3f||large&&!a.split;
         TextView stats=d.click(d.label("流量统计",access.online?14:16,access.online?d.accent:d.ink,true),
             a.dialogs::usage,"流量统计");
@@ -236,6 +261,7 @@ final class Home {
         if(columns){d.stretch(totals,today,WRAP);d.stretch(totals,month,WRAP);}
         else{d.put(totals,today,0);d.put(totals,month,6);}
         d.put(graph,totals,8);
+        if(a.split&&!access.online)graph.setGravity(Gravity.CENTER_VERTICAL);
         return graph;
     }
     void tick(){

@@ -73,6 +73,11 @@ final class AccessChecks {
         a.go(n);
         afterFrame(a.root,()->{
             if(n==0){
+                View mode=a.root.findViewWithTag("home.mode"),traffic=a.root.findViewWithTag("home.traffic");
+                if(mode==null||traffic==null||!mode.isShown()||!traffic.isShown()||
+                    mode.getHeight()<a.ui.dp(72)||traffic.getHeight()<a.ui.dp(72)||
+                    a.split&&(mode.getHeight()!=traffic.getHeight()||mode.getRight()>traffic.getLeft()))
+                    throw new AssertionError("offline mode and usage panels collapsed or overlapping");
                 View hero=a.root.findViewWithTag("home.hero");
                 View route=a.root.findViewWithTag("home.route");
                 if(hero.getHeight()>a.ui.dp(240)||hero.getHeight()!=all(hero,Design.Banner.class).get(0).getHeight()||
@@ -85,6 +90,13 @@ final class AccessChecks {
                     if(!flows.getGlobalVisibleRect(clipped)||clipped.height()<flows.getHeight())
                         throw new AssertionError("offline active connections clipped");
                 }
+            }
+            if(n==3){
+                View owner=a.root.findViewWithTag("rules.owner");
+                TextView label=all(owner,TextView.class).get(0);
+                if(!label.getText().toString().contains(a.app.state.active().title)||label.getLineCount()==0||
+                    label.getLayout().getEllipsisCount(label.getLineCount()-1)>0)
+                    throw new AssertionError("rule owner truncated at "+a.width+" dp");
             }
             inspect(a.labels[n],a.root,true);
             next.run();

@@ -44,12 +44,26 @@ public final class UiSamples extends Activity {
             ByteArrayOutputStream dst=new ByteArrayOutputStream();byte[] buf=new byte[4096];
             for(int n;(n=in.read(buf))>0;)dst.write(buf,0,n);
             initial=app.state;data=new JSONObject(dst.toString("UTF-8"));app.state=model();
+            if(!live)app.usage=sampleUsage(app,app.state.active()==null?null:data);
         }catch(Exception e){throw new AssertionError(e);}
         if(live){
             if(android.net.VpnService.prepare(this)!=null)throw new AssertionError("run sandbox VPN checks first");
             startForegroundService(Tunnel.connect(this,app.ticket()));
         }
         show();
+    }
+    // A preceding service check can leave arbitrary traffic in the sandbox.
+    // Isolate offline screenshots without clearing the ledger or changing the live tests.
+    static Usage sampleUsage(OneClash app,JSONObject data)throws Exception{
+        File space=new File(app.getCacheDir(),"ui-ledger-"+UUID.randomUUID());
+        Usage ledger=new Usage(new Store(new android.content.ContextWrapper(app){
+            @Override public File getNoBackupFilesDir(){return space;}
+        }));
+        if(data!=null){
+            JSONObject row=Util.object("Node",data.getString("selected"),"Down",data.getLong("down"),"Up",data.getLong("up"));
+            ledger.observe(new Object(),"sample",Util.object("Usage",new JSONArray().put(row)),java.time.LocalDate.now());
+        }
+        return ledger;
     }
     Store.State model()throws Exception{
         Store.State s=new Store.State();s.illustration=!scene.equals("plain");s.theme=scene.contains("dark")?"dark":"light";
@@ -114,8 +128,9 @@ public final class UiSamples extends Activity {
             if(all(hero,TextView.class).stream().filter(t->t.getVisibility()==View.VISIBLE).count()!=1||
                 MobileMetrics.find(home,"实时流量")!=null||MobileMetrics.find(home,"Android VPN")!=null)
                 throw new AssertionError("A10 ordinary offline home must not repeat the action or show a live placeholder");
-            if(all(home,TextView.class).stream().noneMatch(t->t.getText().toString().startsWith("今日")))
-                throw new AssertionError("A10 usage unavailable");
+            long bytes=data.optLong("down")+data.optLong("up");
+            if(all(home,TextView.class).stream().noneMatch(t->("今日   "+Util.size(bytes)).contentEquals(t.getText())))
+                throw new AssertionError("A10 fixed offline usage unavailable");
             if(!new Store.State(app.state).illustration||!app.state.json().optBoolean("illustration"))
                 throw new AssertionError("A10 illustration default");
             log("PASS A05 A10 A11 initial frame has power, selectable group, usage and no empty plot");
@@ -234,7 +249,14 @@ public final class UiSamples extends Activity {
             a.dialogs.dismiss();a.go(1);all(a.root,EditText.class).get(0).setText("东京");
             a.go(4);a.go(1);log("OBS retained filter="+a.nav.visit().here().filter);
         }
-        afterFrame(a.root,()->log("READY "+scene+" width="+a.width+" body="+a.bodyWidth+" split="+a.split));
+        afterFrame(a.root,()->{
+            if(scene.equals("profiles")){
+                TextView current=a.root.findViewWithTag("profiles.current");
+                if(current==null||current.getLineCount()<1||current.getLayout().getEllipsisCount(current.getLineCount()-1)>0)
+                    throw new AssertionError("A09 sample profile name truncated");
+            }
+            log("READY "+scene+" width="+a.width+" body="+a.bodyWidth+" split="+a.split);
+        });
     }
     void checkFlows(MainActivity a)throws Exception{
         if(!app.online())throw new AssertionError("needs the disposable VPN fixture");
