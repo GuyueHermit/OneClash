@@ -23,7 +23,8 @@ $versions=foreach($dir in $inputDirs){
     $Matches[1]
 }
 $sequence=$versions -join ','
-if($sequence -cnotin '1.5.0,1.6.0','1.5.0,1.7.0','1.6.0,1.7.0','1.3.6,1.3.7,1.4.0,1.5.0'){
+if($sequence -cnotin '1.5.0,1.6.0','1.5.0,1.7.0','1.6.0,1.7.0',
+    '1.5.0,1.7.1','1.6.0,1.7.1','1.7.0,1.7.1','1.3.6,1.3.7,1.4.0,1.5.0'){
     throw "Unsupported upgrade sequence $sequence"
 }
 $server="#nullable enable`nusing System; using System.Threading; using System.Threading.Tasks; using System.Linq;`n"
@@ -69,7 +70,7 @@ try{
         [IO.File]::WriteAllText($proj,$template)
         $flags=if($i -eq $versions.Count-1){'FINAL'}elseif($pair -or $i -eq 2){'HAS_USAGE'}else{'PRE_USAGE'}
         if($pair){$flags+='%3BPAIR'}
-        if($version -eq '1.7.0'){$flags+='%3BHAS_AUTO_PORT'}
+        if($version -in '1.7.0','1.7.1'){$flags+='%3BHAS_AUTO_PORT'}
         & $dotnet build $proj -c Release --nologo -v:q -p:UseSharedCompilation=false "-p:DefineConstants=$flags" "-p:RestoreSources=$sub\lib"
         if($LASTEXITCODE){throw "Driver compilation failed for $version"}
         $out="$sub\bin\Release\net10.0-windows"

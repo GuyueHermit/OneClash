@@ -161,7 +161,11 @@ static class ProfileUpgrade
             seed=seed with{Overrides=[new OverrideRule("DOMAIN","upgrade.invalid","Main")]};
             File.WriteAllText("configured-port",settings.Port.ToString());
 #endif
-            vault.Save(new ClientState{Settings=settings}.Put(seed));
+            var initial=new ClientState{Settings=settings}.Put(seed);
+#if HAS_AUTO_PORT
+            initial=initial with{Settings=settings with{FixedPort=true},SystemHeadings=true};
+#endif
+            vault.Save(initial);
         }
         bool from136=version=="1.3.7"||directUpgrade&&!first;
         if(from136)
@@ -185,7 +189,10 @@ static class ProfileUpgrade
             app.Active.Overrides[0].Text=="DOMAIN,upgrade.invalid,Main"&&app.Prefs.Port.ToString()==File.ReadAllText("configured-port"),
             "Lost theme, rule or preferred port");
 #if HAS_AUTO_PORT
-        Require(!app.Prefs.FixedPort&&!app.State.SystemHeadings,"Old vault defaults for automatic port and local rounded headings");
+        bool optedOut=versions[0]=="1.7.0";
+        Require(app.Prefs.FixedPort==optedOut&&app.State.SystemHeadings==optedOut,
+            "Incorrect migration of port and font preferences");
+        Console.WriteLine($"{version} fixed port={app.Prefs.FixedPort}, system headings={app.State.SystemHeadings}");
 #endif
         Console.WriteLine($"{version} preserved dark theme, manual rule and preferred port");
 #endif

@@ -47,7 +47,10 @@ internal static partial class Program
         var v160=new TunService.HostStatus("1.6.0.0",4,false);
         Expect(v160.Supported&&v160.Modern&&v160.HasRouteGuard&&v160.HasUdpIsolation&&v160.ReadsAddressPolicy&&v160.UpdateAvailable,
             "1.6.0 remains usable without silently granting new service capabilities");
-        var unlisted=v160 with {FileVersion="1.6.0.1"};
+        var v170=new TunService.HostStatus("1.7.0.0",4,false);
+        Expect(v170.Supported&&v170.Modern&&v170.HasRouteGuard&&v170.HasUdpIsolation&&v170.ReadsAddressPolicy&&v170.UpdateAvailable,
+            "1.7.0 continues to use the v1 pipe after a patch update");
+        var unlisted=v170 with {FileVersion="1.7.0.1"};
         Expect(!unlisted.Supported&&!unlisted.HasRouteGuard&&!unlisted.HasUdpIsolation&&!unlisted.UpdateAvailable,
             "unlisted service revisions are not assumed compatible");
         var latest=new TunService.HostStatus(ProductInfo.Version+".0",4,false);
