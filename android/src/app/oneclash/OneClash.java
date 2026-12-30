@@ -445,6 +445,9 @@ public final class OneClash extends Application {
         }
         liveChange(next,e,()->e.mode(mode),()->e.mode(prior));
     }
+    void illustrate(boolean show)throws Exception{
+        Store.State next=new Store.State(state);next.illustration=show;save(next);
+    }
     void prefs(String theme,String url)throws Exception{
         secure(url);Store.State next=new Store.State(state);next.theme=theme;next.test=url;save(next);
     }
@@ -552,8 +555,9 @@ public final class OneClash extends Application {
         // A new Mihomo child reports counters from zero, even if the VPN
         // descriptor and the connection timer have never stopped.
         baseDown=down;baseUp=up;lastSample=SystemClock.elapsedRealtime();
-        rx=tx=0;flows=new JSONArray();loaded=null;connected=next;pruneSamples();
+        rx=tx=0;history.clear();flows=new JSONArray();loaded=null;connected=next;pruneSamples();
     }
+    synchronized boolean sampled(){return !history.isEmpty();}
     synchronized List<long[]> samples(){return new ArrayList<>(history);}
     // Uses the existing monitor thread, without wake locks or external traffic.
     static final class Readiness {
@@ -679,7 +683,7 @@ public final class OneClash extends Application {
                 observeUsage(e,data);
                 flows=data.optJSONArray("connections");if(flows==null)flows=new JSONArray();
                 if(elapsed>4500){history.clear();rx=tx=0;}
-                history.addLast(new long[]{rx,tx});if(history.size()>60)history.removeFirst();
+                else{history.addLast(new long[]{rx,tx});if(history.size()>60)history.removeFirst();}
             }
             flushUsage(false);tick();
         }catch(Exception ignored){

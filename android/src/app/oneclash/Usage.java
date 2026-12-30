@@ -93,6 +93,14 @@ final class Usage {
         }
         return alias+" · "+tag(scope);
     }
+    // No per-node copies on the one-second dashboard refresh.
+    synchronized long[] totals(LocalDate now){
+        String day=date(now),prefix=day.substring(0,6);
+        long month=0;
+        for(Map.Entry<String,Period> row:days.entrySet())
+            if(row.getKey().startsWith(prefix))month+=row.getValue().total.sum();
+        return new long[]{days.containsKey(day)?days.get(day).total.sum():0,month};
+    }
     synchronized Period read(LocalDate now,boolean month){
         String prefix=date(now);if(month)prefix=prefix.substring(0,6);
         Period result=new Period();

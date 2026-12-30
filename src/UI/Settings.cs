@@ -57,7 +57,9 @@ internal sealed partial class MainShell
                     enabled=>ApplySettings(prefs with {Reconnect=enabled}),37);
                 recovery.Width=215;
                 var appearance=Segment(ThemeOptions,prefs.Theme,ChangeTheme,37);appearance.Width=245;
-                Add(PanelCard(Setting("界面外观","选择浅色、深色或使用系统外观。",appearance)));
+                Add(PanelCard(Setting("界面外观","选择浅色、深色或使用系统外观。",appearance),
+                    Setting("显示首页插画","立即生效。紧凑布局自动收起插画，保留状态头像。",
+                        Switch(C.State.ShowIllustration,v=>Run(_=>C.Display(illustration:v)),"显示首页插画"))));
                 if(C.StartupMoved)Add(PanelCard(Setting("更新开机启动项","启动项仍指向其他版本或旧的启动参数。",Btn("使用当前版本",
                     ()=>Run(_=>C.RepairStartup(),success:"开机启动项已更新"),"refresh","soft"))));
                 Add(PanelCard(

@@ -372,9 +372,6 @@ public final class MainActivity extends Activity implements OneClash.Events {
         }
         ui.stretch(top,new Space(this),1);
         if(page==0){
-            FrameLayout button=new FrameLayout(this);
-            button.addView(ui.symbol("connections",ui.sub),new FrameLayout.LayoutParams(ui.dp(23),ui.dp(23),Gravity.CENTER));
-            ui.add(top,ui.click(button,dialogs::flows,"活动连接"),42,42);
             FrameLayout theme=new FrameLayout(this);
             theme.addView(ui.symbol(ui.dark?"sun":"moon",ui.sub),new FrameLayout.LayoutParams(ui.dp(21),ui.dp(21),Gravity.CENTER));
             ui.add(top,ui.click(theme,()->setPrefs(ui.dark?"light":"dark",app.state.test),"切换明暗主题"),42,42);
@@ -423,7 +420,8 @@ public final class MainActivity extends Activity implements OneClash.Events {
         }
         LinearLayout content=ui.col();
         if(wide)ui.stretch(outer,content,MATCH);else ui.add(outer,content,MATCH,0,1,0);
-        ui.add(content,header(),MATCH,wide?73:65);
+        LinearLayout barTitle=header();barTitle.setMinimumHeight(ui.dp(wide?72:64));
+        ui.put(content,barTitle,0);
         // Keep the cancel action reachable even with Settings scrolled to the bottom.
         Util.Request transfer=app.download;
         Updates.Pending update=app.pending;

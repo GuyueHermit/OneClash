@@ -50,11 +50,11 @@ internal static partial class Program
         int Number(string key)=>sample.GetProperty(key).GetInt32();
         var members=sample.GetProperty("nodes").EnumerateArray().ToArray();
         string main=Text("group"),side=Text("other");
-        MainShell Scene(bool held=false,int count=8,bool online=true,bool reject=false)
+        MainShell Scene(bool held=false,int count=8,bool online=true,bool reject=false,bool art=true,int samples=60)
         {
             var prefs=new Preferences {Theme=Ui.Dark?Appearance.Dark:Appearance.Light,Mode=Routing.Rule,Transport=Transport.SystemProxy};
             var catalog=Catalog.Empty;
-            var model=new ClientState{Settings=prefs};
+            var model=new ClientState{Settings=prefs,ShowIllustration=art};
             if(count>0)
             {
                 var selected=reject?"REJECT":Text("selected");
@@ -94,8 +94,13 @@ internal static partial class Program
                 var now=DateTimeOffset.Now;
                 Set(nameof(Client.Runtime),new DisplaySession(catalog));
                 Set(nameof(Client.StartedAt),now.AddSeconds(-Number("seconds")));
-                Set(nameof(Client.Traffic),new Traffic(Number("down"),Number("up"),36700160,Number("active"),[]));
-                for(int i=0;i<60;i++)
+                if(samples>1)
+                {
+                    Set(nameof(Client.Traffic),new Traffic(Number("down"),Number("up"),36700160,Number("active"),[]));
+                    c.Usage.Observe(c,c.Active?.Id,c.Traffic,now);
+                }
+                if(samples==1)c.History.Add(new(0,0,now));
+                for(int i=0;i<samples&&samples>1;i++)
                 {
                     double wave=1.25+.65*Math.Cos(i*.42)+.18*Math.Sin(i*1.8)+1.5*Math.Exp(-Math.Pow(i-36,2)/30);
                     c.History.Add(new(wave*1048576,(.32+.24*Math.Cos(i*.54))*1048576,now.AddSeconds(i-59)));
@@ -150,6 +155,17 @@ internal static partial class Program
         Capture(regular,"home-compact",890,605);
         Capture(regular,"home-wide",1440,910);
         foreach(var (width,scale) in new[]{(981,1.25),(982,1.5),(983,2d)})Capture(regular,"home-"+width,width,690,scale);
+        Capture(Scene(art:false),"home-plain");
+        Capture(Scene(art:false),"home-plain-small",890,605);
+        var zero=Scene(samples:1);
+        Capture(zero,"home-zero");
+        var waiting=Scene(samples:0);
+        Capture(waiting,"home-wait");
+        if(!Children<TextBlock>(zero.Root).Any(t=>Visible(t)&&t.Text=="B/s")||
+            !Children<TextBlock>(waiting.Root).Any(t=>Visible(t)&&t.Text=="等待首次采样")||
+            Children<TextBlock>(waiting.Root).Any(t=>Visible(t)&&t.Text=="B/s"))
+            throw new InvalidOperationException("A10 unsampled and zero traffic were confused");
+        Console.WriteLine("PASS A10 waiting and actual zero use different UI");
         Panel(regular,"tray");
         Panel(regular,"tray-nodes",2);
         regular.Go(Section.Nodes);Capture(regular,"nodes");

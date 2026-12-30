@@ -50,7 +50,7 @@ public final class UiSamples extends Activity {
         show();
     }
     Store.State model()throws Exception{
-        Store.State s=new Store.State();s.theme=scene.contains("dark")?"dark":"light";
+        Store.State s=new Store.State();s.illustration=!scene.equals("plain");s.theme=scene.contains("dark")?"dark":"light";
         if(scene.equals("empty")||scene.equals("import-error")||scene.equals("check-import"))return s;
         boolean reject=scene.equals("reject"),held=reject||scene.equals("held");
         Profile p=new Profile();p.title=data.getString("title");p.hours=0;p.url="https://source.invalid";
@@ -96,6 +96,18 @@ public final class UiSamples extends Activity {
         MainActivity a=(MainActivity)app.screen;
         if(!a.root.isLaidOut()){retry(this::ready);return;}
         if(live)app.since=SystemClock.elapsedRealtime()-data.optInt("seconds")*1000L;
+        if(scene.equals("check-home")){
+            View home=a.root;
+            View power=home.findViewWithTag("home.power"),route=home.findViewWithTag("home.route");
+            if(power==null||route==null||!power.isClickable()||!route.isClickable())throw new AssertionError("A11 missing controls");
+            if(!"开始连接".contentEquals(power.getContentDescription()))throw new AssertionError("A05 offline power");
+            if(!all(home,Design.Plot.class).isEmpty())throw new AssertionError("A10 empty chart");
+            if(all(home,TextView.class).stream().noneMatch(t->t.getText().toString().startsWith("今日")))
+                throw new AssertionError("A10 usage unavailable");
+            if(!new Store.State(app.state).illustration||!app.state.json().optBoolean("illustration"))
+                throw new AssertionError("A10 illustration default");
+            log("PASS A05 A10 A11 initial frame has power, selectable group, usage and no empty plot");
+        }
         if(scene.equals("check-navigation")){new NavigationChecks(this).begin(a);return;}
         if(scene.equals("back-stack")){
             a.go(1);a.openGroup("GLOBAL",false);a.openGroup(app.index().primary(),true);

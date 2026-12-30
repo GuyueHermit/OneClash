@@ -1,155 +1,249 @@
 package app.oneclash;
 
-import android.graphics.*;
 import android.os.SystemClock;
 import android.text.*;
-import android.text.style.*;
-import android.util.TypedValue;
 import android.view.*;
 import android.widget.*;
+import java.time.LocalDate;
 import static app.oneclash.Design.MATCH;
 import static app.oneclash.Design.WRAP;
 import static app.oneclash.Util.*;
 
+// Foreground-only presentation. The service owns connection state and sampling.
 final class Home {
     private final MainActivity a;
     private final OneClash app;
     private final Design d;
-    private TextView time,download,upload,total,connections;
-    private Design.Plot plot;
     private final Profile profile;
     private final Config.Index index;
+    private final ConnectionView access;
+    private final float scale;
     private final boolean large;
+    private TextView time,today,month,connections,waiting;
+    private LinearLayout chart,flows;
+    private Design.Plot plot;
+    private Value download,upload,total;
+
     Home(MainActivity owner){
-        a=owner;app=a.app;d=a.ui;profile=app.state.active();index=app.index();large=a.bodyWidth>=550;
+        a=owner;app=a.app;d=a.ui;profile=app.state.active();index=app.index();
+        scale=a.getResources().getConfiguration().fontScale;
+        large=a.bodyWidth>=550;
+        access=ConnectionView.read(app);
     }
     void draw(LinearLayout root){
-        int height=large?Math.min(314,Math.max(223,(int)(a.bodyWidth*.33f))):199;
-        FrameLayout hero=d.round(new FrameLayout(a),d.mint,20,d.line);
-        hero.setClipToOutline(true);
-        hero.addView(d.new Banner(),new FrameLayout.LayoutParams(MATCH,MATCH));
-        LinearLayout content=d.col();content.setGravity(Gravity.CENTER_VERTICAL);
-        int horizontal=large?29:16;
-        d.pad(content,horizontal,8,horizontal,8);hero.addView(content,new FrameLayout.LayoutParams(MATCH,MATCH));
-        LinearLayout info=d.row();
-        int diameter=large?80:a.width<355?49:57;
-        FrameLayout halo=new FrameLayout(a);halo.setBackground(new InkPaper(d,InkPaper.POWER));
-        int sz=d.dp(diameter*.44f);
-        halo.addView(d.symbol("power",d.onSolid),new FrameLayout.LayoutParams(sz,sz,Gravity.CENTER));
-        Tunnel service=app.service;
-        ConnectionView access=ConnectionView.read(app);
         ConnectionView.Route route=a.route();
-        d.add(info,d.click(halo,a.power(access),access.button),diameter,diameter);
-        d.gap(info,large?17:10);
-        LinearLayout state=d.col();
-        d.put(state,d.label(access.title,large?27:a.width<355?18:20,d.ink,true),0);
-        time=d.label("",large?14:11.5f,d.sub,false);d.put(state,time,large?4:2);
-        // Make the whole two-line prompt a touch target. A delayed tap
-        // cannot start a new VPN or cancel a connection that just recovered.
-        if(service!=null&&(service.blocked()||!app.online())){
-            boolean manage=service.blocked()||service.alwaysOn();
-            d.click(state,()->{
-                if(app.service!=service)return;
-                if(manage||service.blocked()||service.alwaysOn())a.dialogs.recovery();
-                else if(!app.online())service.requestStop();
-            },null);
+        d.put(root,hero(),0);
+        int gap=a.split?16:10;
+        d.put(root,profile==null?setup():selection(route),gap);
+        if(!route.affected.isEmpty()){
+            LinearLayout warning=d.round(d.row(),d.tone("Peach"),14,0);
+            d.pad(warning,12,8,12,8);
+            d.add(warning,d.symbol("info",d.warn),18,18);d.gap(warning,8);
+            String reason=route.warning(access.online);
+            d.stretch(warning,d.body(reason,d.warn),WRAP);d.gap(warning,8);
+            TextView repair=d.label("重选节点",14,d.warn,true);repair.setMaxLines(2);
+            d.add(warning,repair,scale>1.3f?66:WRAP,WRAP);
+            d.put(root,d.click(warning,()->a.repair(null),reason+" · 重选节点"),gap);
         }
-        d.add(info,state,large?235:141,WRAP);
-        d.put(content,info,0);d.space(content,large?24:28);
-        if(profile==null){
-            LinearLayout buttons=d.row();d.stretch(buttons,d.button("添加订阅",true,"add",()->a.dialogs.addProfile(0)),45);
-            d.gap(buttons,10);
-            TextView file=d.button("导入文件",false,"folder",a::pick);
-            d.stretch(buttons,file,45);
-            d.add(content,buttons,large?300:Math.min(a.bodyWidth-2*horizontal,239),WRAP);
-        }else{
-            LinearLayout node=d.round(d.row(),d.dark?0xef172c32:0xeeffffff,14,0);d.pad(node,13,0,10,0);
-            String current=route.leaf;
-            d.add(node,d.symbol("network",d.accent),23,23);d.gap(node,10);
-            LinearLayout left=d.stretch(node,d.col(),WRAP);
-            d.put(left,d.label(route.choice,large?16:14,d.ink,true),0);
-            d.put(left,d.label(route.label,13,d.muted,false),2);
-            Integer latency=app.delay(current);
-            if(latency!=null){d.gap(node,6);d.add(node,d.label(latency>0?latency+" ms":latency<0?"超时":"失败",12,latency>0?d.accent:d.bad,true),WRAP,WRAP);}
-            d.gap(node,5);d.add(node,d.symbol("chevron",d.sub),16,16);
-            d.add(content,d.click(node,()->a.jump(route.group,route.member),route.label+" · "+route.choice),
-                large?Math.min(372,(int)(a.bodyWidth*.48)):Math.min(310,a.bodyWidth-2*horizontal),large?65:58);
-        }
-        d.add(root,hero,MATCH,height);
-        if(!route.affected.isEmpty())
-            d.put(root,d.button(route.warning(access.online)+" · 重选节点",false,()->a.repair(null)),8);
-        int margin=a.split?18:14;
         if(a.split){
             LinearLayout row=d.row();row.setGravity(Gravity.TOP);
-            d.add(row,traffic(),0,270,1.55f,0);d.gap(row,margin);d.add(row,mode(),0,270,1,0);d.put(root,row,margin);
+            LinearLayout settings=d.col();
+            d.put(settings,mode(),0);
+            d.put(settings,connections(),gap);
+            d.stretch(row,settings,WRAP);d.gap(row,gap);
+            d.stretch(row,traffic(),WRAP);
+            d.put(root,row,gap);
         }else{
-            d.put(root,traffic(),margin);d.put(root,mode(),margin);
+            d.put(root,mode(),gap);
+            d.put(root,traffic(),gap);
+            d.put(root,connections(),gap);
         }
-        if(profile!=null){
-            LinearLayout active=d.row();d.pad(active,4,0,4,0);d.add(active,d.symbol("link",d.muted),20,20);d.gap(active,7);
-            d.stretch(active,d.label(profile.title+"  ·  "+(index==null?0:index.count)+" 个节点",12.5f,d.sub,false),WRAP);
-            d.add(active,d.label(profile.staged?"有待应用更新":since(profile.refreshed),12,profile.staged?d.accent:d.muted,false),WRAP,WRAP);
-            d.add(root,d.click(active,()->a.go(2),"当前订阅"),MATCH,44,0,4);
+        // Initial rendering can precede onResume, especially when offline.
+        tick();
+    }
+
+    private FrameLayout hero(){
+        FrameLayout hero=d.round(new FrameLayout(a),d.mint,20,d.line);
+        hero.setClipToOutline(true);hero.setTag("home.hero");
+        int size=large?72:a.bodyWidth<312?48:54;
+        int margin=large?24:14,gap=large?16:10;
+        TextView title=d.label(access.title,large?26:24,d.ink,true);
+        title.setTag("home.status");title.setMaxLines(3);title.setAccessibilityHeading(true);
+        title.setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED);
+        TextView scope=d.body(access.scope,d.tone("HeroSub"));
+        float claim=Math.max(title.getPaint().measureText(access.title),scope.getPaint().measureText(access.scope));
+        int needed=margin+size+gap+6+(int)Math.ceil(claim/d.density);
+        int area=Math.min(a.bodyWidth-needed,Math.round(a.bodyWidth*.48f));
+        if(!app.state.illustration||area<110||scale>1.3f||a.bodyWidth<308)area=0;
+        hero.addView(d.new Banner(area),new FrameLayout.LayoutParams(MATCH,MATCH));
+        LinearLayout content=d.row();
+        boolean shortScreen=a.getResources().getConfiguration().screenHeightDp<650;
+        content.setMinimumHeight(d.dp(area==0?104:large?(shortScreen?138:170):124));
+        d.pad(content,margin,14,area>0?area:margin,14);
+        FrameLayout power=new FrameLayout(a);
+        power.setBackground(new InkPaper(d,InkPaper.POWER));
+        int glyph=d.dp(size*.46f);
+        power.addView(d.symbol("power",d.onSolid),new FrameLayout.LayoutParams(glyph,glyph,Gravity.CENTER));
+        d.add(content,d.click(power,a.power(access),access.button),size,size);power.setTag("home.power");
+        power.setEnabled(access.action!=ConnectionView.Action.WAIT);
+        if(!power.isEnabled())power.setContentDescription("暂不可用 · "+access.scope);
+        d.gap(content,gap);
+        LinearLayout state=d.stretch(content,d.col(),WRAP);
+        d.put(state,title,0);
+        d.put(state,scope,4);
+        time=d.label("",14,d.tone("HeroSub"),false);time.setMaxLines(2);
+        d.put(state,time,2);
+        if(access.action==ConnectionView.Action.MANAGE||access.action==ConnectionView.Action.CANCEL)
+            d.click(state,a.power(access),access.title+" · "+access.scope+" · "+access.button);
+        hero.addView(content,new FrameLayout.LayoutParams(MATCH,WRAP,Gravity.CENTER_VERTICAL));
+        return hero;
+    }
+    private LinearLayout setup(){
+        LinearLayout line=d.box(scale<=1.05f||large);
+        TextView add=d.button("添加订阅",true,large?"add":null,()->a.dialogs.addProfile(0));
+        TextView paste=d.button("粘贴配置",false,()->a.dialogs.addProfile(1));
+        TextView file=d.button("导入文件",false,large?"folder":null,a::pick);
+        if(line.getOrientation()==LinearLayout.HORIZONTAL){
+            if(!large){d.pad(add,4,6,4,6);d.pad(paste,4,6,4,6);d.pad(file,4,6,4,6);}
+            d.stretch(line,add,WRAP);d.gap(line,6);d.stretch(line,paste,WRAP);d.gap(line,6);d.stretch(line,file,WRAP);
+        }else{
+            d.put(line,add,0);d.put(line,paste,8);d.put(line,file,8);
         }
+        return line;
     }
-    private LinearLayout traffic(){
-        LinearLayout graph=d.panel(),title=d.row();
-        d.stretch(title,d.caption("实时流量","wave"),WRAP);
-        d.add(title,d.click(d.chip("流量统计",d.accent,d.mint),a.dialogs::usage,"流量统计"),WRAP,WRAP);d.put(graph,title,0);
-        LinearLayout metrics=d.row();
-        download=metric(metrics,"下载","down",d.accent);
-        upload=metric(metrics,"上传","up",d.pink);
-        total=metric(metrics,"本次总流量","refresh",d.sub);
-        d.put(graph,metrics,a.split?19:14);
-        plot=d.new Plot();d.add(graph,plot,MATCH,a.split?0:77,a.split?1:0,15);
-        LinearLayout scale=d.row();d.stretch(scale,d.label("60 秒前",11,d.muted,false),WRAP);
-        d.add(scale,d.label("现在",11,d.muted,false),WRAP,WRAP);d.put(graph,scale,6);
-        return graph;
-    }
-    private TextView metric(LinearLayout container,String key,String icon,int color){
-        LinearLayout column=d.stretch(container,d.col(),WRAP),label=d.row();
-        d.add(label,d.symbol(icon,color),14,14);d.gap(label,3);
-        d.add(label,d.label(key,a.width<355?11:12,color,false),WRAP,WRAP);
-        d.put(column,label,0);
-        TextView value=d.label("",a.split?21:18,d.ink,true);
-        value.setAutoSizeTextTypeUniformWithConfiguration(11,a.split?22:18,1,TypedValue.COMPLEX_UNIT_SP);
-        d.add(column,value,MATCH,a.split?34:29,0,3);
-        return value;
+    private LinearLayout selection(ConnectionView.Route route){
+        LinearLayout panel=d.round(d.box(a.split),d.card,16,d.line);
+        LinearLayout node=d.row();d.pad(node,14,10,12,10);
+        if(scale<=1.3f||large){
+            ImageView icon=d.round(d.symbol("network",d.accent),d.mint,11,0);
+            d.pad(icon,7,7,7,7);d.add(node,icon,36,36);d.gap(node,12);
+        }
+        LinearLayout left=d.stretch(node,d.col(),WRAP);
+        TextView label=d.label(route.label,13,d.sub,false);
+        label.setMaxLines(2);d.put(left,label,0);
+        TextView name=d.label(route.choice,16,d.ink,true);
+        if(route.choice.length()>16)name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        else name.setMaxLines(2);
+        d.put(left,name,2);
+        Integer delay=app.delay(route.leaf);
+        String rate=delay==null?"":delay>0?delay+" ms":delay<0?"超时":"失败";
+        if(delay!=null&&scale<=1.3f){
+            d.gap(node,6);d.add(node,d.label(rate,14,delay>0?d.accent:d.bad,true),WRAP,WRAP);
+        }
+        d.gap(node,8);d.add(node,d.symbol("chevron",d.sub),18,18);
+        String summary=route.label+" · "+route.choice+(rate.isEmpty()?"":" · "+rate);
+        d.click(node,()->{
+            if(!profile.id.equals(app.state.activeId))return;
+            ConnectionView.Route live=a.route();
+            a.jump(live.group,live.member);
+        },summary+" · 查看节点");
+        node.setTag("home.route");node.setTooltipText(summary);
+        LinearLayout sub=d.row();d.pad(sub,14,8,12,8);
+        if(scale<=1.3f){d.add(sub,d.sticker("bow"),22,22);d.gap(sub,10);}
+        LinearLayout names=d.stretch(sub,d.box(!a.split&&scale<=1.3f),WRAP);
+        TextView caption=d.label(profile.url.isEmpty()?"当前配置":"当前订阅",13,d.sub,false);
+        TextView active=d.label(profile.title,15,d.ink,true);
+        active.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        if(names.getOrientation()==LinearLayout.VERTICAL){d.put(names,caption,0);d.put(names,active,2);}
+        else{d.add(names,caption,WRAP,WRAP);d.gap(names,10);d.stretch(names,active,WRAP);}
+        String info=profile.staged?"待生效":index!=null&&index.count>0?index.count+" 个节点":"";
+        if(!info.isEmpty()&&scale<=1.3f){d.gap(sub,6);d.add(sub,d.label(info,13,profile.staged?d.warn:d.sub,false),WRAP,WRAP);}
+        d.gap(sub,8);d.add(sub,d.symbol("chevron",d.sub),18,18);
+        d.click(sub,()->a.go(2),caption.getText()+" · "+profile.title+" · "+info);sub.setTag("home.profile");
+        sub.setTooltipText(profile.title);
+        if(a.split){
+            d.stretch(panel,node,WRAP);View rule=new View(a);rule.setBackgroundColor(d.line);
+            d.add(panel,rule,1,38);d.stretch(panel,sub,WRAP);
+        }else{d.put(panel,node,0);d.divider(panel);d.put(panel,sub,0);}
+        return panel;
     }
     private LinearLayout mode(){
-        LinearLayout panel=d.panel();
-        d.put(panel,d.caption("代理模式","deck"),0);
+        LinearLayout panel=d.panel();d.pad(panel,14,12,14,12);
+        d.put(panel,d.label("代理模式",16,d.ink,true),0);
         int choice=java.util.Arrays.asList(a.modes).indexOf(app.state.mode);
         d.put(panel,d.segment(a.modeLabels,choice,i->{
             if(i!=choice)app.task("正在切换模式",()->app.mode(a.modes[i]),"");
-        }),a.split?20:12);
-        if(a.split)d.add(panel,new Space(a),1,0,1,0);else d.space(panel,13);
-        LinearLayout row=d.row();
-        d.add(row,d.symbol("connections",d.accent),21,21);d.gap(row,8);
-        d.stretch(row,d.label("活动连接",14,d.ink,false),WRAP);
-        connections=d.label("0",13,d.sub,false);
-        d.add(row,connections,WRAP,WRAP);d.gap(row,7);d.add(row,d.symbol("chevron",d.muted),16,16);
-        d.divider(panel);d.add(panel,d.click(row,a.dialogs::flows,"查看活动连接"),MATCH,a.split?54:43);
+        }),8);
         if(a.split){
-            d.divider(panel);
-            LinearLayout vpn=d.row();d.stretch(vpn,d.label("接入方式",14,d.sub,false),WRAP);
-            d.add(vpn,d.chip("Android VPN",d.accent,d.mint),WRAP,WRAP);d.add(panel,vpn,MATCH,48);
-        }else d.pad(panel,16,15,16,3);
+            d.space(panel,10);d.divider(panel);
+            LinearLayout vpn=d.row();d.stretch(vpn,d.body("接入方式",d.sub),WRAP);
+            d.add(vpn,d.label("Android VPN",14,d.ink,true),WRAP,WRAP);
+            d.put(panel,vpn,12);
+        }
         return panel;
     }
-    void value(TextView label,long v,boolean speed){
-        String raw=size(v)+(speed?"/s":"");
-        int index=raw.indexOf(' ');
-        SpannableString text=new SpannableString(raw);
-        text.setSpan(new RelativeSizeSpan(.63f),index,raw.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        text.setSpan(new ForegroundColorSpan(d.muted),index,raw.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);label.setText(text);
+    private LinearLayout connections(){
+        flows=d.round(d.row(),d.card,16,d.line);d.pad(flows,14,12,12,12);
+        d.add(flows,d.symbol("connections",d.accent),22,22);d.gap(flows,10);
+        d.stretch(flows,d.label("活动连接",15,d.ink,true),WRAP);
+        connections=d.label("—",15,d.sub,true);d.add(flows,connections,WRAP,WRAP);d.gap(flows,8);
+        d.add(flows,d.symbol("chevron",d.sub),18,18);
+        flows.setTag("home.flows");
+        return d.click(flows,a.dialogs::flows,"活动连接");
+    }
+    private final class Value {
+        final TextView number=d.label("—",21,d.ink,true);
+        final TextView unit=d.label("",13,d.sub,false);
+        Value(LinearLayout container,String key,String icon,int color,boolean column){
+            LinearLayout item=d.box(!column),label=d.row();
+            d.add(label,d.symbol(icon,color),16,16);d.gap(label,4);
+            TextView text=d.label(key,13,color,true);text.setMaxLines(2);d.add(label,text,WRAP,WRAP);
+            if(column){
+                d.stretch(container,item,WRAP);
+                d.put(item,label,0);d.put(item,number,1);d.put(item,unit,0);
+            }else{
+                d.put(container,item,2);d.stretch(item,label,WRAP);
+                d.add(item,number,WRAP,WRAP);d.gap(item,6);d.add(item,unit,WRAP,WRAP);
+            }
+        }
+        void show(boolean known,long amount,boolean speed){
+            unit.setVisibility(known?View.VISIBLE:View.GONE);
+            if(!known){number.setText("—");unit.setText("");return;}
+            String raw=size(amount);int space=raw.indexOf(' ');
+            number.setText(raw.substring(0,space));unit.setText(raw.substring(space+1)+(speed?"/s":""));
+        }
+    }
+    private LinearLayout traffic(){
+        LinearLayout graph=d.panel(),title=d.row();d.pad(graph,14,4,14,12);
+        TextView label=d.label("实时流量",16,d.ink,true);label.setMaxLines(2);
+        d.stretch(title,label,WRAP);
+        TextView stats=d.label("流量统计",14,d.accent,true);
+        d.add(title,d.click(stats,a.dialogs::usage,"流量统计"),WRAP,WRAP);d.put(graph,title,0);
+        boolean columns=scale<=1.3f||large&&!a.split;
+        LinearLayout metrics=d.box(columns);d.put(graph,metrics,2);
+        download=new Value(metrics,"下载","down",d.accent,columns);
+        upload=new Value(metrics,"上传","up",d.pink,columns);
+        total=new Value(metrics,"本次合计","refresh",d.sub,columns);
+        chart=d.col();plot=d.new Plot();d.add(chart,plot,MATCH,a.split?76:60);
+        LinearLayout axis=d.row();d.stretch(axis,d.label("60 秒前",13,d.sub,false),WRAP);
+        d.add(axis,d.label("现在",13,d.sub,false),WRAP,WRAP);d.put(chart,axis,4);
+        d.put(graph,chart,8);
+        waiting=d.body(access.online?"等待首次采样":"连接后显示实时流量",d.muted);d.put(graph,waiting,8);
+        d.space(graph,8);d.divider(graph);
+        LinearLayout totals=d.box(columns);
+        today=d.label("",13,d.sub,true);month=d.label("",13,d.sub,true);
+        if(columns){d.stretch(totals,today,WRAP);d.stretch(totals,month,WRAP);}
+        else{d.put(totals,today,0);d.put(totals,month,6);}
+        d.put(graph,totals,8);
+        return graph;
     }
     void tick(){
-        Tunnel owner=app.service;
-        time.setText(owner!=null&&owner.blocked()?"点此重试或退出保护":owner!=null&&!app.online()?
-            (owner.alwaysOn()?"由系统管理":"点此断开"):app.online()?(large?"连接时长   ":"")+clock((SystemClock.elapsedRealtime()-app.since)/1000):
-            ConnectionView.read(app).scope);
-        value(download,app.rx,true);value(upload,app.tx,true);value(total,app.down+app.up,false);
-        connections.setText(String.valueOf(app.flows.length()));plot.invalidate();
+        String detail=access.online&&app.online()?clock(Math.max(0,SystemClock.elapsedRealtime()-app.since)/1000):
+            access.action==ConnectionView.Action.WAIT||access.action==ConnectionView.Action.ADD||
+                access.action==ConnectionView.Action.START&&scale>1.3f?"":access.button;
+        time.setVisibility(detail.isEmpty()?View.GONE:View.VISIBLE);time.setText(detail);
+        boolean sampled=access.online&&app.online()&&app.sampled();
+        download.show(sampled,app.rx,true);upload.show(sampled,app.tx,true);total.show(sampled,app.down+app.up,false);
+        waiting.setVisibility(sampled?View.GONE:View.VISIBLE);chart.setVisibility(sampled?View.VISIBLE:View.GONE);
+        if(sampled)plot.invalidate();
+        String count=sampled?String.valueOf(app.flows.length()):"—";
+        if(!count.contentEquals(connections.getText())){
+            connections.setText(count);
+            flows.setContentDescription("活动连接 · "+(sampled?count+" 个":"暂未获取"));
+        }
+        Usage ledger=app.usage;
+        long[] sums=ledger==null||ledger.unreadable()?null:ledger.totals(LocalDate.now());
+        today.setText("今日   "+(sums==null?"未知":size(sums[0])));
+        month.setText("本月   "+(sums==null?"未知":size(sums[1])));
     }
 }

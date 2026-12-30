@@ -95,6 +95,20 @@ internal sealed class UsageLedger
         return (label+" · "+Tag(scope),process);
     }
 
+    // Home needs two counters, not a copy of every adapter and application.
+    internal (long Today,long Month) Summary(DateTimeOffset now)
+    {
+        string key=Date(now),prefix=key[..6];
+        lock(sync)
+        {
+            long today=book.Days.GetValueOrDefault(key)?.Total.Sum??0;
+            long month=0;
+            foreach(var (day,usage) in book.Days)
+                if(day.StartsWith(prefix,StringComparison.Ordinal))month+=usage.Total.Sum;
+            return (today,month);
+        }
+    }
+
     public UsagePeriod Read(DateTimeOffset now,bool month)
     {
         var key=Date(now);

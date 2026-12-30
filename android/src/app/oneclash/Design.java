@@ -210,7 +210,8 @@ final class Design {
     class Banner extends View {
         final Paint paint=new Paint(Paint.FILTER_BITMAP_FLAG|Paint.ANTI_ALIAS_FLAG);
         final Drawable note=drawing("note",23),spark=drawing("spark",15);
-        Banner(){super(c);}
+        final int artWidth;
+        Banner(int area){super(c);artWidth=dp(area);setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);}
         protected void onDraw(Canvas canvas){
             int w=getWidth(),h=getHeight();
             int left=color(0xdff9f4,0x123c40),right=color(0xbdeeea,0x19555b);
@@ -219,14 +220,21 @@ final class Design {
             paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(Math.max(1,density*.8f));paint.setColor(dark?0x25ffffff:0xb0ffffff);
             for(int i=0;i<9;i++){float r=w*(.18f+i*.11f);canvas.drawOval(w*.75f-r,h*.84f-r*.56f,w*.75f+r,h*.84f+r*.56f,paint);}
             paint.setStyle(Paint.Style.FILL);paint.setAlpha(255);
+            if(artWidth<=0)return;
             Bitmap art=c.art;
-            float height=Math.min(h*1.16f,w*.60f),width=height*art.getWidth()/art.getHeight();
-            float x=w*.79f-width*.604f,y=Math.max(dp(9),h-height);
+            float height=Math.min(h*1.08f,artWidth*1.12f),width=height*art.getWidth()/art.getHeight();
+            float x=w-artWidth*.48f-width*.59f,y=Math.max(dp(5),h-height);
+            int clip=canvas.saveLayer(w-artWidth,0,w,h,null);
+            canvas.clipRect(w-artWidth,0,w,h);
+            paint.setAlpha(dark?200:255);
             canvas.drawBitmap(art,null,new RectF(x,y,x+width,y+height),paint);
-            paint.setShader(new LinearGradient(0,0,w*.67f,0,new int[]{left,left,(left&0xffffff)},new float[]{0,.42f,1},Shader.TileMode.CLAMP));
-            canvas.drawRect(0,0,w*.67f,h,paint);paint.setShader(null);
-            if(w>=dp(530)){
-                int saved=canvas.save();canvas.translate(w*.46f,h*.14f);
+            paint.setAlpha(255);
+            paint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));
+            paint.setShader(new LinearGradient(w-artWidth,0,w-artWidth*.75f,0,Color.TRANSPARENT,Color.WHITE,Shader.TileMode.CLAMP));
+            canvas.drawRect(w-artWidth,0,w,h,paint);paint.setShader(null);paint.setXfermode(null);
+            canvas.restoreToCount(clip);
+            if(w-artWidth>=dp(370)){
+                int saved=canvas.save();canvas.translate(w-artWidth-dp(36),h*.14f);
                 canvas.rotate(-12);note.draw(canvas);canvas.translate(-dp(23),dp(26));spark.draw(canvas);
                 canvas.restoreToCount(saved);
             }
@@ -247,15 +255,16 @@ final class Design {
                 int tint=j==0?downLine:upLine;
                 if(samples.isEmpty())return;
                 p.setPathEffect(j==1?new DashPathEffect(new float[]{dp(6),dp(4)},0):null);
-                Path path=new Path();float last=h;path.moveTo(0,h);
-                for(int i=0;i<60;i++){
-                    int k=i+samples.size()-60;
-                    float y=k<0?h:(float)(h-(h*.91*samples.get(k)[j]/max));
-                    float at=w*(i+1)/60f,mid=at-w/120f;
-                    path.cubicTo(mid,last,mid,y,at,y);last=y;
+                Path path=new Path();float last=h,first=0;
+                for(int k=0;k<samples.size();k++){
+                    float y=(float)(h-(h*.91*samples.get(k)[j]/max));
+                    float at=w*(61-samples.size()+k)/60f,mid=at-w/120f;
+                    if(k==0){first=at;path.moveTo(at,y);}
+                    else path.cubicTo(mid,last,mid,y,at,y);
+                    last=y;
                 }
                 p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(2));p.setColor(tint);x.drawPath(path,p);
-                p.setPathEffect(null);path.lineTo(w,h);path.lineTo(0,h);path.close();p.setStyle(Paint.Style.FILL);
+                p.setPathEffect(null);path.lineTo(w,h);path.lineTo(first,h);path.close();p.setStyle(Paint.Style.FILL);
                 p.setShader(new LinearGradient(0,0,0,h,tint&0x2fffffff,tint&0x0affffff,Shader.TileMode.CLAMP));
                 x.drawPath(path,p);p.setShader(null);
             }

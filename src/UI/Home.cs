@@ -1,3 +1,4 @@
+using System.Windows.Automation;
 using static OneClash.UI.Ui;
 
 namespace OneClash.UI;
@@ -12,13 +13,6 @@ internal sealed partial class MainShell
         return new Viewbox{Width=size,Height=size,Child=power};
     }
 
-    static FrameworkElement NodeSymbol(string? name)
-    {
-        var shell=Box(Icon(name=="DIRECT"?"arrow":"nodes",18,"Accent").At(Horizontal.Center),"Card",16,border:"Line");
-        shell.Width=shell.Height=31;
-        return shell;
-    }
-
     Grid AccessSwitch(double height=42)
     {
         var access=Segment(Transports.Select(o=>(o.Key==Transport.Local?"本地端口":o.Label,o.Key)),C.Prefs.Transport,SelectTransport,height);
@@ -28,147 +22,136 @@ internal sealed partial class MainShell
 
     FrameworkElement HomeView()
     {
-        var prefs=C.Prefs;
-        var accessView=AccessView.Read(C);
-        bool connected=accessView.Mark==LinkState.Online,configured=C.Active!=null;
-        var status=T(accessView.Title,24,"Title",true);
+        var view=AccessView.Read(C);
+        bool online=view.Mark==LinkState.Online,configured=C.Active!=null;
+        bool hasArt=C.State.ShowIllustration;
+        var art=new Breeze{Illustration=hasArt,Radius=20};
+        var status=Identify(T(view.Title,28,"Title",true),"home.status");
         status.FontWeight=FontWeights.Bold;
-        var elapsed=T("",13,"HeroSub");
-        var power=PowerCircle(BindPower(accessView),accessView.Action,connected,78);
-        power.IsEnabled=accessView.Power!=PowerAction.Wait;
-        var scope=T(configured?accessView.Scope:C.IdleState,13,"HeroSub");
-        scope.ToolTip=accessView.Scope;
-        bool troubleshoot=configured&&!connected&&!C.Connecting&&!C.Recovering&&
-            prefs.Transport==Transport.Tun&&C.LastTunnelIssue!=null;
-        var detail=troubleshoot
-            ? (FrameworkElement)Btn("网卡未就绪 · 诊断",Diagnostics,"info","link",26,0).At(Horizontal.Left)
-            : elapsed.M(top:4);
-        if(troubleshoot)detail.ToolTip=C.LastTunnelIssue;
-        var text=VStack(status,scope.M(top:3),detail).At(Horizontal.Stretch);
-        var heroHeading=Columns("auto *",power.M(right:18),text).M(left:0);
-        var picked=T("",14.8,"Ink",true);
-        var nodeDetail=T("",12.6,"Muted").M(top:6);
-        var rate=T("",13.7,"Good");
-        var signal=Icon("bars",16,"Good",2).M(right:4);
-        var nodePlace=new Border();
-        var nodeRow=Columns("auto * auto auto",nodePlace.M(right:11),
-            VStack(picked,nodeDetail).At(Horizontal.Stretch),HStack(signal,rate).M(left:8),Icon("chevron",16,"Ink").M(left:11));
-        var choose=Click(nodeRow,GoNodes,"Card",radius:14,height:70,padding:Pad(16),tip:"切换节点");
-        choose.Background=Tint("Card",.955);
-        var add=Btn("添加订阅",()=>ProfileDialog(),"link","primary",45,13);
-        var file=Btn("导入文件",PickLocal,"folder","white",45,13);
-        var actions=Columns("* 10 *",add,null,file);
-        var left=VStack(heroHeading,configured?choose.M(top:25):actions.M(top:22));
-        left.At(Horizontal.Left);
-        var repair=Btn("",()=>RepairChoice(),"info","link",32,0).At(Horizontal.Left);
-        var warning=T("",13,"Bad",true);
-        repair.Content=warning;
-        var hero=new Grid();
-        hero.Children.Add(new Breeze());
-        hero.Children.Add(left);
+        var elapsed=T(configured?"":C.IdleState,14,"HeroSub");
+        var scope=T(view.Scope,14,"HeroSub");
+        var power=PowerCircle(BindPower(view),view.Action,online,74);
+        if(power is Viewbox {Child:Button trigger})
+        {
+            Identify(trigger,"home.power");
+            trigger.IsEnabled=view.Power!=PowerAction.Wait;
+            if(!trigger.IsEnabled)
+            {
+                trigger.ToolTip=view.Busy;
+                AutomationProperties.SetHelpText(trigger,view.Busy);ToolTipService.SetShowOnDisabled(trigger,true);
+            }
+        }
+        var words=VStack(status,scope.M(top:4),elapsed.M(top:3)).At(Horizontal.Stretch);
+        var heading=Columns("auto *",power.M(right:18),words);
+        var picked=T("",16,"Ink",true);
+        var detail=T("",13,"Sub");
+        var delay=T("",14,"Accent",true);
+        var nodeRow=Columns("auto * auto auto",Tile("nodes",size:36,iconSize:21).M(right:12),
+            VStack(detail,picked.M(top:3)).At(Horizontal.Stretch),delay.M(left:8),Icon("chevron",17,"Sub").M(left:10));
+        var choose=Identify(Click(nodeRow,GoNodes,"Card","Line",14,70,Pad(14),"切换节点"),"home.route");
+        var actions=Columns("* 8 * 8 *",Btn("添加订阅",()=>ProfileDialog(),"add","primary",44,6),null,
+            Btn("导入文件",PickLocal,"folder","white",44,6),null,
+            Btn("粘贴配置",()=>ProfileDialog(initial:2),"clipboard","white",44,6));
+        var second=configured?(FrameworkElement)choose:actions;
+        var group=Columns("* 0 *",heading,null,second);
+        group.RowDefinitions.Add(new());group.RowDefinitions.Add(new());
+        group.At(Horizontal.Left);
+        var hero=Identify(new Grid(),"home.hero");
+        hero.Children.Add(art);hero.Children.Add(group);
 
-        var down=T("0",24,"Ink",true);var up=T("0",24,"Ink",true);
-        var downUnit=T("B/s",12.5,"Muted");var upUnit=T("B/s",12.5,"Muted");
-        var total=T("0",24,"Ink",true);var totalUnit=T("B",12.5,"Muted");
-        var summary=T("",12,"Muted");
-        void SetRate(TextBlock value,TextBlock unit,double v,bool rate=true)
+        var issue=T("",14,"Warn",true);
+        var warning=Identify(Click(Columns("auto * auto",Icon("info",19,"Warn").M(right:10),issue,
+            HStack(T("重选节点",14,"Warn",true),Icon("chevron",16,"Warn").M(left:6)).M(left:12)),
+            ()=>RepairChoice(),"Peach",radius:12,height:44,padding:Pad(16)),"home.repair");
+        var issues=VStack(warning.M(top:12));
+        bool troubleshoot=configured&&!online&&view.Power==PowerAction.Start;
+        if(troubleshoot&&C.LastConnectionIssue is {} reason)
         {
-            var parts=Size(v,rate).Split(' ');value.Text=parts[0];unit.Text=parts[1];
+            bool tun=C.Prefs.Transport==Transport.Tun&&C.LastTunnelIssue!=null;
+            var check=Btn(tun?"网卡未就绪 · 诊断":"运行诊断",Diagnostics,"diagnostics","link",36,8);
+            var problem=T(reason,13,"Bad").Tip(reason);
+            issues.Children.Add(Card(Columns("auto * auto",Icon("info",18,"Bad").M(right:8),problem,check.M(left:8)),Pad(12,4),12).M(top:12));
         }
-        var interval=Choice(new (string,int)[]{("最近 60 秒",60),("最近 5 分钟",300),("最近 15 分钟",900)},_interval,
-            n=>{_interval=n;Page(false);},120);
-        interval.Height=30;interval.BorderThickness=new(0);interval.Background=B("Clear");interval.Margin=new(0,0,-9,0);
-        var graphTitle=Columns("* auto auto",Heading("实时流量","wave"),
-            Btn("流量统计",()=>UsageDialog(),style:"link",height:30,inset:6),interval);
-        FrameworkElement Metric(string label,string icon,string color,TextBlock number,TextBlock unit)
-        {
-            var value=new Viewbox{Stretch=Stretch.Uniform,StretchDirection=StretchDirection.DownOnly,
-                HorizontalAlignment=Horizontal.Left,Child=HStack(number,unit.M(5,5))};
-            return VStack(HStack(Icon(icon,16,color).M(right:4),T(label,13.5,color)),value.M(top:3,right:6));
-        }
-        var speed=Columns("* * *",Metric("下载","down","Good",down,downUnit),Metric("上传","up","Up",up,upUnit),
-            Metric("本次总流量","repeat","Sub",total,totalUnit));
-        var plot=new TrafficPlot{History=C.History,Seconds=_interval};
-        var graph=Card(Rows("auto auto *",graphTitle,speed,plot),new Thickness(22,19,22,21),18);
-        var modes=Segment(Modes,prefs.Mode,SelectMode,42);
-        var access=AccessSwitch();
-        var net=IBtn("adjust","网络设置",()=>SettingsTab("网络"),"Muted",27,17).M(right:-3);
-        var update=prefs.Transport==Transport.Tun&&!_preview&&TunService.InspectHost().UpdateAvailable
-            ?Btn("更新服务",UpdateServiceDialog,style:"link",height:27,inset:5):null;
-        var heading=Columns("* auto",Heading("接入方式","plug"),HStack(update,net));
-        var port=Click(Columns("auto * auto",Icon("terminal",16,"Muted").M(right:9),
-            T("127.0.0.1:"+prefs.Port,13,"Sub"),Icon("copy",16,"Muted").M(left:6)),
-            ()=>Copy("http://127.0.0.1:"+prefs.Port,"已复制 HTTP 代理地址"),height:31,padding:Pad(2),tip:"复制 HTTP 代理地址  ·  SOCKS5 也使用此端口");
-        var stack=Rows("auto 1* auto 1.6* auto 1* auto 1.6* auto 0.8* auto",
-            Heading("代理模式","deck"),null,modes,null,heading,null,access,null,Line(),null,port);
-        var options=Card(stack,new Thickness(22,22,22,11),18);
-        var lower=Columns("1.74* 18 1*",graph,null,options);
-        var profile=T("",13.2,"Muted");
-        var openProfile=Click(Columns("auto *",Icon("link",20,"Muted").M(right:9),profile),()=>Go(Section.Profiles),tip:"查看订阅管理");
-        var time=T("",12.8,"Muted");
-        var footer=Columns("* auto auto",openProfile,Click(summary,()=>Go(Section.Flows),padding:Pad(7),tip:"查看活动连接"),time.M(left:12));
-        var area=Rows("* 18 * 47",hero,null,lower,footer.M(3,10,3,0));
-        hero.Children.Add(repair.M(left:24));repair.VerticalAlignment=Vertical.Bottom;
-        var scroller=Scroll(area);
+        var graph=HomeTraffic(online,out var tick);
+        var controls=HomeControls();
+        var lower=Columns("1.5* 16 *",graph,null,controls);
+        lower.RowDefinitions.Add(new());lower.RowDefinitions.Add(new());
+        var title=T(C.Active?.Title??"支持拖入 YAML 配置",14,"Ink",true);
+        var count=T("",13,"Sub");
+        var profile=Identify(Click(Columns("auto auto * auto auto",Sticker("bow",22).M(right:10),
+            T(C.Active==null?"尚未添加订阅":C.Active.Remote?"当前订阅":"当前配置",13,"Sub").M(right:12),
+            title,count.M(left:8),Icon("chevron",16,"Sub").M(left:10)),()=>Go(Section.Profiles),
+            height:40,padding:Pad(6),tip:"查看订阅管理"),"home.profile");
+        if(configured)profile.Tip("查看订阅管理 · "+title.Text);
+        var summary=T("",15,"Ink",true);
+        var flows=Identify(Click(HStack(Icon("connections",19,"Sub"),T("活动连接",14,"Ink").M(left:8),summary.M(left:8),
+            Icon("chevron",16,"Sub").M(left:8)),()=>Go(Section.Flows),height:40,padding:Pad(8),tip:"查看活动连接"),"home.flows");
+        var diagnostics=Identify(Btn("运行诊断",Diagnostics,"diagnostics","link",40,6),"home.diagnostics");
+        var footer=Card(Columns("* auto auto auto",profile,flows.M(left:16),Line(true).M(12,10,12,10),diagnostics),Pad(12,6));
+        var body=Rows("auto auto * auto",hero,issues,lower,footer);
+        var scroller=Scroll(body);
         void Fit()
         {
-            var height=scroller.ViewportHeight;
-            if(height<=1 || double.IsInfinity(height))return;
-            bool compact=height<560;
-            double w=scroller.ViewportWidth;
-            double h=Math.Max(height,486);
-            area.Height=h;
-            double top=Math.Clamp((h-(compact?52:66))*.496,193,392);
-            area.RowDefinitions[0].Height=new(top);
-            area.RowDefinitions[1].Height=new(compact?13:18);
-            area.RowDefinitions[3].Height=new(compact?39:48);
-            lower.ColumnDefinitions[1].Width=new(compact?13:18);
-            var narrow=w<785;
-            left.Margin=new Thickness(narrow?21:34,0,0,0);
-            left.Width=Math.Clamp(w*.401,288,420);
-            power.Width=power.Height=compact?73:86;
-            choose.Height=compact?60:70;choose.Margin=new(0,compact?14:25,0,0);
-            speed.Margin=new(0,compact?7:19,0,compact?7:18);
-            graph.Padding=compact?new(17,13,17,14):new(22,18,22,21);
-            down.FontSize=up.FontSize=total.FontSize=narrow?21:24;
-            options.Padding=compact||narrow?new(16,17,16,6):new(22,22,22,10);
-            modes.Height=access.Height=compact?36:42;
-            summary.Visibility=connected&&w>=793?Visibility.Visible:Visibility.Collapsed;
+            double w=scroller.ViewportWidth,h=scroller.ViewportHeight;
+            if(w<=1||h<=1||!double.IsFinite(w+h))return;
+            bool compact=h<590,side=w>=SplitWidth,illustrated=hasArt&&w>=696;
+            bool inline=!illustrated&&w>=696;
+            double gap=compact?10:16;
+            double heroHeight=illustrated?(compact?190:Math.Clamp(h*.34,220,236)):inline?128:184;
+            hero.Height=heroHeight;
+            double inset=compact?20:24;
+            group.Margin=new(inset,0,0,0);
+            group.Width=inline?w-2*inset:illustrated?
+                Math.Min(480,w-Breeze.ArtWidth(w,heroHeight)-inset-4):Math.Max(0,w-2*inset);
+            group.ColumnDefinitions[1].Width=new(inline?gap:0);
+            group.RowDefinitions[0].Height=GridLength.Auto;
+            group.RowDefinitions[1].Height=inline?new(0):GridLength.Auto;
+            Grid.SetColumn(second,inline?2:0);Grid.SetRow(second,inline?0:1);
+            Grid.SetColumnSpan(heading,inline?1:3);Grid.SetColumnSpan(second,inline?1:3);
+            second.Margin=new(0,inline?0:illustrated&&!compact?18:10,0,0);
+            second.VerticalAlignment=Vertical.Center;
+            status.FontSize=group.Width<(inline?700:332)?24:28;
+            lower.Margin=new(0,gap,0,gap);
+            lower.ColumnDefinitions[1].Width=new(side?16:0);
+            lower.ColumnDefinitions[0].MinWidth=side?420:0;
+            lower.ColumnDefinitions[2].MinWidth=side?300:0;
+            lower.RowDefinitions[0].Height=side?new(1,GridUnitType.Star):GridLength.Auto;
+            lower.RowDefinitions[1].Height=side?new(0):new(1,GridUnitType.Star);
+            Grid.SetColumn(controls,side?2:0);Grid.SetColumnSpan(controls,side?1:3);
+            Grid.SetColumnSpan(graph,side?1:3);Grid.SetRow(graph,side?0:1);
+            graph.Margin=new(0,side?0:gap,0,0);
+            controls.Padding=compact?new(16,6,16,4):new(18,12,18,8);
+            controls.MinHeight=compact?240:264;
+            graph.MinHeight=online?compact?234:254:194;
+            footer.Padding=Pad(12,compact?1:6);
+            count.Visibility=w>=720?Visibility.Visible:Visibility.Collapsed;
+            body.MinHeight=online?h:Math.Min(h,heroHeight+392);
+            body.VerticalAlignment=Vertical.Top;
         }
         scroller.SizeChanged+=(_,_)=>Fit();
-        scroller.ScrollChanged+=(_,e)=>{if(e.ViewportHeightChange!=0||e.ViewportWidthChange!=0)Fit();};
-        string? lastNode=null;
+        scroller.ScrollChanged+=(_,args)=>{if(args.ViewportHeightChange!=0||args.ViewportWidthChange!=0)Fit();};
         _tick=()=>
         {
-            elapsed.Text=connected&&C.StartedAt is {} t?"连接时长    "+Duration(DateTimeOffset.Now-t):
-                !configured?accessView.Scope:C.Testing?"离线测速中":accessView.Action;
-            var route=Route();
-            var name=route.Leaf;
-            if(lastNode!=name||nodePlace.Child==null)
+            if(configured)elapsed.Text=online&&C.StartedAt is {} t?
+                "已连接   "+Duration(DateTimeOffset.Now-t):view.Action;
+            if(configured)
             {
-                nodePlace.Child=NodeSymbol(name);lastNode=name;
+                var route=Route();
+                picked.Text=route.Choice;
+                detail.Text=route.Label;
+                choose.Tip(route.Label+" · "+route.Choice+" · 查看节点");
+                issue.Text=route.Warning(online);
+                warning.Visibility=route.Affected.Count>0?Visibility.Visible:Visibility.Collapsed;
+                if(route.Affected.Count>0)warning.Tip(issue.Text+" · 重选节点");
+                var ms=route.Leaf==null?null:C.Delay(route.Leaf);
+                delay.Text=ms.HasValue?Ping(ms):"";
+                delay.Foreground=B(PingColor(ms));
+                count.Text=C.Catalog.Count>0?C.Catalog.Count+" 个节点":"";
             }
-            picked.Text=route.Choice;
-            picked.ToolTip=picked.Text;
-            nodeDetail.Text=route.Label;
-            warning.Text=route.Warning(connected)+"  ·  重选节点";
-            repair.Visibility=route.Affected.Count>0?Visibility.Visible:Visibility.Collapsed;
-            System.Windows.Automation.AutomationProperties.SetName(repair,warning.Text);
-            var delay=name==null?null:C.Delay(name);
-            rate.Text=delay.HasValue?Ping(delay):"";
-            rate.Foreground=B(PingColor(delay));
-            signal.Visibility=delay>0?Visibility.Visible:Visibility.Collapsed;
-            var latest=C.History.LastOrDefault();
-            SetRate(down,downUnit,latest?.Down??0);SetRate(up,upUnit,latest?.Up??0);
-            SetRate(total,totalUnit,(double)C.Traffic.Down+C.Traffic.Up,false);
-            summary.Text=connected?C.Traffic.Count+" 个连接":"";
-            if(C.Active is {} selected)
-            {
-                profile.Text=(selected.Remote?"当前订阅":"当前配置")+"   "+selected.Title+"   ·   "+C.Catalog.Count+" 个节点";
-                time.Text=(selected.Remote?"上次更新   ":"上次保存   ")+selected.Updated.ToLocalTime().ToString(selected.Updated.LocalDateTime.Date==DateTime.Today?"HH:mm":"MM-dd HH:mm");
-            }
-            else {profile.Text="尚未添加订阅";time.Text="支持拖入 YAML 配置";}
-            plot.InvalidateVisual();
+            else warning.Visibility=Visibility.Collapsed;
+            summary.Text=online&&C.History.Count>0?C.Traffic.Count.ToString():"—";
+            AutomationProperties.SetName(flows,"活动连接 · "+(summary.Text=="—"?"暂未获取":summary.Text+" 个"));
+            tick();
         };
         return scroller;
     }

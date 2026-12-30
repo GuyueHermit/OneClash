@@ -36,11 +36,18 @@ internal static partial class Program
             Expect(copy.All(fg=>surfaces.All(bg=>Ratio(fg,bg)>=4.5))&&
                 new[]{"Solid","SolidEnd","Power"}.All(bg=>Ratio("OnSolid",bg)>=4.5),
                 $"P1 {theme} normal text and both ends of primary gradients have contrast >= 4.5");
+            string[] washes=Ui.Dark?["#163A40","#203238","#183338","#123C40","#18363D"]:
+                ["#E3FAF6","#FBFCF9","#F5FFFC","#DFF9F4"];
+            Expect(washes.All(bg=>Ratio("Title",bg)>=4.5&&Ratio("HeroSub",bg)>=4.5)&&Ratio("Warn","Peach")>=4.5,
+                $"P1 {theme} text over both native hero gradients and repair card");
             Expect(new[]{"DownLine","UpLine"}.All(key=>Ratio(key,"Card")>=3)&&
                 new[]{"Focus","Border","Switch"}.All(key=>surfaces.All(bg=>Ratio(key,bg)>=3)),
                 $"P1 {theme} graph, keyboard focus and essential edges have contrast >= 3");
         }
         Ui.Palette(Appearance.Light);
+        Expect(Enumerable.Range(872,700).All(w=>w-MainShell.SidebarWidth(w)-48>=MainShell.SplitWidth)&&
+            new[]{981,982,983,1140,1440}.All(w=>MainShell.SidebarWidth(w)==184),
+            "P1 width transitions retain chart and control columns, including 981 through 983");
         Expect(Ui.Size(0)=="0 B"&&Ui.Size(1048576,true)=="1.00 MiB/s"&&Ui.Size(999*1024,true)=="999 KiB/s"&&
             Ui.Size(10*1024,true)=="10.0 KiB/s"&&Ui.Size(9.99*1024,true)=="9.99 KiB/s",
             "A10 natural zero and fixed-precision IEC rate boundaries");

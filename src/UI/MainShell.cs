@@ -41,8 +41,8 @@ internal sealed partial class MainShell : Window
     TextBlock? _kernelState;
     readonly Dictionary<Section,double> _offsets=[];
     internal static readonly (Section Key,string Label,string Icon)[] Areas=[
-        (Section.Home,"概览","house"),(Section.Nodes,"代理节点","nodes"),(Section.Profiles,"订阅管理","link"),
-        (Section.Flows,"连接","connections"),(Section.Rules,"规则","list"),(Section.Logs,"日志","prompt"),(Section.Settings,"设置","adjust")
+        (Section.Home,"概览","house"),(Section.Nodes,"节点","nodes"),(Section.Profiles,"订阅","link"),
+        (Section.Flows,"活动连接","connections"),(Section.Rules,"规则","list"),(Section.Logs,"日志","prompt"),(Section.Settings,"设置","adjust")
     ];
     static readonly string[] NavArt=["headset","globe","bow","mic","score","journal","mixer"];
     static readonly (string Label,Routing Key)[] Modes=[("规则",Routing.Rule),("全局",Routing.Global),("直连",Routing.Direct)];
@@ -88,7 +88,8 @@ internal sealed partial class MainShell : Window
         LostKeyboardFocus+=(_,_)=>_composing=false;
         if(preview){_ready=true;return;}
         SourceInitialized+=(_,_)=>{UpdateNativeTitle();};
-        StateChanged+=(_,_)=>{AdjustBounds();Header();};
+        StateChanged+=(_,_)=>{AdjustBounds();AdjustSidebar();Header();ReadTick();};
+        IsVisibleChanged+=(_,_)=>ReadTick();
         SizeChanged+=(_,_)=>{AdjustSidebar();};
         Closing+=BeforeClose;
         PreviewKeyDown+=Keys;
@@ -170,7 +171,10 @@ internal sealed partial class MainShell : Window
         _=C.Maintenance();
     }
 
-    void ReadTick()=>_tick?.Invoke();
+    void ReadTick()
+    {
+        if(_preview||IsVisible&&WindowState!=WindowState.Minimized)_tick?.Invoke();
+    }
     void AfterRelease()
     {
         if(!_redrawAfterInput)return;
@@ -202,19 +206,27 @@ internal sealed partial class MainShell : Window
         _side=new Border{Background=B("Side"),BorderThickness=new(0,0,1,0),BorderBrush=B("Line"),Width=186};
         _body=new Border {Padding=new(29,0,29,26)};
         _header=new Border{Padding=new(30,0,18,0)};
-        var right=Rows("71 *",_header,_body);
+        var right=Rows("64 *",_header,_body);
         var layout=Columns("auto *",_side,right);
         _shell.Children.Add(layout);
         AdjustBounds();AdjustSidebar();UpdateNativeTitle();
         Sidebar(); Header(); Page(false);
     }
     void AdjustBounds()=>Root.Margin=WindowState==WindowState.Maximized?new Thickness(SystemParameters.WindowResizeBorderThickness.Left+4):new Thickness(0);
+    internal const double SplitWidth=420+16+300;
+    internal static double SidebarWidth(double width)=>(width-48-SplitWidth) switch
+    {
+        >=184=>184,>=144=>144,_=>88
+    };
     internal void AdjustSidebar(double? simulatedWidth=null)
     {
-        bool compact=(simulatedWidth??ActualWidth) is >0 and <982;
-        _side.Width=compact?167:202;
-        _body.Padding=compact?new(19,0,19,16):new(27,0,27,21);
-        _header.Padding=compact?new(19,0,12,0):new(27,0,18,0);
+        double available=simulatedWidth??(ActualWidth>0?ActualWidth:Width)-Root.Margin.Left-Root.Margin.Right;
+        double side=SidebarWidth(available);
+        bool changed=_side.Width!=side;
+        _side.Width=side;
+        _body.Padding=new(24,0,24,16);
+        _header.Padding=new(24,0,16,0);
+        if(changed&&_side.Child!=null)Sidebar();
     }
     void DragArea(FrameworkElement element)
     {
@@ -236,20 +248,26 @@ internal sealed partial class MainShell : Window
     void Maximize()=>WindowState=WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized;
     void Sidebar()
     {
+        bool rail=_side.Width<120,compact=_side.Width<160;
         var mark=ConnectionMark(34);
-        var brand=T("OneClash",21.8,"Ink",true);
+        var brand=T("OneClash",compact?17:21,"Ink",true);
         brand.FontWeight=FontWeights.Bold;
-        var heading=Box(HStack(mark.M(right:10),brand).At(Horizontal.Center),"Clear",0);
+        var heading=Box(HStack(mark.M(right:rail?0:compact?5:9),rail?null:brand).At(Horizontal.Center),"Clear",0);
+        heading.ToolTip="OneClash";
         DragArea(heading);
         var items=new StackPanel();
         Button Nav((Section Key,string Label,string Icon) item)
         {
             bool active=_current==item.Key;
             string fg=active?"Accent":"Sub";
-            var row=HStack(Sticker(NavArt[(int)item.Key],24).M(right:12),T(item.Label,15.2,fg,active)).M(left:15);
-            var btn=Click(active?Painted(row,"nav"):row,()=>Go(item.Key),radius:13,height:47).M(0,0,0,6);
-            System.Windows.Automation.AutomationProperties.SetName(btn,item.Key switch{Section.Nodes=>"节点",Section.Profiles=>"订阅",_=>item.Label});
-            if(NavigationHint(item.Key) is {Length:>0} hint)btn.ToolTip=item.Label+"   "+hint;
+            var icon=Sticker(NavArt[(int)item.Key],rail?22:24);
+            var label=T(item.Label,rail?13:15,fg,active);
+            var row=rail?VStack(icon.At(Horizontal.Center),label.At(Horizontal.Center).M(top:2)).At(Horizontal.Center):
+                HStack(icon.M(right:12),label).M(left:compact?12:16);
+            var btn=Identify(Click(active?Painted(row,"nav"):row,()=>Go(item.Key),radius:12,height:rail?54:48),
+                "page."+item.Key,item.Label).M(0,0,0,4);
+            System.Windows.Automation.AutomationProperties.SetItemStatus(btn,active?"已选中":"");
+            btn.ToolTip=item.Label+(NavigationHint(item.Key) is {Length:>0} hint?"   "+hint:"");
             return btn;
         }
         foreach(var item in Areas[..^1])
@@ -257,15 +275,17 @@ internal sealed partial class MainShell : Window
             items.Children.Add(Nav(item));
         }
         _kernelState=T("Mihomo "+(C.Connected?"运行中":C.Probing?"测速中":"待机"),13.1,"Muted");
-        var footer=Click(HStack(Dot(C.Connected?"Track":C.Probing?"Accent":"Switch",7).M(right:9),_kernelState),
-            ()=>SettingsTab("关于"),height:40,padding:Pad(12),tip:(C.Runtime is TunSession?ProductInfo.CoreVersion:C.Package.Version)+" · 版本与更新");
+        var footer=Click(rail?Icon("info",20,"Sub").At(Horizontal.Center):
+            HStack(Dot(C.Connected?"Track":C.Probing?"Accent":"Switch",7).M(right:8),_kernelState),
+            ()=>SettingsTab("关于"),height:40,padding:Pad(compact?4:10),tip:(C.Runtime is TunSession?ProductInfo.CoreVersion:C.Package.Version)+" · 版本与更新");
         var lower=VStack(Nav(Areas[^1]),Line().M(0,1,0,9),footer).M(0,0,0,13);
-        _side.Child=Rows("96 * auto",heading,items.M(top:10),lower).M(16,0,16);
+        double edge=rail?8:compact?8:12;
+        _side.Child=Rows(rail?"64 * auto":"80 * auto",heading,Scroll(items.M(top:4)),lower).M(edge,0,edge);
     }
 
     void Header()
     {
-        var h=T(Areas[(int)_current].Label,20,"Ink",true);
+        var h=T(Areas[(int)_current].Label,22,"Ink",true);
         h.FontWeight=FontWeights.Bold;
         var title=Box(HStack(Painted(h,"marker"),Sticker("spark",17).M(8,0,0,5)),"Clear",0); DragArea(title);
         var quick=IBtn("search","快捷操作",CommandPalette,iconSize:20);

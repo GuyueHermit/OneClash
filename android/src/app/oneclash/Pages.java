@@ -212,6 +212,8 @@ final class Pages {
         String[] themes={"system","light","dark"};
         d.put(prefs,d.segment(new String[]{"跟随系统","浅色","深色"},Arrays.asList(themes).indexOf(s.theme),
             i->a.setPrefs(themes[i],s.test)),13);
+        d.put(prefs,d.action("显示首页插画","立即生效，紧凑屏和大字时自动收起",s.illustration?"已开启":"已关闭",
+            ()->app.task("正在保存外观",()->app.illustrate(!s.illustration),"")),8);
         d.put(root,prefs,0);
         LinearLayout network=d.panel();d.pad(network,16,4,16,4);
         d.put(network,d.action("网络协议","根据网络使用 IPv4 或 IPv6，保留所选节点","自动",null,"network"),0);

@@ -144,6 +144,13 @@ internal static partial class Program
             var picked=Buttons().Select(AutomationProperties.GetName).Where(n=>options.Any(o=>n==o+"，已选中")).ToArray();
             Expect(picked.SequenceEqual([label+"，已选中"])&&fake.Read()==original&&!client.Connected,"exclusive transport selected offline: "+value);
         }
+        Expect(client.State.ShowIllustration,"P1 older state defaults to showing the illustration");
+        await client.Display(illustration:false);
+        s.Go(Section.Home);Layout();
+        Expect(!vault.Load().ShowIllustration&&Children<Breeze>(visual).Any(t=>Visible(t)&&!t.Illustration)&&
+            LiveArt(LinkState.Idle)&&fake.Read()==original,"P1 disabling hero keeps the brand and does not touch networking");
+        await client.Display(illustration:true);
+        s.Go(Section.Home);Layout();
         await SetTransport("系统代理",Transport.SystemProxy);
         await SetTransport("虚拟网卡",Transport.Tun);
         await SetTransport("本地端口",Transport.Local);

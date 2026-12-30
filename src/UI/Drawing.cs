@@ -6,6 +6,8 @@ namespace OneClash.UI;
 internal sealed class Breeze : FrameworkElement
 {
     public bool Mini { get; init; }
+    public bool Illustration {get;init;}=true;
+    public static double ArtWidth(double width,double height)=>Math.Min(width*.5,height*2.1);
     public double Radius { get; init; }=18;
     public Breeze()
     {
@@ -30,12 +32,13 @@ internal sealed class Breeze : FrameworkElement
         {
             d.DrawEllipse(null,wave,new(w*.74,h*.84),w*(.08+i*.082),h*(.127+i*.1));
         }
-        if(!Mini&&h>215)
+        if(!Mini&&(!Illustration||w<696)){d.Pop();return;}
+        if(!Mini&&h>215&&w>=950)
         {
-            d.PushTransform(new TranslateTransform(w*.46,h*.15));
+            d.PushTransform(new TranslateTransform(w-ArtWidth(w,h)-28,h*.14));
             d.PushTransform(new RotateTransform(-12));
             d.PushOpacity(.82);d.DrawDrawing(Stamp("note"));d.Pop();d.Pop();d.Pop();
-            d.PushTransform(new TranslateTransform(w*.435,h*.26));
+            d.PushTransform(new TranslateTransform(w-ArtWidth(w,h)-45,h*.25));
             d.PushTransform(new ScaleTransform(.59,.59));d.DrawDrawing(Stamp("spark"));d.Pop();d.Pop();
         }
         var art=Bitmap(Mini?"mascot.png":"breeze.png");
@@ -46,12 +49,13 @@ internal sealed class Breeze : FrameworkElement
         }
         else
         {
-            double width=Math.Min(w*.68,h*2.23), height=width*art.PixelHeight/art.PixelWidth;
-            double left=w-width*.945,top=Math.Max(h*.046,h-height*.865);
+            double width=ArtWidth(w,h), height=width*art.PixelHeight/art.PixelWidth;
+            double left=w-width,top=Math.Max(5,h-height*.9);
             var fade=new LinearGradientBrush(Colors.Transparent,Colors.White,0d);
             fade.GradientStops.Add(new(Colors.White,.18));
             d.PushOpacityMask(fade);
-            d.DrawImage(art,new(left,top,width,height));d.Pop();
+            d.PushOpacity(Dark?.8:1);
+            d.DrawImage(art,new(left,top,width,height));d.Pop();d.Pop();
         }
         d.Pop();
         d.DrawGeometry(null,new Pen(B("Edge"),1),clip);
@@ -79,7 +83,7 @@ internal sealed class TrafficPlot : FrameworkElement
         if(x1<=x0||y1<=y0)return;
         d.DrawRectangle(Brushes.Transparent,null,new(0,0,ActualWidth,ActualHeight));
         var line=new Pen(B("Edge"),1){DashStyle=new DashStyle([4,4],0)};
-        FormattedText LabelText(string s,string color="Hint",double size=11.5)=>new(s,CultureInfo.CurrentCulture,FlowDirection.LeftToRight,
+        FormattedText LabelText(string s,string color="Hint",double size=13)=>new(s,CultureInfo.CurrentCulture,FlowDirection.LeftToRight,
             new Typeface(Ui.Font,FontStyles.Normal,FontWeights.Normal,FontStretches.Normal),size,B(color),VisualTreeHelper.GetDpi(this).PixelsPerDip);
         int divisions=y1-y0<90?2:3;
         for(int i=0;i<=divisions;i++)
@@ -87,8 +91,8 @@ internal sealed class TrafficPlot : FrameworkElement
             double y=y1-(y1-y0)*i/divisions;
             d.DrawLine(line,new(x0,y),new(x1,y));
         }
-        var past=LabelText(Seconds==60?"60 秒前":(Seconds/60)+" 分钟前","Muted",12.5);
-        var nowLabel=LabelText("现在","Muted",12.5);
+        var past=LabelText(Seconds==60?"60 秒前":(Seconds/60)+" 分钟前","Muted",13);
+        var nowLabel=LabelText("现在","Muted",13);
         d.DrawText(past,new(x0,y1+9));d.DrawText(nowLabel,new(x1-nowLabel.Width,y1+9));
         if(data.Length==0)return;
         double XP(Sample s)=>x1-(now-s.When).TotalSeconds/Seconds*(x1-x0);
