@@ -58,15 +58,16 @@ final class Design {
                 }
             }
         });
-        v.setOnFocusChangeListener((control,active)->{
-            if(active&&!control.isInTouchMode())control.setForeground(shape(Color.TRANSPARENT,10,focus));
-            else control.setForeground(null);
-        });
+        v.setOnFocusChangeListener((control,active)->keyboardFocus(control,active&&!control.isInTouchMode()));
         if(label!=null)v.setContentDescription(label);
         v.setOnClickListener(x->r.run());return v;
     }
+    void keyboardFocus(View control,boolean active){
+        control.setForeground(active?shape(Color.TRANSPARENT,10,focus):null);
+    }
     void available(View v,boolean enabled,String reason){
-        if(v.isEnabled()==enabled)return;
+        if(v.isEnabled()==enabled&&(enabled||TextUtils.equals(reason,
+            Build.VERSION.SDK_INT>=30?v.getStateDescription():v.getTooltipText())))return;
         v.setEnabled(enabled);
         if(Build.VERSION.SDK_INT>=30)v.setStateDescription(enabled?null:reason);
         else v.setTooltipText(enabled?null:reason);

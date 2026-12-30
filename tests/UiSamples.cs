@@ -284,6 +284,10 @@ internal static partial class Program
             typeof(Client).GetProperty(nameof(Client.Tested))!.SetValue(delayed.C,3);
             delayed.Go(Section.Nodes);Capture(delayed,"testing",890,605);
             field.SetValue(delayed.C,null);
+            Save(ControlSamples(),"controls",1.5);
+            Ui.Palette(Appearance.Dark);
+            Save(ControlSamples(),"controls-dark",1.5);
+            Ui.Palette(Appearance.Light);
             var cards=Scene();
             typeof(Client).GetProperty(nameof(Client.State))!.SetValue(cards.C,cards.C.State with{NodeCards=true});
             cards.Go(Section.Nodes);Capture(cards,"cards");

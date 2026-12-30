@@ -4,7 +4,7 @@ import android.graphics.*;
 import android.graphics.drawable.Drawable;
 
 // Small asymmetries are expressed in dp, independent of the button's aspect
-// ratio. RippleDrawable still handles pressed, focused and disabled states.
+// ratio. RippleDrawable handles touch feedback and forwards enabled state.
 final class InkPaper extends Drawable {
     static final int PRIMARY=1, PAPER=2, TINT=3, TAB=4, NAV=5, POWER=6, MARK=7;
     final int style;
@@ -12,11 +12,22 @@ final class InkPaper extends Drawable {
     private final Paint ink=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path=new Path();
     private int alpha=255;
+    private boolean disabled;
+    private static final DashPathEffect DASH=new DashPathEffect(new float[]{4,3},0);
     private Shader wash;
 
     InkPaper(Design design,int kind){
         d=design;style=kind;
         ink.setStrokeJoin(Paint.Join.ROUND);ink.setStrokeCap(Paint.Cap.ROUND);
+    }
+    @Override public boolean isStateful(){
+        return style==PRIMARY||style==PAPER||style==TINT||style==POWER;
+    }
+    @Override protected boolean onStateChange(int[] states){
+        boolean next=true;
+        for(int state:states)if(state==android.R.attr.state_enabled){next=false;break;}
+        if(next==disabled)return false;
+        disabled=next;invalidateSelf();return true;
     }
     public void setAlpha(int value){alpha=value;invalidateSelf();}
     public void setColorFilter(ColorFilter value){ink.setColorFilter(value);invalidateSelf();}
@@ -49,6 +60,11 @@ final class InkPaper extends Drawable {
     private void power(Canvas c,float s){
         float r=s*.5f;
         brush(d.card,0);c.drawCircle(r,r,s*.448f,ink);
+        if(disabled){
+            brush(d.muted,0);c.drawCircle(r,r,s*.39f,ink);
+            brush(d.muted,1.2f);ink.setPathEffect(DASH);c.drawCircle(r,r,s*.449f,ink);ink.setPathEffect(null);
+            return;
+        }
         brush(d.color(0x61bdaf,0x72dcd0),1.2f);c.drawCircle(r,r,s*.449f,ink);
         brush(d.solid,0);ink.setShader(wash);c.drawCircle(r,r,s*.39f,ink);ink.setShader(null);
         brush(d.color(0x15736e,0x8ce6da),1.4f);c.drawCircle(r,r,s*.39f,ink);
@@ -69,6 +85,11 @@ final class InkPaper extends Drawable {
         path.cubicTo(w*.62f,y-.7f,w*.34f,y+1,l+r,y);
         path.quadTo(l-.5f,y+.4f,l,y-r);path.lineTo(l+.2f,t+r-.5f);
         path.quadTo(l-.4f,t+.4f,l+r,t+.45f);path.close();
+        if(disabled&&!nav&&!tab){
+            brush(primary?d.muted:d.well,0);c.drawPath(path,ink);
+            brush(d.muted,1.2f);ink.setPathEffect(DASH);c.drawPath(path,ink);ink.setPathEffect(null);
+            return;
+        }
         int edge=primary?d.solidEnd:nav||tab?d.color(0x64c9ba,0x439f92):d.edge;
         if(primary){
             brush(edge,0);c.translate(0,1.85f);c.drawPath(path,ink);c.translate(0,-1.85f);

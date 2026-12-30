@@ -116,6 +116,7 @@ public final class UiSamples extends Activity {
                 throw new AssertionError("A10 illustration default");
             log("PASS A05 A10 A11 initial frame has power, selectable group, usage and no empty plot");
         }
+        if(scene.startsWith("controls")){new ControlSamples(a,scene);return;}
         if(scene.equals("check-soak")){new UiStability(a).check();return;}
         if(scene.equals("check-access")){new AccessChecks(a).run();return;}
         if(scene.equals("check-navigation")){new NavigationChecks(this).begin(a);return;}

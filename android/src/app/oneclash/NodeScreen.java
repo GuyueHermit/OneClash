@@ -186,7 +186,10 @@ final class NodeScreen {
             d.add(tools,d.click(enter,()->a.openGroup(name,true),"查看组内成员 · "+name),stacked?88:64,48);
         }else if(testable(node)){
             TextView ms=d.label("",13,d.accent,true);ms.setGravity(Gravity.CENTER);delay.put(name,ms);
-            ms.setTag("node.delay."+position);
+            android.graphics.drawable.StateListDrawable state=new android.graphics.drawable.StateListDrawable();
+            state.addState(new int[]{-android.R.attr.state_enabled},d.shape(d.well,10,0));
+            state.addState(new int[]{},d.shape(Color.TRANSPARENT,10,0));
+            ms.setBackground(state);ms.setTag("node.delay."+position);
             d.add(tools,d.click(ms,()->run(Collections.singletonList(name)),"测延迟 · "+name),stacked?130:70,48);
         }
         boolean star=owner.favorites.contains(index.storeKey(name));
