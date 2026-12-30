@@ -130,6 +130,8 @@ internal static partial class Program
         }
         Layout();
         Expect(Has("未连接")&&Has("添加订阅"),"WPF clean start");
+        Expect(Children<Button>(visual).Count(b=>Visible(b)&&AutomationProperties.GetName(b)=="添加订阅")==1,
+            "A01 one primary action for a first subscription");
         s.WebImport(ImportLink.Parse("oneclash://install-config?url=https%3A%2F%2Fportal.invalid%2Fprivate%2Fclash.yaml&name=OneVPN"));
         Layout();
         Expect(Has("确认导入")&&Texts().Any(t=>t.Text.Contains("portal.invalid"))&&Texts().All(t=>!t.Text.Contains("private")),

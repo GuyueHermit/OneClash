@@ -69,6 +69,11 @@ final class NodeScreen {
         d.put(root,top,0);
         LinearLayout tools=d.row();
         search=d.input("搜索名称、来源或协议",spot.filter,false);
+        // Measure the current font, including Android nonlinear scaling. Keep
+        // the full field purpose available even when its placeholder is short.
+        if(search.getPaint().measureText(search.getHint().toString())>d.dp(a.bodyWidth-136)){
+            search.setHint("搜索节点");search.setTooltipText("按名称、来源或协议搜索节点");
+        }
         search.setTag("nodes.search");search.setMinHeight(d.dp(48));
         search.addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence s,int b,int n,int r){}

@@ -379,9 +379,13 @@ public final class MainActivity extends Activity implements OneClash.Events {
     private LinearLayout navigation(){
         LinearLayout nav=ui.box(!wide);nav.setBackgroundColor(ui.card);nav.setGravity(Gravity.CENTER_VERTICAL);
         boolean expanded=layout.rail==192;
+        boolean shortRail=wide&&getResources().getConfiguration().screenHeightDp<430;
         if(expanded){
-            ui.pad(nav,15,22,15,16);ui.put(nav,brand(),0);ui.space(nav,32);
-        }else if(wide){ui.pad(nav,4,16,4,8);ui.add(nav,ui.mark(),MATCH,36);ui.space(nav,16);}
+            ui.pad(nav,15,shortRail?4:22,15,shortRail?4:16);ui.put(nav,brand(),0);ui.space(nav,shortRail?4:32);
+        }else if(wide){
+            ui.pad(nav,4,shortRail?4:16,4,shortRail?4:8);ui.add(nav,ui.mark(),MATCH,36);
+            if(!shortRail)ui.space(nav,16);
+        }
         else ui.pad(nav,4,4,4,4);
         for(int i=0;i<labels.length;i++){
             final int pos=i;
@@ -401,7 +405,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
                 if(yes)icon.setBackground(new InkPaper(ui,InkPaper.NAV));
                 icon.addView(ui.sticker(icons[i]),new FrameLayout.LayoutParams(ui.dp(24),ui.dp(24),Gravity.CENTER));
                 ui.add(item,icon,48,28);ui.add(item,ui.label(labels[i],12,tint,yes),WRAP,WRAP);
-                if(wide)ui.add(nav,item,MATCH,WRAP,0,10);else ui.stretch(nav,item,MATCH);
+                if(wide)ui.add(nav,item,MATCH,WRAP,0,shortRail?3:10);else ui.stretch(nav,item,MATCH);
                 item.setMinimumHeight(ui.dp(52));
             }
             item.setSelected(yes);ui.click(item,()->go(pos),labels[i]);

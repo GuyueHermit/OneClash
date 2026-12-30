@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.SystemClock;
 import android.widget.*;
+import android.view.View;
 import java.util.function.BooleanSupplier;
 import static app.oneclash.UiChecks.check;
 import static app.oneclash.UiSamples.*;
@@ -22,6 +23,8 @@ final class ImportChecks {
         app.main.postDelayed(()->waitFor(predicate,task),65);
     }
     void start(MainActivity a){
+        check(all(a.root,View.class).stream().filter(v->v.isClickable()&&"添加订阅".equals(v.getContentDescription())).count()==1,
+            "A01 one primary action for a first subscription");
         a.dialogs.addProfile(2);
         ImportEditor file=a.dialogs.editor;
         file.body.setText("stale");file.draft.working=true;

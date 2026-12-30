@@ -42,7 +42,7 @@ internal sealed partial class MainShell
             }
         }
         var words=VStack(status,scope.M(top:4),elapsed.M(top:3)).At(Horizontal.Stretch);
-        var heading=Columns("auto *",power.M(right:18),words);
+        var heading=Columns("auto *",view.Power==PowerAction.Add?null:power.M(right:18),words);
         var picked=LineName("",16,"Ink",true);
         var detail=LineName("",13,"Sub");
         var delay=T("",14,"Accent",true);

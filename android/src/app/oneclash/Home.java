@@ -74,7 +74,8 @@ final class Home {
         title.setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED);
         TextView scope=d.body(access.scope,d.tone("HeroSub"));
         float claim=Math.max(title.getPaint().measureText(access.title),scope.getPaint().measureText(access.scope));
-        int needed=margin+size+gap+6+(int)Math.ceil(claim/d.density);
+        boolean showPower=access.action!=ConnectionView.Action.ADD;
+        int needed=margin+(showPower?size+gap:0)+6+(int)Math.ceil(claim/d.density);
         int area=Math.min(a.bodyWidth-needed,Math.round(a.bodyWidth*.48f));
         if(!app.state.illustration||area<110||scale>1.3f||a.bodyWidth<308)area=0;
         hero.addView(d.new Banner(area),new FrameLayout.LayoutParams(MATCH,MATCH));
@@ -82,14 +83,16 @@ final class Home {
         boolean shortScreen=a.getResources().getConfiguration().screenHeightDp<650;
         content.setMinimumHeight(d.dp(area==0?104:large?(shortScreen?138:170):124));
         d.pad(content,margin,14,area>0?area:margin,14);
-        FrameLayout power=new FrameLayout(a);
-        power.setBackground(new InkPaper(d,InkPaper.POWER));
-        int glyph=d.dp(size*.46f);
-        power.addView(d.symbol("power",d.onSolid),new FrameLayout.LayoutParams(glyph,glyph,Gravity.CENTER));
-        d.add(content,d.click(power,a.power(access),access.button),size,size);power.setTag("home.power");
-        d.available(power,access.action!=ConnectionView.Action.WAIT,access.scope);
-        if(!power.isEnabled())power.setContentDescription("暂不可用 · "+access.scope);
-        d.gap(content,gap);
+        if(showPower){
+            FrameLayout power=new FrameLayout(a);
+            power.setBackground(new InkPaper(d,InkPaper.POWER));
+            int glyph=d.dp(size*.46f);
+            power.addView(d.symbol("power",d.onSolid),new FrameLayout.LayoutParams(glyph,glyph,Gravity.CENTER));
+            d.add(content,d.click(power,a.power(access),access.button),size,size);power.setTag("home.power");
+            d.available(power,access.action!=ConnectionView.Action.WAIT,access.scope);
+            if(!power.isEnabled())power.setContentDescription("暂不可用 · "+access.scope);
+            d.gap(content,gap);
+        }
         LinearLayout state=d.stretch(content,d.col(),WRAP);
         d.put(state,title,0);
         d.put(state,scope,4);
@@ -209,20 +212,23 @@ final class Home {
     }
     private LinearLayout traffic(){
         LinearLayout graph=d.panel(),title=d.row();d.pad(graph,14,4,14,12);
-        TextView label=d.label("实时流量",16,d.ink,true);label.setMaxLines(2);
+        boolean compact=!a.split&&!access.online;
+        TextView label=d.label(compact?"流量概览":"实时流量",16,d.ink,true);label.setMaxLines(2);
         d.stretch(title,label,WRAP);
         TextView stats=d.label("流量统计",14,d.accent,true);
         d.add(title,d.click(stats,a.dialogs::usage,"流量统计"),WRAP,WRAP);d.put(graph,title,0);
         boolean columns=scale<=1.3f||large&&!a.split;
-        LinearLayout metrics=d.box(columns);d.put(graph,metrics,2);
-        download=new Value(metrics,"下载","down",d.accent,columns);
-        upload=new Value(metrics,"上传","up",d.pink,columns);
-        total=new Value(metrics,"本次合计","refresh",d.sub,columns);
+        if(!compact){
+            LinearLayout metrics=d.box(columns);d.put(graph,metrics,2);
+            download=new Value(metrics,"下载","down",d.accent,columns);
+            upload=new Value(metrics,"上传","up",d.pink,columns);
+            total=new Value(metrics,"本次合计","refresh",d.sub,columns);
+        }
         chart=d.col();plot=d.new Plot();d.add(chart,plot,MATCH,a.split?76:60);
         LinearLayout axis=d.row();d.stretch(axis,d.label("60 秒前",13,d.sub,false),WRAP);
         d.add(axis,d.label("现在",13,d.sub,false),WRAP,WRAP);d.put(chart,axis,4);
         d.put(graph,chart,8);
-        waiting=d.body(access.online?"等待首次采样":"连接后显示实时流量",d.muted);d.put(graph,waiting,8);
+        waiting=d.body(access.online?"等待首次采样":"连接后显示实时流量",d.muted);d.put(graph,waiting,compact?0:8);
         d.space(graph,8);d.divider(graph);
         LinearLayout totals=d.box(columns);
         today=d.label("",13,d.sub,true);month=d.label("",13,d.sub,true);
@@ -237,7 +243,9 @@ final class Home {
                 access.action==ConnectionView.Action.START&&scale>1.3f?"":access.button;
         time.setVisibility(detail.isEmpty()?View.GONE:View.VISIBLE);time.setText(detail);
         boolean sampled=access.online&&app.online()&&app.sampled();
-        download.show(sampled,app.rx,true);upload.show(sampled,app.tx,true);total.show(sampled,app.down+app.up,false);
+        if(download!=null){
+            download.show(sampled,app.rx,true);upload.show(sampled,app.tx,true);total.show(sampled,app.down+app.up,false);
+        }
         boolean failed=access.online&&app.online()&&app.sampleFailed;
         waiting.setVisibility(sampled&&!failed?View.GONE:View.VISIBLE);
         waiting.setTextColor(failed?d.bad:d.muted);

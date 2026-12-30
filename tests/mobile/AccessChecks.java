@@ -49,6 +49,13 @@ final class AccessChecks {
                 if(hero.getHeight()>a.ui.dp(240)||hero.getHeight()!=all(hero,Design.Banner.class).get(0).getHeight()||
                     a.getResources().getConfiguration().screenHeightDp>=700&&!route.getGlobalVisibleRect(new Rect()))
                     throw new AssertionError("hero size or hidden primary route "+hero.getHeight());
+                if(a.width==360&&a.getResources().getConfiguration().screenHeightDp>=800&&
+                    a.getResources().getConfiguration().fontScale==1){
+                    View flows=a.root.findViewWithTag("home.flows");
+                    Rect clipped=new Rect();
+                    if(!flows.getGlobalVisibleRect(clipped)||clipped.height()<flows.getHeight())
+                        throw new AssertionError("offline active connections clipped");
+                }
             }
             inspect(a.labels[n],a.root,true);
             next.run();
