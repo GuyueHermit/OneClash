@@ -28,17 +28,46 @@ final class AccessChecks {
                             a.dialogs.editor.dispose();
                             page(3,()->page(4,()->{
                                 a.dialogs.diagnostics();
-                                popup("diagnostics",()->{
-                                    a.dialogs.dismiss();
-                                    log("PASS A11 "+total+" controls at "+a.width+" dp font="+a.getResources().getConfiguration().fontScale);
-                                    log("READY check-access");
-                                });
+                                popup("diagnostics",this::disclosure);
                             }));
                         });
                     });
                 });
             });
         }));
+    }
+    void disclosure(){
+        View button=dialog(a).findViewWithTag("diagnostics.expand");
+        tap(dialog(a),"展开详情");
+        popup("expanded",()->{
+            AccessibilityNodeInfo info=button.createAccessibilityNodeInfo();
+            if(!info.isSelected()||!"收起详情".contentEquals(info.getContentDescription())||
+                Build.VERSION.SDK_INT>=30&&!"已展开".contentEquals(info.getStateDescription()))
+                throw new AssertionError("expanded diagnostic accessibility state");
+            a.dialogs.dismiss();
+            OneClash app=a.app;
+            app.testing=true;app.total=8;app.tested=3;
+            app.download=new Util.Request();app.checkingUpdate=false;app.transferProgress(6*1048576,16*1048576,1);
+            page(1,()->{
+                requireCancellations();
+                page(4,()->{
+                    requireCancellations();
+                    app.download=null;app.testing=false;
+                    log("PASS A11 "+total+" controls at "+a.width+" dp font="+a.getResources().getConfiguration().fontScale);
+                    log("READY check-access");
+                });
+            });
+        });
+    }
+    void requireCancellations(){
+        for(String name:new String[]{"停止测速","取消下载更新"}){
+            View action=all(a.root,View.class).stream().filter(v->name.contentEquals(String.valueOf(v.getContentDescription())))
+                .findFirst().orElseThrow(()->new AssertionError("missing "+name));
+            Rect bounds=new Rect();
+            if(!action.isEnabled()||!action.isClickable()||!action.getGlobalVisibleRect(bounds)||
+                bounds.height()<a.ui.dp(48)||bounds.width()<a.ui.dp(48))
+                throw new AssertionError("unreachable "+name+" on "+a.page);
+        }
     }
     void page(int n,Runnable next){
         a.go(n);

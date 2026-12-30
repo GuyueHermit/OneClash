@@ -100,7 +100,7 @@ final class ImportEditor {
             d.put(panel,name,12);
             if(tab==2)d.put(panel,d.button("选择文件",false,this::pick),8);
             d.put(panel,body,8);
-            d.put(panel,d.body(tab==0?"仅导入可信的 HTTPS 订阅。默认每 6 小时检查更新。":"保存前由 Mihomo 校验。",d.sub),8);
+            d.put(panel,d.body(tab==0?"仅限可信 HTTPS 链接。默认每 6 小时检查更新。":"保存前由 Mihomo 校验。",d.sub),8);
         }
         if(!draft.target.owner.isEmpty()){
             TextView toggle=d.button("",false,()->{});
