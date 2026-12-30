@@ -4,7 +4,7 @@
 
 ## 从旧版迁移
 
-[下载 x64 离线安装包](https://github.com/GuyueHermit/OneClash/releases/download/v1.5.0/OneClash-1.5.0-win-x64-setup.exe) · [下载 ARM64 离线安装包](https://github.com/GuyueHermit/OneClash/releases/download/v1.5.0/OneClash-1.5.0-win-arm64-setup.exe)
+[下载 x64 离线安装包](https://github.com/GuyueHermit/OneClash/releases/download/v1.6.0/OneClash-1.6.0-win-x64-setup.exe) · [下载 ARM64 离线安装包](https://github.com/GuyueHermit/OneClash/releases/download/v1.6.0/OneClash-1.6.0-win-arm64-setup.exe)
 
 1. 下载并核对对应安装包。若旧版正在运行，请在准备切换时从托盘**退出**。退出会暂时断开代理，直接关闭窗口通常只会收起到托盘。
 2. 双击安装包，完成后从开始菜单打开。安装程序为当前 Windows 账户安装应用、.NET 10 桌面运行库及服务组件。无需另装运行库。单独使用虚拟网卡且尚未安装相应服务时，首次连接会请求授权。
@@ -17,7 +17,7 @@
 
 ## 查明失败位置
 
-[下载启动检查工具](https://github.com/GuyueHermit/OneClash/releases/download/v1.5.0/OneClash-Check.cmd) · [查看工具源码](../tools/OneClash-Check.cmd) · [核对发布文件 SHA-256](https://github.com/GuyueHermit/OneClash/releases/download/v1.5.0/SHA256SUMS.txt)
+[下载启动检查工具](https://github.com/GuyueHermit/OneClash/releases/download/v1.6.0/OneClash-Check.cmd) · [查看工具源码](../tools/OneClash-Check.cmd) · [核对发布文件 SHA-256](https://github.com/GuyueHermit/OneClash/releases/download/v1.6.0/SHA256SUMS.txt)
 
 将检查工具与原来下载的 EXE 放在同一目录。在确认工具来源和校验值后双击检查工具。它使用 Windows 自带的 PowerShell，只读检查文件、目录和近期本地事件。它不启动待检查的程序、不读取订阅、不请求管理员权限，也不会上传报告。发布版内含 1.2.3 的 x64 独立版和本次 Windows 安装包的哈希值。下载器改了文件名时请手动核对。
 
