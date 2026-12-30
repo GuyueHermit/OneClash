@@ -100,14 +100,14 @@ final class ProfileScreen {
         d.put(root,item,0);d.space(root,12);
     }
     private void quota(LinearLayout item,Profile p){
-        if(p.total<=0&&p.expires<=0)return;
-        String details=p.total>0?"服务商额度   "+size(p.used)+" / "+size(p.total):"";
+        String details=p.quantity();
+        if(details.isEmpty())return;
         if(p.expires>0){
             String date=new java.text.SimpleDateFormat("yyyy-MM-dd",Locale.CHINA).format(new Date(p.expires*1000));
             details+=(details.isEmpty()?"":" · ")+date+(p.expired()?" 已过期":" 到期");
         }
         d.put(item,d.body(details,p.expired()||p.exhausted()?d.bad:d.sub),6);
-        if(p.total<=0)return;
+        if(p.total<=0||!p.hasUsed())return;
         float fraction=Math.min(1f,Math.max(0f,(float)p.used/p.total));
         LinearLayout track=d.round(d.row(),d.well,3,0);
         if(fraction>0)d.add(track,d.round(new View(a),fraction>.93f?d.warn:d.solid,3,0),0,MATCH,fraction,0);

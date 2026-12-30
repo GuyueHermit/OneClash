@@ -23,6 +23,23 @@ final class Config {
             now=!selectable()||members.isEmpty()?"":members.contains(choice)?choice:manual?members.get(0):"";
             hidden=hide;
         }
+        static String kind(String type){
+            String value=type.toLowerCase(Locale.ROOT).replace(" ","").replace("-","").replace("_","");
+            switch(value){
+                case "ss":return "shadowsocks";
+                case "ssr":return "shadowsocksr";
+                case "hy2":return "hysteria2";
+                case "wg":return "wireguard";
+                case "socks":return "socks5";
+                default:return value;
+            }
+        }
+        boolean matches(String query){
+            if(query.isEmpty())return true;
+            if(name.toLowerCase(Locale.ROOT).contains(query)||type.toLowerCase(Locale.ROOT).contains(query)||
+               provider!=null&&provider.toLowerCase(Locale.ROOT).contains(query))return true;
+            return kind(type).equals(kind(query));
+        }
         boolean selectable(){return manual||automatic;}
         String raw(){
             String prefix=provider==null?"":"⟦"+provider.replace("⟧","⟧⟧")+"⟧ ";

@@ -33,7 +33,8 @@ final class LocalReport {
         else issue("Mihomo",Util.CORE_BUILD+"  ·  无法执行","内核可能无法启动。","请从可信来源重新安装应用。");
         Store.State state=app.state;
         String mode="global".equals(state.mode)?"全局":"direct".equals(state.mode)?"直连":"规则";
-        item("连接",app.phase+"  ·  "+mode);
+        ConnectionView access=ConnectionView.read(app);
+        item("连接",access.title+(app.awaitingPermission?" · "+access.scope:"")+"  ·  "+mode);
         if(app.failed)issue("本机设置","读取失败","无法取得已保存的配置。","保留本机数据，检查存储空间并重试。");
         if(app.online()&&app.sampleFailed)issue("本地控制器","读取状态失败","流量和活动连接可能过期。","稍后刷新，必要时断开后再连接。");
         if(app.usage!=null&&app.usage.unreadable())issue("本机统计","历史读取失败","当前仅显示临时流量。","保留原文件，或在流量统计中确认清零。");

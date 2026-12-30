@@ -29,19 +29,21 @@ public final class OneClash extends Application {
     final ConcurrentHashMap<String,Integer> latency=new ConcurrentHashMap<>();
     private final Map<String,MeasurementScope> measured=new HashMap<>();
     volatile long measurementRevision;
-    private MeasurementScope reportScope;
+    final Measurements batches=new Measurements(this);
+    volatile long measurementNumber,pathRevision;
+    volatile LatencyBatch lastLatency;
+    volatile boolean pendingParameters;
     synchronized Integer delay(String name){
         MeasurementScope owner=measured.get(name);
         if(owner!=null&&!owner.matches(this,name)){measured.remove(name);latency.remove(name);return null;}
         return latency.get(name);
     }
-    synchronized Benchmark.Report lastReport(){
-        if(reportScope!=null&&!reportScope.matchesAll(this)){reportScope=null;results=null;}
-        return results;
+    synchronized long measuredAt(String name){
+        MeasurementScope owner=measured.get(name);return owner==null?0:owner.started;
     }
+    synchronized Benchmark.Report lastReport(){return batches.lastValid();}
     synchronized void pruneSamples(){
         for(String name:new ArrayList<>(measured.keySet()))delay(name);
-        lastReport();
     }
     final List<String> log=new CopyOnWriteArrayList<>();
     final Deque<long[]> history=new ArrayDeque<>();
@@ -63,7 +65,7 @@ public final class OneClash extends Application {
         connectionTicket.incrementAndGet();startOwner=null;awaitingPermission=false;
     }
     synchronized long beginStart(){
-        if(service!=null||pendingStart()||loading||failed||state.active()==null||testing||!working.isEmpty())return 0;
+        if(service!=null||pendingStart()||loading||failed||state.active()==null||!working.isEmpty())return 0;
         startOwner=state.activeId;
         long token=connectionTicket.incrementAndGet();
         change();return token;
@@ -80,7 +82,11 @@ public final class OneClash extends Application {
     }
     synchronized boolean acceptStart(long token,Tunnel owner){
         if(token!=ticket()||service!=null||pendingStart()&&!validStart(token))return false;
-        invalidateStarts();service=owner;phase=Phase.STARTING;return true;
+        invalidateStarts();service=owner;phase=Phase.STARTING;
+        // A preview owns no samples. Only the main engine may publish the
+        // live directory. Isolated samples bypass this app's VPN by UID.
+        if(loadingNodes())cancelMeasurements("正在连接，已停止读取离线集合");
+        return true;
     }
     void recovery(boolean enabled)throws Exception{
         Store.State next=new Store.State(state);next.reconnect=enabled;save(next);
@@ -92,7 +98,7 @@ public final class OneClash extends Application {
     volatile Phase phase=Phase.IDLE;
     volatile int tested,total;
     volatile boolean testing;
-    private volatile Engine.Probe measurement;
+    volatile Engine.Probe measurement;
     volatile Benchmark.Report results;
     volatile String benchmarkProgress="";
     volatile Events screen;
@@ -190,6 +196,7 @@ public final class OneClash extends Application {
         serial.execute(()->{
             try{
                 state=store.load();usage=new Usage(store);record("本机配置已就绪");
+                if(state.invalidTest)attention.show(Attention.Source.MEASURE,"原响应地址无效，已恢复默认值，可在测速地址中修改");
                 RefreshJob.schedule(this);loading=false;working="";change();
             }catch(Exception e){failed=true;loading=false;working="";attention.show(Attention.Source.CONFIG,"无法打开加密配置，已保留原始数据");}
         });
@@ -230,15 +237,15 @@ public final class OneClash extends Application {
         Engine e=connected;Profile p=state.active();Config.Index offline=loaded;
         return e!=null?e.index:p==null?null:offline!=null?offline:p.index;
     }
-    // Only the running child can publish an online directory. An offline
-    // provider has no reliable revision until a temporary probe materializes it.
-    private synchronized MeasurementScope probeScope(MeasurementScope request,Engine.Probe job,
+    synchronized MeasurementScope probeScope(MeasurementScope request,Engine.Probe job,
             Engine probe,Collection<String> names)throws InterruptedIOException{
         if(measurement!=job||job.stopped()||!request.current(this))throw new InterruptedIOException();
-        if(connected==null&&service==null&&!probe.index.providers.isEmpty()){
+        // An existing directory is the user's selected target. Do not replace
+        // it with a possibly different probe directory just before comparing.
+        if(connected==null&&service==null&&(job.preview||loaded==null)&&!probe.index.providers.isEmpty()){
             loaded=probe.index;
             pruneSamples();
-            return new MeasurementScope(this,names);
+            if(job.preview||request.kinds.isEmpty())return new MeasurementScope(this,names);
         }
         return request;
     }
@@ -250,10 +257,16 @@ public final class OneClash extends Application {
     synchronized void adopt(Store.State next){
         if(!next.activeId.equals(state.activeId))invalidateStarts();
         Profile prior=state.active(),fresh=next.active();
-        if(!next.test.equals(state.test)||!next.activeId.equals(state.activeId)||
-            prior!=null&&fresh!=null&&(!prior.body.equals(fresh.body)||!prior.url.equals(fresh.url)||!prior.rules.equals(fresh.rules)))
-            resetTests();
+        boolean changed=!next.activeId.equals(state.activeId)||prior!=null&&fresh!=null&&
+            (!prior.body.equals(fresh.body)||!prior.url.equals(fresh.url)||!prior.rules.equals(fresh.rules));
+        if(changed)resetTests();
+        else if(!next.test.equals(state.test)){
+            if(measuring())pendingParameters=true;
+            else renewSamples();
+        }
+        batches.retire(state,next);
         state=next;
+        if(changed){results=batches.lastAttempt();lastLatency=null;}
     }
     synchronized boolean acceptDelay(MeasurementScope scope,String key,int value){
         if(!scope.matches(this,key))return false;
@@ -275,7 +288,7 @@ public final class OneClash extends Application {
             p.index.preserveSources(previous,p);
         }
         boolean swap=restart&&connected!=null;
-        if(restart)resetTests();
+        if(restart&&testing)cancelMeasurements("已应用新配置");
         if(swap){
             if(next.active()==null||service==null)throw new Problem("请先断开 VPN");
             phase=Phase.CHANGING;change();
@@ -347,7 +360,7 @@ public final class OneClash extends Application {
         Profile p=new Profile(original);
         boolean changed=p.remote()&&!p.url.equals(link.trim());
         if(changed){
-            p.url=link.trim();checkUnique(p);p.used=p.total=p.expires=0;
+            p.url=link.trim();checkUnique(p);p.clearQuota();
             p.body=subscription(p,false,new Request());p.refreshed=System.currentTimeMillis();
             p.staged=false;p.alternate="";p.issue="";p.failures=0;p.lastAttempt=p.refreshed;
             Engine.preflight(this,p,state,new Request());
@@ -465,105 +478,34 @@ public final class OneClash extends Application {
         Store.State next=new Store.State(state);next.illustration=show;save(next);
     }
     void prefs(String theme,String url)throws Exception{
-        secure(url);Store.State next=new Store.State(state);next.theme=theme;next.test=url;save(next);
+        Benchmark.checkUrl(url,"响应地址");Store.State next=new Store.State(state);next.theme=theme;next.test=url;save(next);
     }
-    synchronized void cancelMeasurements(){
-        Engine.Probe current=measurement;
-        if(current!=null)current.stop();
+    boolean loadingNodes(){Engine.Probe job=measurement;return job!=null&&job.preview;}
+    boolean measuring(){return testing&&!loadingNodes();}
+    String stopLabel(){return loadingNodes()?"停止加载":"停止测速";}
+    synchronized Runnable stopAction(){
+        Engine.Probe expected=measurement;long number=measurementNumber;
+        return ()->{synchronized(this){
+            if(expected!=null&&measurement==expected&&measurementNumber==number)expected.stop();
+        }};
+    }
+    synchronized void cancelMeasurements(){cancelMeasurements("已停止");}
+    synchronized void cancelMeasurements(String reason){
+        if(measurement!=null)measurement.stop(reason);
+    }
+    synchronized void networkBoundary(String why){
+        pathRevision++;batches.changedPath();cancelMeasurements(why);loaded=null;pruneSamples();
+    }
+    synchronized void renewSamples(){
+        measurementRevision++;measured.clear();latency.clear();pendingParameters=false;
+        batches.changedConditions();
     }
     synchronized void resetTests(){
-        cancelMeasurements();measurementRevision++;loaded=null;latency.clear();measured.clear();results=null;reportScope=null;benchmarkProgress="";
+        cancelMeasurements("配置已变化");renewSamples();loaded=null;lastLatency=null;
     }
-    synchronized void benchmark(Profile subject,Benchmark plan)throws Problem{
-        if(testing)throw new Problem("已有测速任务正在进行");
-        Store.State snapshot=state;Profile p=snapshot.active();
-        if(p==null||!p.sameSource(subject)||!p.rules.equals(subject.rules)||!working.isEmpty()||index()==null)
-            throw new Problem("订阅已变化，请重新选择节点");
-        for(String key:plan.names){
-            Config.Node node=index().nodes.get(key);
-            if(node==null||node.group||Config.BUILT_INS.contains(key))throw new Problem("测速节点已变化，请重新选择");
-        }
-        Engine.Probe job=new Engine.Probe();measurement=job;
-        Benchmark.Report report=new Benchmark.Report(p.id,plan);
-        MeasurementScope request=new MeasurementScope(this,plan.names);
-        total=plan.names.size();tested=0;benchmarkProgress=Benchmark.binary(0);testing=true;results=null;
-        change();
-        measurements.execute(()->{
-            MeasurementScope batch=request;
-            try(Engine probe=Engine.start(this,p,snapshot,null,job)){
-                MeasurementScope scope=probeScope(request,job,probe,plan.names);
-                batch=scope;
-                probe.run(plan,job,frame->{
-                    synchronized(this){
-                        job.check();
-                        JSONObject item=frame.optJSONObject("Item");
-                        if(measurement!=job||!scope.current(this)||item!=null&&!scope.matches(this,item.optString("Name")))
-                            throw new InterruptedIOException();
-                        report.accept(frame);tested=report.rows.size();benchmarkProgress=Benchmark.binary(report.used);
-                    }
-                    tick();
-                });
-                report.outcome="测速完成";
-            }catch(Exception failure){report.outcome=problem(failure);}
-            finally{
-                synchronized(this){
-                    if(measurement==job){
-                        if(!benchmarkProgress.isEmpty()&&batch.matchesAll(this)){
-                            reportScope=batch;
-                            if(job.stopped()&&!report.end)report.outcome="已停止";
-                            results=report;notice(report.outcome+" · 已计 "+Benchmark.binary(report.used)+"，可查看结果");
-                        }
-                        benchmarkProgress="";measurement=null;testing=false;
-                    }
-                }
-                change();
-            }
-        });
-    }
-    void measure(List<String> names){if(!names.isEmpty())measure(names,false);}
-    void loadNodes(){if(service==null)measure(Collections.emptyList(),true);}
-    private synchronized void measure(List<String> names,boolean loadOnly){
-        if(testing||state.active()==null)return;
-        Store.State snapshot=state;Profile p=snapshot.active();
-        final List<String> requests=new ArrayList<>(new LinkedHashSet<>(names));
-        total=requests.size();tested=0;testing=true;
-        Engine.Probe job=new Engine.Probe();measurement=job;
-        MeasurementScope request=new MeasurementScope(this,requests);
-        change();
-        measurements.execute(()->{
-            ExecutorService pool=Executors.newFixedThreadPool(5);
-            try(Engine probe=Engine.start(this,p,snapshot,null,job)){
-                MeasurementScope scope=probeScope(request,job,probe,requests);
-                if(loadOnly){
-                    if(loaded==probe.index){attention.resolve(Attention.Source.MEASURE);notice("已读取代理集合，仍未连接");}
-                    return;
-                }
-                CompletionService<Map.Entry<String,Integer>> done=new ExecutorCompletionService<>(pool);
-                for(String name:requests)done.submit(()->new AbstractMap.SimpleEntry<>(name,job.stopped()?-1:probe.delay(name,snapshot.test)));
-                for(int i=0;i<requests.size()&&!job.stopped();i++){
-                    Future<Map.Entry<String,Integer>> ready;
-                    while((ready=done.poll(180,TimeUnit.MILLISECONDS))==null&&!job.stopped()){}
-                    if(ready==null||job.stopped()||!scope.current(this))break;
-                    Map.Entry<String,Integer> result=ready.get();
-                    synchronized(this){
-                        if(job.stopped()||measurement!=job||!scope.current(this))break;
-                        String key=result.getKey();
-                        acceptDelay(scope,key,result.getValue());
-                        tested++;
-                    }
-                    tick();
-                }
-                if(!job.stopped())notice("测速完成 · "+tested+" 项，已保留手选节点");
-                if(!job.stopped())attention.resolve(Attention.Source.MEASURE);
-            }catch(Exception e){if(!job.stopped())attention.show(Attention.Source.MEASURE,problem(e));}
-            finally{
-                pool.shutdownNow();
-                try{pool.awaitTermination(1200,TimeUnit.MILLISECONDS);}catch(InterruptedException ex){Thread.currentThread().interrupt();}
-                synchronized(this){if(measurement==job){measurement=null;testing=false;}}
-                change();
-            }
-        });
-    }
+    synchronized void benchmark(Profile subject,Benchmark plan)throws Problem{batches.start(subject,plan);}
+    synchronized void measure(List<String> names){if(!names.isEmpty())batches.start(names,false);}
+    synchronized void loadNodes(){if(service==null)batches.start(Collections.emptyList(),true);}
     synchronized void resetTraffic(){
         since=SystemClock.elapsedRealtime();lastSample=since;baseDown=baseUp=down=up=rx=tx=0;
         history.clear();flows=new JSONArray();flowsAt=0;sampleFailed=false;
@@ -674,6 +616,7 @@ public final class OneClash extends Application {
         }catch(Exception ignored){record("未取得结束前的最后流量读数，已保留上次采样");}
     }
     private void sample(){
+        if(testing||!latency.isEmpty()||results!=null)batches.observeNetwork();
         Engine e=connected;
         if(watching!=e){watching=e;readiness=new Readiness();paths=new NetworkPath.Changes();nextCatalog=0;nextBackground=0;choiceAlert=false;}
         if(e==null||pendingLoss==e)return;

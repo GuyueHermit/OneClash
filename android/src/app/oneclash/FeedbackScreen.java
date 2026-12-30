@@ -71,7 +71,7 @@ final class FeedbackScreen {
             d.put(summary,d.button(view.button,false,a.power(view)),10);
         Request transfer=app.download;
         if(transfer!=null)d.put(summary,d.button(app.checkingUpdate?"取消检查更新":"取消下载更新",false,()->app.stopUpdate(transfer)),8);
-        if(app.testing)d.put(summary,d.button("停止测速",false,app::cancelMeasurements),8);
+        if(app.testing)d.put(summary,d.button(app.stopLabel(),false,app.stopAction()),8);
         d.put(body,summary,0);
 
         metrics=d.panel();
@@ -102,7 +102,7 @@ final class FeedbackScreen {
         java.util.StringJoiner stats=new java.util.StringJoiner("  ·  ");
         if(sampled)stats.add(app.flows.length()+" 条活动连接");
         if(!app.log.isEmpty())stats.add(app.log.size()+" 条日志");
-        if(app.testing)stats.add("测速 "+app.tested+" / "+app.total);
+        if(app.testing)stats.add(app.loadingNodes()?"正在读取集合":"测速 "+app.tested+" / "+app.total);
         activity.setText(stats.toString());
         activity.setVisibility(stats.length()>0?View.VISIBLE:View.GONE);
         metrics.setVisibility(online||!app.state.profiles.isEmpty()||stats.length()>0?View.VISIBLE:View.GONE);

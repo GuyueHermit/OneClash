@@ -61,7 +61,7 @@ public final class QuickTile extends TileService {
         Tile tile=getQsTile();if(tile==null)return;
         Tunnel service=app.service;
         ConnectionView view=ConnectionView.read(app);
-        String text=view.title;
+        String text=app.awaitingPermission?view.scope:view.title;
         tile.setLabel("OneClash");
         tile.setContentDescription("OneClash，"+text+"，"+view.button);
         if(Build.VERSION.SDK_INT>=29)tile.setSubtitle(text);
@@ -88,7 +88,7 @@ public final class QuickTile extends TileService {
         }
         if(app.loading){open(TileConnect.class,ticket);return;}
         if(app.failed||app.state.active()==null){open(MainActivity.class,ticket);return;}
-        if(!app.working.isEmpty()||app.testing){open(MainActivity.class,ticket);return;}
+        if(!app.working.isEmpty()){open(MainActivity.class,ticket);return;}
         long issued=0;
         try{
             if(VpnService.prepare(this)!=null){open(TileConnect.class,ticket);return;}

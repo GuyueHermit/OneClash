@@ -152,7 +152,10 @@ public final class Tunnel extends VpnService {
     }
     private void initialStart(Store.State current,boolean explicit)throws Exception{
         Profile active=current.active();
-        if(explicit&&active.staged){
+        // A click during a measurement keeps the measured revision. A staged
+        // update may be explicitly applied afterwards, never mid-download.
+        if(explicit&&active.staged&&app.measuring())app.record("已沿用测速中的配置，新订阅仍待生效");
+        else if(explicit&&active.staged){
             try{
                 Profile fresh=new Profile(active);fresh.swap();
                 // Preflight already checked this payload before staging. Rebuild
@@ -164,7 +167,7 @@ public final class Tunnel extends VpnService {
                 restart(next);
                 if(closing)throw new Problem("连接已取消");
                 app.save(next);
-                app.resetTests();app.record("已应用待生效的订阅更新");return;
+                app.record("已应用待生效的订阅更新");return;
             }catch(Exception e){
                 if(closing)throw e;
                 app.notice("暂存的配置未能启动，将沿用上次可用版本");
@@ -225,9 +228,14 @@ public final class Tunnel extends VpnService {
     }
     void networkChanged(){
         if(closing||app.service!=this||app.connected==null)return;
-        app.cancelMeasurements();
+        app.phase=Phase.ADJUSTING;updateNotice();app.change();
+        app.networkBoundary("网络已切换");
         try{
             restart(app.state);
+            synchronized(this){
+                if(closing||app.service!=this)return;
+                app.phase=Phase.ONLINE;
+            }
             app.record("网络协议已自动调整");updateNotice();app.change();
         }catch(Exception e){
             if(!closing&&app.connected==null){
@@ -252,14 +260,17 @@ public final class Tunnel extends VpnService {
                 }else s.put(bound,false);
             }
             if(closing)throw new Problem("连接已取消");
-            app.continueTraffic(next);
+            synchronized(this){
+                if(closing||app.service!=this)throw new Problem("连接已取消");
+                app.continueTraffic(next);
+            }
         }catch(Exception failure){next.close();throw failure;}
     }
     synchronized void requestStop(){
         if(closing)return;
         closing=true;
         if(app.service==this||app.service==null){
-            app.invalidateStarts();wanted(false);app.cancelMeasurements();
+            app.invalidateStarts();wanted(false);app.cancelMeasurements("已断开连接");
         }
         if(app.service==this){app.phase=Phase.ENDING;app.change();}
         app.serial.execute(this::stopEngine);

@@ -175,8 +175,11 @@ final class MobileRegression {
             screen.runOnUiThread(()->screen.startService(Tunnel.disconnect(app,stopToken-1)));
             Thread.sleep(300);
             check(app.online()&&app.ticket()==stopToken,"A05 stale notification cannot stop this session");
-            screen.runOnUiThread(()->main.onActivityResult(12,Activity.RESULT_OK,new Intent().setData(
-                android.net.Uri.parse("content://app.oneclash.sandbox.document/hold"))));
+            screen.runOnUiThread(()->{
+                main.dialogs.addProfile(2);main.memory.add.picking=true;
+                main.onActivityResult(main.memory.add.pickerCode,Activity.RESULT_OK,new Intent().setData(
+                    android.net.Uri.parse("content://app.oneclash.sandbox.document/hold")));
+            });
             if(!waitFor(()->SlowDocument.reading,3000))throw new AssertionError("document never opened");
             long stopAt=SystemClock.elapsedRealtime();
             Engine old=app.connected;

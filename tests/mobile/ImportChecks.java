@@ -153,7 +153,8 @@ final class ImportChecks {
         }else if(i==2){
             a.dialogs.addProfile(2);
             Intent file=new Intent().setData(Uri.parse("content://app.oneclash.sandbox.document/example"));
-            a.onActivityResult(12,Activity.RESULT_OK,file);
+            a.memory.add.picking=true;
+            a.onActivityResult(a.memory.add.pickerCode,Activity.RESULT_OK,file);
         }else{
             String url=source+"portal";
             Intent view=new Intent(Intent.ACTION_VIEW,Uri.parse("oneclash://install-config?url="+Uri.encode(url)+"&name=OneVPN"));

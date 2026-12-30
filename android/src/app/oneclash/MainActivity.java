@@ -293,6 +293,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
             case INSTALL:app.installUpdate(update);return;
         }
     }
+    java.lang.ref.WeakReference<View> spokenControl;
     void remember(){
         if(scroll==null||!scroll.isLaidOut()||pages==null)return;
         nav.profile.scroll[page]=scroll.getScrollY();
@@ -335,10 +336,20 @@ public final class MainActivity extends Activity implements OneClash.Events {
     }
     Runnable power(ConnectionView access){
         long version=app.ticket();String owner=app.state.activeId;
+        Tunnel service=app.service;
         return ()->{
-            if(version!=app.ticket()||!owner.equals(app.state.activeId)||ConnectionView.read(app).action!=access.action)return;
+            if(version!=app.ticket()||!owner.equals(app.state.activeId))return;
+            ConnectionView now=ConnectionView.read(app);
+            if(now.action!=access.action){
+                // A held stop remains a stop during a network restart on
+                // this exact VPN lease. It never becomes a new start.
+                if(service==null||service!=app.service||!stops(access.action)||!stops(now.action))return;
+            }
             connect();
         };
+    }
+    private static boolean stops(ConnectionView.Action action){
+        return action==ConnectionView.Action.CANCEL||action==ConnectionView.Action.STOP;
     }
     void connect(){
         ConnectionView view=ConnectionView.read(app);
@@ -388,7 +399,8 @@ public final class MainActivity extends Activity implements OneClash.Events {
             if(result==RESULT_OK)launchTunnel(ticket);
             else if(app.validStart(ticket)){app.cancelStart(ticket);app.attention.show(Attention.Source.VPN,"未授权 VPN，网络未变更");}
         }
-        if(request==12&&!app.covered)ImportEditor.document(this,result==RESULT_OK&&data!=null?data.getData():null);
+        if(memory.add!=null&&memory.add.picking&&request==memory.add.pickerCode)
+            ImportEditor.document(this,!app.covered&&result==RESULT_OK&&data!=null?data.getData():null);
         if(request==14)continueInstall();
     }
     private LinearLayout brand(){
@@ -467,9 +479,12 @@ public final class MainActivity extends Activity implements OneClash.Events {
                 ui.add(top,ui.button("更多测速",false,()->{if(pages.nodes!=null)pages.nodes.measurements();}),WRAP,48);
                 ui.gap(top,8);
             }
-            TextView start=ui.button(app.testing?"停止测速":"测延迟",!app.testing,()->{
-                if(app.testing)app.cancelMeasurements();else if(pages.nodes!=null)pages.nodes.batch();
-            });
+            boolean active=app.testing;
+            long launch=app.measurementNumber;
+            Runnable command=active?app.stopAction():()->{
+                if(launch==app.measurementNumber&&!app.testing&&pages.nodes!=null)pages.nodes.batch();
+            };
+            TextView start=ui.button(active?app.stopLabel():"测延迟",!active,command);
             start.setTag("nodes.test");ui.add(top,start,WRAP,48);
         }
         return top;
@@ -536,7 +551,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
         if(app.testing){
             LinearLayout tools=ui.row();ui.pad(tools,margin,0,margin,6);
             testStatus=ui.stretch(tools,ui.body(measurementText(),ui.accent),WRAP);
-            if(page!=1)ui.add(tools,ui.button("停止测速",false,app::cancelMeasurements),WRAP,48);
+            if(page!=1)ui.add(tools,ui.button(app.stopLabel(),false,app.stopAction()),WRAP,48);
             ui.put(content,tools,0);
         }
         if(page==2)ProfileScreen.pin(this,content);

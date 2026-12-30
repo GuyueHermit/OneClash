@@ -23,20 +23,20 @@ final class NodeScreen {
     final Profile owner;
     final long revision;
     final LinearLayout root;
-    final Map<String,View> rows=new LinkedHashMap<>();
+    final Map<String,View> rows=new LinkedHashMap<>(),actionRows=new LinkedHashMap<>();
     final Map<String,TextView> delay=new LinkedHashMap<>();
     final List<String> filtered=new ArrayList<>(),targets=new ArrayList<>();
     private static final String[] ORDER={"默认排序","延迟优先","名称排序"};
     private LinearLayout cards;
-    private TextView count;
+    private TextView count,clearFilters;
     EditText search;
     NodeScreen(MainActivity activity,LinearLayout panel){
         a=activity;app=a.app;root=panel;d=a.ui;dialogs=a.dialogs;visit=a.nav.visit();spot=visit.here();
         index=app.index();owner=app.state.active();revision=app.measurementRevision;
         group=index==null?null:index.nodes.get(visit.group);
     }
-    void capture(){a.pages.capture(spot,rows,search);}
-    boolean restore(){a.pages.restore(spot,rows,search);return true;}
+    void capture(){a.pages.capture(spot,actionRows,search);}
+    boolean restore(){a.pages.restore(spot,actionRows,search);return true;}
     private void groups(){
         List<String> choices=new ArrayList<>();
         for(String name:index.groups)if(Navigation.Visit.visible(index,name))choices.add(name);
@@ -51,7 +51,7 @@ final class NodeScreen {
             return;
         }
         LinearLayout top=d.row();
-        if(visit.canReturn())d.add(top,icon("back","返回上一级",false,()->{
+        if(visit.canReturn())d.add(top,icon("back",!visit.parents.isEmpty()?"返回上一级分组":"返回来源页",false,()->{
             a.remember();
             if(!visit.parents.isEmpty()){visit.group=visit.parents.pop();a.render(false);}
             else a.go(visit.source);
@@ -93,6 +93,10 @@ final class NodeScreen {
         if(!app.testing&&a.smallTitle())d.put(root,d.button("更多测速",false,this::measurements),8);
         LinearLayout caption=d.row();
         count=d.stretch(caption,d.body("",d.sub),WRAP);
+        clearFilters=d.button("清除筛选",false,()->{
+            spot.reset();a.render(false);
+        });
+        clearFilters.setTag("nodes.clear");d.add(caption,clearFilters,WRAP,48);
         if(pinned)d.add(caption,d.button("恢复自动",false,()->choose("",false)),WRAP,48);
         else if(!index.providers.isEmpty()&&app.service==null&&!app.testing)
             d.add(caption,d.button("加载节点",false,app::loadNodes),WRAP,48);
@@ -111,20 +115,21 @@ final class NodeScreen {
         return d.click(button,action,title);
     }
     private void paint(){
-        filtered.clear();delay.clear();rows.clear();targets.clear();cards.removeAllViews();
+        filtered.clear();delay.clear();rows.clear();actionRows.clear();targets.clear();cards.removeAllViews();
         String term=spot.filter.trim().toLowerCase(Locale.ROOT);
         for(String name:new LinkedHashSet<>(group.members)){
             Config.Node node=index.nodes.get(name);
             if(spot.stars&&!owner.favorites.contains(index.storeKey(name)))continue;
-            if(!term.isEmpty()&&!(name+" "+(node==null?"":node.type)).toLowerCase(Locale.ROOT).contains(term))continue;
+            if(!term.isEmpty()&&(node==null?!name.toLowerCase(Locale.ROOT).contains(term):!node.matches(term)))continue;
             filtered.add(name);
-            if(testable(node))targets.add(name);
         }
         if(spot.order==1){
             Map<String,Integer> rank=new HashMap<>();
             for(String key:filtered)rank.put(key,a.nav.rank(app,key));
             filtered.sort(Comparator.comparingInt(rank::get));
         }else if(spot.order==2)filtered.sort(String.CASE_INSENSITIVE_ORDER);
+        for(String key:filtered)if(testable(index.nodes.get(key)))targets.add(key);
+        clearFilters.setVisibility(spot.stars||!term.isEmpty()?View.VISIBLE:View.GONE);
         String amount=(filtered.size()==targets.size()?"":filtered.size()+" 项 · ")+targets.size()+" 项可测";
         count.setText(amount+(spot.order==0?"":" · "+ORDER[spot.order])+(spot.stars?" · 收藏":""));
         if(filtered.isEmpty()){
@@ -132,8 +137,7 @@ final class NodeScreen {
             String hint=empty?"此组还没有可用成员":spot.stars&&term.isEmpty()?"本组还没有收藏":"没有匹配的节点";
             if(empty&&!index.providers.isEmpty())hint+="，请检查远程集合是否已载入";
             d.put(cards,d.body(hint,d.sub),24);
-            if(!empty)d.put(cards,d.button("显示全部",false,()->{spot.reset();a.render(false);}),12);
-            else d.put(cards,d.button("查看订阅",false,()->a.go(2)),12);
+            if(empty)d.put(cards,d.button("查看订阅",false,()->a.go(2)),12);
         }
         int columns=a.layout.columns,step=pageSize();
         int from=spot.locate(filtered,step);
@@ -151,8 +155,9 @@ final class NodeScreen {
         tick();
     }
     private int pageSize(){return a.layout.columns*18;}
-    private static boolean testable(Config.Node node){
-        return node!=null&&!node.group&&!Config.BUILT_INS.contains(node.name);
+    private boolean testable(Config.Node node){
+        return node!=null&&!node.group&&!Config.BUILT_INS.contains(node.name)&&!index.directAlias(node.name)&&
+            !"reject".equalsIgnoreCase(node.type)&&!"reject-drop".equalsIgnoreCase(node.type);
     }
     private LinearLayout member(String name,int position,int width){
         Config.Node node=index.nodes.get(name);
@@ -169,7 +174,7 @@ final class NodeScreen {
         d.put(text,middle(node!=null?node.raw():name,15,selected?d.accent:d.ink,true),0);
         String secondary=node==null?"尚未载入":child?(group.selectable()?"选用这个组":"订阅分组"):node.type;
         if(node!=null&&node.provider!=null)secondary+=" · "+node.provider;
-        if(selected)secondary="已选 · "+secondary;
+        if(selected)secondary=(group.automatic?(owner.selected.containsKey(group.name)?"已固定":"自动命中"):"已选")+" · "+secondary;
         d.put(text,middle(secondary,13,d.sub,false),3);
         String action=node==null?"查看加载状态":group.selectable()?(child?"选用这个组":"选用节点"):"查看详情";
         d.click(body,()->{
@@ -179,7 +184,7 @@ final class NodeScreen {
                 "允许直连",()->choose(name,true));
             else choose(name,false);
         },action+" · "+name+" · "+secondary);
-        body.setSelected(selected);body.setTag("node.choose."+position);rows.put(name,body);
+        body.setSelected(selected);body.setTag("node.choose."+position);rows.put(name,body);actionRows.put(name,card);
         if(stacked)d.put(card,body,0);else d.stretch(card,body,WRAP);
         LinearLayout tools=d.row();tools.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
         if(child&&!node.hidden){
@@ -252,11 +257,16 @@ final class NodeScreen {
         if(!allowed)d.put(menu,d.body(reason,d.bad),8);
         d.available(d.put(menu,d.button("综合测速",false,()->dialogs.benchmark(owner,names,false,total)),12),allowed,reason);
         d.available(d.put(menu,d.button("下载测速",false,()->dialogs.benchmark(owner,names,true,total)),8),allowed,reason);
-        if(names.size()>1)d.available(d.put(menu,d.button("单项下载",false,()->dialogs.choose("选择下载节点",names,-1,i->
-            dialogs.benchmark(owner,Collections.singletonList(names.get(i)),true))),8),!app.testing,"请先停止当前测速");
+        if(names.size()>1)d.available(d.put(menu,d.button("单项下载",false,()->
+            dialogs.downloadPicker(owner,names,group.now)),8),!app.testing,"请先停止当前测速");
         Benchmark.Report report=app.lastReport();
         d.available(d.put(menu,d.button(report==null?"上次结果 · 暂无":"上次结果",false,()->dialogs.report(report,0)),8),
             report!=null,"此订阅还没有可用报告");
+        Benchmark.Report recent=app.results;
+        if(recent!=null&&recent!=report)d.put(menu,d.button("最近尝试 · "+since(recent.started),false,()->dialogs.report(recent,0)),8);
+        LatencyBatch batch=app.lastLatency;
+        if(batch!=null)d.put(menu,d.button("上次延迟 · "+batch.count(LatencyBatch.Status.OK)+" / "+batch.rows.size(),false,
+            ()->dialogs.latencies(batch,0)),8);
         dialogs.sheet("更多测速",menu);
         dialogs.reopen=next->{if(next.a.pages.nodes!=null)next.a.pages.nodes.measurements();};
     }
@@ -273,7 +283,9 @@ final class NodeScreen {
             d.put(panel,d.body(node.type+" · "+(node.provider==null?"订阅配置":node.provider),d.sub),6);
             if(node.group&&!node.now.isEmpty())d.put(panel,d.body("当前选择 · "+node.now,d.sub),6);
             Benchmark.Report report=app.lastReport();
-            if(report!=null)for(JSONObject row:report.rows)if(name.equals(row.optString("Name")))
+            long stamp=app.measuredAt(name);
+            if(stamp>0)d.put(panel,d.body("上次延迟 · "+since(stamp)+" · "+(app.delay(name)==null?"条件已变化":app.delay(name)+" ms"),d.sub),6);
+            if(report!=null&&report.same(app,name))for(JSONObject row:report.rows)if(name.equals(row.optString("Name")))
                 d.put(panel,d.body("最近下载 · "+Benchmark.rate(row),d.sub),8);
             if(testable(node)){
                 d.available(d.put(panel,d.button("测延迟",false,()->{dialogs.dismiss();run(Collections.singletonList(name));}),12),

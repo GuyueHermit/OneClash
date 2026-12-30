@@ -55,14 +55,21 @@ final class Pages {
     }
     void capture(Navigation.Position position,Map<String,View> rows,EditText field){
         position.scroll=a.scroll.getScrollY();
-        position.first="";position.focused="";
+        position.first="";position.focused="";position.action="";position.proof="";position.spoken=false;
+        View spoken=a.spokenControl==null?null:a.spokenControl.get();
         if(field!=null){
             position.editing=field.isFocused();
             position.start=field.getSelectionStart();position.end=field.getSelectionEnd();
         }
         for(Map.Entry<String,View> entry:rows.entrySet()){
             View v=entry.getValue();
-            if(v.hasFocus())position.focused=entry.getKey();
+            View target=v.findFocus();
+            boolean reading=spoken!=null&&descendant(v,spoken);
+            if(reading)target=spoken;
+            if(target!=null&&!position.spoken){
+                position.focused=entry.getKey();position.action=actionId(target);position.spoken=reading;
+                if(nodes!=null&&nodes.index!=null)position.proof=identity(nodes.index.nodes.get(position.focused));
+            }
             if(!position.first.isEmpty()||!v.isLaidOut())continue;
             Rect r=new Rect();v.getDrawingRect(r);a.scroll.offsetDescendantRectToMyCoords(v,r);
             if(r.bottom>position.scroll){
@@ -70,11 +77,47 @@ final class Pages {
             }
         }
     }
+    private static boolean descendant(View root,View target){
+        while(target!=null){
+            if(target==root)return true;
+            ViewParent parent=target.getParent();target=parent instanceof View?(View)parent:null;
+        }
+        return false;
+    }
+    private static String identity(Config.Node member){
+        if(member==null)return "";
+        return Config.Node.kind(member.type)+"\u001f"+member.provider+"\u001f"+member.proof;
+    }
+    private static String actionId(View v){
+        String id=String.valueOf(v.getTag());
+        if(id.startsWith("node."))return id.substring(0,id.lastIndexOf('.'));
+        return id;
+    }
+    private static View action(View row,String id){
+        if(row==null)return null;
+        if(row.isFocusable()&&row.isEnabled()&&actionId(row).equals(id))return row;
+        if(row instanceof ViewGroup)for(int i=0;i<((ViewGroup)row).getChildCount();i++){
+            View item=action(((ViewGroup)row).getChildAt(i),id);
+            if(item!=null)return item;
+        }
+        return null;
+    }
     void restore(Navigation.Position position,Map<String,View> rows,EditText field){
         if(position.editing&&field!=null){
             field.requestFocus();
             field.setSelection(Math.max(0,Math.min(position.start,field.length())),Math.max(0,Math.min(position.end,field.length())));
-        }else if(rows.containsKey(position.focused))rows.get(position.focused).requestFocus();
+        }else if(!position.focused.isEmpty()){
+            View row=rows.get(position.focused);
+            if(nodes!=null&&(nodes.index==null||!position.proof.equals(identity(nodes.index.nodes.get(position.focused)))))row=null;
+            View target=action(row,position.action);
+            if(target==null&&nodes!=null)target=action(row,"node.more");
+            if(target==null)target=field;
+            if(target!=null){
+                if(position.spoken)target.performAccessibilityAction(
+                    android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS,null);
+                else target.requestFocus();
+            }
+        }
         View anchor=rows.get(position.first);
         int y=position.scroll;
         if(anchor!=null){

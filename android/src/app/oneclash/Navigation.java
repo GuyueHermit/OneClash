@@ -6,11 +6,12 @@ import java.util.*;
 // activity's saved instance state or the encrypted subscription model.
 final class Navigation {
     static final class Position {
-        String filter="",first="",focused="";
+        String filter="",first="",focused="",action="",proof="";
+        boolean spoken;
         int offset,scroll,inset,start,end;
         boolean editing,stars;
         int order;
-        void top(){offset=scroll=inset=0;first=focused="";}
+        void top(){offset=scroll=inset=0;first=focused=action=proof="";spoken=false;}
         void reset(){filter="";stars=editing=false;top();}
         int locate(List<String> results,int step){
             if(!first.isEmpty()){

@@ -56,12 +56,12 @@ final class Subscriptions {
                     Profile p=new Profile(live);
                     p.refreshed=p.lastAttempt=System.currentTimeMillis();p.failures=0;p.issue="";
                     p.etag=updated.etag;p.modified=updated.modified;
-                    p.used=updated.used;p.total=updated.total;p.expires=updated.expires;
+                    p.copyQuota(updated);
                     boolean changed=!value.equals(p.body),currentProfile=id.equals(app.state.activeId);
                     // A 304 refers to the staged body if there is one. A refresh
                     // after disconnect must not promote it before the next start
                     // has a chance to try it and fall back to the working body.
-                    boolean defer=changed&&(p.staged||(currentProfile&&(app.service!=null||app.connected!=null)));
+                    boolean defer=changed&&(p.staged||(currentProfile&&(app.service!=null||app.connected!=null||app.measuring()||app.pendingStart())));
                     if(defer){p.alternate=value;p.staged=true;}
                     else if(changed){p.alternate=p.body;p.body=value;p.staged=false;p.index=Config.index(p);}
                     else if(p.staged){p.alternate="";p.staged=false;}

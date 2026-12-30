@@ -120,11 +120,19 @@ final class Engine implements AutoCloseable {
     static final class Probe {
         private volatile boolean stopped;
         private volatile Engine child;
+        volatile String reason="已停止";
+        final boolean preview;
+        Probe(){this(false);}
+        Probe(boolean preview){this.preview=preview;}
         void attach(Engine e)throws InterruptedIOException{
             child=e;if(stopped){e.reap(9);throw new InterruptedIOException();}
         }
         void check()throws InterruptedIOException{if(stopped)throw new InterruptedIOException();}
-        void stop(){stopped=true;Engine e=child;if(e!=null)e.reap(9);}
+        void stop(){stop("已停止");}
+        synchronized void stop(String why){
+            if(stopped)return;
+            reason=why;stopped=true;Engine e=child;if(e!=null)e.reap(9);
+        }
         boolean stopped(){return stopped;}
     }
     private static final String PROOF_SCOPE=java.util.UUID.randomUUID().toString().replace("-","");
@@ -304,7 +312,17 @@ final class Engine implements AutoCloseable {
         node.now=get(route,3000).getString("now");
         }finally{synchronized(this){revision++;}}
     }
-    void run(Benchmark plan,Probe job,Frame event)throws Exception{
+    boolean unchanged(String key){
+        Config.Node node=index.nodes.get(key);
+        if(node==null)return false;
+        if(node.provider==null)return true;
+        try{
+            DirectorySnapshot now=directory(false);
+            Long version=versions.get(node.provider);
+            return now.epoch==epoch&&version!=null&&version.equals(now.versions.get(node.provider));
+        }catch(Exception unavailable){return false;}
+    }
+    void run(Benchmark plan,Probe job,Map<String,String> guards,Frame event)throws Exception{
         job.check();
         HttpURLConnection c=(HttpURLConnection)new URL("http://127.0.0.1:"+port+"/oneclash/measure").openConnection(Proxy.NO_PROXY);
         try{
@@ -312,7 +330,7 @@ final class Engine implements AutoCloseable {
             c.setUseCaches(false);c.setInstanceFollowRedirects(false);
             c.setRequestMethod("POST");c.setRequestProperty("Authorization","Bearer "+secret);
             c.setRequestProperty("X-OneClash-Scope",PROOF_SCOPE);
-            byte[] body=bytes(plan.request(epoch).toString());
+            byte[] body=bytes(plan.request(epoch).put("Proofs",new JSONObject(guards)).toString());
             c.setRequestProperty("Content-Type","application/json");c.setDoOutput(true);c.setFixedLengthStreamingMode(body.length);
             try(OutputStream stream=c.getOutputStream()){stream.write(body);}
             int code=c.getResponseCode();

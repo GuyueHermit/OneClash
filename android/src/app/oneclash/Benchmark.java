@@ -19,13 +19,23 @@ final class Benchmark {
         if(this.names.isEmpty()||this.names.size()>256)throw new Problem("请选择 1 至 256 个节点，可先搜索缩小范围");
         if(cap<131072||cap>32*MIB||budget<131072||budget>128*MIB||timeout<200||timeout>15000)
             throw new Problem("测速预算或超时超出范围");
-        checkUrl(address);if(!download)checkUrl(target);
+        checkUrl(address,"下载文件地址");if(!download)checkUrl(target,"响应地址");
         this.address=address;this.target=target;this.cap=cap;this.budget=budget;this.timeout=timeout;this.download=download;
     }
-    private static void checkUrl(String url)throws Problem{
-        try{if(secure(url).getRef()==null&&bytes(url).length<=4096)return;}
-        catch(Exception ignored){}
-        throw new Problem("请填写有效的 HTTPS 测速地址，无需账号、密码或片段");
+    static void checkUrl(String url,String field)throws Problem{
+        if(url==null||url.trim().isEmpty())throw new Problem("请填写"+field);
+        if(bytes(url).length>4096)throw new Problem(field+"不能超过 4096 字节");
+        if(url.indexOf('#')>=0)throw new Problem(field+"不能包含 # 片段");
+        try{
+            java.net.URL u=secure(url);
+            int port=u.getPort();
+            if(port!=0&&port<=65535&&u.toURI().getRawAuthority()!=null&&url.equals(url.trim())&&
+                url.indexOf('\\')<0&&url.chars().noneMatch(Character::isISOControl))return;
+        }catch(Exception ignored){}
+        throw new Problem(field+"格式有误，请使用不含账号和密码的 HTTPS 链接");
+    }
+    static String host(String url){
+        try{return secure(url).getHost();}catch(Exception ignored){return "未知主机";}
     }
     JSONObject request(long epoch){
         return object("Epoch",epoch,"Names",new JSONArray(names),"Address",address,"Target",target,
@@ -70,6 +80,12 @@ final class Benchmark {
         final String profile;
         final Benchmark plan;
         final List<JSONObject> rows=new ArrayList<>();
+        final long started=System.currentTimeMillis();
+        final Set<String> invalid=new HashSet<>();
+        final Map<String,JSONObject> byName=new LinkedHashMap<>();
+        MeasurementScope scope;
+        NetworkPath path=NetworkPath.UNKNOWN;
+        boolean online,dispatched,networkChanged,conditionsChanged;
         long used;
         int skipped;
         boolean end;
@@ -88,14 +104,47 @@ final class Benchmark {
                     next-used>row.getLong("Limit")||row.getLong("Limit")>plan.cap||
                     rows.stream().anyMatch(old->old.optString("Name").equals(row.optString("Name"))))))
                 throw new Problem("测速返回数据不完整");
-            if(row!=null)rows.add(row);
+            if(row!=null){rows.add(row);byName.put(row.getString("Name"),row);}
             used=next;skipped=left;end=last;
         }
+        long unsettled(){
+            return !dispatched||end?0:Math.min(plan.budget-used,Math.min(2,plan.names.size()-rows.size())*plan.cap);
+        }
+        boolean completed(String name){
+            JSONObject row=byName.get(name);
+            if(row==null||invalid.contains(name))return false;
+            String status=row.optString("Status");
+            return "ok".equals(status)||"short".equals(status);
+        }
+        boolean valid(){
+            for(String name:plan.names)if(completed(name))return true;
+            return false;
+        }
+        List<String> retry(){
+            List<String> failed=new ArrayList<>();
+            for(String name:plan.names)if(!completed(name))failed.add(name);
+            return failed;
+        }
+        String status(String name){
+            JSONObject row=byName.get(name);
+            if(invalid.contains(name))return "来源变化 · 仅供回顾";
+            if(row==null)return end?"预算不足，已跳过":"未完成";
+            return rate(row);
+        }
+        boolean same(OneClash app,String name){
+            return !networkChanged&&!conditionsChanged&&scope!=null&&scope.matches(app,name)&&!invalid.contains(name);
+        }
+        String context(){
+            return since(started)+" · "+(online?"VPN 在线":"离线")+" · "+(plan.download?"下载":"综合")+
+                "\n"+CORE_BUILD+" · "+path.describe()+(networkChanged?" · 网络已变化":"")+
+                "\n"+host(plan.address)+" · 单项 "+binary(plan.cap)+" · 超时 "+plan.timeout+" ms"+
+                (plan.download?"":"\n响应 · "+host(plan.target))+(conditionsChanged?" · 条件已变化":"");
+        }
         String summary(){
-            long remaining=Math.min(plan.budget-used,Math.min(2,plan.names.size()-rows.size())*plan.cap);
+            long remaining=unsettled();
             return outcome+"  ·  "+rows.size()+" / "+plan.names.size()+" 项\n已计 "+binary(used)+"  /  预算 "+binary(plan.budget)+
                 "\n预算跳过 "+skipped+" 项，未测试 "+Math.max(0,plan.names.size()-rows.size()-skipped)+" 项"+
-                (end?"":"\n停止前在途未计最多 "+binary(remaining));
+                (remaining==0?"":"\n停止前在途未计最多 "+binary(remaining));
         }
     }
 }

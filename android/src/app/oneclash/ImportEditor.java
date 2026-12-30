@@ -15,6 +15,7 @@ import static app.oneclash.Util.*;
 // Only the Draft survives a configuration change. It never holds a View,
 // Activity, Bundle, clipboard item, document URI or saved-instance-state key.
 final class ImportEditor {
+    private static int requestSequence;
     static final class Draft {
         final String[] names={"","",""},values={"","",""};
         final int[] cursors=new int[3],ends=new int[3],titleCursors=new int[3],titleEnds=new int[3];
@@ -23,14 +24,19 @@ final class ImportEditor {
         String origin="",error="",resultId="";
         OneClash.ImportTarget target;
         final Request request=new Request();
-        int reading;
+        int reading,pickerCode=12;
         boolean receivedFile;
+        String duplicate="",lastFile="",candidate;
+        boolean canReplace(){return candidate!=null&&tab==2;}
+        void acceptFile(String value){
+            candidate=null;lastFile=values[2]=value;cursors[2]=ends[2]=0;receivedFile=true;
+        }
         Draft(OneClash app,int tab){
             this.tab=tab;target=new OneClash.ImportTarget(app);activate=target.initial;
         }
         void clear(){
             request.stop();closed=true;reading++;Arrays.fill(names,"");Arrays.fill(values,"");
-            error=origin="";target=null;
+            candidate=null;lastFile=duplicate=error=origin="";target=null;
         }
     }
     final MainActivity a;
@@ -40,7 +46,7 @@ final class ImportEditor {
     Dialog window;
     EditText name,body;
     TextView feedback,confirm;
-    String duplicate="";
+    LinearLayout replace;
     ImportEditor(MainActivity owner,Draft draft){
         a=owner;this.draft=draft;app=a.app;d=a.ui;
     }
@@ -84,12 +90,21 @@ final class ImportEditor {
         }else{
             d.put(panel,d.segment(new String[]{"订阅链接","粘贴配置","本地文件"},tab,i->{
                 if(draft.working||draft.picking||draft.tab==i)return;
-                capture();draft.tab=i;draft.error="";duplicate="";draw();
+                capture();draft.tab=i;draft.error="";draft.duplicate="";draw();
                 if(i==2&&draft.values[2].isEmpty())pick();
             }),0);
             name=d.input("订阅名称（可选）",draft.names[tab],false);
             body=d.input(tab==0?"https://…":tab==1?"粘贴 YAML 或节点链接":"选择本地配置文件",draft.values[tab],tab!=0);
-            if(tab==0)body.setTransformationMethod(PasswordTransformationMethod.getInstance());
+            if(tab==0){
+                body.setTransformationMethod(PasswordTransformationMethod.getInstance());
+                body.addTextChangedListener(new android.text.TextWatcher(){
+                    public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+                    public void onTextChanged(CharSequence s,int start,int before,int count){}
+                    public void afterTextChanged(android.text.Editable text){
+                        if(!draft.duplicate.isEmpty()){draft.duplicate="";draft.error="";refresh();}
+                    }
+                });
+            }
             for(EditText e:new EditText[]{name,body}){
                 e.setSaveEnabled(false);e.setFreezesText(false);
                 e.setImeOptions(e.getImeOptions()|EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING|EditorInfo.IME_FLAG_NO_EXTRACT_UI);
@@ -122,6 +137,15 @@ final class ImportEditor {
         d.put(panel,feedback,10);
         confirm=d.button("确认更新",false,this::update);
         d.put(panel,confirm,8);
+        replace=d.col();d.put(panel,replace,8);
+        if(tab==2){
+            d.put(replace,d.body("新文件将替换手动修改的正文，名称保留。",d.warn),0);
+            d.put(replace,d.button("保留原稿",false,()->{draft.candidate=null;refresh();}),6);
+            d.put(replace,d.button("替换正文",false,()->{
+                if(!draft.canReplace()||draft.working||draft.closed)return;
+                draft.acceptFile(draft.candidate);refresh();
+            }),6);
+        }
         a.dialogs.dialog(draft.web?"导入订阅":"添加订阅",panel,draft.web?"确认导入":"导入",this::submit);
         window=a.dialogs.visible;
         Dialog current=window;
@@ -157,7 +181,14 @@ final class ImportEditor {
             if(control!=null)d.available(control,!draft.working,reason);
         }
         d.available(confirm,!draft.working,reason);
-        confirm.setVisibility(duplicate.isEmpty()?View.GONE:View.VISIBLE);
+        if(!draft.duplicate.isEmpty()){
+            Profile target=app.state.profile(draft.duplicate);
+            if(target==null||!target.url.equals(draft.values[0].trim())){
+                draft.duplicate="";draft.error="原订阅已变化，请重新检查地址。";
+            }
+        }
+        confirm.setVisibility(draft.duplicate.isEmpty()?View.GONE:View.VISIBLE);
+        replace.setVisibility(draft.canReplace()?View.VISIBLE:View.GONE);
         feedback.setText(draft.working?"正在校验，请稍候":draft.error);
         feedback.setTextColor(draft.working?d.sub:d.bad);
         feedback.setVisibility(feedback.length()==0?View.GONE:View.VISIBLE);
@@ -171,22 +202,23 @@ final class ImportEditor {
     }
     void update(){
         if(draft.working)return;
-        capture();Profile prior=app.state.profile(duplicate);
+        capture();Profile prior=app.state.profile(draft.duplicate);
         if(prior==null||draft.tab!=0||!prior.url.equals(draft.values[0].trim())){
-            duplicate="";error("来源已变化，请重新确认。");return;
+            draft.duplicate="";error("来源已变化，请重新确认。");return;
         }
         dispose();app.subscriptions.refresh(prior.id);
     }
     void submit(){
         if(draft.working||draft.closed)return;
-        capture();duplicate="";
+        if(draft.canReplace()){error("请先选择保留原稿或替换正文");return;}
+        capture();draft.duplicate="";
         String value=draft.values[draft.tab].trim();
         boolean remote=draft.tab==0;
         if(value.isEmpty()){error(remote?"请填写订阅链接":draft.tab==1?"请先粘贴配置":"请先选择文件");return;}
         if(remote)try{
             secure(value);
             for(Profile p:app.state.profiles)if(value.equals(p.url)){
-                duplicate=p.id;error("已有相同订阅。更新会保留个人规则与选择，在线新配置将在下次连接生效。");return;
+                draft.duplicate=p.id;error("已有相同订阅。更新会保留个人规则与选择，在线新配置将在下次连接生效。");return;
             }
         }catch(Exception e){error(problem(e));return;}
         draft.working=true;refresh();
@@ -215,20 +247,21 @@ final class ImportEditor {
         capture();
         try{
             Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
-            draft.picking=true;a.startActivityForResult(intent,12);
+            draft.pickerCode=0xc000|(++requestSequence&0x3fff);
+            draft.picking=true;a.startActivityForResult(intent,draft.pickerCode);
         }catch(Exception e){draft.picking=false;error("无法打开文件选择器，请粘贴配置");}
     }
     static void document(MainActivity a,Uri uri){
         Draft draft=a.memory.add;
         if(uri==null){if(draft!=null)draft.picking=false;return;}
-        if(draft==null){draft=new Draft(a.app,2);open(a,draft);}
+        if(draft==null||!draft.picking||draft.closed||draft.tab!=2)return;
         draft.picking=false;
         if(!"content".equals(uri.getScheme())){a.dialogs.editor.error("请选择本机文档");return;}
         readFile(a.app,draft,uri);
     }
     static void readFile(OneClash app,Draft draft,Uri uri){
         if(draft.closed||draft.working)return;
-        draft.working=true;draft.error="";int version=++draft.reading;app.change();
+        draft.working=true;draft.candidate=null;draft.error="";int version=++draft.reading;app.change();
         // A slow content provider must not own the VPN control executor.
         Future<?> file=app.network.submit(()->{
             try{
@@ -247,7 +280,10 @@ final class ImportEditor {
     static void finishRead(OneClash app,Draft draft,int version,String value,String problem){
         if(draft.closed||draft.reading!=version)return;
         draft.working=false;draft.reading++;draft.error=problem;
-        if(value!=null){draft.values[2]=value;draft.cursors[2]=draft.ends[2]=0;draft.receivedFile=true;}
+        if(value!=null){
+            if(!draft.values[2].equals(draft.lastFile)&&!draft.values[2].equals(value))draft.candidate=value;
+            else draft.acceptFile(value);
+        }
         if(app.screen instanceof MainActivity){
             ImportEditor editor=((MainActivity)app.screen).dialogs.editor;
             if(editor!=null&&editor.draft==draft)editor.refresh();

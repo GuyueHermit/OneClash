@@ -49,6 +49,13 @@ final class Design {
         v.setBackground(new RippleDrawable(ColorStateList.valueOf(dark?0x35ffffff:0x260eada6),base,shape(white,13,0)));
         v.setClickable(true);v.setFocusable(true);v.setMinimumHeight(Math.max(v.getMinimumHeight(),dp(48)));
         v.setAccessibilityDelegate(new View.AccessibilityDelegate(){
+            @Override public void sendAccessibilityEvent(View host,int event){
+                if(event==android.view.accessibility.AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED)
+                    c.spokenControl=new java.lang.ref.WeakReference<>(host);
+                else if(event==android.view.accessibility.AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED&&
+                        c.spokenControl!=null&&c.spokenControl.get()==host)c.spokenControl=null;
+                super.sendAccessibilityEvent(host,event);
+            }
             @Override public void onInitializeAccessibilityNodeInfo(View host,android.view.accessibility.AccessibilityNodeInfo info){
                 super.onInitializeAccessibilityNodeInfo(host,info);
                 info.setClassName(Button.class.getName());

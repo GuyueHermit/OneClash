@@ -19,6 +19,18 @@ enum NetworkPath {
             default:return "自动 · 暂未识别到默认路由，保留双栈";
         }
     }
+    // Only compare the active underlay inside this process. No SSID, IP
+    // address or network handle is written to a report, log or profile.
+    static long underlay(Context context){
+        try{
+            ConnectivityManager cm=context.getSystemService(ConnectivityManager.class);
+            Network n=cm.getActiveNetwork();
+            if(n==null)return 0;
+            NetworkCapabilities caps=cm.getNetworkCapabilities(n);
+            if(caps!=null&&caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN))return n.getNetworkHandle();
+        }catch(RuntimeException ignored){}
+        return 0;
+    }
     static NetworkPath detect(Context context){
         try{
             ConnectivityManager cm=context.getSystemService(ConnectivityManager.class);

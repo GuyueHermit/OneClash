@@ -18,7 +18,7 @@ final class Store {
     static final class State {
         final ArrayList<Profile> profiles=new ArrayList<>();
         String activeId="",mode="rule",test=TEST_URL,theme="system";
-        boolean reconnect=true,illustration=true;
+        boolean reconnect=true,illustration=true,invalidTest;
         State(){}
         State(State s){illustration=s.illustration;reconnect=s.reconnect;profiles.addAll(s.profiles);activeId=s.activeId;mode=s.mode;test=s.test;theme=s.theme;}
         Profile profile(String id){for(Profile p:profiles)if(p.id.equals(id))return p;return null;}
@@ -85,6 +85,8 @@ final class Store {
         state.mode=data.optString("mode","rule");state.activeId=data.optString("active");
         state.test=data.optString("test",TEST_URL);state.theme=data.optString("theme","system");
         state.illustration=data.optBoolean("illustration",true);
+        try{Benchmark.checkUrl(state.test,"响应地址");}
+        catch(Problem ignored){state.test=TEST_URL;state.invalidTest=true;}
         JSONArray list=data.getJSONArray("profiles");
         for(int i=0;i<list.length();i++){
             Profile p=new Profile(list.getJSONObject(i));
@@ -94,7 +96,10 @@ final class Store {
         }
         return state;
     }
-    synchronized void save(State s)throws Exception{seal(file,bytes(s.json().toString()));}
+    synchronized void save(State s)throws Exception{
+        Benchmark.checkUrl(s.test,"响应地址");
+        seal(file,bytes(s.json().toString()));
+    }
     private void seal(AtomicFile target,byte[] plain)throws Exception{
         if(plain.length>28*1024*1024)throw new Problem("本机配置总量过大，请先移除不用的订阅");
         ByteArrayOutputStream buf=new ByteArrayOutputStream();

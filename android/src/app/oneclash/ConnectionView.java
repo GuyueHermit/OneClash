@@ -6,7 +6,7 @@ import java.util.*;
 // wording in a notification, a foreground icon, or an offline measurement.
 final class ConnectionView {
     enum Phase {
-        IDLE("未连接"), STARTING("正在连接"), ONLINE("已连接"), CHANGING("正在切换"),
+        IDLE("未连接"), STARTING("正在连接"), ONLINE("已连接"), CHANGING("正在切换"), ADJUSTING("正在调整网络"),
         RETRY("正在重连"), BLOCKED("已阻止流量"), ENDING("正在断开"), STOPPED("已断开");
         final String title;
         Phase(String text){title=text;}
@@ -21,7 +21,7 @@ final class ConnectionView {
     private ConnectionView(String title,String scope,String button,Action action,Phase phase){
         this.title=title;this.scope=scope;this.button=button;this.action=action;this.phase=phase;
         online=phase==Phase.ONLINE;
-        boolean linking=phase==Phase.STARTING||phase==Phase.RETRY||phase==Phase.CHANGING;
+        boolean linking=phase==Phase.STARTING||phase==Phase.RETRY||phase==Phase.CHANGING||phase==Phase.ADJUSTING;
         mark=online?R.drawable.mark:linking?R.drawable.mark_linking:R.drawable.mark_idle;
     }
     boolean resultAfter(Phase previous){
@@ -47,17 +47,19 @@ final class ConnectionView {
                 return new ConnectionView("VPN 已连接","direct".equals(mode)?"直连模式 · 流量不经代理":
                     "global".equals(mode)?"全局模式 · 使用 GLOBAL":"按规则分流",always?"管理系统 VPN":"断开连接",
                     always?Action.MANAGE:Action.STOP,Phase.ONLINE);
+            if(phase==Phase.ADJUSTING)return new ConnectionView("正在调整网络","正在重建 VPN 内核",
+                always?"管理系统 VPN":"停止连接",stop,Phase.ADJUSTING);
             if(phase==Phase.RETRY)return new ConnectionView("正在重连",
                 attempt>0&&attempt<=3?"第 "+attempt+" 次，共 3 次":"正在恢复 VPN",always?"管理系统 VPN":"取消重连",stop,Phase.RETRY);
             return new ConnectionView(phase==Phase.CHANGING?"正在切换":"正在连接","正在准备 VPN",
                 always?"管理系统 VPN":"取消连接",stop,phase==Phase.CHANGING?phase:Phase.STARTING);
         }
-        if(pending)return new ConnectionView("正在连接",prompt?"等待 VPN 授权":"正在启动 VPN","取消连接",Action.CANCEL,Phase.STARTING);
+        if(pending)return new ConnectionView("正在连接",prompt?"等待系统授权":"正在启动 VPN","取消连接",Action.CANCEL,Phase.STARTING);
         if(loading||failed)return new ConnectionView(loading?"正在读取配置":"配置未就绪",loading?"请稍候":"请查看诊断",
             loading?"正在读取配置":"查看诊断",Action.WAIT,Phase.IDLE);
         if(!configured)return new ConnectionView("添加第一份订阅","也可以导入本地配置","添加订阅",Action.ADD,Phase.IDLE);
-        boolean wait=testing||!busy.isEmpty();
-        String why=testing?"请先停止离线测速":busy;
+        boolean wait=!busy.isEmpty();
+        String why=busy;
         return new ConnectionView(phase==Phase.STOPPED?"已断开":"未连接",wait?why:"下次使用系统 VPN",
             wait?why:"开始连接",wait?Action.WAIT:Action.START,phase==Phase.STOPPED?Phase.STOPPED:Phase.IDLE);
     }
