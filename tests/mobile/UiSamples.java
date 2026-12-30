@@ -341,6 +341,23 @@ public final class UiSamples extends Activity {
             cycle(a,0,new ArrayList<>());
         });
     }
+    void settle(MainActivity a,List<WeakReference<View>> editors,long finished,int index){
+        int[] at={250,750,1750,3000};
+        // Retain the immediate samples as well as the count after pending window
+        // callbacks have run. Only weak references cross the measurement interval.
+        app.main.postDelayed(()->{
+            System.gc();System.runFinalization();System.gc();
+            int live=0;
+            for(WeakReference<View> v:editors)if(v.get()!=null)live++;
+            log("SETTLED "+(SystemClock.elapsedRealtime()-finished)+" ms liveEditors="+live);
+            if(index+1<at.length)settle(a,editors,finished,index+1);
+            else{
+                if(live>1||a.dialogs.visible!=null||a.dialogs.editor!=null||a.memory.add!=null)
+                    throw new AssertionError("editor or draft still retained");
+                log("READY perf");
+            }
+        },Math.max(0,finished+at[index]-SystemClock.elapsedRealtime()));
+    }
     void cycle(MainActivity a,int i,List<WeakReference<View>> editors){
         a.go(i%2==0?1:0);a.dialogs.addProfile(0);
         editors.add(new WeakReference<>(all(dialog(a),EditText.class).get(0)));
@@ -353,7 +370,7 @@ public final class UiSamples extends Activity {
                     log("LIFE "+(i+1)+" liveEditors="+live+" visualCount="+all(a.root,View.class).size());
                 }
                 if(i<49)cycle(a,i+1,editors);
-                else log("READY perf");
+                else settle(a,editors,SystemClock.elapsedRealtime(),0);
             });
         });
     }

@@ -54,7 +54,10 @@ final class Dialogs {
                 super.onMeasure(w,MeasureSpec.makeMeasureSpec(Math.min(MeasureSpec.getSize(h),limit),MeasureSpec.AT_MOST));
             }
         };
-        area.setVerticalScrollBarEnabled(true);area.addView(content,new FrameLayout.LayoutParams(MATCH,WRAP));
+        // Keep a small thumb on overflowing content. Fading schedules a delayed
+        // ScrollabilityCache callback that retains the whole dismissed dialog.
+        area.setVerticalScrollBarEnabled(true);area.setScrollbarFadingEnabled(false);area.setScrollBarSize(d.dp(3));
+        area.addView(content,new FrameLayout.LayoutParams(MATCH,WRAP));
         d.add(panel,area,MATCH,WRAP,1,0);
         if(fn!=null){
             LinearLayout buttons=d.row();
