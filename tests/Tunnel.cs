@@ -41,6 +41,12 @@ internal static partial class Program
         var v140=new TunService.HostStatus("1.4.0.0",4,false);
         Expect(v140.Supported&&v140.HasRouteGuard&&v140.HasUdpIsolation&&v140.Modern&&v140.UpdateAvailable,
             "1.4.0 remains compatible during the recovery upgrade");
+        var v150=new TunService.HostStatus("1.5.0.0",4,false);
+        Expect(v150.Supported&&v150.Modern&&v150.HasRouteGuard&&v150.HasUdpIsolation&&v150.ReadsAddressPolicy&&v150.UpdateAvailable,
+            "1.5.0 keeps guarded selections and UDP isolation until the user updates the service");
+        var unlisted=v150 with {FileVersion="1.5.0.1"};
+        Expect(!unlisted.Supported&&!unlisted.HasRouteGuard&&!unlisted.HasUdpIsolation&&!unlisted.UpdateAvailable,
+            "unlisted service revisions are not assumed compatible");
         var latest=new TunService.HostStatus(ProductInfo.Version+".0",4,false);
         var unknown=new TunService.HostStatus("C:\\private-token",0,true);
         Expect(legacy.Supported&&legacy.LegacyGeo&&!legacy.Modern&&legacy.Summary=="服务 1.1.0 · 运行中"&&
