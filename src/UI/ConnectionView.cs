@@ -115,6 +115,9 @@ internal sealed partial class MainShell
     RouteView Route()=>RouteView.Map(C.Catalog,C.Active,C.Prefs.Mode);
     void RepairChoice(AffectedGroup? target=null)
     {
+        // A repair can start on Home, in the tray or from another page.
+        // Acknowledge the same reminder before navigating in every case.
+        Resolve(IssueSource.Choice);
         var live=Route().Affected;
         if(live.Count==0){Notify("策略组已更新，无需重选");return;}
         if(target==null&&live.Count>1)

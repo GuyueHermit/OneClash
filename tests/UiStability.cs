@@ -40,7 +40,7 @@ internal static partial class Program
         void Sample()=>ticks++;
         client.Tick+=Sample;
         const BindingFlags flags=BindingFlags.NonPublic|BindingFlags.Instance|BindingFlags.Public;
-        var eventFields=new[]{"Changed","Alert","TestProgress","Tick"}.Select(k=>typeof(Client).GetField(k,flags)!).ToArray();
+        var eventFields=new[]{"Changed","Alert","ChoiceChanged","TestProgress","Tick"}.Select(k=>typeof(Client).GetField(k,flags)!).ToArray();
         int Listeners()=>eventFields.Sum(f=>(f.GetValue(client) as Delegate)?.GetInvocationList().Length??0);
         var timers=typeof(MainShell).GetFields(flags).Where(f=>f.FieldType==typeof(DispatcherTimer))
             .Select(f=>(DispatcherTimer)f.GetValue(shell)!).ToArray();

@@ -152,6 +152,7 @@ internal sealed partial class MainShell : Window
     {
         C.Changed+=RequestRedraw;
         C.Alert+=Notify;
+        C.ChoiceChanged+=OnChoiceChanged;
         C.Tick+=ReadTick;
         _timer.Tick+=async (_,_)=>
         {
@@ -325,6 +326,7 @@ internal sealed partial class MainShell : Window
         RememberPage();
         if(destination!=Section.Nodes)_temporary=null;
         _current=destination;
+        if(_issues.Any(i=>i.Source==IssueSource.Choice))DrawIssues();
         Sidebar();Header();Page(true);
     }
     void RememberPage()
@@ -395,7 +397,7 @@ internal sealed partial class MainShell : Window
         _globalKeys?.Dispose();_globalKeys=null;
         if(_watchingTheme){SystemEvents.UserPreferenceChanged-=ThemeChanged;_watchingTheme=false;}
         C.Changed-=SyncStatus;C.Changed-=RequestRedraw;C.TestProgress-=TestChanged;
-        C.Tick-=ReadTick;C.Alert-=Notify;
+        C.Tick-=ReadTick;C.Alert-=Notify;C.ChoiceChanged-=OnChoiceChanged;
         _timer.Stop();_maintenance.Stop();_toastTimer.Stop();
     }
     async void Quit()

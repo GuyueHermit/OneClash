@@ -12,10 +12,11 @@ internal sealed partial class MainShell
         string text=Journal.Friendly(error);
         C.Log.Add(text,"error");Notify(text,true);
     }
-    internal void Notify(string text,bool problem=false)
+    internal void Notify(string text,bool problem=false)=>ShowNotice(text,problem,IssueSource.General);
+    void ShowNotice(string text,bool problem,IssueSource source)
     {
         if(_exiting)return;
-        if(problem)KeepIssue(text);
+        if(problem)KeepIssue(text,source);
         if(Covered)return;
         if(!IsVisible&&!_preview && _tray!=null)
         {

@@ -189,7 +189,6 @@ internal sealed partial class Client : IAsyncDisposable
             Counts[p.Id]=Catalog.Count;
             StartedAt=probe?null:DateTimeOffset.Now;
             ResetStats();
-            _choiceAlert=false;
             CheckMissingChoice();
             _probeUsed=DateTimeOffset.Now;
             Log.Add(probe?"测速内核已就绪，未开启流量接入。":"已启动 · "+Describe(settings.Transport));
@@ -226,6 +225,7 @@ internal sealed partial class Client : IAsyncDisposable
         if(old is {Probe:false})await SettleUsage(old);
         Runtime=null;
         StartedAt=null;
+        CheckMissingChoice();
         if(old!=null)
         {
             old.Exited-=UnexpectedExit;

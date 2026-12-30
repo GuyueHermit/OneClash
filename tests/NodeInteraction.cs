@@ -124,8 +124,19 @@ internal static partial class Program
             rules["Group"]=new("Group","Selector",["REJECT","Video"],"REJECT");
             rules["Video"]=new("Video","Selector",["REJECT",names[0]],"REJECT");
             pins["Group"]="REJECT";pins["Video"]="unavailable";
+            Invoke("OnChoiceChanged",true);Layout();
+            Expect(AutomationProperties.GetName(Button("issue.action"))=="重选节点"&&Hit(Button("issue.action")),
+                "A03 an off-home alert offers the real repair action");
+            Invoke("OnChoiceChanged",false);Layout();
+            Expect(!Children<Button>(shell.Root).Any(b=>b.IsVisible&&AutomationProperties.GetAutomationId(b)=="issue.action"),
+                "A03 a recovered choice removes only its pending reminder");
+            Invoke("OnChoiceChanged",true);
             shell.Go(Section.Home);Layout();
+            Expect(!Children<Button>(shell.Root).Any(b=>b.IsVisible&&AutomationProperties.GetAutomationId(b)=="issue.action"),
+                "A03 home uses a single group-specific repair control");
             Click(Button("home.repair"));
+            Expect(!Children<Button>(shell.Root).Any(b=>b.IsVisible&&AutomationProperties.GetAutomationId(b)=="issue.action"),
+                "A03 reaching the group acknowledges the reminder without removing its pin");
             Expect(AutomationProperties.GetName(Button("nodes.group")).EndsWith("Video")&&
                 AutomationProperties.GetItemStatus(Button("node.choose.0"))!="已选中"&&pins["Group"]=="REJECT"&&pins["Video"]=="unavailable",
                 "A03 one click reaches only the affected group without highlighting the protective REJECT as a choice");

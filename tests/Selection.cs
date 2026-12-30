@@ -71,12 +71,17 @@ internal static partial class Program
         await app.Choose("GLOBAL","A");
         await app.Edit(profile.Id,p=>p with {Body=p.Body.Replace("name: A,","name: C,").Replace("[A, B","[C, B")});
         Expect(app.Catalog.CurrentNode(Routing.Global)=="B","live reload recovers a removed global choice");
+        var reminders=new List<bool>();
+        app.ChoiceChanged+=reminders.Add;
         await app.Customize(settings with {Mode=Routing.Rule});
         await app.Edit(profile.Id,_=>nested);
         await app.Customize(settings);
         Expect(app.Catalog.CurrentNode(Routing.Global)=="REJECT"&&app.Catalog.NeedsChoice(app.Active!)&&
             app.Active!.Selection["Main"]=="Removed","switching from rule mode keeps a stale nested choice blocked until reselected");
         await app.Edit(profile.Id,_=>custom);
+        Expect(reminders.SequenceEqual([true,false])&&!Client.ChoiceReminder.Contains("阻"),
+            "A03 a held group emits one neutral reminder and resolves on source recovery");
+        app.ChoiceChanged-=reminders.Add;
         Expect(app.Catalog.CurrentNode(Routing.Global)=="A"&&app.Catalog.Nodes["GLOBAL"].Members.SequenceEqual(["DIRECT","A"]),
             "custom global selection recovers without exposing the temporary guard");
         await app.Edit(profile.Id,p=>p with {Body=p.Body+"\n# explicit default",Selection=[]});

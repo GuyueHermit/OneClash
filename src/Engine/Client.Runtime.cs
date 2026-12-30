@@ -104,17 +104,19 @@ internal sealed partial class Client
         catch { Package.Choose(State.Upgrade); throw; }
     },ct);
 
+    // This signal is about a saved choice only. The current mode and
+    // selected chain determine whether any traffic actually reaches it.
+    internal const string ChoiceReminder="有手选节点需重选。可查看对应组，或等待原来源恢复。";
+    internal event Action<bool>? ChoiceChanged;
     bool _choiceAlert;
     internal void CheckMissingChoice()
     {
         bool held=Connected&&Active is {} p&&Catalog.NeedsChoice(p);
-        if(held&&!_choiceAlert)
-        {
-            const string message="手选节点已失效，已阻止该组的新连接。请在代理节点中重选，或等待原来源恢复。";
-            Log.Add(message,"warning");
-            Alert?.Invoke(message,true);
-        }
+        if(held==_choiceAlert)return;
         _choiceAlert=held;
+        if(held)Log.Add(ChoiceReminder,"warning");
+        if(ChoiceChanged is {} changed)changed(held);
+        else if(held)Alert?.Invoke(ChoiceReminder,true);
     }
 
     Task ForMember(string name,Func<CancellationToken,Task> change,CancellationToken ct=default)

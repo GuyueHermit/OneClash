@@ -6,7 +6,12 @@ namespace OneClash.UI;
 
 internal sealed partial class MainShell
 {
-    enum IssueSource { General, UpdateCheck, Download }
+    enum IssueSource { General, UpdateCheck, Download, Choice }
+    void OnChoiceChanged(bool missing)
+    {
+        if(missing)ShowNotice(Client.ChoiceReminder,true,IssueSource.Choice);
+        else Resolve(IssueSource.Choice);
+    }
     sealed record Issue(IssueSource Source,string Message,DateTime At,int Dialog);
     readonly List<Issue> _issues=[];
     Border? _attention,_inDialog;
@@ -44,8 +49,10 @@ internal sealed partial class MainShell
     }
     void DrawIssues()
     {
-        if(_attention!=null)Draw(_attention,_issues.LastOrDefault(),false);
-        if(_inDialog!=null)Draw(_inDialog,_issues.LastOrDefault(i=>i.Dialog==_dialogNumber),true);
+        // Home has its own live group-specific action. An unrelated open
+        // editor must not gain a button which would replace that editor.
+        if(_attention!=null)Draw(_attention,_issues.LastOrDefault(i=>i.Source!=IssueSource.Choice||_current!=Section.Home),false);
+        if(_inDialog!=null)Draw(_inDialog,_issues.LastOrDefault(i=>i.Dialog==_dialogNumber&&i.Source!=IssueSource.Choice),true);
         void Draw(Border slot,Issue? issue,bool modal)
         {
             slot.Visibility=issue==null?Visibility.Collapsed:Visibility.Visible;
@@ -60,9 +67,12 @@ internal sealed partial class MainShell
             Button? action=null;
             if(!modal)
             {
-                action=issue.Source==IssueSource.UpdateCheck
-                    ?Btn("重试检查",CheckClientUpdates,"refresh","link",34,6)
-                    :Btn("运行诊断",Diagnostics,"diagnostics","link",34,6);
+                action=issue.Source switch
+                {
+                    IssueSource.UpdateCheck=>Btn("重试检查",CheckClientUpdates,"refresh","link",34,6),
+                    IssueSource.Choice=>Btn("重选节点",()=>RepairChoice(),"nodes","link",34,6),
+                    _=>Btn("运行诊断",Diagnostics,"diagnostics","link",34,6)
+                };
                 Identify(action,key+".action");
             }
             slot.Child=Card(Columns("auto * auto auto",Icon("info",18,"Bad").M(right:10),
