@@ -125,7 +125,8 @@ final class NodeScreen {
             for(String key:filtered)rank.put(key,a.nav.rank(app,key));
             filtered.sort(Comparator.comparingInt(rank::get));
         }else if(spot.order==2)filtered.sort(String.CASE_INSENSITIVE_ORDER);
-        count.setText(filtered.size()+" 项 · "+targets.size()+" 项可测"+(spot.order==0?"":" · "+ORDER[spot.order])+(spot.stars?" · 收藏":""));
+        String amount=(filtered.size()==targets.size()?"":filtered.size()+" 项 · ")+targets.size()+" 项可测";
+        count.setText(amount+(spot.order==0?"":" · "+ORDER[spot.order])+(spot.stars?" · 收藏":""));
         if(filtered.isEmpty()){
             boolean empty=group.members.isEmpty();
             String hint=empty?"此组还没有可用成员":spot.stars&&term.isEmpty()?"本组还没有收藏":"没有匹配的节点";
@@ -242,7 +243,8 @@ final class NodeScreen {
         List<String> names=new ArrayList<>(targets);
         int total=filtered.size();
         LinearLayout menu=d.col();
-        d.put(menu,d.body("当前筛选共 "+total+" 项，其中 "+names.size()+" 个独立节点可测。范围包括全部分页。",d.sub),0);
+        String scope=total==names.size()?names.size()+" 个独立节点可测":total+" 项，其中 "+names.size()+" 个独立节点可测";
+        d.put(menu,d.body(scope+" · 含全部分页",d.sub),0);
         boolean allowed=!names.isEmpty()&&names.size()<=256&&!app.testing;
         String reason=app.testing?"请先停止当前测速":names.size()>256?
             "每批最多 256 个独立节点，请先筛选":"请选择包含独立节点的分组";

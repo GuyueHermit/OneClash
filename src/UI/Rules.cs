@@ -39,11 +39,11 @@ internal sealed partial class MainShell
         var choices=C.State.Profiles.Select(x=>(x.Title,x.Id)).ToArray();
         var owner=Identify(Choice(choices,p.Id,OpenRules),"rules.owner","正在编辑 · "+p.Title);
         owner.ToolTip="查看和编辑此订阅的规则，不切换当前连接";
-        var status=Badge(current?"使用中":"未启用",current?"Good":"Muted",current?"Mint":"Well");
-        var counts=T($"{book.Sets.Count} 个规则集  ·  {p.Overrides.Count} 条自定义",12.6,"Muted");
+        var status=Badge(current?"当前使用":"未启用",current?"Good":"Muted",current?"Mint":"Well");
+        var counts=book.Sets.Count>0?T($"{book.Sets.Count} 个规则集",13,"Muted"):null;
         var use=Btn(p.Remote?"使用此订阅":"使用此配置",()=>UseProfile(p),style:"soft",height:36,inset:12);
         var scope=Card(Columns("auto 12 * auto auto auto",HStack(Icon("link",17,"Accent").M(right:8),T("正在编辑",14,"Ink",true)),null,
-            owner,status.M(left:12),counts.M(left:16),current?null:use.M(left:15)),new Thickness(15,11,15,11),14).M(bottom:14);
+            owner,status.M(left:12),counts?.M(left:16),current?null:use.M(left:15)),new Thickness(15,11,15,11),14).M(bottom:14);
         var field=Identify(EditBox(visit.Search,false,38),"rules.search","搜索当前编辑的个人和订阅规则");
         var search=InputWithHint(field,"搜索规则类型、匹配内容或策略",true);
         var tabs=Segment(new[]{("全部",false),("自定义",true)},visit.CustomOnly,only=>{RememberPage();visit.CustomOnly=only;visit.FirstPage();Page(false);},38);
@@ -51,10 +51,9 @@ internal sealed partial class MainShell
         var actions=HStack(tabs.M(left:10),book.Sets.Count>0?Btn("规则集合",()=>ProviderDialog(true,p),"rules").M(left:10):null,
             Identify(Btn("添加规则",()=>RuleDialog(owner:p),"add","primary"),"rules.new").M(left:10));
         var top=Columns("* auto",search,actions);
-        var note=C.Prefs.Mode==Routing.Rule?"个人规则优先，订阅规则按原顺序匹配。":
-            "当前为"+RouteName(C.Prefs.Mode)+"模式，切换到规则模式后生效。";
-        var activeLabel=T("当前使用  "+active.Title,14,"Ink",true).Tip(active.Title);
-        var info=Columns("* auto",activeLabel.M(right:14),T(note,13,C.Prefs.Mode==Routing.Rule?"Sub":"Warn"));
+        var note=C.Prefs.Mode==Routing.Rule?null:T(RouteName(C.Prefs.Mode)+"模式 · 切回规则模式后生效",13,"Warn");
+        var activeLabel=current?null:T("当前使用  "+active.Title,14,"Ink",true).Tip(active.Title);
+        var info=Columns("* auto",activeLabel?.M(right:14),note);
         const string widths="1.1* 2* 1.2* 190";
         var names=Columns(widths,T("类型",12.5,"Muted"),T("匹配内容",12.5,"Muted"),T("策略",12.5,"Muted"),T("来源 / 管理",12.5,"Muted").At(Horizontal.Right));
         var heading=Box(names,"Well",10,Pad(15,11));
@@ -83,7 +82,8 @@ internal sealed partial class MainShell
                 if(index<0)visit.FirstPage();else visit.Page=index/perPage;
             }
             visit.Page=Math.Clamp(visit.Page,0,pages-1);
-            caption.Text=$"共 {data.Count:N0} 条  ·  自定义 {p.Overrides.Count} 条";
+            int own=data.Count(r=>r.Local);
+            caption.Text=own>0&&own<data.Count?$"共 {data.Count:N0} 条  ·  自定义 {own} 条":$"共 {data.Count:N0} 条";
             paging.Child=pages>1?Pager(visit.Page,pages,index=>{visit.Reading.Top();visit.Page=index;Paint();scroll.ScrollToTop();}):null;
             foreach(var (r,editable) in data.Skip(visit.Page*perPage).Take(perPage))
             {
@@ -117,7 +117,7 @@ internal sealed partial class MainShell
         }
         field.TextChanged+=(_,_)=>{visit.Search=field.Text;visit.FirstPage();Paint();scroll.ScrollToTop();};
         Paint();KeepPlace(visit.Reading,scroll,anchors,field);
-        return Rows("auto auto auto *",scope,top,info.M(2,11,0,12),list);
+        return Rows("auto auto auto *",scope,top,info.M(2,activeLabel==null&&note==null?0:11,0,12),list);
     }
 
     void ChangeRules(Profile expected,Action<List<OverrideRule>> act,bool close=false)

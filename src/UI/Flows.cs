@@ -20,7 +20,7 @@ internal sealed partial class MainShell
         if(!C.Connected||C.Runtime is not {} session)
         {
             var view=AccessView.Read(C);
-            return Empty("connections","当前没有活动连接","连接后可查看每项请求实际命中的规则、进程和代理链。",
+            return Empty("connections","当前没有活动连接","",
                 view.Action,BindPower(view));
         }
         var batch=new FlowTarget(session,C.Active?.Id,null);
@@ -64,7 +64,7 @@ internal sealed partial class MainShell
             Available(kill,latest is {Count:>0}&&!C.TrafficReadFailed,C.TrafficReadFailed?"读取失败，请先刷新":"尚未取得可关闭的连接");
             string stamp=C.FlowTime?.ToLocalTime().ToString("HH:mm:ss")??"";
             notice.Text=C.TrafficReadFailed?(latest==null?"读取失败，请刷新或运行诊断":"读取失败 · 上次更新 "+stamp+" · 请重试"):
-                latest==null?"正在获取连接明细…":(freeze?"已固定顺序 · 刷新可重新排列":"按实际命中显示代理链")+"   ·   "+stamp;
+                latest==null?"正在获取连接明细…":(freeze?"已固定顺序   ·   ":"")+stamp;
             notice.Foreground=B(C.TrafficReadFailed?"Bad":"Sub");
             if(!rebuild&&latest==prior&&visible.Count>0)return;
             if(refreshing&&latest!=prior){refreshing=false;rebuild=true;}
@@ -145,7 +145,7 @@ internal sealed partial class MainShell
         Grid Property(string label,string value)=>Columns("80 *",T(label,13,"Sub"),P(value.Length>0?value:"未知",13,"Ink")).M(bottom:9);
         var items=VStack(Property("目标",Destination(f)),Property("地址",f.Ip),Property("进程",f.Application),Property("协议",f.Network),
             Property("命中规则",f.Rule),Property("代理链",f.Chain),Property("开始时间",f.Start==default?"":f.Start.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")),
-            Property("已传输","↓ "+BinaryBytes(f.Down)+"    ↑ "+BinaryBytes(f.Up)),P("以上为打开时的快照。关闭前会再次核对这条连接。",13,"Sub"));
+            Property("已传输","↓ "+BinaryBytes(f.Down)+"    ↑ "+BinaryBytes(f.Up)));
         var tools=HStack(Btn("复制目标",()=>Copy(f.Host),"copy","soft"),Btn("创建规则",()=>{Dismiss();RuleDialog(initial:f.Host);},"rules","soft").M(left:8));
         Available(tools,f.Host.Length>0,"未获取到目标地址");
         Modal("连接详情",items,()=>{Dismiss();DropFlow(target);},"关闭连接",550,danger:true,leftFooter:tools);

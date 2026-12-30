@@ -84,7 +84,6 @@ internal sealed partial class MainShell
         var top=Columns("auto 1* 1.24* auto auto auto auto",back?.M(right:6),picker,find.M(left:8),sort.M(left:8),
             stars.M(left:8),test.M(left:8),more.M(left:8));
         var count=T("",13,"Sub");
-        var progress=T("",13,"Sub");
         System.Windows.Automation.AutomationProperties.SetItemStatus(stars,spot.Stars?"已选中":"未选中");
         var tools=HStack();
         if(group is {Automatic:true}&&p.Selection.ContainsKey(group.Name))
@@ -94,7 +93,7 @@ internal sealed partial class MainShell
         if(catalog.Providers.Count>0)
             tools.Children.Add(Btn("代理集合",()=>ProviderDialog(false),"subscriptions","ghost",34,8));
         tools.Children.Add(Identify(Btn(cards?"列表视图":"卡片视图",()=>Run(_=>C.Display(cards:!cards)),null,"link",34,8),"nodes.layout"));
-        var status=Columns("* auto auto",count,progress.M(8,0,8),tools).M(0,6,0,6);
+        var status=Columns("* auto",count.M(right:8),tools).M(0,6,0,6);
         var holder=new Border();
         var footer=new Border();
         var grid=new UniformGrid {Columns=1,VerticalAlignment=Vertical.Top};
@@ -153,7 +152,6 @@ internal sealed partial class MainShell
             start.Visibility=testing?Visibility.Collapsed:Visibility.Visible;
             stop.Visibility=testing?Visibility.Visible:Visibility.Collapsed;
             if(transfer)(testing?stop:start).Focus();
-            progress.Text=testing?"测速中 · 数值只读":"";
             foreach(var line in lines)
             {
                 if(list.IsArrangeValid&&list.IsAncestorOf(line.Row))
@@ -236,7 +234,7 @@ internal sealed partial class MainShell
                 kind+=catalog.RestoreKey(saved,group)!=null&&!catalog.IsHeld(group,p)?" · 已手选":" · 手选节点不可用";
             if(group is {Selectable:false})kind+=" · 仅查看";
             int targets=LatencyTargets().Count;
-            count.Text=$"{kind}  ·  {_visibleNodes.Count} 项，{targets} 项可测";
+            count.Text=kind+"  ·  "+(targets==_visibleNodes.Count?$"{targets} 项可测":$"{_visibleNodes.Count} 项，{targets} 项可测");
             if(mode==Routing.Direct)count.Text+="  ·  直连模式中";
             else if(mode==Routing.Global&&group?.Name!="GLOBAL")count.Text+="  ·  全局模式使用 GLOBAL 组";
             count.ToolTip=count.Text;
@@ -249,7 +247,7 @@ internal sealed partial class MainShell
                 bool materialize=catalog.Providers.Count>0&&!C.Connected&&!C.Probing&&!spot.Stars&&term.Length==0;
                 holder.Child=materialize?Empty("nodes","需要加载代理集合","只读取节点，不会接管系统流量。","加载节点",LoadNodes)
                     :Empty("search",spot.Stars&&term.Length==0?"本组还没有收藏":"没有匹配的节点",
-                        "调整搜索内容，或切换到其他策略组。","显示全部",()=>
+                        "","显示全部",()=>
                         {RememberPage();spot.Filter="";spot.Stars=false;spot.Top();Page(false);});
                 Progress();return;
             }

@@ -67,21 +67,21 @@ internal sealed partial class MainShell
             return Identify(row,"settings."+key);
         }
         void Add(params FrameworkElement[] children)=>content.Children.Add(PanelCard(children));
-        var reload=C.Connected?"保存后热重载当前配置。":"下次连接生效。";
-        var restart=C.Connected?"保存后会重新连接。":"下次连接生效。";
+        var reload=C.Connected?"保存后热重载":"下次连接生效";
+        var restart=C.Connected?"保存后将重连":"下次连接生效";
         switch(group)
         {
             case SettingsGroup.Common:
-                Add(Row("privacy",Setting("临时遮罩","反馈时隐藏敏感内容，保留连接状态和脱敏诊断。本次运行有效。",
+                Add(Row("privacy",Setting("临时遮罩","仅本次运行有效",
                     Btn("开启遮罩",Cover,"privacy","soft"))));
                 if(C.StartupMoved)Add(Setting("更新开机启动项","启动项仍指向其他版本或旧的启动参数。",Btn("使用当前版本",
                     ()=>Run(_=>C.RepairStartup(),success:"开机启动项已更新"),"refresh","soft")));
-                Add(Row("startup",ToggleSetting("开机自启","下次登录 Windows 时自动运行 OneClash。",prefs.Autostart,v=>prefs with {Autostart=v})),
-                    ToggleSetting("静默启动","登录时收进托盘，手动双击程序仍显示主窗口。",prefs.Silent,v=>prefs with{Silent=v}),
-                    ToggleSetting("启动后自动连接","下次启动时使用当前订阅。需要虚拟网卡时请预先安装服务。",prefs.AutoConnect,v=>prefs with{AutoConnect=v}),
-                    ToggleSetting("关闭时最小化到托盘","下次关闭窗口时保持连接与订阅更新。可从托盘菜单退出。",prefs.KeepInTray,v=>prefs with{KeepInTray=v}));
-                Add(ToggleSetting("桌面通知","即时生效，在后台显示连接或订阅异常提醒。",prefs.ShowNotifications,v=>prefs with{ShowNotifications=v}),
-                    Row("links",Setting("网页一键导入","允许 OneClash 打开网页导入链接，确认来源后再添加。立即生效。",Switch(!_preview&&ImportLink.Registered,
+                Add(Row("startup",ToggleSetting("开机自启","",prefs.Autostart,v=>prefs with {Autostart=v})),
+                    ToggleSetting("静默启动","",prefs.Silent,v=>prefs with{Silent=v}),
+                    ToggleSetting("启动后自动连接",prefs.Transport==Transport.Tun?"需先安装虚拟网卡服务":"",prefs.AutoConnect,v=>prefs with{AutoConnect=v}),
+                    ToggleSetting("关闭时最小化到托盘","",prefs.KeepInTray,v=>prefs with{KeepInTray=v}));
+                Add(ToggleSetting("桌面通知","",prefs.ShowNotifications,v=>prefs with{ShowNotifications=v}),
+                    Row("links",Setting("网页一键导入","",Switch(!_preview&&ImportLink.Registered,
                         enabled=>{if(!_preview)ImportLink.Register(enabled);Page(true);},"网页一键导入"))));
                 break;
             case SettingsGroup.Network:
@@ -89,31 +89,31 @@ internal sealed partial class MainShell
                 var recovery=Segment(new (string,bool)[]{("普通恢复",false),("自动重连",true)},prefs.Reconnect,
                     enabled=>ApplySettings(prefs with {Reconnect=enabled}),38);
                 recovery.Width=215;
-                Add(Row("access",Setting("接入方式","一次仅启用一种方式。"+(C.Connected?"切换时会重新建立连接。":"选择后，下次连接生效。"),access)),
+                Add(Row("access",Setting("接入方式",C.Connected?"切换时将重连":"",access)),
                     Row("port",Setting("HTTP / SOCKS5 混合端口","127.0.0.1:"+prefs.Port+"  ·  "+restart,HStack(
                         IBtn("copy","复制 HTTP 地址",()=>Copy("http://127.0.0.1:"+prefs.Port)),
                         IBtn("terminal","复制 PowerShell 环境变量",CopyTerminal).M(right:8),
                         Btn("更改",PortDialog)))),
-                    Setting("系统代理绕过列表","仅系统代理使用，修改后会重新建立当前系统代理连接。",Btn("编辑列表",BypassDialog)),
-                    Setting("允许局域网连接",(prefs.AllowLan?"已开启，私有网段设备需认证。":"仅监听本机。启用共享需认证。")+restart,
+                    Setting("系统代理绕过列表",C.Connected&&prefs.Transport==Transport.SystemProxy?"保存时将重连":"",Btn("编辑列表",BypassDialog)),
+                    Setting("允许局域网连接",(prefs.AllowLan?"已开启，私有网段设备需认证。":"仅本机。共享需认证。")+restart,
                         Btn(prefs.AllowLan?"管理共享":"配置共享",LanDialog,"network")));
-                Add(Row("recovery",Setting("断线恢复",prefs.Reconnect?"内核异常后最多重试三次，期间可能直连。主动断开会取消重试。":"异常后断开，尽量还原原有设置，等待你重新连接。",recovery)),
-                    Setting("严格保护 · 保护不可用",prefs.Transport switch{
+                Add(Row("recovery",Setting("断线恢复",prefs.Reconnect?"最多重试 3 次，期间可能直连":"异常后断开",recovery)),
+                    Setting("严格保护不可用",prefs.Transport switch{
                         Transport.SystemProxy=>"应用可以绕过系统代理，断线后可能直连。",
                         Transport.Tun=>"网卡退出后原路由可能恢复。严格路由仅在网卡运行时生效。",
                         _=>"本地端口关闭后，应用可以自行改为直连。"
                     },Btn("保护范围",ProtectionDialog,"shield")),
-                    ToggleSetting("切换节点后断开旧连接","下次选线时让已有应用连接重新选择线路，可能中断传输。",prefs.DisconnectOnSwitch,v=>prefs with{DisconnectOnSwitch=v}));
+                    ToggleSetting("切换节点后断开旧连接","可能中断传输",prefs.DisconnectOnSwitch,v=>prefs with{DisconnectOnSwitch=v}));
                 Add(Row("service",ServiceRow()),
                     Row("tun",Setting("TUN 虚拟网卡",$"{prefs.TunStack}  ·  MTU {prefs.Mtu}  ·  严格路由{(prefs.StrictRoute?"已开启":"已关闭")}。"+reload,Btn("网卡选项",TunDialog,"shield"))),
-                    ToggleSetting("通过系统代理更新订阅","下次更新起使用 Windows 代理访问订阅地址。关闭时独立请求。",prefs.UpdateViaProxy,v=>prefs with{UpdateViaProxy=v}));
-                Add(Setting("网络协议","根据网络自动使用 IPv4 或 IPv6，保留所选节点。",T("自动",14,"Accent",true)),
+                    ToggleSetting("通过系统代理更新订阅","",prefs.UpdateViaProxy,v=>prefs with{UpdateViaProxy=v}));
+                Add(Setting("网络协议","",T("IPv4 / IPv6 自动",14,"Accent",true)),
                     ToggleSetting("TCP 并发","同时尝试目标域名的多个 IP 地址。"+reload,prefs.TcpConcurrent,v=>prefs with{TcpConcurrent=v}),
                     ToggleSetting("识别连接进程","关闭后仅在规则需要时查询。"+reload,prefs.IdentifyProcesses,v=>prefs with{IdentifyProcesses=v}),
                     ToggleSetting("强制域名嗅探","识别 HTTP、TLS 和 QUIC，关闭时沿用订阅。"+reload,prefs.Sniff,v=>prefs with{Sniff=v}));
                 Add(Row("dns",Setting("DNS 服务器",(string.IsNullOrWhiteSpace(prefs.DnsServers)?"使用订阅或内核默认值。":"自定义 DNS 覆盖订阅解析策略。")+reload,Btn("设置 DNS",DnsDialog,"nodes"))),
-                    Setting("DNS 查询","连接后通过运行中的内核查询指定域名的 IPv4 记录。",Btn("查询",ResolveDialog,"search")),
-                    Setting("清理缓存","即时清理，仅影响运行中的 Mihomo。",HStack(
+                    Setting("DNS 查询","",Btn("查询",ResolveDialog,"search")),
+                    Setting("清理缓存","",HStack(
                         Btn("DNS",()=>RuntimeWork((s,t)=>s.Flush(false,t),"清理 DNS 缓存")),
                         Btn("Fake IP",()=>RuntimeWork((s,t)=>s.Flush(true,t),"清理 Fake IP 缓存")).M(left:8))));
                 break;
@@ -121,17 +121,17 @@ internal sealed partial class MainShell
                 Add(Row("test",Setting("节点测速",$"单次超时 {prefs.Timeout/1000d:0.#} 秒，并发 {prefs.Parallelism} 项。修改地址会重置旧结果。",Btn("测速选项",TestDialog,"speed"))),
                     ToggleSetting("统一延迟","使用第二次请求估算实际使用延迟。"+reload,prefs.UnifiedDelay,v=>prefs with{UnifiedDelay=v}));
                 string limit=C.Usage.Unreadable?"历史读取失败，保留原文件":C.Usage.LimitMiB==0?"每月提醒已关闭":$"每月提醒 {C.Usage.LimitMiB:N0} MiB";
-                Add(Row("usage",Setting("流量统计",limit+"。只统计本机观测流量，修改阈值后保存生效。",Btn("查看统计",()=>UsageDialog(),"wave","soft"))),
-                    Setting("活动连接","查看进程、规则和实际代理链，关闭前会核对连接身份。",Btn("查看连接",()=>Go(Section.Flows),"connections")));
+                Add(Row("usage",Setting("流量统计",limit,Btn("查看统计",()=>UsageDialog(),"wave","soft"))),
+                    Setting("活动连接","",Btn("查看连接",()=>Go(Section.Flows),"connections")));
                 break;
             case SettingsGroup.Appearance:
                 var appearance=Segment(ThemeOptions,prefs.Theme,ChangeTheme,38);appearance.Width=245;
                 var cards=Segment(new[]{("列表",false),("卡片",true)},C.State.NodeCards,v=>Run(_=>C.Display(cards:v)),38);
                 cards.Width=176;
-                Add(Row("theme",Setting("界面外观","立即切换，跟随系统时自动响应外观变化。",appearance)),
-                    Row("art",Setting("显示首页插画","立即生效。紧凑布局自动收起插画，保留状态头像。",
+                Add(Row("theme",Setting("界面外观","",appearance)),
+                    Row("art",Setting("显示首页插画","",
                         Switch(C.State.ShowIllustration,v=>Run(_=>C.Display(illustration:v)),"显示首页插画"))),
-                    Setting("节点布局","下次查看节点页时使用此布局。也可以在页面内切换。",cards));
+                    Setting("节点布局","",cards));
                 Add(Row("keys",Setting("键盘快捷键",ShortcutSummary(),Btn("快捷键",Shortcuts,"command"))));
                 break;
             case SettingsGroup.Maintenance:
@@ -139,20 +139,20 @@ internal sealed partial class MainShell
                 RenderOptions.SetBitmapScalingMode(mark,BitmapScalingMode.HighQuality);
                 var name=VStack(T("OneClash",21,"Ink",true),T($"版本 {ProductInfo.Version}   ·   Windows {ProductInfo.Platform}",13,"Sub").M(top:4));
                 content.Children.Add(Card(Columns("auto * auto",mark.M(right:15),name.At(Horizontal.Stretch),Badge(C.Connected?"运行中":"待机",C.Connected?"Good":"Muted",C.Connected?"Mint":"Well"))).M(0,0,2,15));
-                Add(Row("software",Setting("软件更新","OneClash "+ClientUpdate.Label+" · GitHub 稳定版 · 签名校验，安装前再次确认。",Btn("检查软件更新",CheckClientUpdates,"download","primary"))),
+                Add(Row("software",Setting("软件更新","OneClash "+ClientUpdate.Label+" · 稳定版",Btn("检查软件更新",CheckClientUpdates,"download","primary"))),
                     Row("core",Setting("Mihomo  "+C.Package.Version,$"桌面内核 · Windows {ProductInfo.Platform} · 校验后切换，需先断开。",Btn("检查内核更新",CheckUpdates,"refresh"))),
-                    Setting("随附内核  "+ProductInfo.CoreBuild,"可随时切回，独立的虚拟网卡服务不受影响。",C.State.Upgrade==null?Badge("桌面使用中","Accent","Selected"):Btn("切回随附版",()=>Run(t=>C.SwitchCore(null,t),"正在切换内核","已切回随附版"))),
+                    Setting("随附内核  "+ProductInfo.CoreBuild,"",C.State.Upgrade==null?Badge("桌面使用中","Accent","Selected"):Btn("切回随附版",()=>Run(t=>C.SwitchCore(null,t),"正在切换内核","已切回随附版"))),
                     Setting("虚拟网卡服务",(TunService.Conflict?"同名服务不可用":TunService.Installed?TunService.InspectHost().Summary:"未安装")+"。独立更新，使用中的网卡可能短暂断开。",
                         Btn("查看服务",()=>SettingsTab(SettingsGroup.Network,"service"),"shield")));
-                Add(Row("diagnostics",Setting("运行诊断","检查网络、端口、权限与配置。复制前可预览脱敏摘要。",Btn("运行检查",Diagnostics,"diagnostics"))),
-                    Setting("重启内核","立即重新加载当前配置，现有连接会断开。",Btn("重启",()=>{if(!C.Connected){Notify("当前尚未连接");return;}Run(C.Restart,"正在重启内核","内核已重新启动");},"power")),
+                Add(Row("diagnostics",Setting("运行诊断","",Btn("运行检查",Diagnostics,"diagnostics"))),
+                    Setting("重启内核",C.Connected?"将断开当前连接":"",Btn("重启",()=>{if(!C.Connected){Notify("当前尚未连接");return;}Run(C.Restart,"正在重启内核","内核已重新启动");},"power")),
                     Setting("内核日志级别","调试日志可能包含访问记录。"+reload,Choice(LogOptions,prefs.Level,value=>ApplySettings(prefs with{Level=value}),145)));
                 Add(ToggleSetting("自动更新 GEO 数据","连接时启用内核的 GeoIP 与 GeoSite 定期更新。"+reload,prefs.AutoGeo,v=>prefs with{AutoGeo=v}),
                     Setting("手动更新 GEO","内置 IP、域名与 ASN 离线库。连接后可从内核默认源更新。",Btn("立即更新",()=>RuntimeWork((s,t)=>s.UpdateGeo(t),"更新 GEO 数据"),"refresh")));
                 Add(Row("backup",Setting("订阅与配置备份","包含收藏、节点选择和规则，仅本机同一 Windows 账户可恢复。",HStack(
                         Btn("备份",SaveBackup,"download"),Btn("恢复",RestoreBackup,"refresh").M(left:8)))),
-                    Setting("本机数据","配置与订阅使用 Windows DPAPI 保存，内核缓存位于 engine。",Btn("打开目录",()=>OpenPath(C.Vault.Root),"folder")),
-                    Setting("开源组件","Mihomo、gVisor、GEO 数据、YamlDotNet 与 .NET 许可。",Btn("查看许可",()=>ShowLicense("MihomoLicense"),"logs")),
+                    Setting("本机数据","",Btn("打开目录",()=>OpenPath(C.Vault.Root),"folder")),
+                    Setting("开源组件","",Btn("查看许可",()=>ShowLicense("MihomoLicense"),"logs")),
                     Setting("官方内核仓库","github.com/MetaCubeX/mihomo",Btn("访问",()=>OpenPath("https://github.com/MetaCubeX/mihomo"),"corner")));
                 break;
         }
@@ -248,11 +248,10 @@ internal sealed partial class MainShell
             return Setting("虚拟网卡服务","同名服务归属不符或无法读取，请联系这台电脑的管理员。",Badge("不可用","Bad","Rose"));
         bool installed=TunService.Installed;
         var host=TunService.InspectHost();
-        string tip=!installed?"首次安装需授权，之后可直接连接，无需重启应用。":
-            host.Summary+"。"+(host.UpdateAvailable?"更新服务会保留订阅和节点。使用虚拟网卡时将短暂断开并尝试重连。":
-            host.Disabled?"请检查系统限制，或点「修复」恢复按需启动。":
-            !host.Supported?"请点「修复」更新服务。":
-            "已包含集合选线保护和流量统计。服务按需启动，托盘退出时会请求结束空闲服务。");
+        string tip=!installed?"首次安装需要管理员授权":
+            host.Summary+(host.UpdateAvailable?"。更新时虚拟网卡将短暂断开并尝试重连":
+            host.Disabled?"。请检查系统限制或修复服务":
+            !host.Supported?"。请点「修复」更新服务":"");
         return Setting("虚拟网卡服务",tip,HStack(
             host.UpdateAvailable?Btn("更新服务",UpdateServiceDialog,"shield","soft"):
                 Btn(installed?"修复":"安装服务",()=>ServiceDialog(false),installed?null:"shield",installed?"outline":"soft"),

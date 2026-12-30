@@ -29,18 +29,18 @@ final class UsagePanel {
         body=d.col();overview=d.col();details=d.col();confirm=d.col();
         if(ledger.unreadable())d.put(body,d.body("旧统计读取失败，原文件已保留。当前只有临时数据。清零会覆盖旧文件。",d.bad),0);
         d.put(body,overview,0);
-        d.put(body,d.body("仅含本机经 OneClash VPN 观测的流量。订阅额度和服务器账单请分别与服务商核对。",d.sub),8);
+        d.put(body,d.body("本机统计，计费以服务商账单为准。",d.sub),8);
         d.put(body,details,14);
         d.space(body,16);d.divider(body);
         TextView label=d.header("每月流量提醒 · MiB");
         amount=d.input("每月提醒阈值",Long.toString(ledger.limit()),false);
         amount.setId(View.generateViewId());label.setLabelFor(amount.getId());amount.setTag("usage.threshold");
         amount.setInputType(InputType.TYPE_CLASS_NUMBER);amount.setFilters(new InputFilter[]{new InputFilter.LengthFilter(8)});
-        d.put(body,label,16);d.put(body,d.body("0 表示关闭。每月最多提醒一次，不会断开连接。",d.sub),3);
+        d.put(body,label,16);d.put(body,d.body("每月提醒一次，填 0 关闭。",d.sub),3);
         d.put(body,amount,8);
         problem=d.body("",d.bad);problem.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         problem.setVisibility(View.GONE);d.put(body,problem,6);
-        d.put(body,d.body("本机加密保留最近 64 个有流量的日期，通常每 30 秒保存一次。异常退出可能丢失最后一段数据。",d.muted),12);
+        d.put(body,d.body("异常退出可能漏计最近的流量。",d.muted),12);
         clear=d.button("清零本机统计",false,()->reset(true));
         d.put(body,clear,12);
         d.put(confirm,d.body("清零所有日期的统计和提醒记录？"+(ledger.unreadable()?"将覆盖无法读取的文件。":"")+
@@ -81,7 +81,7 @@ final class UsagePanel {
         d.put(overview,d.header("合计  "+Benchmark.binary(period.total.sum())),2);
         d.put(overview,d.body("下载 "+Benchmark.binary(period.total.down)+"    上传 "+Benchmark.binary(period.total.up),d.accent),4);
         d.put(details,d.segment(new String[]{"按节点","按应用"},apps?1:0,i->{apps=i==1;page=0;display();}),0);
-        d.put(details,d.body(apps?"当前 VPN 无法可靠识别应用，全部列为未知。":"节点后的短编号区分订阅。名称含网址时使用摘要。",d.sub),8);
+        if(apps)d.put(details,d.body("无法识别应用，全部列为未知。",d.sub),8);
         List<Map.Entry<String,Usage.Amount>> rows=new ArrayList<>(period.nodes.entrySet());
         rows.sort((l,r)->{int n=Long.compare(r.getValue().sum(),l.getValue().sum());return n!=0?n:l.getKey().compareTo(r.getKey());});
         if(apps&&period.total.sum()>0)rows=Collections.singletonList(new AbstractMap.SimpleEntry<>(Usage.UNKNOWN,period.total));

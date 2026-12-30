@@ -139,8 +139,8 @@ function Invoke-UiBack {
     Invoke-UiScene 'back-stack'
     $steps=@(
         @('menu','综合测速'),
-        @('search','1 项 · 1 项可测','综合测速'),
-        @('clear','8 项 · 8 项可测','1 项 · 1 项可测'),
+        @('search','1 项可测','综合测速'),
+        @('clear','8 项可测','1 项可测'),
         @('parent','GLOBAL'),
         @('home','流量统计')
     )

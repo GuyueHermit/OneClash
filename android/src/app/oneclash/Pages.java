@@ -86,8 +86,7 @@ final class Pages {
     void empty(){
         LinearLayout box=d.panel();box.setGravity(Gravity.CENTER_HORIZONTAL);d.pad(box,22,31,22,28);
         d.add(box,d.mark(),64,64);d.space(box,17);d.add(box,d.header("先添加一份订阅"),WRAP,WRAP);
-        d.space(box,9);TextView tips=d.body("支持 Clash / Mihomo 订阅、YAML 文件和常见节点链接。",d.sub);tips.setGravity(Gravity.CENTER);
-        d.add(box,tips,MATCH,WRAP);d.space(box,20);
+        d.space(box,20);
         d.add(box,d.button("添加订阅",true,"add",()->dialogs.addProfile(0)),187,46);
         d.space(box,10);d.add(box,d.button("导入文件",false,"folder",a::pick),187,46);
         d.space(box,10);d.add(box,d.button("粘贴配置",false,()->dialogs.addProfile(1)),187,WRAP);d.put(root,box,0);
@@ -122,12 +121,23 @@ final class Pages {
         d.pad(owner,14,8,12,8);
         LinearLayout pair=d.stretch(owner,d.col(),WRAP);
         TextView first=d.label("正在编辑   "+chosen.title,15,d.accent,true);
-        TextView second=d.label("当前使用   "+active.title,13,d.sub,false);
-        first.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-        second.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-        d.put(pair,first,0);d.put(pair,second,2);
+        first.setMaxLines(2);
+        d.put(pair,first,0);
+        boolean current=chosen.id.equals(active.id);
+        if(current){
+            TextView badge=d.chip("当前使用",d.accent,d.mint);
+            // Reserve the chevron, insets and a gap. Move the badge before truncating the name.
+            float text=first.getPaint().measureText(first.getText().toString());
+            float chip=badge.getPaint().measureText(badge.getText().toString())+badge.getPaddingLeft()+badge.getPaddingRight();
+            if(text+chip>d.dp(a.bodyWidth-58))d.add(pair,badge,WRAP,WRAP,0,4);
+            else{d.gap(owner,8);d.add(owner,badge,WRAP,WRAP);}
+        }else{
+            TextView second=d.label("当前使用   "+active.title,13,d.sub,false);
+            second.setMaxLines(2);
+            d.put(pair,second,2);
+        }
         d.gap(owner,6);d.add(owner,d.symbol("unfold",d.sub),18,18);
-        String description="正在编辑 "+chosen.title+" · 当前使用 "+active.title+" · 选择编辑对象";
+        String description="正在编辑 "+chosen.title+" · 当前使用"+(current?"":" "+active.title)+" · 选择编辑对象";
         d.click(owner,()->pickOwner(a.dialogs),description);
         owner.setTag("rules.owner");owner.setTooltipText(description);
         LinearLayout bar=d.col();d.pad(bar,a.layout.margin,0,a.layout.margin,8);
@@ -146,9 +156,7 @@ final class Pages {
         Profile p=ruleOwner();if(p==null)return;
         rules=a.nav.rules();
         boolean enabled="rule".equals(app.state.mode);
-        String note=enabled?"个人规则优先，订阅规则按原顺序匹配。":
-            ("global".equals(app.state.mode)?"全局":"直连")+"模式下不按规则分流，切换到规则模式后生效。";
-        d.put(root,d.body(note,enabled?d.sub:d.warn),4);
+        if(!enabled)d.put(root,d.body(("global".equals(app.state.mode)?"全局":"直连")+"模式 · 切回规则模式后生效",d.warn),4);
         if(p.index!=null&&!p.index.sets.isEmpty()){
             LinearLayout sets=d.action("规则集合",null,p.index.sets.size()+" 个",
                 ()->dialogs.text("规则集合",TextUtils.join("\n",p.index.sets)));
@@ -179,7 +187,11 @@ final class Pages {
         }
         int custom=matches.size();
         for(String line:p.index.rules)if(q.isEmpty()||line.toLowerCase(Locale.ROOT).contains(q))matches.add(line);
-        d.put(cards,d.body("个人规则 "+custom+" 条   ·   订阅规则 "+(matches.size()-custom)+" 条",d.sub),12);
+        if(!matches.isEmpty()){
+            String counts=custom==0?"订阅规则 "+matches.size()+" 条":custom==matches.size()?"个人规则 "+custom+" 条":
+                "个人规则 "+custom+" 条   ·   订阅规则 "+(matches.size()-custom)+" 条";
+            d.put(cards,d.body(counts,d.sub),12);
+        }
         if(matches.isEmpty()){
             d.put(cards,d.body(q.isEmpty()?"当前配置没有可显示的规则。":"没有匹配的规则。",d.sub),16);
             d.put(cards,q.isEmpty()?d.button("新建个人规则",false,()->dialogs.rule(p,-1)):

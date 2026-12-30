@@ -24,7 +24,7 @@ internal sealed partial class MainShell
         var body=VStack(header,
             unreadable?P("历史统计读取失败，原文件已保留。以下仅有临时观测值。清零会覆盖旧文件。",13,"Bad").M(top:10):null,
             pickers.M(top:16,bottom:10),breakdown,
-            P("本机观测量与服务商额度、服务器账单请分别核对。按本地日期保留最近 64 个有流量的日期，每 30 秒保存。",13,"Sub").M(top:8),
+            P("本机统计，计费以服务商账单为准。",13,"Sub").M(top:8),
             Line().M(top:14,bottom:12),Columns("* auto",form,amount),problem,confirm);
         void Display(int selected=-1)
         {
@@ -36,8 +36,7 @@ internal sealed partial class MainShell
             var periodPicker=Segment(new[]{("今日",false),("本月",true)},month,v=>{month=v;page=0;Display(0);},38);
             var dimension=Segment(new[]{("按节点",false),("按应用",true)},apps,v=>{apps=v;page=0;Display(1);},38);
             pickers.Child=Columns("* 12 *",periodPicker,null,dimension);
-            var list=VStack(P(apps?"仅用内核识别的进程名。旧服务或未识别的应用归入「未知」。":
-                "节点名后的短编号区分订阅。来源不可确认的流量归入「未知」。",13,"Sub"));
+            var list=VStack(apps?P("未识别的应用归入「未知」。",13,"Sub"):null);
             if(rows.Count==0)list.Children.Add(P(period.Total.Sum==0?"这段时间尚未观测到流量。":"暂未取得明细，以上为已观测总量。",13,"Sub").M(top:8));
             const int size=8;
             int pages=Math.Max(1,(rows.Count+size-1)/size);

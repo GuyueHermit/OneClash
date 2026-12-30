@@ -280,7 +280,7 @@ final class Dialogs {
         Design d=a.ui;LinearLayout v=d.col();
         EditText link=d.input("HTTPS 地址",app.state.test,false);d.put(v,link,0);
         d.put(v,d.button("恢复默认",false,()->link.setText(TEST_URL)),10);
-        d.put(v,d.body("请选择能快速响应的小页面。测试只记录耗时，结果不会写入自动组的健康检查。",d.muted),12);
+        d.put(v,d.body("更改后将清除旧测速结果，下次测速生效。",d.muted),12);
         dialog("测速地址",v,"保存",()->{
             String value=link.getText().toString().trim();
             try{secure(value);}catch(Exception e){link.setError(problem(e));return;}

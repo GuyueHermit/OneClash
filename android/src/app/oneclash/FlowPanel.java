@@ -65,8 +65,8 @@ final class FlowPanel {
         rows.removeAllViews();
         boolean live=sample.current(app);
         String stamp=sample.time==0?"":new java.text.SimpleDateFormat("HH:mm:ss",Locale.ROOT).format(new Date(sample.time));
-        String status=!sample.online?"连接 VPN 后可查看请求的实际去向。":!live?"会话已更换，请刷新列表。":
-            sample.failed?"读取失败，保留上次结果。请刷新或运行诊断。":sample.time==0?"等待首次采样，请稍后刷新。":"列表已固定，刷新可查看新请求。";
+        String status=!sample.online?"VPN 未连接":!live?"会话已更换，请刷新列表。":
+            sample.failed?"读取失败，保留上次结果。请刷新或运行诊断。":sample.time==0?"等待首次采样":"连接快照";
         summary.setText(status+(stamp.isEmpty()?"":"  ·  "+stamp));
         summary.setTextColor(sample.failed||!live&&sample.online?d.bad:d.sub);
         if(!sample.online||sample.time==0){
@@ -117,7 +117,7 @@ final class FlowPanel {
         field(v,"命中规则",entry.rule);field(v,"代理链",entry.chain);
         field(v,"流量",entry.traffic());field(v,"持续时间",entry.duration(visit.sample.time));
         boolean canClose=entry.usable()&&visit.sample.current(app);
-        d.put(v,d.body(canClose?"关闭之前会再核对本条记录。":"连接标识缺失或会话已更换，请返回刷新。",d.sub),12);
+        if(!canClose)d.put(v,d.body("连接标识缺失或会话已更换，请返回刷新。",d.sub),12);
         if(canClose)d.put(v,d.button("关闭此连接",false,()->confirm(entry)),12);
         d.put(v,d.button("返回列表",false,this::list),8);
         dialogs.dialog("连接详情",v,null,null);

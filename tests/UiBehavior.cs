@@ -565,7 +565,7 @@ internal static partial class Program
         s.Go(Section.Settings);Layout();
         Expect(Has("开机自启")&&Has("静默启动"),"startup controls live in general settings");
         Press("网络与恢复");Layout();
-        Expect(Has("普通恢复")&&Has("自动重连")&&Has("严格保护 · 保护不可用"),"recovery choices show the desktop boundary");
+        Expect(Has("普通恢复")&&Has("自动重连")&&Has("严格保护不可用"),"recovery choices show the desktop boundary");
         Press("保护范围");Layout();
         Expect(Has("断线保护范围"),"transport-dependent protection guidance is reachable");
         Capture("42-protection");Press("关闭");Layout();
