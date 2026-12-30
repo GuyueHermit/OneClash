@@ -5,14 +5,23 @@ namespace OneClash.Engine;
 
 internal readonly record struct DelayReading(int Value,DateTimeOffset? At,bool Changed=false)
 {
+    static readonly TimeSpan Lifetime=TimeSpan.FromMinutes(15);
     internal bool Historical(bool connected,DateTimeOffset now)=>Changed||!connected||At is not {} time||
-        now<time||now-time>=TimeSpan.FromMinutes(15);
+        now<time||now-time>=Lifetime;
+    internal int Rank(bool connected,DateTimeOffset now)=>Value>0&&!Historical(connected,now)?Value:int.MaxValue;
+    internal DateTimeOffset NextChange(DateTimeOffset now)
+    {
+        if(Changed||Value<=0||At is not {} time)return DateTimeOffset.MaxValue;
+        if(now<time)return time;
+        return now-time<Lifetime?time+Lifetime:DateTimeOffset.MaxValue;
+    }
 }
 
 internal sealed partial class Client
 {
     // Keep only the latest result for the same member. History must never be
     // used to sort the live table or to fill a hole in a new batch.
+    internal int DelayRevision {get;private set;}
     readonly Dictionary<string,DelayReading> _previousDelays=new(StringComparer.Ordinal);
     internal DelayReading? PreviousDelay(string? name)
     {
@@ -75,7 +84,7 @@ internal sealed partial class Client
             if(before==null||before==next)return;
             foreach(var (name,ms) in Latencies)
                 _previousDelays[name]=new(ms,_delayTimes.TryGetValue(name,out var stamp)?stamp:null,true);
-            Latencies.Clear();_delayTimes.Clear();_rates.Clear();_rateContext=null;
+            Latencies.Clear();_delayTimes.Clear();_rates.Clear();_rateContext=null;DelayRevision++;
             MarkReportsHistorical();
             if(current!=null&&starting==null)
             {

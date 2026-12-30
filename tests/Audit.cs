@@ -107,7 +107,7 @@ internal static partial class Program
         while(a.LastRequest?.Contains("/hold")!=true||b.LastRequest?.Contains("/hold")!=true)await Task.Delay(10,ct);
         try
         {
-            client.Latencies["B"]=42;
+            client.Latencies["B"]=42;DelayTimes(client)["B"]=DateTimeOffset.Now;
             await client.Choose("Main","A",ct);
             await client.Customize(prefs with{LanPassword="unused-placeholder"},ct,prefs);
             await client.Customize(prefs with{Mtu=1450,Level="warning"},ct,prefs);

@@ -149,13 +149,14 @@ internal static partial class Ui
             b.IsMouseOver?0:1,b.IsMouseOver?1:0,TimeSpan.FromMilliseconds(120))
             {FillBehavior=System.Windows.Media.Animation.FillBehavior.Stop});
     }
-    public static Button Btn(string label,Action onClick,string? icon=null,string style="outline",double height=37,double inset=14)
+    public static Button Btn(string label,Action onClick,string? icon=null,string style="outline",double height=37,double inset=14,
+        UIElement? suffix=null)
     {
         var fg=style switch {
             "primary"=>"OnSolid","soft" or "link"=>"Accent","danger"=>"Bad","white"=>"Ink",_=>"Sub"
         };
         bool painted=style is not ("ghost" or "link");
-        var row=HStack(icon==null?null:Icon(icon,painted?18:17,fg).M(right:7),ControlText(label,14,fg,style is "primary" or "danger",boldFallback:true)).At(Horizontal.Center);
+        var row=HStack(icon==null?null:Icon(icon,painted?18:17,fg).M(right:7),ControlText(label,14,fg,style is "primary" or "danger",boldFallback:true),suffix).At(Horizontal.Center);
         var b=painted?Click(Painted(row,style,new Thickness(inset,0,inset,style=="primary"?1:0)),onClick,radius:12,height:height)
             :Click(row,onClick,radius:10,height:height,padding:Pad(inset));
         AutomationProperties.SetName(b,label);

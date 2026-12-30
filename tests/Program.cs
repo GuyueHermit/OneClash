@@ -142,6 +142,11 @@ internal static partial class Program
                 Console.WriteLine($"PASS {passed} WPF stability checks");
                 return 0;
             }
+            if(args is ["--nodes"])
+            {
+                RunWpfChecks(vault,root,false,nodes:true);
+                Console.WriteLine($"PASS {passed} node checks");return 0;
+            }
             if(args is ["--editors"])
             {
                 RunWpfChecks(vault,root,false,editors:true);

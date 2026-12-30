@@ -91,7 +91,8 @@ internal sealed partial class MainShell
             RememberPage();spot.Stars=!spot.Stars;spot.Top();Page(false);
         },spot.Stars?"Warn":"Sub",37,18,spot.Stars),"nodes.stars");
         stars.Background=B(spot.Stars?"Peach":"Card");stars.BorderBrush=B("Edge");stars.BorderThickness=new(1);
-        var start=Identify(Btn("测延迟",TestGroup,"speed","primary",37,12),"nodes.delay");
+        var amount=T("",13,"OnSolid",true);
+        var start=Identify(Btn("测延迟",TestGroup,"speed","primary",37,10,amount),"nodes.delay");
         var more=Identify(Btn("更多测速",MeasurementMenu,null,"outline",37,10),"nodes.measure");
         Button StopButton()=>Identify(Btn("停止测速",C.BindStopTest(),"stop","danger",37,12),"nodes.stop");
         var shownTest=C.TestHandle;
@@ -158,7 +159,19 @@ internal sealed partial class MainShell
             Materialize();
         };
         var scope=C.Samples;
-        bool pendingSort=C.Testing;
+        bool pendingSort=C.Testing,sortedOnline=false;
+        int sortedRevision=0;
+        DateTimeOffset sortedAt=default,nextChange=DateTimeOffset.MaxValue;
+        int DelayRank(string key)
+        {
+            if(_delayOrder!=null)return _delayOrder.GetValueOrDefault(key,int.MaxValue);
+            if(!sortedOnline||C.PreviousDelay(key) is not {} sample)return int.MaxValue;
+            var change=sample.NextChange(sortedAt);
+            if(change<nextChange)nextChange=change;
+            return sample.Rank(sortedOnline,sortedAt);
+        }
+        bool SortDue()=>spot.Sort=="延迟优先"&&!C.Testing&&(pendingSort||sortedRevision!=C.DelayRevision||sortedOnline!=C.Connected||
+            DisplayNow<sortedAt||DisplayNow>=nextChange);
         bool loaded=C.Probing||C.Connected;
         void Progress()
         {
@@ -243,6 +256,7 @@ internal sealed partial class MainShell
             if(spot.Stars)items=items.Where(n=>p.Stars.Contains(catalog.StoreKey(n.Name)));
             string term=spot.Filter.Trim();
             if(term.Length>0)items=items.Where(n=>MatchesNode(n,term));
+            sortedAt=DisplayNow;sortedOnline=C.Connected;sortedRevision=C.DelayRevision;nextChange=DateTimeOffset.MaxValue;
             _visibleNodes=spot.Sort switch
             {
                 "名称排序"=>items.OrderBy(n=>n.Name,StringComparer.CurrentCultureIgnoreCase).ToList(),
@@ -257,7 +271,9 @@ internal sealed partial class MainShell
             else if(group is {Automatic:true})kind+=" · 自动";
             if(group is {Selectable:false})kind+=" · 仅查看";
             int targets=LatencyTargets().Count;
-            count.Text=kind+"  ·  "+(targets==_visibleNodes.Count?$"{targets} 项可测":$"{_visibleNodes.Count} 项，{targets} 项可测");
+            amount.Text=$" · {targets} 项";
+            System.Windows.Automation.AutomationProperties.SetName(start,"测延迟"+amount.Text);
+            count.Text=kind+(targets==_visibleNodes.Count?"":$"  ·  共 {_visibleNodes.Count} 项");
             if(mode==Routing.Direct)count.Text+="  ·  直连模式中";
             else if(mode==Routing.Global&&group?.Name!="GLOBAL")count.Text+="  ·  全局模式使用 GLOBAL 组";
             int nested=_visibleNodes.Count(n=>n.Group&&CanMeasure(n)&&!n.BuiltIn);
@@ -298,7 +314,7 @@ internal sealed partial class MainShell
         {
             if(C.Active!=p||C.Prefs.Mode!=mode||C.State.NodeCards!=cards||!scope.Matches(C))return false;
             if(!C.Testing&&(loaded!=(C.Probing||C.Connected)||!SameDirectory(catalog,C.Catalog)))return false;
-            if(pendingSort&&!C.Testing&&spot.Sort=="延迟优先")
+            if(SortDue())
             {
                 pendingSort=false;
                 Remember();Paint();
@@ -308,8 +324,13 @@ internal sealed partial class MainShell
         };
         _tick=()=>
         {
-            if(C.Testing||!C.Connected||ReferenceEquals(catalog,C.Catalog))return;
-            if(SameDirectory(catalog,C.Catalog)){catalog=C.Catalog;Progress();return;}
+            if(C.Testing)return;
+            if(SortDue()){RequestRedraw();return;}
+            if(!C.Connected||SameDirectory(catalog,C.Catalog))
+            {
+                if(C.Connected)catalog=C.Catalog;
+                Progress();return;
+            }
             if(HoldingInput){_redrawAfterInput=true;return;}
             Page(false);
         };
@@ -322,7 +343,7 @@ internal sealed partial class MainShell
         return HStack(prev,T($"{index+1} / {pages}",12.5,"Sub",true).M(10,0,10),next).At(Horizontal.Right);
     }
 
-    const string NodeColumns="* 98 128 116";
+    const string NodeColumns="* 112 128 116";
     static void ShowDownload(Grid row,bool show)
     {
         row.ColumnDefinitions[2].Width=new(show?128:0);
@@ -376,12 +397,19 @@ internal sealed partial class MainShell
         System.Windows.Automation.AutomationProperties.SetItemStatus(fav,starred?"已收藏":"未收藏");
         var tools=HStack();
         if(n.Group&&!n.Hidden)tools.Children.Add(ActionFor("open",IBtn("chevron","查看组内成员",()=>UseShown(shown,()=>OpenGroup(n.Name,true)),size:36),"查看组内成员"));
-        else if(Independent(n))tools.Children.Add(ActionFor("download",IBtn("throughput","单节点下载测速",()=>UseShown(shown,()=>DownloadDialog(n)),size:36),"单节点下载测速"));
+        else if(Independent(n))
+        {
+            const string cost="测下载 · 消耗流量";
+            var download=ActionFor("download",IBtn("throughput",cost,()=>UseShown(shown,()=>DownloadDialog(n)),size:36),cost);
+            ToolTipService.SetShowsToolTipOnKeyboardFocus(download,true);
+            tools.Children.Add(download);
+        }
         tools.Children.Add(fav);
         tools.Children.Add(ActionFor("more",IBtn("more","节点详情和更多操作",()=>UseShown(shown,()=>NodeDetails(n,group)),size:36),"节点详情和更多操作"));
         tools.At(Horizontal.Right);
         var time=T("",13,"Accent",true).At(Horizontal.Right);
         var latency=ActionFor("delay",Click(time,()=>UseShown(shown,()=>StartTest([n.Name])),padding:Pad(10),height:36,tip:"测试此节点的延迟"),"测延迟");
+        ToolTipService.SetShowsToolTipOnKeyboardFocus(latency,true);
         latency.VerticalAlignment=Vertical.Center;
         void Hint()=>time.TextDecorations=latency.IsEnabled&&(latency.IsMouseOver||latency.IsKeyboardFocusWithin)
             ?TextDecorations.Underline:null;
@@ -391,14 +419,19 @@ internal sealed partial class MainShell
         var rate=T("",13,"Sub").At(Horizontal.Right).M(right:12);
         void Update()
         {
-            var delay=C.Delay(n.Name);
-            string display=Ping(delay);
+            var sample=C.PreviousDelay(n.Name);
+            bool old=sample?.Historical(C.Connected,DisplayNow)??false;
+            int? delay=sample?.Value;
+            string display=(old?"上次 ":"")+Ping(delay);
+            string action=sample==null?"测延迟":"重测延迟";
             if(time.Text!=display)
             {
                 time.Text=display;
-                System.Windows.Automation.AutomationProperties.SetName(latency,$"测延迟 · {n.Name} · {display}");
+                System.Windows.Automation.AutomationProperties.SetName(latency,$"{action} · {n.Name} · {display}");
             }
-            time.Foreground=B(C.Testing?"Sub":PingColor(delay));
+            string hint=sample is {At:{} stamp}?$"{action} · {stamp:MM-dd HH:mm:ss}":action;
+            if(!Equals(latency.ToolTip,hint))latency.ToolTip=hint;
+            time.Foreground=B(C.Testing||old?"Sub":PingColor(delay));
             var latest=C.Rate(n.Name);
             string value=latest==null?"—":Size(latest.BytesPerSecond,true);
             if(rate.Text!=value)rate.Text=value;
@@ -407,7 +440,7 @@ internal sealed partial class MainShell
         }
         if(cards)
         {
-            var foot=Columns("80 * auto",latency,rate,tools);
+            var foot=Columns("108 * auto",latency,rate,tools);
             return new(n,Box(Rows("* auto",body,foot),chosen?"Selected":"Card",14).M(4,4,4,4),actions,Update);
         }
         var row=Columns(NodeColumns,body,latency,rate,tools);

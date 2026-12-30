@@ -12,6 +12,9 @@ namespace OneClash.Tests;
 
 internal static partial class Program
 {
+    static Dictionary<string,DateTimeOffset> DelayTimes(Client client)=>
+        (Dictionary<string,DateTimeOffset>)typeof(Client).GetField("_delayTimes",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(client)!;
+
     // An off-desktop test HWND gives WPF a real input tree. No synthesized
     // system keystrokes, cursor movement or network commands are sent.
     static async Task CheckNodeNavigation(Vault parent)
@@ -82,7 +85,53 @@ internal static partial class Program
             Expect(AutomationProperties.GetName(Button("node.choose.0")).StartsWith("查看详情")&&c.Active!.Selection.Count==1,
                 "A04 a load balancer has no manual selection action");
             Invoke("OpenGroup","Group",false);visit.Here.Sort="延迟优先";visit.Here.Top();
+            var runtime=typeof(Client).GetProperty(nameof(Client.Runtime))!;
+            runtime.SetValue(c,new DisplaySession(catalog));
+            var stamp=DateTimeOffset.Now;
+            var dates=DelayTimes(c);
+            var clock=typeof(MainShell).GetField("_snapshotAt",instance)!;
+            void Advance(TimeSpan age){clock.SetValue(shell,stamp+age);shell.ReadTick();Layout();}
+            string Label(string id)=>AutomationProperties.GetName(Button(id));
+            bool First(string key)=>Label("node.choose.0").EndsWith(key);
+            var group=catalog.Nodes["Group"];
+            catalog.Nodes["Group"]=group with{Members=[names[1],names[0]],Now=names[0]};
+            c.Latencies.Clear();c.Latencies[names[0]]=20;c.Latencies[names[1]]=80;
+            dates[names[0]]=stamp;dates[names[1]]=stamp.AddMinutes(14);
+            int path=1;c.SimulatedNetwork=()=>path;await c.CheckMeasurementPath(force:true);
+            clock.SetValue(shell,stamp.AddSeconds(899));shell.Go(Section.Nodes);Layout();
+            Expect(First(names[0])&&Label("node.delay.0").Contains("20 ms")&&!Label("node.delay.0").Contains("上次"),
+                "W02 14:59 the faster sample is still current");
+            Advance(TimeSpan.FromMinutes(15));
+            Console.WriteLine("W02 15:00 "+Label("node.choose.0")+" / "+Label("node.delay.0"));
+            bool atLimit=First(names[1])&&Label("node.delay.1").Contains("上次 20 ms");
+            Advance(TimeSpan.FromMinutes(16));shell.Go(Section.Nodes);Layout();
+            Console.WriteLine("W02 16:00 "+Label("node.choose.0")+" / "+Label("node.delay.0"));
+            Expect(atLimit&&First(names[1]),"W02 expired records leave live sorting at 15:00 and stay behind a new response");
+            dates[names[1]]=stamp.AddMinutes(-1);Advance(TimeSpan.FromSeconds(-1));
+            Expect(First(names[1])&&Label("node.delay.1").Contains("上次"),"W02 future timestamp is history after clock rollback");
+            Advance(TimeSpan.FromSeconds(1));
+            Expect(First(names[0]),"W02 eligibility recovers once the clock catches up");
+            path++;await c.CheckMeasurementPath(force:true);shell.ReadTick();Layout();
+            Expect(First(names[1])&&Label("node.delay.0").Contains("上次")&&Label("node.delay.1").Contains("上次"),
+                "W02 a new network expires the full ranking without leaving the page");
+            runtime.SetValue(c,null);shell.Go(Section.Nodes);Layout();
+            Expect(First(names[1])&&Label("node.delay.0").Contains("上次"),"W02 offline history uses stable source order");
+            runtime.SetValue(c,new DisplaySession(catalog));path++;await c.CheckMeasurementPath(force:true);
+            c.Latencies[names[1]]=80;dates[names[1]]=stamp;
+            shell.Go(Section.Nodes);Layout();Invoke("FreezeDelays");token.SetValue(c,test);
+            c.Latencies[names[0]]=1;dates[names[0]]=stamp;
             shell.Go(Section.Nodes);Layout();
+            Expect(First(names[1]),"W02 a frozen batch keeps the only remeasured node ahead after reconnect");
+            token.SetValue(c,null);Invoke("RequestRedraw");Layout();
+            Expect(First(names[0]),"W02 completion applies the fresh order once");
+            Expect(Label("nodes.delay")=="测延迟 · 2 项"&&
+                Button("node.delay.0").ToolTip?.ToString()?.StartsWith("重测延迟")==true&&
+                Button("node.download.0").ToolTip?.ToString()=="测下载 · 消耗流量"&&
+                ToolTipService.GetShowsToolTipOnKeyboardFocus(Button("node.download.0"))==true,
+                "W02 actions identify the count, delay retry and download cost on focus");
+            catalog.Nodes["Group"]=group;
+            for(int i=0;i<names.Length;i++){c.Latencies[names[i]]=i+1;dates[names[i]]=stamp;}
+            visit.Here.Top();shell.Go(Section.Nodes);Layout();
             Invoke("FreezeDelays");token.SetValue(c,test);
             typeof(Client).GetProperty(nameof(Client.TestCount))!.SetValue(c,1000);
             var star=Button("node.star.1");
@@ -109,6 +158,7 @@ internal static partial class Program
             Expect(AutomationProperties.GetName(Button("node.choose.1")).Contains(names[2]),
                 "A06 one stable delay sort follows release");
             Search().Text="线路 099";Layout();
+            Expect(Label("nodes.delay")=="测延迟 · 10 项","W02 filtered batch count includes every matching target");
             var result=Button("node.choose.0");
             Expect(AutomationProperties.GetName(result).Contains("线路 0990")&&Hit(result),"A06 search matches beyond the first page");
             Click(Button("nodes.measure"));
@@ -118,6 +168,7 @@ internal static partial class Program
             Expect(vault.Load().NodeCards&&Hit(Button("node.choose.0"))&&Hit(Button("node.star.0")),
                 "A11 card view persists independently of engine preferences and has distinct targets");
 
+            runtime.SetValue(c,null);
             var rules=c.Catalog.Nodes;
             var pins=c.Active!.Selection;
             rules["REJECT"]=new("REJECT","Reject",[],"");

@@ -163,7 +163,8 @@ internal sealed partial class Client
     });
     // Controller health samples may be from a different URL or a selector's
     // periodic check. The comparison table only shows an explicit measurement.
-    public int? Delay(string name){lock(_samples)return Latencies.TryGetValue(name,out var delay)?delay:null;}
+    public int? Delay(string name)=>PreviousDelay(name) is {} value&&
+        !value.Historical(Connected,DateTimeOffset.Now)?value.Value:null;
     public Task Choose(string group,string name,CancellationToken ct=default,bool confirmAlias=false)=>ForMember(name,async token=>
     {
         if(Active is not {} p || !Catalog.Nodes.TryGetValue(group,out var g) || !g.Accepts(name))

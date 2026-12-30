@@ -114,7 +114,8 @@ internal static partial class Program
             void Set(string key,object value)=>typeof(Client).GetProperty(key)!.SetValue(c,value);
             Set(nameof(Client.Catalog),catalog);
             if(c.Active!=null)c.Counts[c.Active.Id]=count;
-            foreach(var n in catalog.Nodes.Values)if(n.Delay is {} delay)c.Latencies[n.Name]=delay;
+            var dates=DelayTimes(c);
+            foreach(var n in catalog.Nodes.Values)if(n.Delay is {} delay){c.Latencies[n.Name]=delay;dates[n.Name]=now;}
             if(online)
             {
                 Set(nameof(Client.Runtime),new DisplaySession(catalog));

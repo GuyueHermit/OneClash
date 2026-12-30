@@ -123,10 +123,10 @@ internal sealed partial class MainShell
     void FreezeDelays()
     {
         if(_delayOrder!=null)return;
-        _delayOrder=C.Catalog.Nodes.Keys.ToDictionary(n=>n,n=>Rank(C.Delay(n)),StringComparer.Ordinal);
+        var now=DisplayNow;
+        bool online=C.Connected;
+        _delayOrder=C.Catalog.Nodes.Keys.ToDictionary(n=>n,n=>C.PreviousDelay(n)?.Rank(online,now)??int.MaxValue,StringComparer.Ordinal);
     }
-    static int Rank(int? ms)=>ms is >0?ms.Value:int.MaxValue;
-    int DelayRank(string name)=>_delayOrder?.GetValueOrDefault(name,int.MaxValue)??Rank(C.Delay(name));
     static T Identify<T>(T view,string id,string? label=null) where T:FrameworkElement
     {
         AutomationProperties.SetAutomationId(view,id);

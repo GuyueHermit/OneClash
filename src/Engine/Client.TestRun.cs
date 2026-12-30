@@ -127,7 +127,7 @@ internal sealed partial class Client
                 }
                 batch.Items[name]=delay>0?SampleStatus.Response:delay<0?SampleStatus.Timeout:SampleStatus.Failed;
                 _previousDelays.Remove(name);
-                Latencies[name]=delay;_delayTimes[name]=DateTimeOffset.Now;
+                Latencies[name]=delay;_delayTimes[name]=DateTimeOffset.Now;DelayRevision++;
                 Tested++;
             }
             foreach(var name in requested)
