@@ -6,7 +6,7 @@ namespace OneClash.UI;
 
 internal static partial class Ui
 {
-    public static readonly FontFamily Font=new("Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI Emoji");
+    public static readonly FontFamily Font=new("Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI, Segoe UI Emoji");
     public static readonly FontFamily Mono=new("Cascadia Mono, Consolas, Microsoft YaHei UI");
     public static bool Dark {get;private set;}
     static readonly Dictionary<string,SolidColorBrush> Cached=new();
@@ -24,21 +24,9 @@ internal static partial class Ui
             ink.Freeze();
             Cached[name]=ink;Application.Current.Resources[name]=ink;
         }
-        Set("Canvas","F5F9FA","0D191E");Set("Card","FFFFFF","17292F");Set("Side","FEFEFE","122228");
-        Set("Input","FEFFFF","101F25");Set("Edge","DFECEE","2A4046");Set("Line","E7F0F1","253D43");
-        Set("Ink","143E46","E5F5F5");Set("Sub","54757C","B0CBCE");Set("Muted","6E8D94","94B3B9");
-        Set("Hint","7E9AA1","7DA0A6");Set("Accent","008F88","5BE4CC");Set("Solid","00A99E","009E94");
-        Set("Selected","DEF7F3","16433F");Set("Hover","EEF9F7","1E383D");Set("Switch","CFDDE0","455E64");
-        Set("Well","EFF5F6","0F2027");Set("Over","10028C83","1887EAD9");
-        Set("White","FFFFFF","FFFFFF"); Set("Clear","00000000","00000000");
-        Set("Down","00B5A9","41E4C9"); Set("Up","F8809C","FF97B0");
-        Set("Good","009D92","45D7BD");Set("Mint","E1F8F3","183E3C");
-        Set("Warn","BF7A25","F2BB75");Set("Peach","FFF4E5","423429");
-        Set("Bad","DF586A","FF8394"); Set("Rose","FFF0F2","482D3D");
-        Set("Lilac","FDEFF3","472B39");Set("Purple","DA6D8B","FC9CB3");
-        Set("Title","143E45","ECFEFF");Set("HeroSub","518187","A4CCCE");
-        Set("Shade","57193036","99050F12");Set("Toast","183D44","E3F6F6");Set("ToastInk","FFFFFF","132B33");
-        Set("Power","00B2A6","09B4A5");Set("Track","08B6A8","18C5B3");
+        foreach(var tone in Sheet.Value.Element("interface")!.Elements("tone"))
+            Set(tone.Attribute("name")!.Value,tone.Attribute("day")!.Value[1..],tone.Attribute("night")!.Value[1..]);
+        Set("Clear","00000000","00000000");Set("Over","10006E67","1664E1CA");Set("Shade","57193036","99050F12");
     }
     public static SolidColorBrush B(string key)
     {
@@ -71,7 +59,7 @@ internal static partial class Ui
     {Grid.SetColumnSpan(obj,cols);Grid.SetRowSpan(obj,rows);return obj;}
     public static TextBlock T(string value,double size=14,string color="Ink",bool bold=false)=>new()
     {
-        Text=value, FontSize=size,Foreground=B(color),FontFamily=Font,
+        Text=value, FontSize=Math.Max(13,size),Foreground=B(color),FontFamily=Font,
         FontWeight=bold?FontWeights.SemiBold:FontWeights.Normal, VerticalAlignment=Vertical.Center,
         TextTrimming=TextTrimming.CharacterEllipsis
     };
@@ -146,18 +134,28 @@ internal static partial class Ui
     public static Button Click(UIElement content, Action action, string bg="Clear",string? border=null,
         double radius=9,double height=double.NaN,Thickness? padding=null,string? tip=null)
     {
-        var b=new Button { Content=content,Background=B(bg),BorderBrush=border==null?null:B(border),
+        var b=new Button { Content=content,MinHeight=32,MinWidth=32,Background=B(bg),BorderBrush=border==null?null:B(border),
             BorderThickness=new(border==null?0:1),Padding=padding??new Thickness(0),Height=height,
             HorizontalContentAlignment=Horizontal.Stretch,VerticalContentAlignment=Vertical.Stretch,Tag=new CornerRadius(radius) };
-        b.Click+=(_,_)=>action(); return b.Tip(tip);
+        b.Click+=(_,_)=>action();
+        b.MouseEnter+=HoverMotion;b.MouseLeave+=HoverMotion;
+        return b.Tip(tip);
+    }
+    static void HoverMotion(object sender,MouseEventArgs args)
+    {
+        if(sender is not Button b||!SystemParameters.ClientAreaAnimation||!b.IsVisible||
+            b.Template?.FindName("Over",b) is not Border over)return;
+        over.BeginAnimation(UIElement.OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(
+            b.IsMouseOver?0:1,b.IsMouseOver?1:0,TimeSpan.FromMilliseconds(120))
+            {FillBehavior=System.Windows.Media.Animation.FillBehavior.Stop});
     }
     public static Button Btn(string label,Action onClick,string? icon=null,string style="outline",double height=37,double inset=14)
     {
         var fg=style switch {
-            "primary"=>"White","soft" or "link"=>"Accent","danger"=>"Bad","white"=>"Ink",_=>"Sub"
+            "primary"=>"OnSolid","soft" or "link"=>"Accent","danger"=>"Bad","white"=>"Ink",_=>"Sub"
         };
         bool painted=style is not ("ghost" or "link");
-        var row=HStack(icon==null?null:Icon(icon,painted?18:16.5,fg,1.9).M(right:7),T(label,13.5,fg,true)).At(Horizontal.Center);
+        var row=HStack(icon==null?null:Icon(icon,painted?18:16.5,fg,1.7).M(right:7),T(label,14,fg,true)).At(Horizontal.Center);
         var b=painted?Click(Painted(row,style,new Thickness(inset,0,inset,style=="primary"?1:0)),onClick,radius:12,height:height)
             :Click(row,onClick,radius:10,height:height,padding:Pad(inset));
         AutomationProperties.SetName(b,label);
@@ -165,13 +163,14 @@ internal static partial class Ui
     }
     public static Button IBtn(string name,string tip,Action onClick,string fg="Sub",double size=34,double iconSize=17,bool filled=false)
     {
-        var b=Click(Icon(name,iconSize,fg,1.85,filled).At(Horizontal.Center),onClick,height:size,tip:tip,radius:9);
+        size=Math.Max(32,size);
+        var b=Click(Icon(name,iconSize,fg,1.7,filled).At(Horizontal.Center),onClick,height:size,tip:tip,radius:9);
         b.Width=size;return b;
     }
     public static Grid Segment<TValue>(IEnumerable<(string Label,TValue Key)> list,TValue current,Action<TValue> action,double height=36)
     {
         var options=list.ToList();
-        var root=new Grid {Height=height};
+        var root=new Grid {Height=Math.Max(38,height)};
         root.Children.Add(Box(new Grid(),"Well",10));
         var buttons=new Grid {Margin=new(3)};
         int i=0;
@@ -184,6 +183,14 @@ internal static partial class Ui
             buttons.ColumnDefinitions.Add(new(){Width=new(1,GridUnitType.Star)});
             Grid.SetColumn(button,i++);buttons.Children.Add(button);
         }
+        buttons.PreviewKeyDown+=(_,args)=>
+        {
+            if(args.Key is not (Key.Left or Key.Right)||Keyboard.FocusedElement is not Button from)return;
+            int n=buttons.Children.IndexOf(from);
+            if(n<0)return;
+            int next=(n+(args.Key==Key.Right?1:options.Count-1))%options.Count;
+            args.Handled=buttons.Children[next].Focus();
+        };
         root.Children.Add(buttons);
         return root;
     }
@@ -207,10 +214,11 @@ internal static partial class Ui
         {
             Popup(b,all.Select(it=>(it.Label,Equals(it.Key,current),(Action)(()=>
             {
-                if(selfUpdate){current=it.Key;text.Text=it.Label;}
+                if(selfUpdate){current=it.Key;text.Text=it.Label;AutomationProperties.SetName(b,it.Label+"，展开选项");}
                 change(it.Key);
             }))));
-        },"Input","Edge",9,37,Pad(12));
+        },"Input","Border",9,37,Pad(12));
+        AutomationProperties.SetName(b,text.Text+"，展开选项");
         b.Width=width;
         return b;
     }
@@ -240,6 +248,7 @@ internal static partial class Ui
             f.Padding=new(36,6,10,6);
             root.Children.Add(Icon("search",17,"Muted").At().M(left:12));
         }
+        if(AutomationProperties.GetName(f).Length==0)AutomationProperties.SetName(f,hint);
         var placeholder=T(hint,13,"Hint");
         placeholder.IsHitTestVisible=false;
         if(f.AcceptsReturn)placeholder.At(Horizontal.Left,Vertical.Top).M(12,11,10);
@@ -260,10 +269,10 @@ internal static partial class Ui
     }
     public static string Size(double value,bool rate=false)
     {
-        string[] units=["B","KB","MB","GB","TB","PB"];
+        string[] units=["B","KiB","MiB","GiB","TiB","PiB"];
         int u=0;double d=Math.Max(0,value);
         while(d>=1024&&u<units.Length-1){ d/=1024;u++; }
-        return d.ToString(u==0?"0":(d>=100?"0.#":"0.##"),CultureInfo.InvariantCulture)+" "+units[u]+(rate?"/s":"");
+        return d.ToString(u==0?"0":rate?d>=100?"0":d>=10?"0.0":"0.00":d>=100?"0.#":"0.##",CultureInfo.InvariantCulture)+" "+units[u]+(rate?"/s":"");
     }
     public static string Duration(TimeSpan value)=>$"{Math.Max(0,(int)value.TotalHours):00}:{Math.Max(0,value.Minutes):00}:{Math.Max(0,value.Seconds):00}";
     public static string TimeAgo(DateTimeOffset date)

@@ -130,7 +130,7 @@ internal sealed partial class MainShell
                 if(C.State.Profiles.Any(x=>x.Remote))
                     rows.Children.Add(Entry(_batchRefresh==null?"更新全部订阅":BatchAction,"refresh",()=>Finish(RefreshAll)));
                 rows.Children.Add(Entry("复制代理地址","copy",()=>Finish(()=>Copy("http://127.0.0.1:"+C.Prefs.Port)),"127.0.0.1:"+C.Prefs.Port));
-                rows.Children.Add(Entry("运行诊断","wave",()=>Finish(()=>{BringBack();Diagnostics();})));
+                rows.Children.Add(Entry("运行诊断","diagnostics",()=>Finish(()=>{BringBack();Diagnostics();})));
                 holder.Child=rows;
                 return;
             }

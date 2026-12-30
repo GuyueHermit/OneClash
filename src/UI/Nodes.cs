@@ -10,7 +10,16 @@ internal sealed partial class MainShell
     long _lastPaint;
     List<Node> _visibleNodes=[];
     static readonly (string,string)[] SortOptions=[("默认排序","默认排序"),("延迟优先","延迟优先"),("名称排序","名称排序")];
-    string ProgressText()=>$"测速 {C.Tested+ C.Unavailable} / {C.TestCount}";
+    string ProgressText()=>$"测速 {C.Tested+C.Unavailable} / {C.TestCount}";
+    void FinishMeasurement()
+    {
+        if(_exiting)return;
+        // A report can open and close before a background redraw gets its turn.
+        // Restore commands now, leaving any sort to the input-safe redraw.
+        _nodeProgress?.Invoke();
+        if((_headerProgress!=null)!=C.Testing)Header();
+        RequestRedraw();
+    }
     void TestChanged()
     {
         if(!Dispatcher.CheckAccess()){Dispatcher.BeginInvoke(TestChanged);return;}
@@ -132,11 +141,12 @@ internal sealed partial class MainShell
             Materialize();
         };
         var scope=C.Samples;
-        bool testing=C.Testing;
+        bool pendingSort=C.Testing;
         bool loaded=C.Probing||C.Connected;
         void Progress()
         {
-            testing=C.Testing;
+            bool testing=C.Testing;
+            pendingSort|=testing;
             start.Visibility=testing?Visibility.Collapsed:Visibility.Visible;
             stop.Visibility=testing?Visibility.Visible:Visibility.Collapsed;
             progress.Text=testing?ProgressText():"";
@@ -260,8 +270,9 @@ internal sealed partial class MainShell
         {
             if(C.Active!=p||C.Prefs.Mode!=mode||C.State.NodeCards!=cards||!scope.Matches(C))return false;
             if(!C.Testing&&(loaded!=(C.Probing||C.Connected)||!SameDirectory(catalog,C.Catalog)))return false;
-            if(testing&&!C.Testing&&spot.Sort=="延迟优先")
+            if(pendingSort&&!C.Testing&&spot.Sort=="延迟优先")
             {
+                pendingSort=false;
                 Remember();Paint();
             }
             else Progress();
@@ -310,7 +321,7 @@ internal sealed partial class MainShell
             actions.Add(key,button);
             return Identify(button,$"node.{key}.{index}",description+" · "+n.Name);
         }
-        var mark=chosen?Tile("check","White","Solid",19,13):canSelect?new Border {
+        var mark=chosen?Tile("check","OnSolid","Solid",19,13):canSelect?new Border {
             Width=18,Height=18,CornerRadius=new(10),BorderBrush=B("Switch"),BorderThickness=new(1.5),VerticalAlignment=Vertical.Center
         }:(FrameworkElement)Icon(n.Group?"list":"nodes",18,"Sub");
         var title=T(n.RawName,14,chosen?"Accent":"Ink",true);
@@ -333,7 +344,7 @@ internal sealed partial class MainShell
         },starred?"Warn":"Sub",36,18,starred),starred?"已收藏，取消收藏":"收藏节点");
         var tools=HStack();
         if(n.Group&&!n.Hidden)tools.Children.Add(ActionFor("open",IBtn("chevron","查看组内成员",()=>OpenGroup(n.Name,true),size:36),"查看组内成员"));
-        else if(Independent(n))tools.Children.Add(ActionFor("download",IBtn("down","单节点下载测速",()=>DownloadDialog(n),size:36),"单节点下载测速"));
+        else if(Independent(n))tools.Children.Add(ActionFor("download",IBtn("throughput","单节点下载测速",()=>DownloadDialog(n),size:36),"单节点下载测速"));
         tools.Children.Add(fav);
         tools.Children.Add(ActionFor("more",IBtn("more","节点详情和更多操作",()=>NodeDetails(n,group),size:36),"节点详情和更多操作"));
         tools.At(Horizontal.Right);
@@ -437,7 +448,7 @@ internal sealed partial class MainShell
         }
         catch(OperationCanceledException){Notify("测速已停止，已保留完成的结果");}
         catch(Exception ex){Report(ex);}
-        finally{RequestRedraw();}
+        finally{FinishMeasurement();}
     }
     void ProviderDialog(bool rules,Profile? owner=null)
     {

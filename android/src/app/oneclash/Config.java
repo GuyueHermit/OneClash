@@ -228,7 +228,7 @@ final class Config {
         throw new Problem("配置中含有不支持的数据类型");
     }
     private static JSONObject parse(String body)throws Exception{
-        if(body.isEmpty()||bytes(body).length>MAX_CONFIG)throw new Problem("订阅为空或超过 6 MB");
+        if(body.isEmpty()||bytes(body).length>MAX_CONFIG)throw new Problem("订阅为空或超过 6 MiB");
         String input=body.trim();
         if(input.startsWith("\ufeff"))input=input.substring(1);
         JSONObject links=Links.parse(input);

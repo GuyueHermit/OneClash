@@ -23,7 +23,7 @@ internal static class ShareLinks
     public static Mapping Parse(string raw)
     {
         raw=raw.Trim().TrimStart('\uFEFF');
-        if(Encoding.UTF8.GetByteCount(raw)>SubscriptionSource.Limit) throw new UserError("配置超过 8 MB。");
+        if(Encoding.UTF8.GetByteCount(raw)>SubscriptionSource.Limit) throw new UserError("配置超过 8 MiB。");
         if(!raw.Contains(':') && raw.Length>12)
         {
             try { raw=Decode(string.Concat(raw.Where(c=>!char.IsWhiteSpace(c)))).Trim().TrimStart('\uFEFF'); }

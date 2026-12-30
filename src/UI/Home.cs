@@ -6,7 +6,7 @@ internal sealed partial class MainShell
 {
     static FrameworkElement PowerCircle(Action click,string label,bool on,double size=84)
     {
-        var glyph=Icon("power",size*.44,"White",2.15).At(Horizontal.Center);
+        var glyph=Icon("power",size*.44,"OnSolid",2.15).At(Horizontal.Center);
         var power=Click(Painted(glyph,on?"powerOn":"powerOff"),click,radius:size/2,tip:label);
         power.Width=power.Height=size;
         return new Viewbox{Width=size,Height=size,Child=power};

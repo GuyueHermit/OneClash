@@ -53,9 +53,9 @@ final class Util {
     }
     static String asset(Context c,String name)throws IOException{return text(read(c.getAssets().open(name),200000));}
     static String size(long value){
-        long n=Math.max(0,value);String[] unit={"B","KB","MB","GB","TB","PB"};
+        long n=Math.max(0,value);String[] unit={"B","KiB","MiB","GiB","TiB","PiB"};
         double d=n;int i=0;while(d>=1024&&i<unit.length-1){d/=1024;i++;}
-        return String.format(Locale.ROOT,i==0?"%.0f %s":d>=100?"%.1f %s":"%.2f %s",d,unit[i]);
+        return String.format(Locale.ROOT,i==0?"%.0f %s":d>=100?"%.0f %s":d>=10?"%.1f %s":"%.2f %s",d,unit[i]);
     }
     static String clock(long seconds){
         return String.format(Locale.ROOT,"%02d:%02d:%02d",seconds/3600,seconds/60%60,seconds%60);

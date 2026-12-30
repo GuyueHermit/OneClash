@@ -337,14 +337,14 @@ public final class MainActivity extends Activity implements OneClash.Events {
             if(expanded){
                 item.setGravity(Gravity.CENTER_VERTICAL);ui.pad(item,16,0,6,0);
                 if(yes)item.setBackground(new InkPaper(ui,InkPaper.NAV));
-                ui.add(item,ui.symbol(icons[i],tint),25,25);ui.gap(item,12);
+                ui.add(item,ui.sticker(icons[i]),25,25);ui.gap(item,12);
                 ui.add(item,ui.label(titles[i],15,tint,yes),WRAP,WRAP);
-                if(yes){ui.stretch(item,new Space(this),1);ui.add(item,ui.symbol("spark",tint),15,15);ui.gap(item,4);}
+                if(yes){ui.stretch(item,new Space(this),1);ui.add(item,ui.sticker("spark"),15,15);ui.gap(item,4);}
                 ui.add(nav,item,MATCH,48,0,6);
             }else{
                 FrameLayout icon=ui.round(new FrameLayout(this),yes?ui.mint:Color.TRANSPARENT,15,0);
                 if(yes)icon.setBackground(new InkPaper(ui,InkPaper.NAV));
-                icon.addView(ui.symbol(icons[i],tint),new FrameLayout.LayoutParams(ui.dp(24),ui.dp(24),Gravity.CENTER));
+                icon.addView(ui.sticker(icons[i]),new FrameLayout.LayoutParams(ui.dp(24),ui.dp(24),Gravity.CENTER));
                 ui.add(item,icon,48,28);ui.add(item,ui.label(labels[i],12,tint,yes),WRAP,WRAP);
                 if(wide)ui.add(nav,item,MATCH,WRAP,0,10);else ui.stretch(nav,item,MATCH);
                 item.setMinimumHeight(ui.dp(52));
@@ -368,18 +368,18 @@ public final class MainActivity extends Activity implements OneClash.Events {
         else {
             TextView title=ui.label(titles[page],wide?22:21,ui.ink,true);
             title.setBackground(new InkPaper(ui,InkPaper.MARK));ui.add(top,title,WRAP,WRAP);
-            ui.gap(top,7);ui.add(top,ui.symbol("spark",ui.accent),17,17);
+            ui.gap(top,7);ui.add(top,ui.sticker("spark"),17,17);
         }
         ui.stretch(top,new Space(this),1);
         if(page==0){
             FrameLayout button=new FrameLayout(this);
-            button.addView(ui.symbol("mic",ui.sub),new FrameLayout.LayoutParams(ui.dp(23),ui.dp(23),Gravity.CENTER));
+            button.addView(ui.symbol("connections",ui.sub),new FrameLayout.LayoutParams(ui.dp(23),ui.dp(23),Gravity.CENTER));
             ui.add(top,ui.click(button,dialogs::flows,"活动连接"),42,42);
             FrameLayout theme=new FrameLayout(this);
             theme.addView(ui.symbol(ui.dark?"sun":"moon",ui.sub),new FrameLayout.LayoutParams(ui.dp(21),ui.dp(21),Gravity.CENTER));
             ui.add(top,ui.click(theme,()->setPrefs(ui.dark?"light":"dark",app.state.test),"切换明暗主题"),42,42);
-        }else if(page==2)ui.add(top,ui.button("＋ 添加订阅",true,()->dialogs.addProfile(0)),WRAP,40);
-        else if(page==3&&app.state.active()!=null)ui.add(top,ui.button("＋ 添加规则",true,()->dialogs.rule(pages.ruleOwner(),-1)),WRAP,40);
+        }else if(page==2)ui.add(top,ui.button("添加订阅",true,"add",()->dialogs.addProfile(0)),WRAP,40);
+        else if(page==3&&app.state.active()!=null)ui.add(top,ui.button("添加规则",true,"add",()->dialogs.rule(pages.ruleOwner(),-1)),WRAP,40);
         else if(page==4)ui.add(top,ui.chip("v"+version(this),ui.accent,ui.mint),WRAP,WRAP);
         else if(page==1&&app.state.active()!=null){
             if(!smallTitle()&&!app.testing){

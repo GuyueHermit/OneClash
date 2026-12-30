@@ -9,6 +9,23 @@ final class UiChecks {
         if(!pass)throw new AssertionError(message);
         UiSamples.log("PASS "+message);
     }
+    static void visuals(MainActivity a,org.json.JSONObject scenario)throws Exception{
+        org.json.JSONObject choices=scenario.getJSONObject("tones");
+        for(String name:Util.names(choices)){
+            JSONArray colors=choices.getJSONArray(name);
+            for(int i=0;i<2;i++)if(Ink.tone(name,i==1)!=android.graphics.Color.parseColor("#"+colors.getString(i)))
+                throw new AssertionError("color "+name);
+        }
+        JSONArray actions=scenario.getJSONArray("actions");
+        for(int i=0;i<actions.length();i++){
+            String name=actions.getString(i);
+            if(Ink.action(name)==0||a.ui.actionIcon(name,18,a.ui.accent)==null)
+                throw new AssertionError("icon "+name);
+        }
+        check(actions.length()>=30&&choices.length()>=14,"P1 shared colors and native control glyphs in both themes");
+        check(Util.size(1048576).equals("1.00 MiB")&&Util.size(1022976).equals("999 KiB")&&Util.size(0).equals("0 B"),
+            "A10 binary size labels, true zero and unit boundaries");
+    }
     static void state(MainActivity a)throws Exception{
         OneClash app=a.app;
         long t=app.beginStart();

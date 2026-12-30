@@ -44,6 +44,7 @@ internal sealed partial class MainShell : Window
         (Section.Home,"概览","house"),(Section.Nodes,"代理节点","nodes"),(Section.Profiles,"订阅管理","link"),
         (Section.Flows,"连接","connections"),(Section.Rules,"规则","list"),(Section.Logs,"日志","prompt"),(Section.Settings,"设置","adjust")
     ];
+    static readonly string[] NavArt=["headset","globe","bow","mic","score","journal","mixer"];
     static readonly (string Label,Routing Key)[] Modes=[("规则",Routing.Rule),("全局",Routing.Global),("直连",Routing.Direct)];
     static readonly (string Label,Transport Key)[] Transports=[("系统代理",Transport.SystemProxy),("虚拟网卡",Transport.Tun),("仅本地端口",Transport.Local)];
 
@@ -56,8 +57,12 @@ internal sealed partial class MainShell : Window
         WindowStyle=WindowStyle.None; ResizeMode=ResizeMode.CanResize;
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
         SnapsToDevicePixels=true;UseLayoutRounding=true;
-        TextOptions.SetTextFormattingMode(this,TextFormattingMode.Ideal);
+        void Format(DpiScale dpi)=>TextOptions.SetTextFormattingMode(this,
+            dpi.DpiScaleX<=1?TextFormattingMode.Display:TextFormattingMode.Ideal);
+        Format(VisualTreeHelper.GetDpi(this));
+        DpiChanged+=(_,args)=>Format(args.NewDpi);
         TextOptions.SetTextRenderingMode(this,TextRenderingMode.Auto);
+        System.Windows.Documents.Typography.SetNumeralAlignment(Root,FontNumeralAlignment.Tabular);
         double workWidth=SystemParameters.WorkArea.Width,workHeight=SystemParameters.WorkArea.Height;
         // Shell replacement or a display change during sign-in can briefly return an empty work area.
         if(workWidth<64)workWidth=Math.Max(640,SystemParameters.PrimaryScreenWidth);
@@ -241,7 +246,7 @@ internal sealed partial class MainShell : Window
         {
             bool active=_current==item.Key;
             string fg=active?"Accent":"Sub";
-            var row=HStack(Icon(item.Icon,25,fg).M(right:12),T(item.Label,15.2,fg,active)).M(left:15);
+            var row=HStack(Sticker(NavArt[(int)item.Key],24).M(right:12),T(item.Label,15.2,fg,active)).M(left:15);
             var btn=Click(active?Painted(row,"nav"):row,()=>Go(item.Key),radius:13,height:47).M(0,0,0,6);
             System.Windows.Automation.AutomationProperties.SetName(btn,item.Key switch{Section.Nodes=>"节点",Section.Profiles=>"订阅",_=>item.Label});
             if(NavigationHint(item.Key) is {Length:>0} hint)btn.ToolTip=item.Label+"   "+hint;

@@ -90,6 +90,14 @@ internal static partial class Program
         var shell=Shell(demo);
         Tray(shell,"13-tray");Tray(shell,"14-tray-nodes",2);Tray(shell,"15-tray-transport",1);
         Snapshot(shell,"07-profile");
+        foreach(int w in new[]{981,982,983})Snapshot(shell,"07-at-"+w,w,690);
+        foreach(double dpi in new[]{1.25,1.5,2.0})Snapshot(shell,"07-offscreen-"+(int)(100*dpi),1140,744,dpi);
+        foreach(var mode in new[]{TextFormattingMode.Ideal,TextFormattingMode.Display})
+        {
+            TextOptions.SetTextFormattingMode(shell.Root,mode);
+            shell.Go(Section.Nodes);Snapshot(shell,"07-type-"+mode,890,605);
+        }
+        shell.Root.ClearValue(TextOptions.TextFormattingModeProperty);
         foreach(var area in Enum.GetValues<Section>().Skip(1))
         {
             shell.Go(area);Snapshot(shell,"10-"+area);

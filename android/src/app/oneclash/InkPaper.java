@@ -24,7 +24,7 @@ final class InkPaper extends Drawable {
     @Override protected void onBoundsChange(Rect r){
         if(style==PRIMARY||style==POWER){
             wash=new LinearGradient(0,0,r.width()*.21f/d.density,Math.max(1,r.height())/d.density,
-                d.color(0x0bb7a7,0x07a99b),d.color(0x00978f,0x017d79),Shader.TileMode.CLAMP);
+                style==POWER?d.tone("Power"):d.solid,d.solidEnd,Shader.TileMode.CLAMP);
         }
     }
     private void brush(int color,float width){
@@ -69,7 +69,7 @@ final class InkPaper extends Drawable {
         path.cubicTo(w*.62f,y-.7f,w*.34f,y+1,l+r,y);
         path.quadTo(l-.5f,y+.4f,l,y-r);path.lineTo(l+.2f,t+r-.5f);
         path.quadTo(l-.4f,t+.4f,l+r,t+.45f);path.close();
-        int edge=primary?d.color(0x087974,0x74d9c9):nav||tab?d.color(0x64c9ba,0x439f92):d.color(0x9ecac8,0x558681);
+        int edge=primary?d.solidEnd:nav||tab?d.color(0x64c9ba,0x439f92):d.edge;
         if(primary){
             brush(edge,0);c.translate(0,1.85f);c.drawPath(path,ink);c.translate(0,-1.85f);
         }

@@ -83,7 +83,7 @@ internal sealed class BrushPlate : FrameworkElement
             var center=new Point(w*.5,h*.5);
             d.DrawEllipse(Tint("Power",on?.19:.1),null,center,w*.48,h*.48);
             d.DrawEllipse(B("Card"),Nib(Tint("Accent",.7),1.2),center,w*.45,h*.446);
-            d.DrawEllipse(Gradient(on?"#05C4AF":"#29C4B4",on?"#018F87":"#079C97",71),Nib(B(Dark?"#8CE6DA":"#15736E"),1.6),center,w*.391,h*.387);
+            d.DrawEllipse(Gradient("Power","SolidEnd",71),Nib(B(Dark?"#8CE6DA":"#15736E"),1.6),center,w*.391,h*.387);
             Stroke(Tint("White",.85),w*.024,new(w*.22,h*.32),new(w*.28,h*.21),new(w*.39,h*.19));
             d.DrawEllipse(Tint("White",.85),null,new(w*.445,h*.175),w*.014,h*.014);
             Stroke(B("Up"),w*.034,new(w*.775,h*.18),new(w*.8,h*.145),new(w*.832,h*.105));
@@ -107,11 +107,11 @@ internal sealed class BrushPlate : FrameworkElement
             p.QuadraticBezierTo(new(l-.4,t+.4),new(l+r,t+.45),true,true);
         }
         Brush fill=_kind switch {
-            "primary"=>Gradient(Dark?"#07A99B":"#0BB7A7",Dark?"#017D79":"#00978F",76),
+            "primary"=>Gradient("Solid","SolidEnd",76),
             "danger"=>B("Rose"),"soft" or "nav"=>B("Selected"),_=>B("Card")
         };
-        Brush edge=prime?B(Dark?"#74D9C9":"#087974"):_kind switch {
-            "nav"=>Tint("Accent",.45),"tab"=>Tint("Track",.6),"danger"=>Tint("Bad",.48),_=>Tint("Sub",.38)
+        Brush edge=prime?B("SolidEnd"):_kind switch {
+            "nav"=>Tint("Accent",.45),"tab"=>Tint("Track",.6),"danger"=>Tint("Bad",.48),_=>B("Border")
         };
         if(prime)
         {

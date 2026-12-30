@@ -35,7 +35,7 @@ final class Home {
         int diameter=large?80:a.width<355?49:57;
         FrameLayout halo=new FrameLayout(a);halo.setBackground(new InkPaper(d,InkPaper.POWER));
         int sz=d.dp(diameter*.44f);
-        halo.addView(d.symbol("power",d.white),new FrameLayout.LayoutParams(sz,sz,Gravity.CENTER));
+        halo.addView(d.symbol("power",d.onSolid),new FrameLayout.LayoutParams(sz,sz,Gravity.CENTER));
         Tunnel service=app.service;
         ConnectionView access=ConnectionView.read(app);
         ConnectionView.Route route=a.route();
@@ -57,21 +57,21 @@ final class Home {
         d.add(info,state,large?235:141,WRAP);
         d.put(content,info,0);d.space(content,large?24:28);
         if(profile==null){
-            LinearLayout buttons=d.row();d.stretch(buttons,d.button("＋ 添加订阅",true,()->a.dialogs.addProfile(0)),45);
+            LinearLayout buttons=d.row();d.stretch(buttons,d.button("添加订阅",true,"add",()->a.dialogs.addProfile(0)),45);
             d.gap(buttons,10);
-            TextView file=d.button("导入文件",false,a::pick);
+            TextView file=d.button("导入文件",false,"folder",a::pick);
             d.stretch(buttons,file,45);
             d.add(content,buttons,large?300:Math.min(a.bodyWidth-2*horizontal,239),WRAP);
         }else{
             LinearLayout node=d.round(d.row(),d.dark?0xef172c32:0xeeffffff,14,0);d.pad(node,13,0,10,0);
             String current=route.leaf;
-            d.add(node,d.symbol("globe",d.accent),23,23);d.gap(node,10);
+            d.add(node,d.symbol("network",d.accent),23,23);d.gap(node,10);
             LinearLayout left=d.stretch(node,d.col(),WRAP);
             d.put(left,d.label(route.choice,large?16:14,d.ink,true),0);
             d.put(left,d.label(route.label,13,d.muted,false),2);
             Integer latency=app.delay(current);
             if(latency!=null){d.gap(node,6);d.add(node,d.label(latency>0?latency+" ms":latency<0?"超时":"失败",12,latency>0?d.accent:d.bad,true),WRAP,WRAP);}
-            d.gap(node,5);d.add(node,d.symbol("next",d.sub),16,16);
+            d.gap(node,5);d.add(node,d.symbol("chevron",d.sub),16,16);
             d.add(content,d.click(node,()->a.jump(route.group,route.member),route.label+" · "+route.choice),
                 large?Math.min(372,(int)(a.bodyWidth*.48)):Math.min(310,a.bodyWidth-2*horizontal),large?65:58);
         }
@@ -86,7 +86,7 @@ final class Home {
             d.put(root,traffic(),margin);d.put(root,mode(),margin);
         }
         if(profile!=null){
-            LinearLayout active=d.row();d.pad(active,4,0,4,0);d.add(active,d.symbol("bow",d.muted),20,20);d.gap(active,7);
+            LinearLayout active=d.row();d.pad(active,4,0,4,0);d.add(active,d.symbol("link",d.muted),20,20);d.gap(active,7);
             d.stretch(active,d.label(profile.title+"  ·  "+(index==null?0:index.count)+" 个节点",12.5f,d.sub,false),WRAP);
             d.add(active,d.label(profile.staged?"有待应用更新":since(profile.refreshed),12,profile.staged?d.accent:d.muted,false),WRAP,WRAP);
             d.add(root,d.click(active,()->a.go(2),"当前订阅"),MATCH,44,0,4);
@@ -125,10 +125,10 @@ final class Home {
         }),a.split?20:12);
         if(a.split)d.add(panel,new Space(a),1,0,1,0);else d.space(panel,13);
         LinearLayout row=d.row();
-        d.add(row,d.symbol("mic",d.accent),21,21);d.gap(row,8);
+        d.add(row,d.symbol("connections",d.accent),21,21);d.gap(row,8);
         d.stretch(row,d.label("活动连接",14,d.ink,false),WRAP);
         connections=d.label("0",13,d.sub,false);
-        d.add(row,connections,WRAP,WRAP);d.gap(row,7);d.add(row,d.symbol("next",d.muted),16,16);
+        d.add(row,connections,WRAP,WRAP);d.gap(row,7);d.add(row,d.symbol("chevron",d.muted),16,16);
         d.divider(panel);d.add(panel,d.click(row,a.dialogs::flows,"查看活动连接"),MATCH,a.split?54:43);
         if(a.split){
             d.divider(panel);

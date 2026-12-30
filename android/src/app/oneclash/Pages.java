@@ -82,8 +82,8 @@ final class Pages {
         d.add(box,d.mark(),64,64);d.space(box,17);d.add(box,d.header("先添加一份订阅"),WRAP,WRAP);
         d.space(box,9);TextView tips=d.body("支持 Clash / Mihomo 订阅、YAML 文件和常见节点链接。",d.sub);tips.setGravity(Gravity.CENTER);
         d.add(box,tips,MATCH,WRAP);d.space(box,20);
-        d.add(box,d.button("添加订阅",true,()->dialogs.addProfile(0)),187,46);
-        d.space(box,10);d.add(box,d.button("导入文件",false,a::pick),187,46);d.put(root,box,0);
+        d.add(box,d.button("添加订阅",true,"add",()->dialogs.addProfile(0)),187,46);
+        d.space(box,10);d.add(box,d.button("导入文件",false,"folder",a::pick),187,46);d.put(root,box,0);
     }
     private void filter(LinearLayout parent,String hint,String text,Consumer<String> handler){
         EditText search=ruleSearch=d.input(hint,text,false);d.round(search,d.card,12,d.line);
@@ -150,7 +150,7 @@ final class Pages {
             }
             d.put(root,item,0);d.space(root,13);
         }
-        d.add(root,d.button("从文件导入",false,a::pick),MATCH,46);
+        d.add(root,d.button("从文件导入",false,"folder",a::pick),MATCH,46);
         d.put(root,d.body("每份订阅独立保存节点选择、收藏和规则。连接中的订阅会先校验并暂存更新，当前连接不受影响。",d.muted),13);
     }
     Profile ruleOwner(){
@@ -214,22 +214,22 @@ final class Pages {
             i->a.setPrefs(themes[i],s.test)),13);
         d.put(root,prefs,0);
         LinearLayout network=d.panel();d.pad(network,16,4,16,4);
-        d.put(network,d.action("网络协议","根据网络使用 IPv4 或 IPv6，保留所选节点","自动",null,"globe"),0);
-        d.divider(network);d.put(network,d.action("测速地址","单节点与批量测速共用",null,dialogs::testUrl,"gauge"),0);
-        d.divider(network);d.put(network,d.action("快捷开关","从系统快捷设置连接或断开",QuickTile.added(a)?"已添加":"添加",()->QuickTile.add(a),"headset"),0);
+        d.put(network,d.action("网络协议","根据网络使用 IPv4 或 IPv6，保留所选节点","自动",null,"network"),0);
+        d.divider(network);d.put(network,d.action("测速地址","单节点与批量测速共用",null,dialogs::testUrl,"speed"),0);
+        d.divider(network);d.put(network,d.action("快捷开关","从系统快捷设置连接或断开",QuickTile.added(a)?"已添加":"添加",()->QuickTile.add(a),"power"),0);
         Tunnel owner=app.service;
         String recovery=owner!=null&&owner.lockdown()?"系统已阻止绕过 VPN":owner!=null&&owner.alwaysOn()?
             "系统常开 VPN":s.reconnect?"自动重连 · 系统保护设置":"普通恢复 · 系统保护设置";
         d.divider(network);d.put(network,d.action("断线恢复与严格保护",recovery,null,dialogs::recovery,"power"),0);
         d.divider(network);d.put(network,d.action("流量统计","今日、本月与本机流量提醒",null,dialogs::usage,"wave"),0);
-        d.divider(network);d.put(network,d.action("活动连接","查看流量与匹配规则",null,dialogs::flows,"mic"),0);
-        d.divider(network);d.put(network,d.action("运行诊断","检查 VPN 授权与系统限制",null,dialogs::diagnostics,"gauge"),0);
-        d.divider(network);d.put(network,d.action("运行日志","仅记录本机操作和状态",null,dialogs::logs,"journal"),0);
+        d.divider(network);d.put(network,d.action("活动连接","查看流量与匹配规则",null,dialogs::flows,"connections"),0);
+        d.divider(network);d.put(network,d.action("运行诊断","检查 VPN 授权与系统限制",null,dialogs::diagnostics,"diagnostics"),0);
+        d.divider(network);d.put(network,d.action("运行日志","仅记录本机操作和状态",null,dialogs::logs,"terminal"),0);
         d.put(root,network,14);
         LinearLayout about=d.panel();d.pad(about,16,5,16,6);
         d.put(about,d.action("检查软件更新","OneClash "+version(a)+"   ·   Android","检查",app::checkUpdate,"refresh"),0);
-        d.divider(about);d.put(about,d.action("开源组件","Mihomo "+Util.CORE_BUILD+" · SnakeYAML 2.7",null,dialogs::licenses,"score"),0);
-        d.divider(about);d.put(about,d.action("使用帮助",null,null,dialogs::help,"headset"),0);
+        d.divider(about);d.put(about,d.action("开源组件","Mihomo "+Util.CORE_BUILD+" · SnakeYAML 2.7",null,dialogs::licenses,"list"),0);
+        d.divider(about);d.put(about,d.action("使用帮助",null,null,dialogs::help,"info"),0);
         d.put(root,about,14);
     }
 }

@@ -101,7 +101,7 @@ internal sealed partial class MainShell
                 Notify($"测速已取消 · 已结算 {BinaryBytes(used)}，未结算正文最多 {BinaryBytes(Math.Min(plan.Budget-used,Math.Min(2,names.Length-finished)*plan.Cap))}。");
             }
             catch(Exception ex){Report(ex);}
-            finally{RequestRedraw();}
+            finally{FinishMeasurement();}
         }
         Modal(download?"下载测速":"综合测速",layout,Start,"开始测试",555,
             subtitle:single?names[0]:"测试当前筛选结果，保留在线线路和手选设置");

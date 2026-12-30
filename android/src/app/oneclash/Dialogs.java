@@ -38,19 +38,23 @@ final class Dialogs {
         Dialog window=new Dialog(a,android.R.style.Theme_Material_Light_Dialog_NoActionBar);
         visible=window;window.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout panel=d.round(d.col(),d.card,21,0);d.pad(panel,20,19,20,19);
-        LinearLayout heading=d.row();d.stretch(heading,d.label(title,18,d.ink,true),WRAP);
+        LinearLayout heading=d.row();
+        TextView name=d.stretch(heading,d.label(title,18,d.ink,true),WRAP);name.setMaxLines(3);
+        name.setAccessibilityHeading(true);
         TextView close=d.label("×",24,d.muted,false);close.setGravity(Gravity.CENTER);
         d.add(heading,d.click(close,this::dismiss,"关闭"),36,36);d.put(panel,heading,0);d.space(panel,11);
         area=new ScrollView(a){
             @Override protected void onMeasure(int w,int h){
-                int limit=(int)(a.getResources().getDisplayMetrics().heightPixels*.54f);
+                int limit=(int)(a.getResources().getDisplayMetrics().heightPixels*.66f);
                 super.onMeasure(w,MeasureSpec.makeMeasureSpec(Math.min(MeasureSpec.getSize(h),limit),MeasureSpec.AT_MOST));
             }
         };
-        area.setVerticalScrollBarEnabled(false);area.addView(content,new FrameLayout.LayoutParams(MATCH,WRAP));d.put(panel,area,0);
+        area.setVerticalScrollBarEnabled(true);area.addView(content,new FrameLayout.LayoutParams(MATCH,WRAP));
+        d.add(panel,area,MATCH,WRAP,1,0);
         if(fn!=null){
-            LinearLayout buttons=d.row();d.stretch(buttons,d.button(cancel,false,this::dismiss),48);d.gap(buttons,10);
-            d.stretch(buttons,d.button(ok,true,fn),48);d.put(panel,buttons,18);
+            LinearLayout buttons=d.row();
+            d.stretch(buttons,d.button(cancel,false,this::dismiss),WRAP);d.gap(buttons,10);
+            d.stretch(buttons,d.button(ok,true,fn),WRAP);d.put(panel,buttons,12);
         }
         window.setContentView(panel);window.setCanceledOnTouchOutside(true);
         window.setOnDismissListener(unused->{if(visible==window){visible=null;area=null;reopen=null;}});
@@ -73,7 +77,7 @@ final class Dialogs {
         for(int i=0;i<list.size();i++){
             int n=i;boolean yes=i==selected;
             TextView v=d.label(list.get(i),14,yes?d.accent:d.ink,yes);
-            d.pad(v,12,0,12,0);d.round(v,yes?d.mint:Color.TRANSPARENT,11,0);
+            v.setSelected(yes);v.setMaxLines(4);d.pad(v,12,8,12,8);d.round(v,yes?d.mint:Color.TRANSPARENT,11,0);
             d.add(menu,d.click(v,()->{dismiss();choose.accept(n);},list.get(i)),MATCH,47,0,3);
         }
         dialog(title,menu,null,null);
@@ -367,7 +371,7 @@ final class Dialogs {
             d.put(rows,row,5);
         }
         d.put(content,rows,12);
-        d.put(content,d.action("断线排查","查看系统 VPN 和后台限制",null,this::background,"headset"),10);
+        d.put(content,d.action("断线排查","查看系统 VPN 和后台限制",null,this::background,"info"),10);
         dialog("运行诊断",content,"复制摘要",()->{
             try{
                 a.getSystemService(android.content.ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("OneClash",info));

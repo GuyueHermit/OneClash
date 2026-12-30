@@ -33,7 +33,7 @@ final class Benchmark {
     }
     static long estimate(int count,long cap,long budget){return Math.min(count*cap,budget);}
     static String binary(long count){
-        return size(count).replace("KB","KiB").replace("MB","MiB").replace("GB","GiB").replace("TB","TiB");
+        return size(count);
     }
     static String metric(JSONObject data,String key){
         return data.isNull(key)?"—":String.format(Locale.ROOT,"%.1f ms",data.optDouble(key));

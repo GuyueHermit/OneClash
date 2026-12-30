@@ -103,7 +103,7 @@ public final class UiSamples extends Activity {
         }
         if(scene.equals("check-import")){new ImportChecks(app).start(a);return;}
         if(scene.equals("check-state")){
-            try{UiChecks.state(a);}catch(Exception e){throw new AssertionError(e);}
+            try{UiChecks.visuals(a,data);UiChecks.state(a);}catch(Exception e){throw new AssertionError(e);}
         }
         if(scene.equals("perf")){
             for(int i=0;i<800;i++)app.record("event-"+i+".example");

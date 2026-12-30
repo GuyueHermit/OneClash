@@ -30,7 +30,7 @@ internal static class YamlTools
 
     public static Mapping Read(string text)
     {
-        if(Encoding.UTF8.GetByteCount(text)>SubscriptionSource.Limit) throw new UserError("配置超过 8 MB。");
+        if(Encoding.UTF8.GetByteCount(text)>SubscriptionSource.Limit) throw new UserError("配置超过 8 MiB。");
         try
         {
             var parser=new Parser(new StringReader(text));

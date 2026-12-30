@@ -45,10 +45,41 @@ function Export-OneClashSketches([string]$Source,[string]$Build){
             [IO.File]::WriteAllText($path,$head+($layers -join [char]10)+'</vector>')
         }
     }
+    $tokens=foreach($tone in $sheet.interface.tone){
+        $name=$tone.GetAttribute('name')
+        $day=$tone.GetAttribute('day');$night=$tone.GetAttribute('night')
+        if($name -cnotmatch '^[A-Z][A-Za-z]+$' -or $day -cnotmatch '^#[0-9A-F]{6}$' -or $night -cnotmatch '^#[0-9A-F]{6}$'){
+            throw 'Bad theme value'
+        }
+        '            case "{0}": return dark ? 0xff{1} : 0xff{2};' -f $name,$night.Substring(1),$day.Substring(1)
+    }
+    $actions=foreach($glyph in $sheet.interface.action){
+        $name=$glyph.GetAttribute('name')
+        if($name -cnotmatch '^[a-z][a-z0-9_]*$'){throw 'Bad action name'}
+        $pen='<path android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" android:strokeColor="#FF000000" android:strokeWidth="1.7" android:pathData="{0}" />' -f $glyph.GetAttribute('d')
+        [IO.File]::WriteAllText("$Build\res\drawable\action_$name.xml",$head+$pen+'</vector>')
+        '            case "{0}": return R.drawable.action_{0};' -f $name
+        if($name -ceq 'star'){
+            [IO.File]::WriteAllText("$Build\res\drawable\action_starred.xml",$head+$pen.Replace('#00000000','#FF000000')+'</vector>')
+            '            case "starred": return R.drawable.action_starred;'
+        }
+    }
     [void][IO.Directory]::CreateDirectory("$Build\java\app\oneclash")
     [IO.File]::WriteAllText("$Build\java\app\oneclash\Ink.java",@"
 package app.oneclash;
 final class Ink {
+    static int tone(String name,boolean dark){
+        switch(name){
+$($tokens -join [char]10)
+            default: throw new IllegalArgumentException(name);
+        }
+    }
+    static int action(String name){
+        switch(name){
+$($actions -join [char]10)
+            default: return 0;
+        }
+    }
     static int get(String name,boolean dark){
         switch(name){
 $($cases -join [char]10)

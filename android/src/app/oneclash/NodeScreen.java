@@ -64,11 +64,11 @@ final class NodeScreen {
         String kind=held?"需重选":group.manual?"手动选择":group.automatic?(pinned?"已指定":"自动选择"):"仅查看";
         d.stretch(bar,middle(group.name,15,d.ink,true),WRAP);
         d.gap(bar,6);d.add(bar,d.label(kind,13,held?d.bad:d.sub,true),WRAP,WRAP);
-        d.gap(bar,4);d.add(bar,d.symbol("next",d.sub),16,16);
+        d.gap(bar,4);d.add(bar,d.symbol("chevron",d.sub),16,16);
         d.stretch(top,d.click(bar,this::groups,"选择分组 · "+group.name+" · "+kind),WRAP);
         d.put(root,top,0);
         LinearLayout tools=d.row();
-        search=d.round(d.input("搜索名称、来源或协议",spot.filter,false),d.card,10,d.line);
+        search=d.input("搜索名称、来源或协议",spot.filter,false);
         search.setTag("nodes.search");search.setMinHeight(d.dp(48));
         search.addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence s,int b,int n,int r){}
@@ -155,7 +155,7 @@ final class NodeScreen {
         LinearLayout body=d.row();d.pad(body,12,10,4,10);body.setMinimumHeight(d.dp(68));
         if(group.selectable()){
             FrameLayout check=d.round(new FrameLayout(a),selected?d.solid:Color.TRANSPARENT,12,selected?0:d.muted);
-            if(selected)check.addView(d.symbol("check",d.white),new FrameLayout.LayoutParams(d.dp(14),d.dp(14),Gravity.CENTER));
+            if(selected)check.addView(d.symbol("check",d.onSolid),new FrameLayout.LayoutParams(d.dp(14),d.dp(14),Gravity.CENTER));
             d.add(body,check,18,18);d.gap(body,8);
         }
         LinearLayout text=d.stretch(body,d.col(),WRAP);

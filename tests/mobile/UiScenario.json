@@ -8,6 +8,23 @@
   "down": 1589952512,
   "up": 112197632,
   "active": 12,
+  "tones": {
+    "Canvas": ["F4F8F8", "102026"],
+    "Card": ["FFFFFF", "182D33"],
+    "Ink": ["123D44", "ECFAF8"],
+    "Sub": ["49676E", "AEC9CB"],
+    "Accent": ["006E67", "64E1CA"],
+    "Selected": ["DCF6F0", "16463F"],
+    "Up": ["A4365A", "FF9FB7"],
+    "UpLine": ["D44E72", "FF9FB7"],
+    "DownLine": ["00887C", "64E1CA"],
+    "Focus": ["006E67", "64E1CA"],
+    "Warn": ["9B4C00", "FFC081"],
+    "Bad": ["B12E45", "FF94A3"],
+    "Solid": ["006E67", "64E1CA"],
+    "OnSolid": ["FFFFFF", "102026"]
+  },
+  "actions": ["refresh","unfold","back","speed","copy","download","exit","star","power","check","stop","up","down","chevron","sort","more","folder","moon","sun","search","shield","add","close","trash","connections","terminal","list","info","network","link","wave","diagnostics","throughput"],
   "nodes": [
     ["东京 01", "hysteria2", 32, true],
     ["香港 02", "vless", 38, true],

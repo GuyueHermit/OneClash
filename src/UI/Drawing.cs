@@ -114,17 +114,17 @@ internal sealed class TrafficPlot : FrameworkElement
             var c=B(shade).Color;
             fill.GradientStops.Add(new(Color.FromArgb(44,c.R,c.G,c.B),0));
             fill.GradientStops.Add(new(Color.FromArgb(2,c.R,c.G,c.B),1));
-            d.DrawGeometry(fill,new Pen(B(shade),2.45){LineJoin=PenLineJoin.Round},curve);
+            d.DrawGeometry(fill,new Pen(B(shade),2.3){LineJoin=PenLineJoin.Round,DashStyle=shade=="UpLine"?new DashStyle([3,2],0):DashStyles.Solid},curve);
 
         }
-        Series(s=>s.Down,"Down");Series(s=>s.Up,"Up");
+        Series(s=>s.Down,"DownLine");Series(s=>s.Up,"UpLine");
         if(_cursor is not {} cursor||cursor.X<x0||cursor.Y>y1+6)return;
         var hit=data.MinBy(s=>Math.Abs(XP(s)-cursor.X))!;
         if(Math.Abs(XP(hit)-cursor.X)>Math.Max(15,ActualWidth/Seconds*1.8))return;
         double pos=XP(hit);
         d.DrawLine(new Pen(B("Switch"),1),new(pos,y0),new(pos,y1));
-        d.DrawEllipse(B("Down"),new Pen(B("Card"),1.4),new(pos,YP(hit.Down)),4,4);
-        d.DrawEllipse(B("Up"),new Pen(B("Card"),1.4),new(pos,YP(hit.Up)),4,4);
+        d.DrawEllipse(B("DownLine"),new Pen(B("Card"),1.4),new(pos,YP(hit.Down)),4,4);
+        d.DrawEllipse(B("UpLine"),new Pen(B("Card"),1.4),new(pos,YP(hit.Up)),4,4);
         var text=LabelText($"{hit.When:HH:mm:ss}   ↓ {Size(hit.Down,true)}   ↑ {Size(hit.Up,true)}","ToastInk",12);
         double left=Math.Clamp(pos-text.Width/2-12,0,Math.Max(0,ActualWidth-text.Width-24));
         d.DrawRoundedRectangle(B("Toast"),null,new(left,0,text.Width+24,30),8,8);

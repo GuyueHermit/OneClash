@@ -57,7 +57,7 @@ internal static class SubscriptionSource
         // Generic subscription handlers sometimes inherit PHP's default text/html
         // even for YAML and Base64. Bound and inspect the actual response, then
         // let the usual parser and Mihomo validation decide whether to commit it.
-        if(rsp.Content.Headers.ContentLength>Limit) throw new UserError("订阅文件超过 8 MB。");
+        if(rsp.Content.Headers.ContentLength>Limit) throw new UserError("订阅文件超过 8 MiB。");
         await using var stream=await rsp.Content.ReadAsStreamAsync(timeout.Token);
         var content=await ReadBounded(stream,timeout.Token,rsp.RequestMessage?.RequestUri!=uri);
         var title=source.Title.Trim();
@@ -116,7 +116,7 @@ internal static class SubscriptionSource
         int n;
         while((n=await stream.ReadAsync(buffer,token))>0)
         {
-            if(result.Length+n>Limit) throw new UserError("配置超过 8 MB，请精简后再试。");
+            if(result.Length+n>Limit) throw new UserError("配置超过 8 MiB，请精简后再试。");
             result.Write(buffer,0,n);
         }
         try

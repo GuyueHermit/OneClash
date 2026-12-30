@@ -46,7 +46,7 @@ internal sealed partial class MainShell
                 var body=VStack(T(destination,13.3,"Ink",true),T(string.IsNullOrEmpty(f.Application)?f.Ip:f.Application,12,"Muted").M(top:3));
                 var target=Click(body.At(Horizontal.Stretch),()=>FlowDialog(f),tip:destination+" · 查看详情");
                 var route=VStack(T(f.Chain,13.2).Tip(f.Chain),T(f.Rule,12,"Muted").M(top:3).Tip(f.Rule));
-                var speed=VStack(T(Size(f.Down),12.5,"Down"),T(Size(f.Up),12.5,"Good").M(top:3));
+                var speed=VStack(T(Size(f.Down),12.5,"Down"),T(Size(f.Up),12.5,"Up").M(top:3));
                 var protocolBox=VStack(T(f.Network,12.5,"Sub",true),T(Duration(DateTimeOffset.Now-f.Start),12.2,"Muted").M(top:3));
                 var action=IBtn("close","关闭连接",()=>DropFlow(f),size:31,iconSize:15);
                 var row=Columns(widths,target.M(right:12),route.At(Horizontal.Stretch).M(right:11),
