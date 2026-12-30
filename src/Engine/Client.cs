@@ -48,6 +48,7 @@ internal sealed partial class Client : IAsyncDisposable
     internal delegate Task<TunSession> TunnelLauncher(Journal log,Profile profile,Preferences preferences,CancellationToken token);
     readonly TunnelLauncher? _sandboxTunnel;
     internal Func<IEngineSession,CancellationToken,Task>? BeforeConnectionCommit {get;set;}
+    internal Func<IEngineSession,Task>? AfterPortSave {get;set;}
     internal bool NeedsTunnelSetup=>_sandbox ? _sandboxTunnel==null : !TunService.Ready&&!WindowsIntegration.IsAdministrator;
     readonly SynchronizationContext? _ui=SynchronizationContext.Current;
     DateTimeOffset _probeUsed,_lastStats,_lastCatalog,_lastProxyCheck;
@@ -182,6 +183,8 @@ internal sealed partial class Client : IAsyncDisposable
         bool tun=settings.Transport==Transport.Tun;
         if(tun&&NeedsTunnelSetup)throw new UserError("请先在设置中安装虚拟网卡服务。");
         IEngineSession session;
+        int requested=settings.Port;
+        ClientState? pending=null,restore=null;
         settings=WindowsIntegration.AvailablePort(settings);
         for(int attempt=0;;attempt++)
         {
@@ -214,14 +217,22 @@ internal sealed partial class Client : IAsyncDisposable
             // Commit a legacy name only after a complete live source lookup.
             var bound=session.Catalog.BindSources(p);
             var next=!ReferenceEquals(p,bound)&&Active==p?State.Put(bound):State;
-            // Explicit edits commit their entire draft in CustomizeCore. For
-            // ordinary starts, commit the listening port with any source pin.
-            if(!editing&&settings.Port!=Prefs.Port)next=next with{Settings=Prefs with{Port=settings.Port}};
-            if(next!=State)await Save(next);
+            // Keep source pins and unrelated settings even when the listening
+            // port fails its final check. Explicit edits commit in CustomizeCore.
+            if(!editing&&settings.Port!=Prefs.Port)
+            {
+                var candidate=next.WithSettings(Prefs with{Port=settings.Port},requested);
+                await Task.Run(()=>Vault.Save(candidate));
+                pending=candidate;
+                restore=next;
+                if(_sandbox&&AfterPortSave!=null)await AfterPortSave(session);
+            }
+            else if(next!=State)await Save(next);
             ct.ThrowIfCancellationRequested();
             Runtime=session;
             Runtime.Exited+=UnexpectedExit;
             if(!session.Alive) throw new UserError("启动时内核已退出。");
+            if(pending!=null)State=pending;
             Catalog=session.Catalog;
             Counts[p.Id]=Catalog.Count;
             StartedAt=DateTimeOffset.Now;
@@ -236,8 +247,29 @@ internal sealed partial class Client : IAsyncDisposable
             session.Exited-=UnexpectedExit;
             Runtime=null;
             StartedAt=null;
-            try { if(Proxy.Active)Proxy.Restore(); }
-            finally { await session.DisposeAsync(); }
+            try
+            {
+                try { if(Proxy.Active)Proxy.Restore(); }
+                finally { await session.DisposeAsync(); }
+            }
+            finally
+            {
+                if(restore!=null)
+                {
+                    try
+                    {
+                        await Task.Run(()=>Vault.RestorePort(restore));
+                        State=restore;
+                    }
+                    catch(Exception error)
+                    {
+                        State=pending!;
+                        var message=$"启动未完成，未能恢复端口 {restore.Settings.Port}。当前保存的混合端口为 {Prefs.Port}。";
+                        Log.Add(message,"error");
+                        throw new UserError(message,error);
+                    }
+                }
+            }
             throw;
         }
     }

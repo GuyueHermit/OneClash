@@ -84,7 +84,7 @@ internal sealed partial class Client
             if(!reload&&wasConnected&&settings.Level!=old.Level&&Runtime is CoreSession local)
                 await local.SetLogLevel(settings.Level,token);
             if(startup&&!_sandbox) WindowsIntegration.SetStartup(settings.Autostart,settings.Silent);
-            await Save(State with { Settings=settings });
+            await Save(State.WithSettings(settings,requestedPort));
             ReportPort(requestedPort,settings.Port);
             if(path)ResetMeasurements(keepReport:true);
             else if(target)

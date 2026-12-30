@@ -94,6 +94,14 @@ internal sealed partial class MainShell
     void CopyAddress(string format="HTTP")=>Copy(MixedAddress(format),
         "已复制"+(C.Connected?"":"预设 ")+format+(format=="主机和端口"?"":" 代理地址"));
 
+    internal IEnumerable<(string Label,bool On,Action Click)> PortOptions()
+    {
+        foreach(var format in new[]{"HTTP","SOCKS5","主机和端口"})
+            yield return ("复制 "+format,false,()=>CopyAddress(format));
+        var history=C.State.LastPortChange is { } last?$" · 上次自动切换 {last.From} → {last.To}":"";
+        yield return ((C.Prefs.FixedPort?"更改固定端口":"更改或固定端口")+history,false,PortDialog);
+    }
+
     Border HomeControls()
     {
         var prefs=C.Prefs;
@@ -109,8 +117,7 @@ internal sealed partial class MainShell
             endpoint,Icon("copy",16,"Accent").M(left:7)),()=>CopyAddress(),height:36,padding:Pad(1),
             tip:C.Connected?"复制 HTTP 代理地址":"复制预设 HTTP 代理地址"),"home.port");
         Button menu=null!;
-        menu=Identify(IBtn("more","选择复制格式",()=>Popup(menu,new[]{"HTTP","SOCKS5","主机和端口"}
-            .Select(x=>("复制 "+x,false,(Action)(()=>CopyAddress(x))))),size:32,iconSize:17),"home.port.format");
+        menu=Identify(IBtn("more","复制地址与端口设置",()=>Popup(menu,PortOptions()),size:32,iconSize:17),"home.port.format");
         var body=Rows("* auto auto * auto auto * auto auto *",
             null,heading,AccessSwitch(40).M(top:6),null,
             ControlText("代理模式",16,"Ink",true).M(top:10),Segment(Modes,prefs.Mode,SelectMode,40).M(top:7),

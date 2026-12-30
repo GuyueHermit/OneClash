@@ -107,6 +107,14 @@ internal sealed class Vault
         catch(Exception e) when(e is IOException or UnauthorizedAccessException){throw Unavailable(e);}
     }
 
+    // Save already made the last committed settings the backup. Never
+    // promote a failed candidate to .bak while undoing its port change.
+    internal void RestorePort(ClientState state)
+    {
+        CheckStructure(state);
+        Write(Data,state);
+    }
+
     // A retired backup is never a recovery candidate for a *different*
     // primary. Its suffix binds it to the exact pre-commit ciphertext.
     static string RetiredName(string file)

@@ -202,9 +202,17 @@ internal sealed record Profile
 internal sealed record InstalledCore(string Version, string Digest);
 #if !ONECLASH_TUNNEL
 internal readonly record struct ShortcutKey(Key Key,ModifierKeys Modifiers=ModifierKeys.None,bool Global=false);
+internal sealed record PortChange(int From,int To);
 internal sealed record ClientState
 {
     public Preferences Settings { get; init; } = new();
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public PortChange? LastPortChange { get; init; }
+    public ClientState WithSettings(Preferences settings,int requestedPort)=>this with
+    {
+        Settings=settings,
+        LastPortChange=requestedPort==settings.Port?LastPortChange:new(requestedPort,settings.Port)
+    };
     // Desktop-only bindings must never enter the privileged tunnel protocol.
     // An absent entry follows the default, while Key.None explicitly disables it.
     public bool NodeCards { get; init; }

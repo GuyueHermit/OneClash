@@ -209,6 +209,14 @@ internal static partial class Program
             await Wait(()=>!c.Prefs.FixedPort&&Find<CheckBox>("settings.port.auto")==null,"auto replacement");
             Expect(c.Prefs.Port!=feed.Port&&Text("已切换到 "+c.Prefs.Port)&&Text("127.0.0.1:"+c.Prefs.Port)&&
                 shell.MixedAddress("HTTP").EndsWith(":"+c.Prefs.Port),"port dialog and clipboard formatter show the replacement");
+            var menu=shell.PortOptions().ToArray();
+            Expect(menu.Length==4&&menu[^1].Label.Contains($"上次自动切换 {feed.Port} → {c.Prefs.Port}")&&
+                vault.Load().LastPortChange==new PortChange(feed.Port,c.Prefs.Port),"W04 latest automatic change in the home port menu");
+            menu[^1].Click();Layout();
+            Expect(Part<TextBox>("settings.field.port").Text==c.Prefs.Port.ToString()&&
+                Part<CheckBox>("settings.port.auto").IsChecked==true,"W04 home menu opens the current port policy");
+            Part<CheckBox>("settings.port.auto").IsChecked=false;Click("dialog.accept");
+            await Wait(()=>c.Prefs.FixedPort&&Find<CheckBox>("settings.port.auto")==null,"home fixed port");
             var port=WindowsIntegration.FreePort();
             await c.Customize(prefs with{Port=port});
             Expect(shell.MixedAddress("HTTP")=="http://127.0.0.1:"+port&&shell.MixedAddress("SOCKS5")=="socks5://127.0.0.1:"+port&&
