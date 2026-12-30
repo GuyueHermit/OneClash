@@ -218,9 +218,11 @@ final class Dialogs {
         MeasurementScope scope=new MeasurementScope(app,names);
         Design d=a.ui;LinearLayout v=d.col();
         String target=app.state.test;
-        d.put(v,d.body(names.size()==1&&matched==1?names.get(0):"当前筛选共 "+matched+" 项，其中 "+names.size()+" 个独立节点可测，最多同时测 2 个",d.ink),0);
+        String range=matched==names.size()?"":"筛选 "+matched+" 项 · ";
+        String count=names.size()==1&&matched==1?names.get(0):range+names.size()+" 项可测";
+        d.put(v,d.body(count+(names.size()>1?" · 最多并行 2 项":""),d.ink),0);
         TextView estimate=d.body("",d.accent);d.put(v,estimate,7);
-        d.put(v,d.body("移动网络可能产生额外费用。预算只计下载正文，另有探测、协议、重传和缓冲开销。可随时停止。",d.bad),7);
+        d.put(v,d.body("移动网络可能额外收费。探测、协议和重传开销另计。",d.bad),7);
         LinearLayout limits=d.row(),left=d.stretch(limits,d.col(),WRAP);
         d.gap(limits,10);LinearLayout right=d.stretch(limits,d.col(),WRAP);
         EditText cap=number("5"),batch=number(names.size()==1?"5":"20");
@@ -232,15 +234,16 @@ final class Dialogs {
             public void onTextChanged(CharSequence s,int start,int before,int count){}
             public void afterTextChanged(Editable text){
                 long node=limit(cap,32),pool=limit(batch,128);
-                estimate.setText(node*pool>0?names.size()+" 项  ·  预计最多 "+Benchmark.estimate(names.size(),node,pool)+
-                    " MiB 正文\n中止时未计的在途正文最多 "+Math.min(pool,node*Math.min(names.size(),2))+" MiB":"请填写范围内的整数");
+                estimate.setText(node*pool>0?"预计最多 "+Benchmark.estimate(names.size(),node,pool)+
+                    " MiB 正文"+(node*names.size()>pool?"，超出预算将跳过":"")+
+                    "\n中止时未计的在途正文最多 "+Math.min(pool,node*Math.min(names.size(),2))+" MiB":"请填写范围内的整数");
             }
         };
         cap.addTextChangedListener(watch);batch.addTextChangedListener(watch);watch.afterTextChanged(null);
         d.put(v,d.body("下载文件地址",d.sub),13);
         EditText file=d.input("HTTPS 文件地址",Benchmark.FILE,false);d.put(v,file,5);
-        if(!download)d.put(v,d.body("空闲和负载时使用同一地址，各最多 3 次 HTTP 探测。\n"+target,d.sub),9);
-        d.put(v,d.body("独立测速，不切换当前节点。预算用完后跳过剩余节点。",d.sub),9);
+        if(!download)d.put(v,d.body("空闲与负载共用地址，各最多探测 3 次。\n"+target,d.sub),9);
+        d.put(v,d.body("测速不切换当前节点。",d.sub),9);
         dialog(download?names.size()==1?"单节点下载测速":"下载测速":"综合测速",v,"开始测速",()->{
             try{
                 Benchmark plan=new Benchmark(names,file.getText().toString().trim(),target,

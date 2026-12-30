@@ -19,6 +19,15 @@ final class AccessChecks {
         page(0,()->page(1,()->{
             a.pages.nodes.measurements();
             popup("measurements",()->{
+                List<TextView> labels=all(dialog(a),TextView.class);
+                int quantity=0;
+                for(TextView label:labels){
+                    String text=label.getText().toString();
+                    if(text.contains("个节点可测"))quantity++;
+                    if(text.contains("含全部分页")||text.contains("此订阅还没有可用报告")||text.contains("筛选 8 项"))
+                        throw new AssertionError("Repeated or irrelevant measurement copy: "+text);
+                }
+                if(quantity!=1)throw new AssertionError("Missing measurement scope");
                 a.dialogs.dismiss();a.pages.nodes.details(a.pages.nodes.filtered.get(0));
                 popup("details",()->{
                     a.dialogs.dismiss();

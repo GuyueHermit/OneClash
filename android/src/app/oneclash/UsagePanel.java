@@ -29,7 +29,7 @@ final class UsagePanel {
         body=d.col();overview=d.col();details=d.col();confirm=d.col();
         if(ledger.unreadable())d.put(body,d.body("旧统计读取失败，原文件已保留。当前只有临时数据。清零会覆盖旧文件。",d.bad),0);
         d.put(body,overview,0);
-        d.put(body,d.body("本机统计，计费以服务商账单为准。",d.sub),8);
+        d.put(body,d.body("本机统计在异常退出时可能漏计，计费以服务商账单为准。",d.sub),8);
         d.put(body,details,14);
         d.space(body,16);d.divider(body);
         TextView label=d.header("每月流量提醒 · MiB");
@@ -40,7 +40,6 @@ final class UsagePanel {
         d.put(body,amount,8);
         problem=d.body("",d.bad);problem.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         problem.setVisibility(View.GONE);d.put(body,problem,6);
-        d.put(body,d.body("异常退出可能漏计最近的流量。",d.muted),12);
         clear=d.button("清零本机统计",false,()->reset(true));
         d.put(body,clear,12);
         d.put(confirm,d.body("清零所有日期的统计和提醒记录？"+(ledger.unreadable()?"将覆盖无法读取的文件。":"")+

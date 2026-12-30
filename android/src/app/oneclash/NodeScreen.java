@@ -135,7 +135,7 @@ final class NodeScreen {
             if(!empty)d.put(cards,d.button("显示全部",false,()->{spot.reset();a.render(false);}),12);
             else d.put(cards,d.button("查看订阅",false,()->a.go(2)),12);
         }
-        int columns=a.layout.columns,step=columns*18;
+        int columns=a.layout.columns,step=pageSize();
         int from=spot.locate(filtered,step);
         for(int i=from;i<Math.min(from+step,filtered.size());i+=columns){
             LinearLayout row=d.row();
@@ -150,6 +150,7 @@ final class NodeScreen {
         a.pages.pages(cards,from,filtered.size(),step,start->{spot.top();spot.offset=start;paint();a.scroll.scrollTo(0,0);});
         tick();
     }
+    private int pageSize(){return a.layout.columns*18;}
     private static boolean testable(Config.Node node){
         return node!=null&&!node.group&&!Config.BUILT_INS.contains(node.name);
     }
@@ -243,8 +244,8 @@ final class NodeScreen {
         List<String> names=new ArrayList<>(targets);
         int total=filtered.size();
         LinearLayout menu=d.col();
-        String scope=total==names.size()?names.size()+" 个独立节点可测":total+" 项，其中 "+names.size()+" 个独立节点可测";
-        d.put(menu,d.body(scope+" · 含全部分页",d.sub),0);
+        String range=total==names.size()?"":"筛选 "+total+" 项 · ";
+        d.put(menu,d.body(range+names.size()+" 个节点可测"+(total>pageSize()?" · 含全部分页":""),d.sub),0);
         boolean allowed=!names.isEmpty()&&names.size()<=256&&!app.testing;
         String reason=app.testing?"请先停止当前测速":names.size()>256?
             "每批最多 256 个独立节点，请先筛选":"请选择包含独立节点的分组";
@@ -254,8 +255,8 @@ final class NodeScreen {
         if(names.size()>1)d.available(d.put(menu,d.button("单项下载",false,()->dialogs.choose("选择下载节点",names,-1,i->
             dialogs.benchmark(owner,Collections.singletonList(names.get(i)),true))),8),!app.testing,"请先停止当前测速");
         Benchmark.Report report=app.lastReport();
-        d.available(d.put(menu,d.button("上次结果",false,()->dialogs.report(report,0)),8),report!=null,"此订阅还没有可用报告");
-        if(report==null)d.put(menu,d.body("此订阅还没有可用报告。",d.sub),8);
+        d.available(d.put(menu,d.button(report==null?"上次结果 · 暂无":"上次结果",false,()->dialogs.report(report,0)),8),
+            report!=null,"此订阅还没有可用报告");
         dialogs.sheet("更多测速",menu);
         dialogs.reopen=next->{if(next.a.pages.nodes!=null)next.a.pages.nodes.measurements();};
     }
