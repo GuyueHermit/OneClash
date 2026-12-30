@@ -37,11 +37,15 @@ public final class TileConnect extends Activity {
                 }
                 app.authorize(ticket,false);startForegroundService(Tunnel.connect(this,ticket));
             }
-        }catch(RuntimeException e){app.cancelStart(ticket);Toast.makeText(this,"无法启动 VPN，请打开 OneClash 检查权限",Toast.LENGTH_SHORT).show();}
+        }catch(RuntimeException e){if(app.validStart(ticket)){app.cancelStart(ticket);app.attention.show(Attention.Source.VPN,"无法启动 VPN，请检查权限");}Toast.makeText(this,"无法启动 VPN，请打开 OneClash 检查权限",Toast.LENGTH_SHORT).show();}
         finish();
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
-        if(request==1&&result==RESULT_OK)connect();else{((OneClash)getApplication()).cancelStart(ticket);finish();}
+        if(request==1&&result==RESULT_OK)connect();else{
+            OneClash app=(OneClash)getApplication();
+            if(app.validStart(ticket)){app.cancelStart(ticket);app.attention.show(Attention.Source.VPN,"未授权 VPN，网络未变更");}
+            finish();
+        }
     }
 }

@@ -205,7 +205,9 @@ internal sealed partial class MainShell : Window
         _side=new Border{Background=B("Side"),BorderThickness=new(0,0,1,0),BorderBrush=B("Line"),Width=186};
         _body=new Border {Padding=new(29,0,29,26)};
         _header=new Border{Padding=new(30,0,18,0)};
-        var right=Rows("64 *",_header,_body);
+        _attention=new Border{Margin=new(24,0,24,12)};
+        DrawIssues();
+        var right=Rows("64 auto *",_header,_attention,_body);
         var layout=Columns("auto *",_side,right);
         _shell.Children.Add(layout);
         AdjustBounds();AdjustSidebar();UpdateNativeTitle();

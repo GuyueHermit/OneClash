@@ -19,6 +19,8 @@ public final class MainActivity extends Activity implements OneClash.Events {
         ImportEditor.Draft add;
         PanelState panel,coveredPanel;
         final Navigation nav=new Navigation();
+        Attention.Issue announced;
+        int mark;
     }
     Memory memory;
     @Override public Object onRetainNonConfigurationInstance(){
@@ -173,6 +175,26 @@ public final class MainActivity extends Activity implements OneClash.Events {
             }
         }
     }
+    private void announceResult(){
+        Attention.Issue current=app.attention.latest();
+        ConnectionView view=ConnectionView.read(app);
+        boolean result=memory.mark!=0&&memory.mark!=view.mark&&view.mark!=R.drawable.mark_linking;
+        boolean problem=current!=null&&memory.announced!=current;
+        memory.mark=view.mark;memory.announced=current;
+        if(!foreground||!problem&&!result)return;
+        String message=problem?(app.covered?"有操作需要处理，请关闭遮罩后查看。":current.text):
+            view.online?view.title+"，"+view.scope:"VPN 已停止";
+        // Use the real, visible status text as the live region. Avoid making the
+        // whole page live, since that would also announce every traffic tick.
+        TextView status=root.findViewWithTag(problem?"issue.text":"home.status");
+        if(status!=null&&dialogs.visible==null){
+            status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            status.post(()->{
+                if(status.isShown()&&!app.covered)status.sendAccessibilityEvent(
+                    android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
+            });
+        }else root.announceForAccessibility(message);
+    }
     @Override public void changed(){
         if(!foreground)return;
         if(touching){deferred=true;tick();return;}
@@ -223,7 +245,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
             try{
                 requestedPackage=update;requestedHash=update.release.hash;
                 startActivityForResult(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName())),14);
-            }catch(Exception e){requestedHash="";requestedPackage=null;notice("请在系统设置中允许 OneClash 安装更新");}
+            }catch(Exception e){requestedHash="";requestedPackage=null;app.attention.show(Attention.Source.INSTALL,"请在系统设置中允许 OneClash 安装更新");}
             return;
         }
         app.installUpdate(update);
@@ -246,8 +268,8 @@ public final class MainActivity extends Activity implements OneClash.Events {
         String hash=requestedHash;requestedHash="";requestedPackage=null;
         boolean clear=page==4&&app.download==null&&(dialogs.visible==null||!dialogs.visible.isShowing());
         switch(installNext(canInstall(),hash,original,update,clear)){
-            case DENIED:notice("未授权安装，已保留下载的更新");return;
-            case CHANGED:notice("请重新检查软件更新");return;
+            case DENIED:app.attention.show(Attention.Source.INSTALL,"未授权安装，已保留下载的更新");return;
+            case CHANGED:app.attention.show(Attention.Source.INSTALL,"请重新检查软件更新");return;
             case CONFIRM:ready(update);return;
             case INSTALL:app.installUpdate(update);return;
         }
@@ -318,7 +340,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
             Intent prompt=android.net.VpnService.prepare(this);
             if(prompt!=null){vpnRequest=ticket;app.authorize(ticket,true);startActivityForResult(prompt,requestCode(ticket));}
             else launchTunnel(ticket);
-        }catch(Exception e){app.cancelStart(ticket);notice("系统未提供 VPN 授权，请检查设备兼容性或系统限制");}
+        }catch(Exception e){app.cancelStart(ticket);app.attention.show(Attention.Source.VPN,"系统未提供 VPN 授权，请检查设备兼容性或系统限制");}
     }
     // A denial from an older Android permission dialog may arrive after
     // the tile has cancelled its operation and the user has tapped again.
@@ -328,7 +350,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
         app.authorize(ticket,false);
         try{
             startForegroundService(Tunnel.connect(this,ticket));
-        }catch(Exception e){app.cancelStart(ticket);notice("无法启动 VPN 服务，请检查系统权限");return;}
+        }catch(Exception e){app.cancelStart(ticket);app.attention.show(Attention.Source.VPN,"无法启动 VPN 服务，请检查系统权限");return;}
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED
             &&!getPreferences(MODE_PRIVATE).getBoolean("notification",false)){
             getPreferences(MODE_PRIVATE).edit().putBoolean("notification",true).apply();
@@ -345,7 +367,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
         if(vpnRequest!=0&&request==requestCode(vpnRequest)){
             long ticket=vpnRequest;vpnRequest=0;
             if(result==RESULT_OK)launchTunnel(ticket);
-            else if(app.validStart(ticket)){app.cancelStart(ticket);notice("未授权 VPN，网络未变更");}
+            else if(app.validStart(ticket)){app.cancelStart(ticket);app.attention.show(Attention.Source.VPN,"未授权 VPN，网络未变更");}
         }
         if(request==12&&!app.covered)ImportEditor.document(this,result==RESULT_OK&&data!=null?data.getData():null);
         if(request==14)continueInstall();
@@ -453,7 +475,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
         root.removeAllViews();root.setBackgroundColor(ui.bg);
         if(app.covered){
             pages=null;progress=testStatus=downloadInfo=null;
-            feedback=new FeedbackScreen(this);feedback.show();return;
+            feedback=new FeedbackScreen(this);feedback.show();announceResult();return;
         }
         feedback=null;
         LinearLayout outer=ui.box(wide);root.addView(outer,new FrameLayout.LayoutParams(MATCH,MATCH));
@@ -508,15 +530,13 @@ public final class MainActivity extends Activity implements OneClash.Events {
             progress=ui.chip(app.working,ui.accent,ui.mint);
             ui.add(panel,progress,MATCH,34);ui.space(panel,10);
         }
-        if(!app.error.isEmpty()){
-            TextView error=ui.round(ui.body(app.error,ui.bad),ui.card,12,ui.line);ui.pad(error,12,9,12,9);
-            ui.put(panel,ui.click(error,()->{app.error="";render(true);},"关闭提示"),0);ui.space(panel,10);
-        }
+        app.attention.add(this,panel);
         if(!app.failed)pages.show();
         if(!wide){ui.divider(outer);ui.add(outer,navigation(),MATCH,getResources().getConfiguration().fontScale>1.4?78:66);}
         ScrollView current=scroll;
         current.post(()->{if(scroll==current&&!pages.restore()&&y>0)current.scrollTo(0,y);});
         tick();
         if(dialogs.editor!=null)dialogs.editor.refresh();
+        announceResult();
     }
 }

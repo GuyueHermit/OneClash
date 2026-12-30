@@ -119,6 +119,27 @@ public final class UiSamples extends Activity {
             a.go(1);a.openGroup("GLOBAL",false);a.openGroup(app.index().primary(),true);
             a.pages.nodes.search.setText("东京");a.pages.nodes.measurements();
         }
+        if(scene.equals("check-errors")){
+            Attention issues=app.attention;
+            issues.show(Attention.Source.CHECK,"请检查网络 https://example.invalid/?token=CANARY");
+            Attention.Issue first=issues.latest();
+            issues.show(Attention.Source.CHECK,"网络错误，稍后重试");
+            issues.dismiss(first);
+            UiChecks.check(!first.text.contains("CANARY")&&app.error.contains("网络错误"),"stale action or URL");
+            a.go(4);a.go(0);a.tick();
+            TextView current=a.root.findViewWithTag("issue.text");
+            UiChecks.check(current.getText().toString().contains("网络错误")&&
+                "重试检查".contentEquals(a.root.findViewWithTag("issue.action").getContentDescription()),"check persists across navigation");
+            issues.show(Attention.Source.VPN,"VPN 未就绪");a.changed();
+            a.root.findViewWithTag("issue.action").performClick();
+            UiChecks.check(dialog(a)!=null,"diagnosis from error");a.dialogs.dismiss();
+            a.root.findViewWithTag("issue.dismiss").performClick();
+            UiChecks.check(app.error.contains("网络错误"),"dismissing one problem must keep other errors");
+            issues.resolve(Attention.Source.CHECK);a.changed();
+            UiChecks.check(a.root.findViewWithTag("issue.text")==null,"resolved issue");
+            log("PASS A11 A12 scoped error lifetime, retry, diagnosis, safe dismissal");
+        }
+        if(scene.equals("issue"))app.attention.show(Attention.Source.VPN,"系统未允许启动 VPN 前台服务，请从 OneClash 主界面重新连接");
         if(scene.equals("check-privacy")){
             new PrivacyChecks(this).run(a);return;
         }
@@ -204,6 +225,12 @@ public final class UiSamples extends Activity {
         JSONObject second=new JSONObject(target.toString()).put("id","second");
         second.getJSONObject("metadata").put("host","other.example");
         synchronized(app){app.flows=new JSONArray().put(target).put(second);app.flowsAt=now;app.sampleFailed=false;}
+        synchronized(app){
+            app.sampleFailed=true;a.tick();
+            UiChecks.check(all(a.root,TextView.class).stream().anyMatch(t->t.getText().toString().contains("上次采样")),
+                "A12 unsuccessful read dates the last sample");
+            app.sampleFailed=false;a.tick();
+        }
         FlowSnapshot.Item item=new FlowSnapshot.Item(target);
         UiChecks.check(FlowSnapshot.contains(app.flows,item)&&!FlowSnapshot.contains(new JSONArray().put(second),item)&&
             !FlowSnapshot.contains(new JSONArray().put(new JSONObject(target.toString()).put("start","later")),item)&&

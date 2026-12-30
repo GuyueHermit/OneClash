@@ -5,6 +5,8 @@ import android.text.*;
 import android.view.*;
 import android.widget.*;
 import java.time.LocalDate;
+import java.util.Date;
+import java.util.Locale;
 import static app.oneclash.Design.MATCH;
 import static app.oneclash.Design.WRAP;
 import static app.oneclash.Util.*;
@@ -234,7 +236,14 @@ final class Home {
         time.setVisibility(detail.isEmpty()?View.GONE:View.VISIBLE);time.setText(detail);
         boolean sampled=access.online&&app.online()&&app.sampled();
         download.show(sampled,app.rx,true);upload.show(sampled,app.tx,true);total.show(sampled,app.down+app.up,false);
-        waiting.setVisibility(sampled?View.GONE:View.VISIBLE);chart.setVisibility(sampled?View.VISIBLE:View.GONE);
+        boolean failed=access.online&&app.online()&&app.sampleFailed;
+        waiting.setVisibility(sampled&&!failed?View.GONE:View.VISIBLE);
+        waiting.setTextColor(failed?d.bad:d.muted);
+        String state=failed?"读取失败 · "+(app.flowsAt==0?"":("上次采样 "+
+            new java.text.SimpleDateFormat("HH:mm:ss",Locale.ROOT).format(new Date(app.flowsAt))+" · "))+"正在重试":
+            access.online?"等待首次采样":"连接后显示实时流量";
+        if(!state.contentEquals(waiting.getText()))waiting.setText(state);
+        chart.setVisibility(sampled?View.VISIBLE:View.GONE);
         if(sampled)plot.invalidate();
         String count=sampled?String.valueOf(app.flows.length()):"—";
         if(!count.contentEquals(connections.getText())){

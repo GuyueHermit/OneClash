@@ -96,8 +96,8 @@ public final class Tunnel extends VpnService {
         if(recovery||systemStarted)app.record("系统正在恢复 VPN 服务");
         try{startForeground(ID,build("正在连接…"));}
         catch(RuntimeException denied){
-            app.error="系统未允许启动 VPN 前台服务，请从 OneClash 主界面重新连接";
-            app.notice(app.error);stopEngine();return START_NOT_STICKY;
+            app.attention.show(Attention.Source.VPN,"系统未允许启动 VPN 前台服务，请从 OneClash 主界面重新连接");
+            stopEngine();return START_NOT_STICKY;
         }
         app.change();
         app.serial.execute(()->{
@@ -119,9 +119,9 @@ public final class Tunnel extends VpnService {
                 app.resetTraffic();
                 initialStart(s,!recovery&&!systemStarted);
                 if(closing){stopEngine();return;}
-                app.phase=Phase.ONLINE;app.error="";app.record("系统 VPN 已连接");updateNotice();app.change();
+                app.phase=Phase.ONLINE;app.attention.resolve(Attention.Source.VPN);app.record("系统 VPN 已连接");updateNotice();app.change();
             }catch(Exception e){
-                if(!closing){app.error=problem(e);app.notice(app.error);}
+                if(!closing&&app.service==this)app.attention.show(Attention.Source.VPN,problem(e));
                 unavailable();
             }
         });
@@ -161,8 +161,8 @@ public final class Tunnel extends VpnService {
         scheduleRecovery(++generation);
     }
     private void giveUp(){
-        app.error="内核已停止，请检查订阅后重新连接";
-        app.notice(app.error);unavailable();
+        app.attention.show(Attention.Source.VPN,"内核已停止，请检查订阅后重新连接");
+        unavailable();
     }
     // Keep the descriptor open after the retry budget is exhausted under
     // system lockdown. Do not infer system protection from a dead child.
@@ -193,7 +193,7 @@ public final class Tunnel extends VpnService {
             try{
                 restart(app.state);
                 if(closing||app.service!=this)return;
-                app.phase=Phase.ONLINE;app.error="";app.record("VPN 已恢复");updateNotice();app.change();
+                app.phase=Phase.ONLINE;app.attention.resolve(Attention.Source.VPN);app.record("VPN 已恢复");updateNotice();app.change();
             }catch(Exception e){
                 if(closing)return;
                 if(recoveryAttempts<3)scheduleRecovery(request);else giveUp();

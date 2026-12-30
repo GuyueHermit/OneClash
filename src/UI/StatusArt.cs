@@ -81,6 +81,7 @@ internal sealed partial class MainShell
                 C.Log.Add("任务栏图标不可用，已保留窗口标题。","warning");
             }
         }
+        AnnounceConnection(state);
         UpdateNotification(state);
         _feedbackTick?.Invoke();
     }

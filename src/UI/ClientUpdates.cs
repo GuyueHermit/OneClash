@@ -56,6 +56,13 @@ internal sealed partial class MainShell
         return null;
     }
 
+    void UpdateError(Exception e,IssueSource source)
+    {
+        if(_exiting)return;
+        string message=Journal.Friendly(e);
+        C.Log.Add(message,"error");
+        KeepIssue(message,source);
+    }
     void CheckClientUpdates()=>BeginUpdateCheck(ClientUpdate.Latest);
 
     internal Task BeginUpdateCheck(Func<CancellationToken,Task<ClientRelease>> fetch)
@@ -79,6 +86,7 @@ internal sealed partial class MainShell
             var release=await fetch(cancel.Token);
             cancel.Token.ThrowIfCancellationRequested();
             if(_exiting)return;
+            Resolve(IssueSource.UpdateCheck);
             _offer=null;
             if(!release.Newer)
             {
@@ -99,8 +107,8 @@ internal sealed partial class MainShell
             }
         }
         catch(OperationCanceledException) when(cancel.IsCancellationRequested){Notify("已取消检查更新");}
-        catch(OperationCanceledException){Notify("检查更新超时，请检查网络后重试。",true);}
-        catch(Exception e){Report(e);}
+        catch(OperationCanceledException){KeepIssue("检查更新超时，请检查网络后重试。",IssueSource.UpdateCheck);}
+        catch(Exception e){UpdateError(e,IssueSource.UpdateCheck);}
         finally{_download=null;if(!_exiting)Header();}
     }
 
@@ -134,6 +142,7 @@ internal sealed partial class MainShell
             });
             var file=await ClientUpdate.Download(release,C.Vault,progress,cancel.Token);
             if(_exiting)return;
+            Resolve(IssueSource.Download);
             _readyPackage=(release,file);
             // Never replace an editor or interrupt a connection action when
             // the download completes. The title bar keeps the installer handy.
@@ -142,8 +151,8 @@ internal sealed partial class MainShell
             else Notify("新版已就绪，点击标题栏可安装。");
         }
         catch(OperationCanceledException) when(cancel.IsCancellationRequested){Notify("更新下载已取消");}
-        catch(OperationCanceledException){Notify("更新下载超时，请检查网络后重试。",true);}
-        catch(Exception e){Report(e);}
+        catch(OperationCanceledException){KeepIssue("更新下载超时，请检查网络后重试。",IssueSource.Download);}
+        catch(Exception e){UpdateError(e,IssueSource.Download);}
         finally
         {
             // A cancelled transfer can be retried from the existing verified

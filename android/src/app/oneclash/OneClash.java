@@ -87,6 +87,7 @@ public final class OneClash extends Application {
         Tunnel current=service;
         if(current!=null&&connected==null&&!enabled&&!current.alwaysOn())current.requestStop();
     }
+    final Attention attention=new Attention(this);
     volatile String working="正在读取配置",error="";
     volatile Phase phase=Phase.IDLE;
     volatile int tested,total;
@@ -128,10 +129,11 @@ public final class OneClash extends Application {
             try{
                 release=Updates.latest(this,request);
                 request.check();
-                rememberOffer(release);
+                rememberOffer(release);attention.resolve(Attention.Source.CHECK);
                 if(offer==null)notice(release.currentNotice(this));
             }catch(Exception e){
-                notice(!request.stopped()?problem(e):deadline.isDone()?"检查更新超时，请检查网络后重试":"已取消检查更新");
+                if(request.stopped()&&!deadline.isDone())notice("已取消检查更新");
+                else attention.show(Attention.Source.CHECK,request.stopped()?"检查更新超时，请检查网络后重试":problem(e));
                 return;
             }finally{deadline.cancel(false);download=null;change();}
             main.post(()->{
@@ -149,9 +151,12 @@ public final class OneClash extends Application {
                 // Once the verified file replaces the old one, publish both
                 // fields together, even if a late tap cancelled the dialog.
                 Updates.Pending update=new Updates.Pending(release,file);
-                pending=update;offer=null;
+                pending=update;offer=null;attention.resolve(Attention.Source.DOWNLOAD);
                 main.post(()->{if(screen!=null&&pending==update&&!request.stopped())screen.ready(update);});
-            }catch(Exception e){notice(request.stopped()?"已取消下载":problem(e));}
+            }catch(Exception e){
+                if(request.stopped())notice("已取消下载");
+                else attention.show(Attention.Source.DOWNLOAD,problem(e)+" · 可在设置中重新下载");
+            }
             finally{download=null;change();}
         });
     }
@@ -159,11 +164,11 @@ public final class OneClash extends Application {
         if(installing||download!=null){notice("正在处理上一项更新");return;}
         if(update==null||pending!=update||!update.file.isFile()){
             if(pending==update){pending=null;change();}
-            notice("更新包已失效，请重新检查更新");return;
+            attention.show(Attention.Source.INSTALL,"更新包已失效，请重新检查更新");return;
         }
         installing=true;
         if(!submit(updater,"正在交给系统安装",()->{
-            try{Updates.install(this,update.release,update.file);}
+            try{Updates.install(this,update.release,update.file);attention.resolve(Attention.Source.INSTALL);}
             catch(Problem invalid){if(pending==update)pending=null;throw invalid;}
             finally{installing=false;}
         },""))installing=false;
@@ -185,7 +190,7 @@ public final class OneClash extends Application {
             try{
                 state=store.load();usage=new Usage(store);record("本机配置已就绪");
                 RefreshJob.schedule(this);loading=false;working="";change();
-            }catch(Exception e){error="无法打开加密配置，已保留原始数据";failed=true;loading=false;working="";change();}
+            }catch(Exception e){failed=true;loading=false;working="";attention.show(Attention.Source.CONFIG,"无法打开加密配置，已保留原始数据");}
         });
         watch.scheduleWithFixedDelay(()->{
             // An unchecked exception otherwise suppresses every future tick.
@@ -206,10 +211,10 @@ public final class OneClash extends Application {
     boolean remote(String title,Task t,String success){return submit(network,title,t,success);}
     private synchronized boolean submit(Executor executor,String title,Task t,String success){
         if(failed||!working.isEmpty()){notice(failed?error:"正在处理上一项操作");return false;}
-        working=title;error="";change();
+        working=title;change();
         executor.execute(()->{
             try{t.run();notice(success);}
-            catch(Exception e){error=problem(e);notice(error);}
+            catch(Exception e){attention.show(Attention.Source.OPERATION,problem(e));}
             finally{working="";change();}
         });
         return true;
@@ -527,7 +532,7 @@ public final class OneClash extends Application {
             try(Engine probe=Engine.start(this,p,snapshot,null,job)){
                 MeasurementScope scope=probeScope(request,job,probe,requests);
                 if(loadOnly){
-                    if(loaded==probe.index)notice("已读取代理集合，仍未连接");
+                    if(loaded==probe.index){attention.resolve(Attention.Source.MEASURE);notice("已读取代理集合，仍未连接");}
                     return;
                 }
                 CompletionService<Map.Entry<String,Integer>> done=new ExecutorCompletionService<>(pool);
@@ -546,7 +551,8 @@ public final class OneClash extends Application {
                     tick();
                 }
                 if(!job.stopped())notice("测速完成 · "+tested+" 项，已保留手选节点");
-            }catch(Exception e){if(!job.stopped())notice(problem(e));}
+                if(!job.stopped())attention.resolve(Attention.Source.MEASURE);
+            }catch(Exception e){if(!job.stopped())attention.show(Attention.Source.MEASURE,problem(e));}
             finally{
                 pool.shutdownNow();
                 try{pool.awaitTermination(1200,TimeUnit.MILLISECONDS);}catch(InterruptedException ex){Thread.currentThread().interrupt();}

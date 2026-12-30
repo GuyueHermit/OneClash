@@ -31,7 +31,8 @@ internal sealed partial class MainShell
         var interval=Identify(Choice(new (string,int)[]{("最近 60 秒",60),("最近 5 分钟",300),("最近 15 分钟",900)},_interval,
             n=>{_interval=n;Page(false);},122),"traffic.range","曲线范围");
         interval.Height=34;interval.Margin=new(0,0,-6,0);
-        var title=Columns("* auto",T("实时流量",16,"Ink",true),online?interval:null);
+        var stale=Identify(P("",13,"Bad"),"traffic.stale");
+        var title=VStack(Columns("* auto",T("实时流量",16,"Ink",true),online?interval:null),stale);
         var plot=new TrafficPlot{History=C.History,Seconds=_interval};
         var plotArea=new Grid();
         plotArea.Children.Add(plot);
@@ -48,9 +49,12 @@ internal sealed partial class MainShell
         {
             var last=online?C.History.LastOrDefault():null;
             bool sampled=last!=null;
+            bool failed=online&&C.TrafficReadFailed;
+            stale.Visibility=failed?Visibility.Visible:Visibility.Collapsed;
+            if(failed)stale.Text=last==null?"读取失败，正在重试，可运行诊断":$"读取失败 · 上次采样 {last.When:HH:mm:ss} · 正在重试";
             down.Update(last?.Down);up.Update(last?.Up);
             total.Update(sampled?(double)C.Traffic.Down+C.Traffic.Up:null,false);
-            wait.Visibility=sampled?Visibility.Collapsed:Visibility.Visible;
+            wait.Visibility=sampled||failed?Visibility.Collapsed:Visibility.Visible;
             plot.Visibility=sampled?Visibility.Visible:Visibility.Collapsed;
             if(sampled)plot.InvalidateVisual();
             var sums=C.Usage.Summary(DateTimeOffset.Now);

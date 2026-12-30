@@ -464,6 +464,14 @@ internal static partial class Program
         s.Go(Section.Home);
         Capture("32-live-session");
         Expect(client.Traffic.Down>5*1024*1024 && client.History.Any(x=>x.Down>0),"real transfer counters feed the graph");
+        var failedRead=typeof(Client).GetProperty(nameof(Client.TrafficReadFailed),System.Reflection.BindingFlags.Instance|
+            System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Public)!;
+        var previousSample=client.History.Last();
+        failedRead.SetValue(client,true);s.ReadTick();Layout();
+        Expect(Texts().Any(t=>t.Text.Contains($"上次采样 {previousSample.When:HH:mm:ss}"))&&client.History.Last()==previousSample,
+            "A12 transient read failure dates the previous sample without discarding it");
+        failedRead.SetValue(client,false);s.ReadTick();Layout();
+        Expect(!Texts().Any(t=>t.Text.Contains("上次采样")),"A12 latest sample clears the stale indicator");
         if(load)
         {
             var duration=Stopwatch.StartNew();
@@ -493,6 +501,10 @@ internal static partial class Program
         Expect(testTray.Icon!=null&&testTray.Icon!=online&&testTray.Text=="OneClash · 已断开",
             "disconnect switches tray art and clears the node and speed from the tooltip");
         Expect(fake.Read()==original&&WindowsIntegration.PortAvailable(port),"disconnect button releases listener");
+        await s.BeginUpdateCheck(_=>Task.FromException<ClientRelease>(new UserError("网络未就绪 https://demo.invalid/?token=CANARY")));
+        s.Notify("已复制");s.Go(Section.Home);Layout();
+        Expect(Has("重试检查")&&Texts().Any(t=>t.Text.Contains("网络未就绪")&&!t.Text.Contains("CANARY")),
+            "A12 update problem survives a copy and a page change, without its URL");
         var hold=new TaskCompletionSource<ClientRelease>(TaskCreationOptions.RunContinuationsAsynchronously);
         var checking=s.BeginUpdateCheck(token=>hold.Task.WaitAsync(token));
         Layout();
@@ -509,6 +521,7 @@ internal static partial class Program
         s.WebImport(ImportLink.Parse("oneclash://install-config?url=https%3A%2F%2Fportal.invalid%2Fclash.yaml"));
         later.SetResult(new ClientRelease("2.0.1","test",new UpdateFile("unused",1000,""),[]));
         await deferred;Layout();
+        Expect(!Has("重试检查"),"A12 only a successful check clears the update problem");
         Expect(Has("确认导入")&&Has("发现新版")&&!Has("下载更新"),"a finished check keeps the active dialog intact");
         Press("取消");Press("发现新版");Layout();
         Expect(Has("发现 OneClash 2.0.1")&&Has("下载更新"),"deferred release remains available in the title bar");
@@ -623,6 +636,9 @@ internal static partial class Program
         Activate("privacy.leave");Layout();
         Expect(visual.IsAncestorOf(sensitive)&&sensitive.Text==expected&&sensitive.SelectedText=="canary",
             "A11 removing the mask returns to the original draft and selection");
+        Activate("issue.dialog.dismiss");Layout();
+        Expect(!Texts().Any(t=>t.Text.Contains("canary.example · confidential"))&&sensitive.Text==expected,
+            "A11 dismissing a problem leaves the editor and pending action intact");
         Press("取消");Layout();
         s.Go(Section.Home);Press("快捷操作");Layout();
         Expect(Has("前往设置"),"command palette lists navigation");

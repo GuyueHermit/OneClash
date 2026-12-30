@@ -15,18 +15,20 @@ internal sealed partial class MainShell
     internal void Notify(string text,bool problem=false)
     {
         if(_exiting)return;
+        if(problem)KeepIssue(text);
         if(Covered)return;
         if(!IsVisible&&!_preview && _tray!=null)
         {
             if(C.Prefs.ShowNotifications)
-                _tray.ShowBalloonTip(3500,"OneClash",Limit(text,180),problem?Forms.ToolTipIcon.Warning:Forms.ToolTipIcon.Info);
+                _tray.ShowBalloonTip(3500,"OneClash",Limit(Journal.Clean(text),180),problem?Forms.ToolTipIcon.Warning:Forms.ToolTipIcon.Info);
             return;
         }
+        if(problem){_message.Visibility=Visibility.Collapsed;return;}
         _message.Background=B("Toast");
-        _message.Child=Columns("auto *",Icon(problem?"info":"check",18,problem?(Dark?"Bad":"#FFACB1"):(Dark?"Good":"#79E1CE")).M(right:10),
+        _message.Child=Columns("auto *",Icon("check",18,Dark?"Good":"#79E1CE").M(right:10),
             P(Limit(text,300),13.2,"ToastInk"));
         _message.Visibility=Visibility.Visible;
-        _toastTimer.Stop();_toastTimer.Interval=TimeSpan.FromSeconds(problem?6:3);
+        _toastTimer.Stop();_toastTimer.Interval=TimeSpan.FromSeconds(3);
         if(!_preview)_toastTimer.Start();
     }
     void Copy(string text,string message="已复制")
@@ -97,7 +99,9 @@ internal sealed partial class MainShell
         var heading=Columns("auto * auto auto",motif==null?null:Sticker(motif,23).M(right:9),
             T(title,18,"Ink",true),Identify(IBtn("privacy","遮盖当前弹窗和主窗口",Cover),"privacy.dialog").M(right:3),
             IBtn("close","关闭",Dismiss).M(right:-6));
-        var top=VStack(heading,subtitle==null?null:P(subtitle,12.8,"Muted").M(top:5)).M(bottom:18);
+        _dialogNumber++;
+        _inDialog=new Border{Margin=new(0,12,0,0),Visibility=Visibility.Collapsed};
+        var top=VStack(heading,subtitle==null?null:P(subtitle,12.8,"Muted").M(top:5),_inDialog).M(bottom:18);
         Grid? actions=null;
         if(submit!=null)
         {
@@ -125,7 +129,7 @@ internal sealed partial class MainShell
     void Dismiss()=>Dismiss(false);
     void Dismiss(bool replacing)
     {
-        _dialogDefault=null;_dialog.Visibility=Visibility.Collapsed;
+        _inDialog=null;_dialogDefault=null;_dialog.Visibility=Visibility.Collapsed;
         _dialog.Children.Clear();_shell.IsHitTestVisible=true;
         var close=_onDismiss;_onDismiss=null;close?.Invoke();
         if(replacing)return;
