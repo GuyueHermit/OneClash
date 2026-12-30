@@ -25,6 +25,8 @@ public final class UiSamples extends Activity {
         super.onCreate(saved);
         if(!"app.oneclash.sandbox".equals(getPackageName())||!"ranchu".equals(Build.HARDWARE)||
             !"x86_64".equals(Build.SUPPORTED_ABIS[0])||saved!=null){finish();return;}
+        String run=getIntent().getStringExtra("run");
+        if(run!=null&&run.matches("[0-9a-f]{32}"))log("BEGIN "+run);
         scene=getIntent().getStringExtra("scene");
         if(scene==null)scene="home";
         live=getIntent().getBooleanExtra("live",false);
@@ -117,6 +119,11 @@ public final class UiSamples extends Activity {
         if(scene.equals("check-soak")){new UiStability(a).check();return;}
         if(scene.equals("check-access")){new AccessChecks(a).run();return;}
         if(scene.equals("check-navigation")){new NavigationChecks(this).begin(a);return;}
+        if(scene.equals("busy")){
+            app.testing=true;app.total=8;app.tested=3;
+            app.download=new Util.Request();app.checkingUpdate=false;app.transferProgress(6,16,1);
+            a.go(1);
+        }
         if(scene.equals("back-stack")){
             a.go(1);a.openGroup("GLOBAL",false);a.openGroup(app.index().primary(),true);
             a.pages.nodes.search.setText("东京");a.pages.nodes.measurements();

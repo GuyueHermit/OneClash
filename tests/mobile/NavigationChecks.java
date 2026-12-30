@@ -69,9 +69,33 @@ final class NavigationChecks {
         a.pages.nodes.spot.order=1;
         int rank=0;
         for(String name:app.index().nodes.get(main).members)app.latency.put(name,++rank);
-        app.testing=true;app.total=1000;app.tested=0;
+        app.testing=true;app.total=1000;app.tested=12;
         a.render(false);
-        afterFrame(a.root,()->hold(a));
+        afterFrame(a.root,()->{
+            a.scroll.scrollTo(0,a.ui.dp(485));a.remember();
+            String key=a.pages.nodes.spot.first;
+            check(!key.isEmpty(),"A08 a visible measurement row is anchored");
+            a.pages.nodes.details(key);
+            long before=app.ticket();
+            a.recreate();
+            sample.retry(()->measuringAgain(a,key,before));
+        });
+    }
+    void measuringAgain(MainActivity previous,String key,long before){
+        if(!(app.screen instanceof MainActivity)||app.screen==previous){
+            sample.retry(()->measuringAgain(previous,key,before));return;
+        }
+        MainActivity a=(MainActivity)app.screen;
+        afterFrame(a.root,()->{
+            View anchor=a.pages.nodes.rows.get(key);
+            check(a.page==1&&main.equals(a.nav.visit().group)&&app.ticket()==before&&app.testing&&app.total==1000&&
+                app.tested==12&&all(a.root,TextView.class).stream().anyMatch(t->t.getText().toString().contains("12 / 1000"))&&
+                anchor!=null&&anchor.getGlobalVisibleRect(new android.graphics.Rect())&&a.dialogs.visible!=null&&
+                all(dialog(a),TextView.class).stream().anyMatch(t->key.contentEquals(t.getText())),
+                "A08 recreation preserves batch, anchor, group and detail without connecting");
+            a.dialogs.dismiss();a.scroll.scrollTo(0,0);
+            afterFrame(a.root,()->hold(a));
+        });
     }
     void touch(MainActivity a,View view,int action){
         int[] xy=new int[2];view.getLocationInWindow(xy);

@@ -440,7 +440,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
             FrameLayout theme=new FrameLayout(this);
             theme.addView(ui.symbol(ui.dark?"sun":"moon",ui.sub),new FrameLayout.LayoutParams(ui.dp(21),ui.dp(21),Gravity.CENTER));
             ui.add(top,ui.click(theme,()->setPrefs(ui.dark?"light":"dark",app.state.test),"切换明暗主题"),42,42);
-        }else if(page==2)ui.add(top,ui.button("添加订阅",true,"add",()->dialogs.addProfile(0)),WRAP,40);
+        }else if(page==2&&app.state.active()!=null)ui.add(top,ui.button("添加订阅",true,"add",()->dialogs.addProfile(0)),WRAP,40);
         else if(page==3&&app.state.active()!=null)ui.add(top,ui.button("添加规则",true,"add",()->dialogs.rule(pages.ruleOwner(),-1)),WRAP,40);
         else if(page==4)ui.add(top,ui.chip("v"+version(this),ui.accent,ui.mint),WRAP,WRAP);
         else if(page==1&&app.state.active()!=null){
