@@ -101,6 +101,8 @@ internal sealed partial class MainShell
             double gap=compact?10:16;
             bool shortView=h<500;
             double heroHeight=illustrated?(shortView?158:compact?176:Math.Clamp(h*.37,208,288)):inline?120:166;
+            // A tall but narrow window shouldn't leave a large void above the ponytails.
+            if(illustrated)heroHeight=Math.Min(heroHeight,(w*.5-16)/1.85+24);
             power.Width=power.Height=compact?62:74;
             choose.Height=compact?60:70;
             hero.Height=heroHeight;

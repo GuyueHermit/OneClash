@@ -2,13 +2,20 @@ using static OneClash.UI.Ui;
 
 namespace OneClash.UI;
 
-// Retain the aspect ratio and transparency of the supplied watercolours.
+// Preserve the entire pencil drawing, including the two outermost locks.
 internal sealed class Breeze : FrameworkElement
 {
     public bool Mini { get; init; }
     public bool Compact { get; init; }
     public bool Illustration {get;init;}=true;
     public static double ArtWidth(double width,double height)=>Math.Min(width*.5,height*2.1);
+    internal static Rect Placement(double w,double h,double aspect)
+    {
+        double reserve=ArtWidth(w,h);
+        double width=Math.Max(0,Math.Min(reserve-16,(h-6)*aspect));
+        double height=width/aspect;
+        return new(w-(reserve+width)/2-2,h-height,width,height);
+    }
     public double Radius { get; init; }=18;
     public Breeze()
     {
@@ -49,19 +56,7 @@ internal sealed class Breeze : FrameworkElement
             d.PushOpacity(Dark?.83:1);
             d.DrawImage(art,new(w-size*.96,h*.07,size,size*art.PixelHeight/art.PixelWidth));d.Pop();
         }
-        else
-        {
-            double reserve=ArtWidth(w,h);
-            // Eye centre (55%, 38%), raised hand inside x=75%. Only the
-            // outer locks may be clipped by the right half of a narrow card.
-            double height=Math.Min(h*1.03,reserve*.69),width=height*art.PixelWidth/art.PixelHeight;
-            double left=w-reserve*.46-width*.54,top=Math.Max(4,h-height);
-            d.PushClip(new RectangleGeometry(new Rect(w-reserve,0,reserve,h)));
-            var fade=new LinearGradientBrush(Colors.Transparent,Colors.White,0d);
-            fade.GradientStops.Add(new(Colors.White,.18));
-            d.PushOpacityMask(fade);
-            d.DrawImage(art,new(left,top,width,height));d.Pop();d.Pop();
-        }
+        else d.DrawImage(art,Placement(w,h,(double)art.PixelWidth/art.PixelHeight));
         d.Pop();
         d.DrawGeometry(null,new Pen(B("Edge"),1),clip);
     }

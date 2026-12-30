@@ -14,6 +14,17 @@ internal static partial class Program
         var keys=scenario.RootElement.GetProperty("actions").EnumerateArray().Select(v=>v.GetString()!).ToArray();
         Expect(keys.Length>=58&&keys.ToHashSet().SetEquals(Ui.Actions.Value.Keys)&&
             keys.All(k=>Ui.Icon(k,18,"Warn").Child!=null),"shared actions include hand-inked monochrome paths for semantic colours");
+        foreach(int pixels in new[]{1705,1704})
+        {
+            double aspect=pixels/923d;
+            var fits=from width in new[]{696,754,907,950,1400}
+                     from height in new[]{158,176,208,246,288}
+                     let frame=Breeze.Placement(width,height,aspect)
+                     select frame.Left>=width-Breeze.ArtWidth(width,height)+5.99&&frame.Top>5.99&&
+                         frame.Right<=width-9.99&&Math.Abs(frame.Bottom-height)<.01&&
+                         Math.Abs(frame.Width/frame.Height-aspect)<.00001;
+            Expect(fits.All(yes=>yes),"V05 full-width hair and ear pieces in every desktop banner "+pixels);
+        }
         static double Luminance(string token)
         {
             static double Linear(double c)=>c<=.04045?c/12.92:Math.Pow((c+.055)/1.055,2.4);
