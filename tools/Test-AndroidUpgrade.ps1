@@ -1,5 +1,5 @@
 #requires -Version 7.2
-# Exercise the unmodified v1.3.6 or v1.5.0 updater offline. Only the temporary test
+# Exercise the unmodified v1.3.6, v1.5.0 or v1.6.0 updater offline. Only the temporary test
 # package is installed or removed. The operator controls both real installs.
 [CmdletBinding(DefaultParameterSetName='Device')]
 param(
@@ -28,8 +28,10 @@ $pin=(Get-FileHash -LiteralPath $baseline.FullName).Hash.ToLowerInvariant()
 if($pin -cnotin @('52da0df57e833b09e48d340e2d8545b298fc58d5deb42a0d9eebb749b16fb90b',
                   '48ae5f6a0b777e758939b171c006a8ad7c83ba5c9d306333d50230a176fab819',
                   'a23c8e4937ab0354aa0df452e532cefde562b5da1047fce3291f56fe11d4325c',
-                  'fd52368b7eaedf84f0d9277664e90e335ad69af68ea45881263cf2172ba2a776')){
-    throw 'Use the original v1.3.6 or v1.5.0 x86_64 or universal APK.'
+                  'fd52368b7eaedf84f0d9277664e90e335ad69af68ea45881263cf2172ba2a776',
+                  'f5420cd382b9cef3e2ae985577c4a473e52d9887147d0915c33d27092e2a8d8d',
+                  'f46065f7bcc7e7584e84c00c89ee62515395982fb6f69d7951f818361782e70b')){
+    throw 'Use the original v1.3.6, v1.5.0 or v1.6.0 x86_64 or universal APK.'
 }
 & "$PSScriptRoot\Measure-Release.ps1" -Directory $publish | Out-Null
 $expected=Get-Item -LiteralPath "$publish\$name"

@@ -89,7 +89,7 @@ static class ProfileUpgrade
             Require(catalog.CurrentNode(Routing.Global)=="A","Host member change");
             await ReadPayload(options.Port,target,"pipe-"+version+"-a");
             var stats=await session.Stats(false,ct);
-            Require(stats.Down>=2097152&&(stats.Usage!=null)==(version is "1.4.0" or "1.5.0" or "1.6.0"),"Host statistics");
+            Require(stats.Down>=2097152&&(stats.Usage!=null)==(Version.Parse(version)>=new Version(1,4,0)),"Host statistics");
             Console.WriteLine($"broker {version} B to A, usage={stats.Usage!=null}, download={stats.Down}");
         }
         finally{await worker.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(40));}
@@ -110,15 +110,17 @@ static class ProfileUpgrade
         var stage=new DirectoryInfo(Directory.GetCurrentDirectory());
         Require(stage.Parent?.Name==".cache"&&stage.Name.StartsWith("stage-")&&
             Guid.TryParseExact(stage.Name[6..],"N",out _)&&File.ReadAllText("probe.id")==stage.Name,"Not a test directory");
-#if FROM_150
+        var versions=File.ReadAllLines("versions.txt");
+#if PAIR
         if(args is [_, "feed", var path])
         {
-            Require(version=="1.5.0","Check the signed feed with the old version");
+            Require(version==versions[0],"Check the signed feed with the old version");
+            string destination=versions[^1];
             var envelope=File.ReadAllBytes(path);
             foreach(string variant in new[]{"win-x64-setup","win-arm64-setup"})
             {
                 var update=ClientUpdate.Parse(envelope,variant:variant);
-                Require(update.Newer&&update.Version=="1.6.0"&&update.Asset.Name=="OneClash-1.6.0-"+variant+".exe","Upgrade selection");
+                Require(update.Newer&&update.Version==destination&&update.Asset.Name==$"OneClash-{destination}-{variant}.exe","Upgrade selection");
                 using var input=File.OpenRead(Path.Combine(Path.GetDirectoryName(path)!,update.Asset.Name));
                 await ClientUpdate.Verify(input,update.Asset,CancellationToken.None);
                 Console.WriteLine($"PASS {version} signed update to {update.Asset.Name}");
@@ -132,12 +134,7 @@ static class ProfileUpgrade
 #if FINAL
         if(args.Length==5&&args[4]=="pipes")
         {
-#if FROM_150
-            string[] hosts=["1.5.0","1.6.0"];
-#else
-            string[] hosts=["1.3.6","1.3.7","1.4.0","1.5.0"];
-#endif
-            foreach(string v in hosts)await TestBroker(v,stage.Name,a,b,target);
+            foreach(string v in versions)await TestBroker(v,stage.Name,a,b,target);
             return;
         }
 #endif
@@ -152,17 +149,19 @@ static class ProfileUpgrade
               - {name: Main, type: select, proxies: [DIRECT, A], use: [Feed]}
             rules: ['MATCH,Main']
             """;
-#if FROM_150
-        bool first=version=="1.5.0";
-#else
-        bool first=version=="1.3.6";
-#endif
+        bool first=version==versions[0];
         if(first)
         {
             Require(!File.Exists(vault.Data),"Test data must be fresh");
             var settings=new Preferences{Transport=Transport.Local,Mode=Routing.Global,Reconnect=false,
                 Port=WindowsIntegration.FreePort()};
-            vault.Save(new ClientState{Settings=settings}.Put(new Profile{Id=id,Title="Upgrade",Body=yaml}));
+            var seed=new Profile{Id=id,Title="Upgrade",Body=yaml};
+#if PAIR
+            settings=settings with{Theme=Appearance.Dark};
+            seed=seed with{Overrides=[new OverrideRule("DOMAIN","upgrade.invalid","Main")]};
+            File.WriteAllText("configured-port",settings.Port.ToString());
+#endif
+            vault.Save(new ClientState{Settings=settings}.Put(seed));
         }
         bool from136=version=="1.3.7"||directUpgrade&&!first;
         if(from136)
@@ -181,6 +180,15 @@ static class ProfileUpgrade
         string saved=from136?"B":named;
         Require(!vault.Recovered&&app.Active?.Id==id&&app.Active.Body==yaml&&app.Prefs.Transport==Transport.Local&&
             !app.Prefs.Reconnect&&app.Prefs.Mode==Routing.Global,"Unexpected settings or profile");
+#if PAIR
+        Require(app.Prefs.Theme==Appearance.Dark&&app.Active!.Overrides.Count==1&&
+            app.Active.Overrides[0].Text=="DOMAIN,upgrade.invalid,Main"&&app.Prefs.Port.ToString()==File.ReadAllText("configured-port"),
+            "Lost theme, rule or preferred port");
+#if HAS_AUTO_PORT
+        Require(!app.Prefs.FixedPort&&!app.State.SystemHeadings,"Old vault defaults for automatic port and local rounded headings");
+#endif
+        Console.WriteLine($"{version} preserved dark theme, manual rule and preferred port");
+#endif
         if(!first)Require(app.Active!.Selection["GLOBAL"]=="Main"&&app.Active.Selection["Main"]==saved&&
             app.Active.Stars.SequenceEqual([saved]),"Lost the saved exit on cold start");
 #if HAS_USAGE || FINAL

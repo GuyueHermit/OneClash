@@ -1,5 +1,5 @@
 #requires -Version 7.2
-# Pass trusted, already-built roots in order, either 1.5.0 and 1.6.0 or the
+# Pass trusted, already-built roots in order, either a supported pair or the
 # historical four-stage sequence. Only the test driver is compiled here.
 [CmdletBinding()]
 param([Parameter(Mandatory)][ValidateCount(2,4)][string[]]$Root,[string]$ReleaseManifest)
@@ -8,15 +8,23 @@ $ErrorActionPreference='Stop'
 $project=Split-Path -Parent $PSScriptRoot
 if($Root.Count -eq 3){throw 'Supply two or four source roots.'}
 $pair=$Root.Count -eq 2
-$versions=if($pair){'1.5.0','1.6.0'}else{'1.3.6','1.3.7','1.4.0','1.5.0'}
 if($ReleaseManifest){
-    if(!$pair){throw 'Release verification is for the 1.5.0 to 1.6.0 upgrade.'}
+    if(!$pair){throw 'Release verification requires an old/new pair.'}
     $ReleaseManifest=(Resolve-Path -LiteralPath $ReleaseManifest).ProviderPath
 }
 $dotnet=Join-Path $project '.cache\dotnet\dotnet.exe'
 if(!(Test-Path -LiteralPath $dotnet)){$dotnet=(Get-Command dotnet.exe -CommandType Application).Source}
 $inputDirs=foreach($item in $Root){
     (Resolve-Path -LiteralPath (Join-Path $item 'tests\bin\Release\net10.0-windows')).ProviderPath
+}
+$versions=foreach($dir in $inputDirs){
+    $v=(Get-Item -LiteralPath "$dir\OneClash.dll").VersionInfo.FileVersion
+    if($v -cnotmatch '^(\d+\.\d+\.\d+)\.0$'){throw 'Unexpected application file version.'}
+    $Matches[1]
+}
+$sequence=$versions -join ','
+if($sequence -cnotin '1.5.0,1.6.0','1.5.0,1.7.0','1.6.0,1.7.0','1.3.6,1.3.7,1.4.0,1.5.0'){
+    throw "Unsupported upgrade sequence $sequence"
 }
 $server="#nullable enable`nusing System; using System.Threading; using System.Threading.Tasks; using System.Linq;`n"
 $server+=(Get-Content -LiteralPath "$project\tests\LocalServer.cs" -Raw).Replace('internal sealed class LocalServer','public sealed class LocalServer')
@@ -44,6 +52,7 @@ $servers=@()
 Push-Location -LiteralPath $work
 try{
     [IO.File]::WriteAllText("$work\probe.id",[IO.Path]::GetFileName($work))
+    [IO.File]::WriteAllLines("$work\versions.txt",[string[]]$versions)
     for($i=0;$i -lt 3;$i++){$servers+=[OneClash.Tests.LocalServer]::new()}
     $expected=@()
     for($i=0;$i -lt $versions.Count;$i++){
@@ -59,7 +68,8 @@ try{
         $proj="$sub\OneClash.Tests.csproj"
         [IO.File]::WriteAllText($proj,$template)
         $flags=if($i -eq $versions.Count-1){'FINAL'}elseif($pair -or $i -eq 2){'HAS_USAGE'}else{'PRE_USAGE'}
-        if($pair){$flags+='%3BFROM_150'}
+        if($pair){$flags+='%3BPAIR'}
+        if($version -eq '1.7.0'){$flags+='%3BHAS_AUTO_PORT'}
         & $dotnet build $proj -c Release --nologo -v:q -p:UseSharedCompilation=false "-p:DefineConstants=$flags" "-p:RestoreSources=$sub\lib"
         if($LASTEXITCODE){throw "Driver compilation failed for $version"}
         $out="$sub\bin\Release\net10.0-windows"
@@ -73,7 +83,8 @@ try{
     }
     "PASS upgrade with unmodified application DLLs, A=0 B=$($servers[1].Seen.Count) direct=0"
     if($ReleaseManifest){
-        & $dotnet "$work\1.5.0\bin\Release\net10.0-windows\OneClash.Tests.dll" '1.5.0' 'feed' $ReleaseManifest
+        $old=$versions[0]
+        & $dotnet "$work\$old\bin\Release\net10.0-windows\OneClash.Tests.dll" $old 'feed' $ReleaseManifest
         if($LASTEXITCODE){throw 'The original desktop updater rejected the feed.'}
     }
     if(!$pair){
