@@ -670,6 +670,8 @@ internal static partial class Program
         coveredTray.Arrange(new Rect(coveredTray.DesiredSize));coveredTray.UpdateLayout();
         Expect(!visual.IsAncestorOf(sensitive)&&Redacted(visual)&&Redacted(coveredTray)&&Has("临时遮罩已开启"),
             "A11 covered editor, page, tray, tips and automation names contain no canaries");
+        Expect(!Texts().Any(t=>t.Text.Contains(AccessView.Read(client).Scope)||t.Text.Contains("连接后显示实时流量"))&&
+            Texts().Any(t=>t.Text.Contains("不能阻止系统截屏")),"A11 mask keeps the privacy boundary without idle instructions");
         s.Notify("canary.example · confidential",true);
         Activate("privacy.diagnostics");await Until(()=>Has("复制诊断摘要"));
         Activate("privacy.copy");Layout();

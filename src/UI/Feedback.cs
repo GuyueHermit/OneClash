@@ -33,7 +33,8 @@ internal sealed partial class MainShell
         var issues=P("",13,"Sub");
         var plot=new TrafficPlot{History=C.History,Seconds=_interval,Height=78};
         var speed=T("",15,"Accent",true);
-        var info=Card(VStack(counts,issues.M(top:6),Line().M(0,14,0,12),speed,plot.M(top:10)),Pad(22,16));
+        var live=VStack(Line().M(0,14,0,12),speed,plot.M(top:10));
+        var info=Card(VStack(counts,issues,live),Pad(22,16));
         var detail=new Border();
         var note=P("",13,"Accent");note.Visibility=Visibility.Collapsed;
         AutomationProperties.SetLiveSetting(note,AutomationLiveSetting.Polite);
@@ -82,7 +83,7 @@ internal sealed partial class MainShell
             finally{checking=false;}
         }
         var action=Identify(Btn("运行诊断",Check,"diagnostics","primary"),"privacy.diagnostics");
-        var explanation=P("已隐藏节点、订阅、地址、域名、进程、本机路径、日志和弹窗内容。只显示本机状态与汇总，关闭后可继续编辑或导出。遮罩仅作用于应用界面，不能阻止系统截屏。",13,"Sub");
+        var explanation=P("已隐藏节点、订阅、地址、域名、进程、路径、日志和弹窗。遮罩仅在应用内生效，不能阻止系统截屏。",13,"Sub");
         var content=VStack(summary,info.M(top:12),Card(Columns("* auto",explanation.M(right:16),action),Pad(22,16)).M(top:12),note.M(top:12),detail);
         var panel=Rows("64 *",bar,Scroll(content)).M(24,0,24,20);
         Root.Children.Add(panel);
@@ -95,7 +96,9 @@ internal sealed partial class MainShell
         {
             var view=AccessView.Read(C);
             status.Text=view.Title;
-            scope.Text=view.Scope+"   ·   "+RouteName(C.Prefs.Mode);
+            AutomationProperties.SetHelpText(status,view.Scope);
+            scope.Text=view.Mark==LinkState.Linking?view.Scope:"";
+            scope.Visibility=scope.Text.Length>0?Visibility.Visible:Visibility.Collapsed;
             if(transfer!=_download||previous!=view||priorSession!=C.Runtime||owner!=C.Active?.Id||stopVersion!=C.StopVersion||wasTesting!=C.Testing)
             {
                 previous=view;priorSession=C.Runtime;owner=C.Active?.Id;stopVersion=C.StopVersion;wasTesting=C.Testing;
@@ -108,19 +111,26 @@ internal sealed partial class MainShell
             }
             bool sampled=C.Connected&&C.History.Count>0;
             updated.Text=(C.Testing?ProgressText():"OneClash "+ProductInfo.Version+"   ·   Windows "+ProductInfo.Platform)+
+                (C.Connected?"   ·   "+RouteName(C.Prefs.Mode)+"模式":"")+
                 (C.Connected&&C.StartedAt is {} when?"   ·   "+Duration(DisplayNow-when):"");
-            counts.Text=$"{C.State.Profiles.Count} 份配置    ·    {C.Catalog.Count} 个节点    ·    {C.Catalog.Rules.Count} 条订阅规则"+
+            counts.Text=C.State.Profiles.Count==0?"":$"{C.State.Profiles.Count} 份配置    ·    {C.Catalog.Count} 个节点    ·    {C.Catalog.Rules.Count} 条订阅规则"+
                 (sampled?$"    ·    {C.Traffic.Count} 条活动连接":"");
             if(lastLog!=C.Log.Version)
             {
                 var lines=C.Log.Read(out lastLog);
-                log=$"本次保留 {lines.Length} 条日志，其中 {lines.Count(x=>x.Level=="error")} 条错误";
+                int errors=lines.Count(x=>x.Level=="error");
+                log=lines.Length==0?"":$"{lines.Length} 条日志"+(errors>0?$"，其中 {errors} 条错误":"");
             }
             int affected=RouteView.Map(C.Catalog,C.Active,C.Prefs.Mode).Affected.Count;
-            issues.Text=log+(affected>0?$"   ·   {affected} 个组需重选":"");
+            issues.Text=string.Join("   ·   ",new[]{log,affected>0?$"{affected} 个组需重选":""}.Where(x=>x.Length>0));
+            counts.Visibility=counts.Text.Length>0?Visibility.Visible:Visibility.Collapsed;
+            issues.Visibility=issues.Text.Length>0?Visibility.Visible:Visibility.Collapsed;
+            issues.Margin=new Thickness(0,counts.Text.Length>0?6:0,0,0);
+            live.Visibility=C.Connected?Visibility.Visible:Visibility.Collapsed;
+            info.Visibility=counts.Text.Length>0||issues.Text.Length>0||C.Connected?Visibility.Visible:Visibility.Collapsed;
             speed.Text=sampled?$"下载  {Size(C.History[^1].Down,true)}     上传  {Size(C.History[^1].Up,true)}":
-                C.Connected?"等待首次采样":"连接后显示实时流量";
-            if(C.TrafficReadFailed)speed.Text+="   ·   读取失败，显示上次结果";
+                C.TrafficReadFailed?"读取失败":C.Connected?"等待首次采样":"";
+            if(sampled&&C.TrafficReadFailed)speed.Text+="   ·   读取失败，显示上次结果";
             plot.Visibility=sampled?Visibility.Visible:Visibility.Collapsed;
             if(sampled)plot.InvalidateVisual();
         };

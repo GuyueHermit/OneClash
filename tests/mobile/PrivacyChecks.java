@@ -25,6 +25,14 @@ final class PrivacyChecks {
         afterFrame(a.root,()->{
             check(app.covered&&a.pages==null&&a.dialogs.visible==null&&a.memory.add!=null&&safe(a.root),
                 "A11 masked body, editor, web import, logs, hints, tooltips, and accessibility labels");
+            String scope=ConnectionView.read(app).scope;
+            boolean warning=false;
+            for(TextView line:all(a.root,TextView.class)){
+                String text=line.getText().toString();
+                check(!text.contains(scope)&&!text.contains("连接后显示实时流量"),"A11 no idle instructions under mask");
+                if(text.contains("不能阻止系统截屏"))warning=true;
+            }
+            check(warning,"A11 scope of screen protection remains explicit");
             a.recreate();harness.retry(()->rotated(a));
         });
     }

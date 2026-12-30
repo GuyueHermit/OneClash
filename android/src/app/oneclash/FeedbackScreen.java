@@ -14,6 +14,7 @@ final class FeedbackScreen {
     final Design d;
     final OneClash app;
     TextView rate,activity,status;
+    LinearLayout metrics,live;
     Design.Plot plot;
 
     FeedbackScreen(MainActivity activity){a=activity;app=a.app;d=a.ui;}
@@ -61,9 +62,11 @@ final class FeedbackScreen {
         LinearLayout summary=d.panel();
         TextView phase=d.label(view.title,22,d.ink,true);phase.setMaxLines(3);
         phase.setAccessibilityHeading(true);d.put(summary,phase,0);
-        String scope=view.action==ConnectionView.Action.WAIT&&!app.working.isEmpty()?"正在处理操作":view.scope;
-        d.put(summary,d.body(scope,d.sub),3);
-        d.put(summary,d.body("OneClash "+version(a)+"  ·  Android API "+Build.VERSION.SDK_INT,d.muted),6);
+        if(view.phase==ConnectionView.Phase.RETRY||view.phase==ConnectionView.Phase.BLOCKED||
+            app.awaitingPermission||app.failed)d.put(summary,d.body(view.scope,d.sub),3);
+        int mode=java.util.Arrays.asList(a.modes).indexOf(app.state.mode);
+        String route=view.online&&mode>=0?"  ·  "+a.modeLabels[mode]+"模式":"";
+        d.put(summary,d.body("OneClash "+version(a)+"  ·  Android API "+Build.VERSION.SDK_INT+route,d.muted),6);
         if(view.action==ConnectionView.Action.STOP||view.action==ConnectionView.Action.CANCEL||view.action==ConnectionView.Action.MANAGE)
             d.put(summary,d.button(view.button,false,a.power(view)),10);
         Request transfer=app.download;
@@ -71,21 +74,22 @@ final class FeedbackScreen {
         if(app.testing)d.put(summary,d.button("停止测速",false,app::cancelMeasurements),8);
         d.put(body,summary,0);
 
-        LinearLayout metrics=d.panel();
+        metrics=d.panel();
         Config.Index index=app.index();
         int affected=ConnectionView.route(index,app.state.active(),app.state.mode).affected.size();
         String count=app.state.profiles.size()+" 份配置"+(index==null?"  ·  目录未就绪":
             "  ·  "+index.count+" 个节点  ·  "+index.rules.size()+" 条订阅规则");
-        d.put(metrics,d.body(count,d.ink),0);
+        if(!app.state.profiles.isEmpty())d.put(metrics,d.body(count,d.ink),0);
         if(affected>0)d.put(metrics,d.body(affected+" 个组需重选",d.bad),5);
-        d.put(metrics,activity=d.body("",d.sub),6);
-        d.space(metrics,12);d.divider(metrics);
-        d.put(metrics,rate=d.body("",d.accent),12);
-        plot=d.new Plot();d.add(metrics,plot,MATCH,76);
+        d.put(metrics,activity=d.body("",d.sub),app.state.profiles.isEmpty()?0:6);
+        live=d.col();d.space(live,12);d.divider(live);
+        d.put(live,rate=d.body("",d.accent),12);
+        plot=d.new Plot();d.add(live,plot,MATCH,76);
+        d.put(metrics,live,0);
         d.put(body,metrics,12);
 
         LinearLayout footer=d.panel();
-        d.put(footer,d.body("已隐藏节点、订阅、地址、域名、进程、本机路径、日志和弹窗内容。遮罩仅作用于应用界面，不能阻止系统截屏。",d.sub),0);
+        d.put(footer,d.body("已隐藏节点、订阅、地址、域名、进程、路径、日志和弹窗。遮罩仅在应用内生效，不能阻止系统截屏。",d.sub),0);
         TextView diagnostics=d.button("运行诊断",true,"diagnostics",a.dialogs::diagnostics);
         diagnostics.setTag("privacy.diagnostics");d.put(footer,diagnostics,12);
         d.put(body,footer,12);
@@ -94,11 +98,18 @@ final class FeedbackScreen {
         tick();
     }
     void tick(){
-        boolean sampled=app.online()&&app.sampled();
-        activity.setText((sampled?app.flows.length()+" 条活动连接  ·  ":"")+"保留 "+app.log.size()+" 条日志"+
-            (app.testing?"  ·  测速 "+app.tested+" / "+app.total:""));
-        rate.setText((sampled?"下载 "+size(app.rx)+"/s    上传 "+size(app.tx)+"/s":
-            app.online()?"等待首次采样":"连接后显示实时流量")+(app.online()&&app.sampleFailed?"  ·  读取失败":""));
+        boolean online=app.online(),sampled=online&&app.sampled();
+        java.util.StringJoiner stats=new java.util.StringJoiner("  ·  ");
+        if(sampled)stats.add(app.flows.length()+" 条活动连接");
+        if(!app.log.isEmpty())stats.add(app.log.size()+" 条日志");
+        if(app.testing)stats.add("测速 "+app.tested+" / "+app.total);
+        activity.setText(stats.toString());
+        activity.setVisibility(stats.length()>0?View.VISIBLE:View.GONE);
+        metrics.setVisibility(online||!app.state.profiles.isEmpty()||stats.length()>0?View.VISIBLE:View.GONE);
+        live.setVisibility(online?View.VISIBLE:View.GONE);
+        if(!online)return;
+        rate.setText(sampled?"下载 "+size(app.rx)+"/s    上传 "+size(app.tx)+"/s"+
+            (app.sampleFailed?"  ·  读取失败，显示上次结果":""):app.sampleFailed?"读取失败":"等待首次采样");
         plot.setVisibility(sampled?View.VISIBLE:View.GONE);if(sampled)plot.invalidate();
     }
 }
