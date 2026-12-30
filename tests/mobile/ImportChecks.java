@@ -57,21 +57,49 @@ final class ImportChecks {
             waitFor(app::online,()->{engine=app.connected;online(a,0);});
         });
     }
+    void cleanup(){
+        app.service.requestStop();
+        waitFor(()->app.service==null,()->{
+            try{
+                app.onControl(()->{
+                    for(Profile sample:new java.util.ArrayList<>(app.state.profiles))app.remove(sample.id);
+                });
+                check(app.store.load().profiles.isEmpty(),"A02 sandbox import fixtures removed");
+                log("READY check-import");
+            }catch(Exception failure){throw new AssertionError(failure);}
+        });
+    }
+    void rules(MainActivity a){
+        Profile b=app.state.profiles.get(1);
+        a.rulesFor(b.id);
+        tap(a.root,"添加规则");
+        EditText editor=all(dialog(a),EditText.class).get(0);
+        editor.setText("inactive.example");
+        tap(dialog(a),"保存规则");
+        waitFor(()->app.working.isEmpty(),()->{
+            Profile saved=app.state.profile(b.id);
+            check(saved.rules.size()==1&&saved.rules.get(0).contains("inactive.example")&&app.state.active().rules.isEmpty()&&
+                app.connected==engine&&active.equals(app.state.activeId),"A09 saved B rule without changing A or its tunnel");
+            a.rulesFor(b.id);((EditText)a.root.findViewWithTag("rules.search")).setText("inactive.example");
+            a.rulesFor(active);check(a.nav.rules().filter.isEmpty(),"A09 independent A filter");
+            a.rulesFor(b.id);check("inactive.example".equals(a.nav.rules().filter),"A09 restored B filter");
+            long when=saved.refreshed;
+            app.subscriptions.refresh(b.id);
+            waitFor(()->!app.subscriptions.busy(b.id)&&app.state.profile(b.id)!=saved,()->{
+                Profile refreshed=app.state.profile(b.id);
+                check(refreshed.refreshed>when&&refreshed.rules.equals(saved.rules)&&app.connected==engine&&active.equals(app.state.activeId)
+                    &&a.pages.ruleOwner().id.equals(b.id)&&a.nav.rules().filter.equals("inactive.example"),
+                    "A09 B refresh preserves B rules, view and live A");
+                cleanup();
+            });
+        });
+    }
     void online(MainActivity a,int i){
         if(i==4){
             a.dialogs.addProfile(0);ImportEditor e=a.dialogs.editor;
             e.body.setText(source+"a");e.submit();
             check(e.confirm.isShown()&&app.state.profiles.size()==5,"A02 duplicate requires confirmation");
-            e.dispose();app.service.requestStop();
-            waitFor(()->app.service==null,()->{
-                try{
-                    app.onControl(()->{
-                        for(Profile sample:new java.util.ArrayList<>(app.state.profiles))app.remove(sample.id);
-                    });
-                    check(app.store.load().profiles.isEmpty(),"A02 sandbox import fixtures removed");
-                    log("READY check-import");
-                }catch(Exception failure){throw new AssertionError(failure);}
-            });return;
+            e.dispose();rules(a);return;
         }
         if(i==0){
             a.dialogs.addProfile(0);a.dialogs.editor.body.setText(source+"b");

@@ -137,11 +137,35 @@ final class Dialogs {
         String[] parts=edit<0?new String[]{keys.get(0),"","DIRECT"}:p.rules.get(edit).split(",",3);
         if(!outputs.contains(parts[2]))outputs.add(parts[2]);
         Spinner types=spinner(labels,keys.indexOf(parts[0])),target=spinner(outputs,outputs.indexOf(parts[2]));
-        d.add(panel,types,MATCH,48,0,12);EditText match=d.input("例如 example.com",parts[1],false);d.put(panel,match,10);
-        d.put(panel,d.label("处理方式",14,d.ink,true),16);d.add(panel,target,MATCH,48,0,6);
+        d.add(panel,types,MATCH,WRAP,0,12);EditText match=d.input("例如 example.com",parts[1],false);d.put(panel,match,10);
+        match.setContentDescription("匹配内容");types.setContentDescription("规则类型");target.setContentDescription("处理方式");
+        TextView duplicate=d.body("",d.warn);d.put(panel,duplicate,6);
+        Runnable check=()->{
+            String value=match.getText().toString().trim();
+            int index=types.getSelectedItemPosition();
+            String prefix=index<0?"":keys.get(index)+","+value+",";
+            String warning="";
+            for(int i=0;i<p.rules.size();i++)
+                if(i!=edit&&!prefix.isEmpty()&&p.rules.get(i).startsWith(prefix)){
+                    warning="与第 "+(i+1)+" 条个人规则条件相同，采用第一条命中的规则。";break;
+                }
+            duplicate.setText(warning);duplicate.setVisibility(warning.isEmpty()?View.GONE:View.VISIBLE);
+        };
+        match.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){}
+            public void afterTextChanged(Editable s){check.run();}
+        });
+        types.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            public void onItemSelected(AdapterView<?> parent,View item,int position,long id){check.run();}
+            public void onNothingSelected(AdapterView<?> parent){}
+        });
+        check.run();
+        d.put(panel,d.label("处理方式",14,d.ink,true),16);d.add(panel,target,MATCH,WRAP,0,6);
         if(edit>=0)d.put(panel,d.button("删除此规则",false,()->{
             List<String> rules=new ArrayList<>(p.rules);rules.remove(edit);
-            if(app.task("正在校验规则",()->app.rules(p.id,rules),"已删除"))dismiss();
+            confirm("删除这条个人规则？","仅从「"+p.title+"」移除这条规则，其他规则保持顺序。","删除",
+                ()->app.task("正在校验规则",()->app.rules(p,rules),"已删除"));
         }),15);
         dialog(edit<0?"添加规则":"编辑规则",panel,"保存规则",()->{
             String value=match.getText().toString().trim();
@@ -149,15 +173,19 @@ final class Dialogs {
             String rule=keys.get(types.getSelectedItemPosition())+","+value+","+outputs.get(target.getSelectedItemPosition());
             List<String> rules=new ArrayList<>(p.rules);
             if(edit<0)rules.add(0,rule);else rules.set(edit,rule);
-            if(app.task("正在校验规则",()->app.rules(p.id,rules),"规则已保存"))dismiss();
+            if(app.task("正在校验规则",()->app.rules(p,rules),"规则已保存"))dismiss();
         });
-        reopen=next->{if(next.app.state.profile(p.id)==p)next.rule(p,edit);};
+        reopen=next->{
+            Profile live=next.app.state.profile(p.id);
+            if(live!=null&&live.url.equals(p.url)&&live.rules.equals(p.rules))next.rule(p,edit);
+            else next.text("规则已更新","来源或个人规则已变化，请重新选择编辑对象。");
+        };
     }
     Spinner spinner(List<String> labels,int selected){
         Design d=a.ui;Spinner spinner=new Spinner(a,Spinner.MODE_DIALOG);
         spinner.setAdapter(new ArrayAdapter<String>(a,android.R.layout.simple_spinner_dropdown_item,labels){
             public View getView(int pos,View convert,ViewGroup parent){
-                TextView v=d.label(labels.get(pos)+"    ▾",14,d.ink,true);d.pad(v,13,0,13,0);v.setMinHeight(d.dp(47));return v;
+                TextView v=d.label(labels.get(pos)+"    ▾",14,d.ink,true);d.pad(v,12,6,12,6);v.setMinHeight(d.dp(48));v.setMaxLines(3);return v;
             }
         });
         d.round(spinner,d.well,12,0);spinner.setSelection(Math.max(0,selected));return spinner;

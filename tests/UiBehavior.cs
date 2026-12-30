@@ -364,7 +364,7 @@ internal static partial class Program
           routeB: {type: inline, behavior: domain, payload: [b.invalid]}
         rules:
           - RULE-SET,routeB,REJECT
-        """)) with{Title="其他订阅",Url=server.Url+"/second"};
+        """)) with{Title="其他订阅",Url=server.Url+"/subscription/second"};
         await client.Import(other,false);
         s.Go(Section.Profiles);Press("管理规则 · 其他订阅");Layout();
         Expect(Has("未启用")&&client.RulesFor(other.Id).Sets.Count==1&&client.RulesFor(client.Active.Id).Sets.Count==0,
@@ -375,6 +375,22 @@ internal static partial class Program
         Expect(client.Runtime.ProcessId==originalPid&&client.Active.Overrides.Single().Match=="test.example"&&
             vault.Load().Profiles.Single(p=>p.Id==other.Id).Overrides.Single().Match=="other.example",
             "editing inactive rules persists only to the chosen subscription and leaves active connections intact");
+        var currentRules=client.Active.Overrides.ToArray();
+        TextBox RuleSearch()=>Children<TextBox>(visual).Single(t=>Visible(t)&&AutomationProperties.GetAutomationId(t)=="rules.search");
+        RuleSearch().Text="other.example";Layout();
+        s.OpenRules(client.Active.Id);Layout();
+        Expect(RuleSearch().Text==""&&Has("正在编辑"),"A09 rule filters are separate for each editing target");
+        s.OpenRules(other.Id);Layout();
+        Expect(RuleSearch().Text=="other.example"&&Has("other.example")&&Texts().Any(t=>t.Text.StartsWith("当前使用")&&t.Text.Contains(client.Active.Title)),
+            "A09 search and owner return while A stays active");
+        var updated=await client.Refresh(other.Id,true);
+        s.Go(Section.Rules);Layout();
+        Expect(updated==RefreshOutcome.Updated&&client.Runtime.ProcessId==originalPid&&client.Active.Overrides.SequenceEqual(currentRules)&&
+            RuleSearch().Text=="other.example"&&client.State.Profiles.Single(p=>p.Id==other.Id).Overrides.Single().Match=="other.example",
+            "A09 refreshing B keeps B's rule, owner and filter, leaving A's rules and session unchanged");
+        Press("添加规则");Layout();Children<TextBox>(visual).Last(Visible).Text="other.example";Layout();
+        Expect(Texts().Any(t=>t.Text.Contains("匹配条件相同")),"A09 only an identical personal predicate is flagged");
+        s.HandleKey(new(Key.Escape));Layout();
         s.Go(Section.Home);
         using var http=new HttpClient(new HttpClientHandler{Proxy=new WebProxy("http://127.0.0.1:"+port,false),UseProxy=true});
         var pending=http.GetAsync("http://test-flow.invalid/hold");

@@ -90,73 +90,129 @@ final class Pages {
         d.space(box,10);d.add(box,d.button("粘贴配置",false,()->dialogs.addProfile(1)),187,WRAP);d.put(root,box,0);
     }
     private void filter(LinearLayout parent,String hint,String text,Consumer<String> handler){
-        EditText search=ruleSearch=d.input(hint,text,false);d.round(search,d.card,12,d.line);
+        EditText search=ruleSearch=d.input(hint,text,false);
         search.addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence s,int b,int n,int r){}
             public void afterTextChanged(Editable s){}
             public void onTextChanged(CharSequence s,int start,int before,int count){handler.accept(s.toString());}
         });
-        d.stretch(parent,search,46);
+        d.stretch(parent,search,WRAP);
     }
     void pages(LinearLayout parent,int start,int length,int step,java.util.function.IntConsumer click){
         if(length<=step)return;
         LinearLayout controls=d.row();controls.setGravity(Gravity.CENTER);
-        if(start>0)d.add(controls,d.button("上一页",false,()->click.accept(start-step)),91,42);
-        d.gap(controls,12);d.add(controls,d.label((start/step+1)+" / "+((length+step-1)/step),13,d.sub,false),WRAP,WRAP);d.gap(controls,12);
-        if(start+step<length)d.add(controls,d.button("下一页",false,()->click.accept(start+step)),91,42);
+        if(start>0)d.add(controls,d.button("上一页",false,()->click.accept(start-step)),WRAP,WRAP);
+        TextView page=d.label((start/step+1)+" / "+((length+step-1)/step),13,d.sub,false);
+        page.setGravity(Gravity.CENTER);page.setMaxLines(2);d.stretch(controls,page,WRAP);
+        if(start+step<length)d.add(controls,d.button("下一页",false,()->click.accept(start+step)),WRAP,WRAP);
         d.put(parent,controls,14);
     }
     Profile ruleOwner(){
         Profile chosen=app.state.profile(a.nav.profile.ruleId);
         return chosen==null?app.state.active():chosen;
     }
+    static void ruleHeader(MainActivity a,LinearLayout content){
+        Profile chosen=a.app.state.profile(a.nav.profile.ruleId),active=a.app.state.active();
+        if(chosen==null||active==null)return;
+        Design d=a.ui;
+        LinearLayout owner=d.round(d.row(),d.card,14,d.line);
+        d.pad(owner,14,8,12,8);
+        LinearLayout pair=d.stretch(owner,d.col(),WRAP);
+        TextView first=d.label("正在编辑   "+chosen.title,15,d.accent,true);
+        TextView second=d.label("当前使用   "+active.title,13,d.sub,false);
+        first.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        second.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        d.put(pair,first,0);d.put(pair,second,2);
+        d.gap(owner,6);d.add(owner,d.symbol("unfold",d.sub),18,18);
+        String description="正在编辑 "+chosen.title+" · 当前使用 "+active.title+" · 选择编辑对象";
+        d.click(owner,()->pickOwner(a.dialogs),description);
+        owner.setTag("rules.owner");owner.setTooltipText(description);
+        LinearLayout bar=d.col();d.pad(bar,a.layout.margin,0,a.layout.margin,8);
+        d.put(bar,owner,0);d.put(content,bar,0);
+    }
+    private static void pickOwner(Dialogs dialogs){
+        List<String> names=new ArrayList<>(),ids=new ArrayList<>();
+        for(Profile item:dialogs.app.state.profiles){
+            names.add(item.title+(item.id.equals(dialogs.app.state.activeId)?" · 使用中":""));
+            ids.add(item.id);
+        }
+        dialogs.choose("仅选择编辑对象",names,ids.indexOf(dialogs.a.nav.profile.ruleId),i->dialogs.a.rulesFor(ids.get(i)));
+        dialogs.reopen=Pages::pickOwner;
+    }
     private void rules(){
         Profile p=ruleOwner();if(p==null)return;
         rules=a.nav.rules();
-        LinearLayout info=d.panel();
-        d.pad(info,14,3,14,8);
-        d.put(info,d.action(p.title,"仅编辑这份订阅",p.id.equals(app.state.activeId)?"使用中":"未启用",()->{
-            List<String> names=new ArrayList<>();
-            for(Profile item:app.state.profiles)names.add(item.title);
-            dialogs.choose("规则归属",names,app.state.profiles.indexOf(p),i->a.rulesFor(app.state.profiles.get(i).id));
-        }),0);
+        boolean enabled="rule".equals(app.state.mode);
+        String note=enabled?"个人规则优先，订阅规则按原顺序匹配。":
+            ("global".equals(app.state.mode)?"全局":"直连")+"模式下不按规则分流，切换到规则模式后生效。";
+        d.put(root,d.body(note,enabled?d.sub:d.warn),4);
         if(p.index!=null&&!p.index.sets.isEmpty()){
-            d.divider(info);d.put(info,d.action("规则集合",null,p.index.sets.size()+" 个",
-                ()->dialogs.text("规则集合",TextUtils.join("\n",p.index.sets))),0);
+            LinearLayout sets=d.action("规则集合",null,p.index.sets.size()+" 个",
+                ()->dialogs.text("规则集合",TextUtils.join("\n",p.index.sets)));
+            d.put(root,sets,4);
         }
-        d.put(root,info,0);
-        if(!p.rules.isEmpty()){
-            d.put(root,d.caption("自定义规则","score"),17);
-            for(int i=0;i<p.rules.size();i++){
-                int at=i;
-                LinearLayout v=d.panel();d.pad(v,13,1,12,1);
-                String[] parts=p.rules.get(i).split(",",3);
-                d.put(v,d.action(parts[1],parts[0]+"   ·   "+parts[2],null,()->dialogs.rule(p,at)),0);
-                d.put(root,v,8);
-            }
-        }
-        LinearLayout line=d.row();filter(line,"搜索订阅规则",rules.filter,q->{rules.filter=q;rules.top();ruleList(p);});
-        d.put(root,line,14);cards=d.put(root,d.col(),0);ruleList(p);
+        LinearLayout line=d.row();
+        filter(line,"搜索规则或策略",rules.filter,q->{rules.filter=q;rules.top();ruleList(p);});
+        ruleSearch.setTag("rules.search");ruleSearch.setContentDescription("搜索当前编辑对象的规则");
+        d.gap(line,8);
+        ImageView clear=d.round(d.symbol("close",d.sub),d.card,10,d.line);
+        d.pad(clear,14,14,14,14);
+        d.add(line,d.click(clear,()->ruleSearch.setText(""),"清除规则搜索"),48,48);
+        d.put(root,line,10);cards=d.put(root,d.col(),0);ruleList(p);
     }
     private void ruleList(Profile p){
-        ruleRows.clear();cards.removeAllViews();if(p.index==null)return;
-        List<String> matches=new ArrayList<>();String q=rules.filter.toLowerCase(Locale.ROOT);
-        for(String line:p.index.rules)if(line.toLowerCase(Locale.ROOT).contains(q))matches.add(line);
-        d.put(cards,d.label("订阅规则  ·  "+matches.size()+" 条",13,d.sub,true),14);
+        ruleRows.clear();cards.removeAllViews();
+        if(p.index==null){
+            d.put(cards,d.body("规则目录未就绪，请检查订阅内容。",d.bad),12);
+            d.put(cards,d.button("查看订阅",false,()->a.go(2)),8);
+            return;
+        }
+        List<String> matches=new ArrayList<>();String q=rules.filter.trim().toLowerCase(Locale.ROOT);
+        // Keep the original override index, even when filtering out earlier rules.
+        List<Integer> original=new ArrayList<>();
+        for(int i=0;i<p.rules.size();i++){
+            String rule=p.rules.get(i);
+            if(q.isEmpty()||rule.toLowerCase(Locale.ROOT).contains(q)){matches.add(rule);original.add(i);}
+        }
+        int custom=matches.size();
+        for(String line:p.index.rules)if(q.isEmpty()||line.toLowerCase(Locale.ROOT).contains(q))matches.add(line);
+        d.put(cards,d.body("个人规则 "+custom+" 条   ·   订阅规则 "+(matches.size()-custom)+" 条",d.sub),12);
+        if(matches.isEmpty()){
+            d.put(cards,d.body(q.isEmpty()?"当前配置没有可显示的规则。":"没有匹配的规则。",d.sub),16);
+            d.put(cards,q.isEmpty()?d.button("新建个人规则",false,()->dialogs.rule(p,-1)):
+                d.button("清除搜索",false,()->ruleSearch.setText("")),8);return;
+        }
         int step=32;
         rules.locate(matches,step);
-        LinearLayout table=d.panel();d.pad(table,14,5,14,5);
+        LinearLayout table=d.panel();d.pad(table,12,4,12,4);
         for(int i=rules.offset;i<Math.min(matches.size(),rules.offset+step);i++){
             String rule=matches.get(i);int pos=rule.lastIndexOf(',');
             String target=pos<0?"":rule.substring(pos+1);
-            if("no-resolve".equals(target)){pos=rule.lastIndexOf(',',pos-1);target=rule.substring(pos+1,rule.lastIndexOf(','));}
+            if("no-resolve".equals(target)&&pos>0){int end=pos;pos=rule.lastIndexOf(',',end-1);target=rule.substring(pos+1,end);}
             if(i>rules.offset)d.divider(table);
-            LinearLayout r=d.row();d.stretch(r,d.label(pos>0?rule.substring(0,pos):rule,13,d.ink,false),WRAP);
-            TextView dest=d.label(target,12,d.accent,true);dest.setMaxWidth(d.dp(129));d.gap(r,9);d.add(r,dest,WRAP,WRAP);
-            d.add(table,d.click(r,()->dialogs.text("订阅规则",rule),rule),MATCH,49);
+            boolean narrow=a.getResources().getConfiguration().fontScale>1.3f&&a.bodyWidth<460;
+            LinearLayout r=d.box(!narrow);d.pad(r,0,10,0,10);
+            boolean own=i<custom;
+            int at=own?original.get(i):-1;
+            String predicate=pos>0?rule.substring(0,pos):rule;
+            int comma=predicate.indexOf(',');
+            String kind=comma>0?predicate.substring(0,comma):predicate;
+            String match=comma>0?predicate.substring(comma+1):"MATCH".equals(kind)?"所有其他流量":predicate;
+            LinearLayout left=d.col();
+            if(narrow)d.put(r,left,0);else d.stretch(r,left,WRAP);
+            TextView label=d.label(match,15,d.ink,own);label.setMaxLines(narrow?5:2);
+            label.setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE);d.put(left,label,0);
+            TextView type=d.label((own?"个人规则 "+(at+1)+" · ":"")+kind,13,d.sub,false);
+            type.setMaxLines(2);d.put(left,type,3);
+            TextView dest=d.label(target,14,d.accent,true);dest.setMaxLines(2);
+            if(narrow)d.put(r,dest,4);
+            else{dest.setMaxWidth(d.dp(Math.min(148,a.bodyWidth/3)));d.gap(r,8);d.add(r,dest,WRAP,WRAP);}
+            String description=(own?"编辑第 "+(at+1)+" 条个人规则 · ":"订阅规则 · ")+rule;
+            d.put(table,d.click(r,()->{if(own)dialogs.rule(p,at);else dialogs.text("订阅规则",rule);},description),0);
+            r.setTag(own?"rule.edit."+at:"rules.item");
             ruleRows.putIfAbsent(rule,r);
         }
-        if(!matches.isEmpty())d.put(cards,table,8);
+        d.put(cards,table,8);
         pages(cards,rules.offset,matches.size(),step,start->{rules.top();rules.offset=start;ruleList(p);a.scroll.scrollTo(0,0);});
     }
     private void settings(){

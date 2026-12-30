@@ -384,6 +384,12 @@ public final class OneClash extends Application {
         if(active)next.activeId=next.profiles.isEmpty()?"":next.profiles.get(0).id;
         commit(next,active);store.clearCache(p);
     }
+    void rules(Profile expected,List<String> customs)throws Exception{
+        Profile live=state.profile(expected.id);
+        if(live==null||!expected.url.equals(live.url)||!expected.rules.equals(live.rules))
+            throw new Problem("订阅来源或个人规则已变化，请重新打开编辑器");
+        rules(expected.id,customs);
+    }
     void rules(String id,List<String> customs)throws Exception{
         Profile p=copy(id);p.rules.clear();p.rules.addAll(customs);
         Store.State next=new Store.State(state);next.put(p,false);
