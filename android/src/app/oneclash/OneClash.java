@@ -112,6 +112,44 @@ public final class OneClash extends Application {
     QuickTile listening;
     volatile Updates.Pending pending;
     volatile boolean restoring=true,installing;
+    volatile Installation installation;
+    volatile String packageIssue="";
+    synchronized void releaseInstallation(Installation event){
+        event.clear(this);
+        if(installation!=event)return;
+        installation=null;installing=false;change();
+    }
+    synchronized void finishInstallation(Installation event,boolean success){
+        if(event!=installation)return;
+        releaseInstallation(event);
+        attention.resolve(Attention.Source.INSTALL);
+        if(success)pending=null;
+        else notice(pending!=null&&pending.available(this,offer)?"安装未完成，已保留当前版本和下载包":"安装未完成，已保留当前版本");
+    }
+    void cancelInstallation(Installation event){
+        if(event!=installation)return;
+        updater.execute(()->{
+            if(event!=installation)return;
+            try{
+                if(event.live(this))getPackageManager().getPackageInstaller().abandonSession(event.id);
+                finishInstallation(event,false);
+            }catch(RuntimeException unavailable){
+                attention.show(Attention.Source.INSTALL,"系统仍在处理安装，请稍后查看");
+            }
+        });
+    }
+    // A newer offer does not supersede a verified local release until
+    // a full replacement is ready. A changed manifest for A invalidates A.
+    void checkPackage(){
+        Updates.Pending local=pending;
+        if(local==null||local.available(this,offer)||installation!=null)return;
+        synchronized(this){
+            if(local!=pending||installation!=null)return;
+            pending=null;
+            packageIssue="已下载的 "+local.release.version+" 已失效，请重新下载";
+            change();
+        }
+    }
     volatile Request download;
     volatile boolean checkingUpdate;
     volatile String transferText="";
@@ -120,6 +158,10 @@ public final class OneClash extends Application {
     volatile Updates.Release offer;
     void rememberOffer(Updates.Release release){
         offer=release.newer(this)?release:null;
+        Updates.Pending local=pending;
+        if(local!=null&&release.version.equals(local.release.version)&&!release.matches(local))
+            Updates.forgetManifest(this);
+        checkPackage();
     }
     private static final java.util.regex.Pattern UNIT_SPACE=java.util.regex.Pattern.compile("(?<=\\d) (?=[KMGT]?i?B\\b)");
     void transferProgress(long count,long size,int retry){
@@ -159,40 +201,51 @@ public final class OneClash extends Application {
                 // Once the verified file replaces the old one, publish both
                 // fields together, even if a late tap cancelled the dialog.
                 Updates.Pending update=new Updates.Pending(release,file);
-                pending=update;offer=null;attention.resolve(Attention.Source.DOWNLOAD);
+                pending=update;offer=null;packageIssue="";attention.resolve(Attention.Source.DOWNLOAD);
                 main.post(()->{if(screen!=null&&pending==update&&!request.stopped())screen.ready(update);});
             }catch(Exception e){
-                if(request.stopped())notice("已取消下载");
+                if(request.stopped())notice(pending==null?"已取消，重新下载将从头开始":"已保留 "+pending.release.version+"，新版需重新下载");
                 else attention.show(Attention.Source.DOWNLOAD,problem(e)+" · 可在设置中重新下载");
             }
             finally{download=null;change();}
         });
     }
     synchronized void installUpdate(Updates.Pending update){
-        if(installing||download!=null){notice("正在处理上一项更新");return;}
-        if(update==null||pending!=update||!update.file.isFile()){
-            if(pending==update){pending=null;change();}
-            attention.show(Attention.Source.INSTALL,"更新包已失效，请重新检查更新");return;
+        if(installing||download!=null||restoring){notice("正在处理上一项更新");return;}
+        if(update==null||pending!=update||!update.available(this,offer)){
+            checkPackage();attention.show(Attention.Source.INSTALL,"更新包已失效，请重新检查更新");return;
         }
         installing=true;
-        if(!submit(updater,"正在交给系统安装",()->{
-            try{Updates.install(this,update.release,update.file);attention.resolve(Attention.Source.INSTALL);}
-            catch(Problem invalid){if(pending==update)pending=null;throw invalid;}
-            finally{installing=false;}
-        },""))installing=false;
+        if(!submit(updater,"install/"+update.release.version,"正在交给系统安装",()->{
+            try{Updates.install(this,update);attention.resolve(Attention.Source.INSTALL);}
+            catch(Exception failure){
+                if(installation==null)installing=false;
+                throw failure;
+            }
+            // commit() is asynchronous. Only a final, matching platform
+            // result can release the live installation ticket.
+        },"",null))installing=false;
     }
     void stopUpdate(Request request){if(request!=null&&download==request){request.stop();tick();}}
     String downloadStatus(){
         Request request=download;
         if(request==null)return "";
-        if(checkingUpdate)return request.stopped()?"正在取消检查…":"正在检查软件更新    ·    点此取消";
-        return request.stopped()?"正在取消下载…":transferText+"  ·  取消下载更新";
+        if(checkingUpdate)return request.stopped()?"正在取消检查…":"正在检查软件更新";
+        return request.stopped()?"正在取消下载…":transferText;
     }
     @Override public void onCreate(){
         super.onCreate();store=new Store(this);
+        installation=Installation.saved(this);installing=installation!=null;
         updater.execute(()->{
-            try{Updates.tidy(this);pending=Updates.restore(this);}
-            finally{restoring=false;change();}
+            try{
+                boolean cached=new File(getCacheDir(),"update.json").isFile();
+                Updates.tidy(this);pending=Updates.restore(this);
+                if(cached&&pending==null)packageIssue="之前下载的更新不可用，请重新检查";
+                Installation prior=installation;
+                if(prior!=null)try{
+                    if(!prior.live(this))releaseInstallation(prior);
+                }catch(RuntimeException ignored){/* retain the explicit recovery action */}
+            }finally{restoring=false;change();}
         });
         serial.execute(()->{
             try{

@@ -84,13 +84,23 @@ final class Updates {
     static final class Pending {
         final Release release;
         final File file;
-        Pending(Release release,File file){this.release=release;this.file=file;}
+        private final long modified;
+        Pending(Release release,File file){this.release=release;this.file=file;modified=file.lastModified();}
+        boolean available(Context c,Release offer){
+            return release.newer(c)&&regular(file)&&file.length()==release.size&&file.lastModified()==modified&&
+                (offer==null||!offer.version.equals(release.version)||offer.matches(this));
+        }
     }
     private static boolean regular(File file){
         return Files.isRegularFile(file.toPath(),LinkOption.NOFOLLOW_LINKS);
     }
     private static void replace(File from,File to)throws IOException{
         Files.move(from.toPath(),to.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+    }
+    static void forgetManifest(Context c){
+        File receipt=new File(c.getCacheDir(),"update.json");
+        try{if(regular(receipt))Files.deleteIfExists(receipt.toPath());}
+        catch(IOException|RuntimeException ignored){}
     }
     static void remember(Context c,Release release){
         if(release.envelope==null)return;
@@ -192,24 +202,34 @@ final class Updates {
         if(count!=release.size||!hex(sha.digest()).equalsIgnoreCase(release.hash))
             throw new Problem("安装包内容已变化，请重新检查更新");
     }
-    static void install(Context c,Release release,File f)throws Exception{
-        if(release.envelope==null)throw new Problem("更新清单缺失，请重新检查更新");
-        release=parse(c,release.envelope);
-        check(c,release,f);
+    static void install(OneClash c,Pending update)throws Exception{
+        Release release=update.release;
+        File f=update.file;
+        try{
+            if(release.envelope==null)throw new Problem("更新清单缺失，请重新检查更新");
+            release=parse(c,release.envelope);check(c,release,f);
+            if(c.pending!=update||!update.available(c,c.offer))throw new Problem("更新包已变化，请重新检查");
+        }catch(Problem invalid){
+            if(c.pending==update){c.pending=null;c.packageIssue="更新包无法使用，请重新检查更新";}
+            throw invalid;
+        }
         PackageInstaller installer=c.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams params=new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
         params.setAppPackageName(c.getPackageName());params.setSize(release.size);
         if(Build.VERSION.SDK_INT>=31)params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED);
         int id=installer.createSession(params);
+        Installation operation=new Installation(id,release);
         try(PackageInstaller.Session session=installer.openSession(id)){
             try(InputStream in=new FileInputStream(f);OutputStream out=session.openWrite("base.apk",0,release.size)){
                 copyForInstall(in,out,release);session.fsync(out);
             }
-            Intent receiver=new Intent(c,InstallResult.class).setAction("app.oneclash.INSTALL");
-            PendingIntent pending=PendingIntent.getBroadcast(c,id,receiver,
+            PendingIntent pending=PendingIntent.getBroadcast(c,id,operation.receiver(c),
                 PendingIntent.FLAG_UPDATE_CURRENT|(Build.VERSION.SDK_INT>=31?PendingIntent.FLAG_MUTABLE:0));
+            operation.save(c);
+            c.installation=operation;
             session.commit(pending.getIntentSender());
         }catch(Exception e){
+            c.releaseInstallation(operation);
             try{installer.abandonSession(id);}catch(RuntimeException ignored){}
             throw e;
         }
