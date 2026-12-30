@@ -63,6 +63,7 @@ internal sealed partial class MainShell
         var spot=visit.Here;
         if(C.Testing)FreezeDelays();
         var group=catalog.Nodes.GetValueOrDefault(visit.Group);
+        bool held=group!=null&&catalog.IsHeld(group,p);
         var options=catalog.Nodes.Values.Where(n=>n.Group&&!n.Hidden).OrderBy(n=>n.Name=="GLOBAL")
             .Select(n=>(n.Name,n.Name)).Append(("全部节点",NodeVisit.All));
         var picker=Identify(Choice(options,visit.Group,id=>OpenGroup(id,false)),"nodes.group","策略组 · "+(group?.Name??"全部节点"));
@@ -83,7 +84,7 @@ internal sealed partial class MainShell
         var top=Columns("auto 1* 1.24* auto auto auto auto",back?.M(right:6),picker,find.M(left:8),sort.M(left:8),
             stars.M(left:8),test.M(left:8),more.M(left:8));
         var count=T("",13,"Sub");
-        var progress=T("",13,"Accent",true);
+        var progress=T("",13,"Sub");
         System.Windows.Automation.AutomationProperties.SetItemStatus(stars,spot.Stars?"已选中":"未选中");
         var tools=HStack();
         if(group is {Automatic:true}&&p.Selection.ContainsKey(group.Name))
@@ -112,7 +113,7 @@ internal sealed partial class MainShell
             {
                 var slot=slots[i];
                 if(slot.Frame.Tag is NodeLine cached){cached.Update();continue;}
-                var line=NodeItem(slot.Item,group,p,cards,slot.Index);
+                var line=NodeItem(slot.Item,group,p,cards,slot.Index,held);
                 if(!cards)ShowDownload((Grid)line.Row,!compact);
                 slot.Frame.Tag=line;
                 slot.Frame.Child=line.Row;
@@ -152,7 +153,7 @@ internal sealed partial class MainShell
             start.Visibility=testing?Visibility.Collapsed:Visibility.Visible;
             stop.Visibility=testing?Visibility.Visible:Visibility.Collapsed;
             if(transfer)(testing?stop:start).Focus();
-            progress.Text=testing?ProgressText():"";
+            progress.Text=testing?"测速中 · 数值只读":"";
             foreach(var line in lines)
             {
                 if(list.IsArrangeValid&&list.IsAncestorOf(line.Row))
@@ -230,7 +231,8 @@ internal sealed partial class MainShell
                 _=>items.ToList()
             };
             string kind=group==null?"全部节点":NodeType(group);
-            if(group is {Automatic:true}&&p.Selection.TryGetValue(group.Name,out var saved))
+            if(held)kind+=" · 需重选";
+            else if(group is {Automatic:true}&&p.Selection.TryGetValue(group.Name,out var saved))
                 kind+=catalog.RestoreKey(saved,group)!=null&&!catalog.IsHeld(group,p)?" · 已手选":" · 手选节点不可用";
             if(group is {Selectable:false})kind+=" · 仅查看";
             int targets=LatencyTargets().Count;
@@ -311,9 +313,9 @@ internal sealed partial class MainShell
         head.Height=32;head.Margin=new(0,0,SystemParameters.VerticalScrollBarWidth,0);
         return head;
     }
-    NodeLine NodeItem(Node n,Node? group,Profile profile,bool cards,int index)
+    NodeLine NodeItem(Node n,Node? group,Profile profile,bool cards,int index,bool held)
     {
-        bool chosen=group?.Now==n.Name&&group.Selectable;
+        bool chosen=!held&&group?.Now==n.Name&&group.Selectable;
         bool starred=profile.Stars.Contains(C.Catalog.StoreKey(n.Name));
         bool canSelect=group?.Selectable==true&&n.Type!="Provider";
         string source=NodeType(n)+(n.Provider!=null?" · "+n.Provider:n.Group&&n.Now.Length>0?" · "+n.Now:"");
@@ -364,9 +366,10 @@ internal sealed partial class MainShell
             string display=Ping(delay);
             if(time.Text!=display)
             {
-                time.Text=display;time.Foreground=B(PingColor(delay));
+                time.Text=display;
                 System.Windows.Automation.AutomationProperties.SetName(latency,$"测延迟 · {n.Name} · {display}");
             }
+            time.Foreground=B(C.Testing?"Sub":PingColor(delay));
             var latest=C.Rate(n.Name);
             string value=latest==null?"—":Size(latest.BytesPerSecond,true);
             if(rate.Text!=value)rate.Text=value;

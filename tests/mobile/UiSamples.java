@@ -52,7 +52,7 @@ public final class UiSamples extends Activity {
     Store.State model()throws Exception{
         Store.State s=new Store.State();s.illustration=!scene.equals("plain");s.theme=scene.contains("dark")?"dark":"light";
         if(scene.equals("empty")||scene.equals("import-error")||scene.equals("check-import"))return s;
-        boolean reject=scene.equals("reject"),held=reject||scene.equals("held");
+        boolean reject=scene.equals("reject")||scene.equals("check-repair"),held=reject||scene.equals("held");
         Profile p=new Profile();p.title=data.getString("title");p.hours=0;p.url="https://source.invalid";
         p.refreshed=System.currentTimeMillis()-1800000;
         String main=data.getString("group"),other=data.getString("other");
@@ -120,6 +120,9 @@ public final class UiSamples extends Activity {
         if(scene.equals("back-stack")){
             a.go(1);a.openGroup("GLOBAL",false);a.openGroup(app.index().primary(),true);
             a.pages.nodes.search.setText("东京");a.pages.nodes.measurements();
+        }
+        if(scene.equals("check-repair")){
+            try{UiChecks.repair(a,data);}catch(Exception e){throw new AssertionError(e);}
         }
         if(scene.equals("check-errors")){
             Attention issues=app.attention;

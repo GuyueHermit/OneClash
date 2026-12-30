@@ -45,7 +45,7 @@ final class Home {
             d.stretch(warning,d.body(reason,d.warn),WRAP);d.gap(warning,8);
             TextView repair=d.label("重选节点",14,d.warn,true);repair.setMaxLines(2);
             d.add(warning,repair,scale>1.3f?66:WRAP,WRAP);
-            d.put(root,d.click(warning,()->a.repair(null),reason+" · 重选节点"),gap);
+            d.put(root,d.click(warning,()->a.repair(null),reason+" · 重选节点"),gap).setTag("home.repair");
         }
         if(a.split){
             LinearLayout row=d.row();row.setGravity(Gravity.TOP);

@@ -84,6 +84,34 @@ final class UiChecks {
         check(route(index,p,"rule").affected.isEmpty(),"A03 original source recovery clears the warning");
         measurements(app);
     }
+    static void repair(MainActivity a,org.json.JSONObject data)throws Exception{
+        Config.Index index=a.app.index();
+        String other=data.getString("other"),key=data.getString("group");
+        Profile p=a.app.state.active();
+        JSONArray members=new JSONArray().put("REJECT").put(data.getString("selected"));
+        Config.Node video=new Config.Node(other,"select",members,"REJECT",false);
+        index.nodes.put(other,video);
+        a.go(0);
+        a.root.findViewWithTag("home.repair").performClick();
+        check(a.page==1&&a.pages.nodes.group==video&&!a.root.findViewWithTag("node.choose.0").isSelected()&&
+            p.selected.get(other).equals(data.getString("missing")),"A03 directly repair one group without marking protective REJECT as chosen");
+        a.returnInside();a.root.findViewWithTag("home.route").performClick();
+        check(a.page==1&&a.pages.nodes.group.name.equals(key)&&a.pages.nodes.rows.get("REJECT").isSelected(),
+            "A03 deliberate REJECT is checked in the main group");
+        a.returnInside();
+        Config.Node series=new Config.Node("Series","fallback",members,"REJECT",false);
+        index.put(series);p.selected.put("Series","absent");a.changed();
+        a.root.findViewWithTag("home.repair").performClick();
+        UiSamples.tap(UiSamples.dialog(a),"Series · 选择节点或恢复自动");
+        check(a.page==1&&a.pages.nodes.group==series&&p.selected.get("Series").equals("absent")&&
+                p.selected.get(key).equals("REJECT")&&UiSamples.all(a.root,android.widget.TextView.class).stream()
+                .anyMatch(v->"恢复自动".contentEquals(v.getText())),
+            "A03 one chooser reaches automatic group, no selection made");
+        a.returnInside();
+        video.now=series.now=data.getString("selected");
+        a.changed();
+        check(a.root.findViewWithTag("home.repair")==null,"A03 latest directory clears the prompt");
+    }
     static void measurements(OneClash app)throws Exception{
         Store.State original=app.state;
         String name=original.active().index.nodes.values().stream().filter(n->!n.group&&!Config.BUILT_INS.contains(n.name))

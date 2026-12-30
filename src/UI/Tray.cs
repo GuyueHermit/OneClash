@@ -209,11 +209,12 @@ internal sealed partial class MainShell
                         rows.Children.Add(T(route.Label,13,"Sub").Tip(route.Label).M(10,2,10,6));
                         if(g.Automatic&&prof.Selection.ContainsKey(group))
                             rows.Children.Add(Entry("恢复自动","refresh",()=>Apply(()=>Run(t=>C.Choose(group,"",t)))));
+                        bool held=C.Catalog.IsHeld(g,prof);
                         bool Star(string name)=>prof.Stars.Contains(C.Catalog.StoreKey(name));
                         int i=0;
-                        foreach(var n in g.Members.Distinct().OrderByDescending(name=>name==g.Now).ThenByDescending(Star).Take(24))
+                        foreach(var n in g.Members.Distinct().OrderByDescending(name=>!held&&name==g.Now).ThenByDescending(Star).Take(24))
                             rows.Children.Add(Entry(n,Star(n)?"star":"nodes",()=>Apply(()=>SelectNode(group,n),n),
-                                C.Delay(n) is {} latency?Ping(latency):null,selected:g.Now==n,hint:n,id:"member."+i++));
+                                C.Delay(n) is {} latency?Ping(latency):null,selected:!held&&g.Now==n,hint:n,id:"member."+i++));
                     }
                     else rows.Children.Add(P(C.Prefs.Mode==Routing.Direct?"直连模式 · 流量不经代理":"此组无法在托盘中手选。",13,"Sub").M(10,6,10,10));
                     rows.Children.Add(Entry("查看所有节点","list",()=>Finish(()=>{BringBack();GoNodes();}),next:true));

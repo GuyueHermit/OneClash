@@ -90,7 +90,7 @@ final class ConnectionView {
             if(!n.group)break;
             String next=n.now;
             if(!n.hidden){group=n.name;member=next;}
-            if(index.held(n,p.selected)){choice="需重选 · "+n.name;break;}
+            if(index.held(n,p.selected)){if(!n.hidden)member="";choice="需重选 · "+n.name;break;}
             if(next.isEmpty()){choice=n.selectable()?"尚未确定节点":n.name+" · 按策略分配";break;}
             if(!n.members.contains(next)&&!Config.BUILT_INS.contains(next)){choice="暂无法确认选择";break;}
             Config.Node child=index.nodes.get(next);

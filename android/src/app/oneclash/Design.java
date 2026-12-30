@@ -129,7 +129,7 @@ final class Design {
         if(icon!=null){
             v.setCompoundDrawablePadding(dp(6));v.setCompoundDrawables(actionIcon(icon,18,fg),null,null,null);
         }
-        v.setTextColor(new ColorStateList(new int[][]{{-android.R.attr.state_enabled},{}},new int[]{muted,fg}));
+        v.setTextColor(new ColorStateList(new int[][]{{-android.R.attr.state_enabled},{}},new int[]{primary?onSolid:muted,fg}));
         return click(v,go,text);
     }
     EditText input(String hint,String text,boolean multi){

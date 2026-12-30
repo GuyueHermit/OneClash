@@ -117,6 +117,37 @@ internal static partial class Program
             shell.Go(Section.Nodes);Layout();
             Expect(vault.Load().NodeCards&&Hit(Button("node.choose.0"))&&Hit(Button("node.star.0")),
                 "A11 card view persists independently of engine preferences and has distinct targets");
+
+            var rules=c.Catalog.Nodes;
+            var pins=c.Active!.Selection;
+            rules["REJECT"]=new("REJECT","Reject",[],"");
+            rules["Group"]=new("Group","Selector",["REJECT","Video"],"REJECT");
+            rules["Video"]=new("Video","Selector",["REJECT",names[0]],"REJECT");
+            pins["Group"]="REJECT";pins["Video"]="unavailable";
+            shell.Go(Section.Home);Layout();
+            Click(Button("home.repair"));
+            Expect(AutomationProperties.GetName(Button("nodes.group")).EndsWith("Video")&&
+                AutomationProperties.GetItemStatus(Button("node.choose.0"))!="已选中"&&pins["Group"]=="REJECT"&&pins["Video"]=="unavailable",
+                "A03 one click reaches only the affected group without highlighting the protective REJECT as a choice");
+            shell.HandleKey(new(Key.Escape));Layout();
+            Click(Button("home.route"));
+            Expect(AutomationProperties.GetName(Button("nodes.group")).EndsWith("Group")&&
+                AutomationProperties.GetItemStatus(Button("node.choose.0"))=="已选中",
+                "A03 a deliberate REJECT stays checked when inspecting its own group");
+            shell.HandleKey(new(Key.Escape));Layout();
+            rules["Series"]=new("Series","fallback",["REJECT",names[1]],"REJECT");
+            pins["Series"]="gone";shell.ReadTick();Layout();
+            Click(Button("home.repair"));
+            Click(Children<Button>(shell.Root).Single(b=>b.IsVisible&&AutomationProperties.GetAutomationId(b)
+                .StartsWith("repair.group.")&&AutomationProperties.GetName(b).Contains("Series")));
+            Expect(AutomationProperties.GetName(Button("nodes.group")).EndsWith("Series")&&
+                Children<Button>(shell.Root).Any(b=>b.IsVisible&&AutomationProperties.GetName(b)=="恢复自动")&&pins["Series"]=="gone",
+                "A03 group picker reaches the affected automatic group without resetting a pin");
+            shell.HandleKey(new(Key.Escape));Layout();
+            rules["Video"]=rules["Video"] with {Now=names[0]};rules["Series"]=rules["Series"] with {Now=names[1]};
+            shell.ReadTick();Layout();
+            Expect(!Children<Button>(shell.Root).Any(b=>b.IsVisible&&AutomationProperties.GetAutomationId(b)=="home.repair"),
+                "A03 the latest recovered directory removes the warning");
         }
         finally
         {

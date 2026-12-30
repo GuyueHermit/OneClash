@@ -65,7 +65,7 @@ internal sealed record RouteView(string Label,string Choice,string? Group,string
             if(!visited.Add(current)||!nodes.TryGetValue(current,out var item)){choice="暂无法确认选择";break;}
             if(!item.Group)break;
             if(!item.Hidden){group=item.Name;member=item.Now;}
-            if(catalog.IsHeld(item,profile)){choice="需重选 · "+item.Name;break;}
+            if(catalog.IsHeld(item,profile)){if(!item.Hidden)member=null;choice="需重选 · "+item.Name;break;}
             var next=item.Now;
             if(next.Length==0){choice=item.Selectable?"尚未确定节点":item.Name+" · 按策略分配";break;}
             if(!item.Members.Contains(next)&&next is not ("DIRECT" or "REJECT")){choice="暂无法确认选择";break;}
@@ -117,8 +117,12 @@ internal sealed partial class MainShell
         {
             var choices=VStack();
             foreach(var issue in live)
-                choices.Children.Add(Btn(issue.Name+"  ·  "+(issue.Destination==null?"查看诊断":issue.CanReset?"选择节点或恢复自动":"重选节点"),
-                    ()=>{Dismiss();RepairChoice(issue);},"nodes","ghost",44));
+            {
+                var action=issue.Destination==null?"查看诊断":issue.CanReset?"选择节点或恢复自动":"重选节点";
+                var row=Columns("* auto",LineName(issue.Name,14,"Ink",true),T(action,13,"Accent").M(left:10));
+                choices.Children.Add(Identify(Click(row,()=>{Dismiss();RepairChoice(issue);},height:44,
+                    padding:Pad(10),tip:issue.Name+" · "+action),"repair.group."+choices.Children.Count));
+            }
             Modal("选择需要处理的组",choices);return;
         }
         var match=target==null?live[0]:live.FirstOrDefault(x=>x.ProfileId==target.ProfileId&&x.Name==target.Name);

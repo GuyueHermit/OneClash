@@ -61,6 +61,7 @@ internal sealed class BrushPlate : FrameworkElement
     internal BrushPlate(string kind)
     {
         _kind=kind;IsHitTestVisible=false;UseLayoutRounding=false;SnapsToDevicePixels=false;
+        IsEnabledChanged+=(_,_)=>InvalidateVisual();
     }
     protected override void OnRender(DrawingContext d)
     {
@@ -105,6 +106,11 @@ internal sealed class BrushPlate : FrameworkElement
             p.QuadraticBezierTo(new(l-.5,y+.4),new(l,y-r),true,true);
             p.LineTo(new(l+.2,t+r-.5),true,true);
             p.QuadraticBezierTo(new(l-.4,t+.4),new(l+r,t+.45),true,true);
+        }
+        if(!IsEnabled&&!nav&&!tab)
+        {
+            var stroke=new Pen(B("Muted"),1.2){DashStyle=DashStyles.Dash};
+            d.DrawGeometry(B(prime?"Muted":"Well"),stroke,contour);return;
         }
         Brush fill=_kind switch {
             "primary"=>Gradient("Solid","SolidEnd",76),

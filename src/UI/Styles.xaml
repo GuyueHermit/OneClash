@@ -39,7 +39,7 @@
                             <Setter TargetName="Content" Property="Opacity" Value="0.94"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
-                            <Setter Property="Opacity" Value="0.45"/>
+                            <Setter TargetName="Shape" Property="Background" Value="{DynamicResource Well}"/>
                             <Setter Property="Cursor" Value="Arrow"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
@@ -68,7 +68,7 @@
                             <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
-                            <Setter Property="Opacity" Value="0.55"/>
+                            <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -108,7 +108,10 @@
                             <Setter TargetName="Knob" Property="Stroke" Value="{DynamicResource Accent}"/>
                             <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/>
                         </Trigger>
-                        <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4"/></Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource Muted}"/>
+                            <Setter Property="Cursor" Value="Arrow"/>
+                        </Trigger>
                         <Trigger Property="IsMouseOver" Value="True"><Setter Property="Opacity" Value="0.85"/></Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

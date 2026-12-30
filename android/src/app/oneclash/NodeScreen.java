@@ -149,7 +149,7 @@ final class NodeScreen {
     }
     private LinearLayout member(String name,int position,int width){
         Config.Node node=index.nodes.get(name);
-        boolean selected=group.selectable()&&name.equals(group.now),child=node!=null&&node.group;
+        boolean selected=group.selectable()&&name.equals(group.now)&&!index.held(group,owner.selected),child=node!=null&&node.group;
         boolean stacked=d.c.getResources().getConfiguration().fontScale>1.3f||width<284;
         LinearLayout card=d.round(d.box(!stacked),selected?d.mint:d.card,14,selected?d.accent:0);
         LinearLayout body=d.row();d.pad(body,12,10,4,10);body.setMinimumHeight(d.dp(68));
