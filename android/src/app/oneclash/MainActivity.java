@@ -518,7 +518,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
         }
         if(page==2)ProfileScreen.pin(this,content);
         if(page==3)Pages.ruleHeader(this,content);
-        scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);scroll.setClipToPadding(false);scroll.setFillViewport(true);
+        scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);scroll.setClipToPadding(false);
         ui.add(content,scroll,MATCH,0,1,0);
         scroll.setOnScrollChangeListener((v,x,yNow,oldX,oldY)->{
             if(v==scroll&&pages!=null&&pages.nodes!=null)pages.nodes.tick();

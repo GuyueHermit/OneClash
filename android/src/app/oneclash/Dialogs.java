@@ -59,7 +59,7 @@ final class Dialogs {
         if(fn!=null){
             LinearLayout buttons=d.row();
             d.stretch(buttons,d.button(cancel,false,this::dismiss),WRAP);d.gap(buttons,10);
-            d.stretch(buttons,d.button(ok,true,fn),WRAP);d.put(panel,buttons,12);
+            d.stretch(buttons,d.button(ok,true,fn),WRAP).setTag("dialog.ok");d.put(panel,buttons,12);
         }
         window.setContentView(panel);window.setCanceledOnTouchOutside(true);
         window.setOnDismissListener(unused->{if(visible==window){visible=null;area=null;reopen=null;}});

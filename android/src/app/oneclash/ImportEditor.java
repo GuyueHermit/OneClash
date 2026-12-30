@@ -113,7 +113,7 @@ final class ImportEditor {
                 draft.manual=true;draft.target=new OneClash.ImportTarget(app);draft.activate=!draft.activate;label.run();
             });
             label.run();
-            d.put(panel,toggle,12);d.put(panel,d.body("切换订阅可能短暂中断当前连接。",d.sub),6);
+            toggle.setTag("import.switch");d.put(panel,toggle,12);d.put(panel,d.body("切换订阅可能短暂中断当前连接。",d.sub),6);
         }
         feedback=d.body(draft.error,d.bad);
         feedback.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE);
@@ -148,7 +148,13 @@ final class ImportEditor {
             return;
         }
         if(body!=null&&draft.receivedFile&&draft.tab==2)receiveFile();
-        if(body!=null){body.setEnabled(!draft.working);name.setEnabled(!draft.working);}
+        String reason="正在校验，请稍候";
+        if(body!=null){d.available(body,!draft.working,reason);d.available(name,!draft.working,reason);}
+        for(String key:new String[]{"dialog.ok","import.switch"}){
+            View control=window.getWindow().getDecorView().findViewWithTag(key);
+            if(control!=null)d.available(control,!draft.working,reason);
+        }
+        d.available(confirm,!draft.working,reason);
         confirm.setVisibility(duplicate.isEmpty()?View.GONE:View.VISIBLE);
         feedback.setText(draft.working?"正在校验，请稍候":draft.error);
         feedback.setTextColor(draft.working?d.sub:d.bad);

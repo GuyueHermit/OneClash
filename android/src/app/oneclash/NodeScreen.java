@@ -164,7 +164,7 @@ final class NodeScreen {
         if(node!=null&&node.provider!=null)secondary+=" · "+node.provider;
         if(selected)secondary="已选 · "+secondary;
         d.put(text,middle(secondary,13,d.sub,false),3);
-        String action=group.selectable()?(child?"选用这个组":"选用节点"):"查看详情";
+        String action=node==null?"查看加载状态":group.selectable()?(child?"选用这个组":"选用节点"):"查看详情";
         d.click(body,()->{
             if(!group.selectable()||node==null){details(name);return;}
             boolean direct=index.directAlias(name);
@@ -207,7 +207,7 @@ final class NodeScreen {
                 v.setText(text);v.setTextColor(ms==null?d.sub:ms>0?d.accent:d.bad);
                 v.setContentDescription("测延迟 · "+name+" · "+text);
             }
-            v.setEnabled(!app.testing);
+            d.available(v,!app.testing,"请先停止当前测速");
         }
     }
     private final Rect rect=new Rect();
@@ -236,14 +236,15 @@ final class NodeScreen {
         LinearLayout menu=d.col();
         d.put(menu,d.body("当前筛选共 "+total+" 项，其中 "+names.size()+" 个独立节点可测。范围包括全部分页。",d.sub),0);
         boolean allowed=!names.isEmpty()&&names.size()<=256&&!app.testing;
-        if(!allowed)d.put(menu,d.body(app.testing?"请先停止当前测速":names.size()>256?
-            "每批最多 256 个独立节点，请先筛选":"请选择包含独立节点的分组",d.bad),8);
-        d.put(menu,d.button("综合测速",false,()->dialogs.benchmark(owner,names,false,total)),12).setEnabled(allowed);
-        d.put(menu,d.button("下载测速",false,()->dialogs.benchmark(owner,names,true,total)),8).setEnabled(allowed);
-        if(names.size()>1)d.put(menu,d.button("单项下载",false,()->dialogs.choose("选择下载节点",names,-1,i->
-            dialogs.benchmark(owner,Collections.singletonList(names.get(i)),true))),8).setEnabled(!app.testing);
+        String reason=app.testing?"请先停止当前测速":names.size()>256?
+            "每批最多 256 个独立节点，请先筛选":"请选择包含独立节点的分组";
+        if(!allowed)d.put(menu,d.body(reason,d.bad),8);
+        d.available(d.put(menu,d.button("综合测速",false,()->dialogs.benchmark(owner,names,false,total)),12),allowed,reason);
+        d.available(d.put(menu,d.button("下载测速",false,()->dialogs.benchmark(owner,names,true,total)),8),allowed,reason);
+        if(names.size()>1)d.available(d.put(menu,d.button("单项下载",false,()->dialogs.choose("选择下载节点",names,-1,i->
+            dialogs.benchmark(owner,Collections.singletonList(names.get(i)),true))),8),!app.testing,"请先停止当前测速");
         Benchmark.Report report=app.lastReport();
-        d.put(menu,d.button("上次结果",false,()->dialogs.report(report,0)),8).setEnabled(report!=null);
+        d.available(d.put(menu,d.button("上次结果",false,()->dialogs.report(report,0)),8),report!=null,"此订阅还没有可用报告");
         if(report==null)d.put(menu,d.body("此订阅还没有可用报告。",d.sub),8);
         dialogs.sheet("更多测速",menu);
         dialogs.reopen=next->{if(next.a.pages.nodes!=null)next.a.pages.nodes.measurements();};
@@ -252,15 +253,22 @@ final class NodeScreen {
         Config.Node node=index.nodes.get(name);
         LinearLayout panel=d.col();
         d.put(panel,d.body(name,d.ink),0);
-        if(node!=null){
+        if(node==null){
+            d.put(panel,d.body("此成员尚未载入。请检查订阅或更新远程集合。",d.sub),6);
+            if(!index.providers.isEmpty()&&app.service==null&&!app.testing)
+                d.put(panel,d.button("加载节点",false,()->{dialogs.dismiss();app.loadNodes();}),8);
+            d.put(panel,d.button("查看订阅",false,()->{dialogs.dismiss();a.go(2);}),8);
+        }else{
             d.put(panel,d.body(node.type+" · "+(node.provider==null?"订阅配置":node.provider),d.sub),6);
             if(node.group&&!node.now.isEmpty())d.put(panel,d.body("当前选择 · "+node.now,d.sub),6);
             Benchmark.Report report=app.lastReport();
             if(report!=null)for(JSONObject row:report.rows)if(name.equals(row.optString("Name")))
                 d.put(panel,d.body("最近下载 · "+Benchmark.rate(row),d.sub),8);
             if(testable(node)){
-                d.put(panel,d.button("测延迟",false,()->{dialogs.dismiss();run(Collections.singletonList(name));}),12).setEnabled(!app.testing);
-                d.put(panel,d.button("下载测速",false,()->dialogs.benchmark(owner,Collections.singletonList(name),true)),8).setEnabled(!app.testing);
+                d.available(d.put(panel,d.button("测延迟",false,()->{dialogs.dismiss();run(Collections.singletonList(name));}),12),
+                    !app.testing,"请先停止当前测速");
+                d.available(d.put(panel,d.button("下载测速",false,()->dialogs.benchmark(owner,Collections.singletonList(name),true)),8),
+                    !app.testing,"请先停止当前测速");
             }else if(node.group&&!node.hidden){
                 d.put(panel,d.button("查看组内成员",false,()->{dialogs.dismiss();a.openGroup(name,true);}),12);
             }

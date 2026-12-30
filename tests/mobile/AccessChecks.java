@@ -1,0 +1,93 @@
+package app.oneclash;
+
+import android.graphics.Rect;
+import android.os.Build;
+import android.text.TextUtils;
+import android.view.*;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.*;
+import java.util.*;
+import static app.oneclash.UiSamples.*;
+
+// Inspect the actual nodes a platform accessibility service can request,
+// including independently clickable sub-actions. No service is enabled.
+final class AccessChecks {
+    final MainActivity a;
+    int total;
+    AccessChecks(MainActivity a){this.a=a;}
+    void run(){
+        page(0,()->page(1,()->{
+            a.pages.nodes.measurements();
+            popup("measurements",()->{
+                a.dialogs.dismiss();a.pages.nodes.details(a.pages.nodes.filtered.get(0));
+                popup("details",()->{
+                    a.dialogs.dismiss();
+                    page(2,()->{
+                        a.dialogs.addProfile(0);
+                        popup("import",()->{
+                            a.dialogs.editor.dispose();
+                            page(3,()->page(4,()->{
+                                a.dialogs.diagnostics();
+                                popup("diagnostics",()->{
+                                    a.dialogs.dismiss();
+                                    log("PASS A11 "+total+" controls at "+a.width+" dp font="+a.getResources().getConfiguration().fontScale);
+                                    log("READY check-access");
+                                });
+                            }));
+                        });
+                    });
+                });
+            });
+        }));
+    }
+    void page(int n,Runnable next){
+        a.go(n);
+        afterFrame(a.root,()->{
+            if(n==0){
+                View hero=a.root.findViewWithTag("home.hero");
+                View route=a.root.findViewWithTag("home.route");
+                if(hero.getHeight()>a.ui.dp(240)||hero.getHeight()!=all(hero,Design.Banner.class).get(0).getHeight()||
+                    a.getResources().getConfiguration().screenHeightDp>=700&&!route.getGlobalVisibleRect(new Rect()))
+                    throw new AssertionError("hero size or hidden primary route "+hero.getHeight());
+            }
+            inspect(a.labels[n],a.root,true);
+            next.run();
+        });
+    }
+    void popup(String name,Runnable next){
+        View root=dialog(a);
+        afterFrame(root,()->{inspect(name,root,false);next.run();});
+    }
+    void inspect(String page,View root,boolean navigation){
+        int minimum=a.ui.dp(48),count=0,selected=0;
+        Map<String,Rect> bounds=new LinkedHashMap<>();
+        Set<String> names=new HashSet<>();
+        for(View v:all(root,View.class)){
+            if(!v.isClickable())continue;
+            AccessibilityNodeInfo info=v.createAccessibilityNodeInfo();
+            boolean editor=v instanceof EditText;
+            CharSequence title=editor?info.getHintText():info.getContentDescription();
+            String where=page+" "+v.getTag()+" "+title;
+            if(TextUtils.isEmpty(title)||!names.add(title.toString()))throw new AssertionError("missing/duplicate name "+where);
+            if(!editor&&!Button.class.getName().contentEquals(info.getClassName())||editor&&!info.isEditable())
+                throw new AssertionError("role "+where+" "+info.getClassName());
+            if(!info.isFocusable()||info.isSelected()!=v.isSelected()||info.isEnabled()!=v.isEnabled())
+                throw new AssertionError("accessibility state "+where);
+            if(info.isSelected())selected++;
+            if(!info.isEnabled()&&TextUtils.isEmpty(Build.VERSION.SDK_INT>=30?info.getStateDescription():info.getHintText()))
+                throw new AssertionError("disabled reason "+where);
+            if(v.getWidth()<minimum||v.getHeight()<minimum)
+                throw new AssertionError("small target "+where+" "+v.getWidth()+" x "+v.getHeight()+" minimum "+minimum);
+            Rect hit=new Rect();
+            if(v.getGlobalVisibleRect(hit)){
+                for(Map.Entry<String,Rect> prior:bounds.entrySet())
+                    if(Rect.intersects(hit,prior.getValue()))throw new AssertionError("overlap "+where+" / "+prior.getKey());
+                bounds.put(where,hit);
+            }
+            count++;
+        }
+        if(navigation&&selected==0||count<2)throw new AssertionError("no navigation state/actions "+page);
+        total+=count;
+        log("PASS A11 "+page+" controls="+count+" selected="+selected+" visible="+bounds.size());
+    }
+}

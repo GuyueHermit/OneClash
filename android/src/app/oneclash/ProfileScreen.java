@@ -83,7 +83,7 @@ final class ProfileScreen {
             boolean busy=app.subscriptions.busy(p.id);
             String label=busy?"更新中":p.issue.isEmpty()?"更新":"重试";
             TextView update=d.button(label,false,()->app.subscriptions.refresh(p.id));
-            update.setEnabled(!busy);update.setContentDescription(label+"订阅 · "+p.title);
+            d.available(update,!busy,"这份订阅正在更新");update.setContentDescription(label+"订阅 · "+p.title);
             if(stacked)d.put(actions,update,0);
             else{d.stretch(actions,update,WRAP);d.gap(actions,8);}
         }

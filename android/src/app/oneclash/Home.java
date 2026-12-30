@@ -87,7 +87,7 @@ final class Home {
         int glyph=d.dp(size*.46f);
         power.addView(d.symbol("power",d.onSolid),new FrameLayout.LayoutParams(glyph,glyph,Gravity.CENTER));
         d.add(content,d.click(power,a.power(access),access.button),size,size);power.setTag("home.power");
-        power.setEnabled(access.action!=ConnectionView.Action.WAIT);
+        d.available(power,access.action!=ConnectionView.Action.WAIT,access.scope);
         if(!power.isEnabled())power.setContentDescription("暂不可用 · "+access.scope);
         d.gap(content,gap);
         LinearLayout state=d.stretch(content,d.col(),WRAP);
@@ -163,9 +163,11 @@ final class Home {
         LinearLayout panel=d.panel();d.pad(panel,14,12,14,12);
         d.put(panel,d.label("代理模式",16,d.ink,true),0);
         int choice=java.util.Arrays.asList(a.modes).indexOf(app.state.mode);
-        d.put(panel,d.segment(a.modeLabels,choice,i->{
+        LinearLayout modes=d.segment(a.modeLabels,choice,i->{
             if(i!=choice)app.task("正在切换模式",()->app.mode(a.modes[i]),"");
-        }),8);
+        });
+        for(int i=0;i<modes.getChildCount();i++)modes.getChildAt(i).setContentDescription("代理模式 · "+a.modeLabels[i]);
+        d.put(panel,modes,8);
         if(a.split){
             d.space(panel,10);d.divider(panel);
             LinearLayout vpn=d.row();d.stretch(vpn,d.body("接入方式",d.sub),WRAP);

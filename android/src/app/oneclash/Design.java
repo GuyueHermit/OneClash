@@ -52,6 +52,10 @@ final class Design {
             @Override public void onInitializeAccessibilityNodeInfo(View host,android.view.accessibility.AccessibilityNodeInfo info){
                 super.onInitializeAccessibilityNodeInfo(host,info);
                 info.setClassName(Button.class.getName());
+                if(Build.VERSION.SDK_INT<30&&!host.isEnabled()&&host.getTooltipText()!=null){
+                    info.setHintText(host.getTooltipText());
+                    info.setContentDescription(host.getContentDescription()+" · "+host.getTooltipText());
+                }
             }
         });
         v.setOnFocusChangeListener((control,active)->{
@@ -60,6 +64,12 @@ final class Design {
         });
         if(label!=null)v.setContentDescription(label);
         v.setOnClickListener(x->r.run());return v;
+    }
+    void available(View v,boolean enabled,String reason){
+        if(v.isEnabled()==enabled)return;
+        v.setEnabled(enabled);
+        if(Build.VERSION.SDK_INT>=30)v.setStateDescription(enabled?null:reason);
+        else v.setTooltipText(enabled?null:reason);
     }
     LinearLayout box(boolean horizontal){
         LinearLayout v=new LinearLayout(c);
@@ -212,6 +222,11 @@ final class Design {
         final Drawable note=drawing("note",23),spark=drawing("spark",15);
         final int artWidth;
         Banner(int area){super(c);artWidth=dp(area);setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);}
+        @Override protected void onMeasure(int width,int height){
+            // The illustration follows the measured content. During the first
+            // wrap-content pass AT_MOST can be the entire tablet viewport.
+            setMeasuredDimension(MeasureSpec.getSize(width),resolveSize(0,height));
+        }
         protected void onDraw(Canvas canvas){
             int w=getWidth(),h=getHeight();
             int left=color(0xdff9f4,0x123c40),right=color(0xbdeeea,0x19555b);
