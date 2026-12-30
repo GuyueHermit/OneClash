@@ -12,7 +12,6 @@ internal sealed partial class MainShell
     Action? _nodeProgress;
     DateTime _lastPaint;
     List<Node> _visibleNodes=[];
-    readonly Dictionary<(string Profile,string Node),Transfer> _rates=[];
     const string AllNodes="\u0001";
     static readonly (string,string)[] SortOptions=[("默认排序","默认排序"),("延迟优先","延迟优先"),("名称排序","名称排序")];
     void TestChanged()
@@ -137,7 +136,7 @@ internal sealed partial class MainShell
         if(!canSelect)mark=Icon(n.Group?"rules":"nodes",18,"Muted");
         var title=T(n.Name,14.2,chosen?"Accent":"Ink",true);
         var subtext=NodeType(n)+(n.Group && n.Now.Length>0?"  ·  "+n.Now:"");
-        if(_rates.TryGetValue((profile.Id,n.Name),out var rate))subtext+="  ·  "+Size(rate.BytesPerSecond,true);
+        if(C.Rate(n.Name) is {} rate)subtext+="  ·  "+Size(rate.BytesPerSecond,true);
         var kind=T(subtext,12,"Muted").M(top:8).Tip(subtext);
         var label=VStack(title,kind).At(Horizontal.Stretch);
         void ChooseNode()

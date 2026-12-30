@@ -248,6 +248,8 @@ final class Engine implements AutoCloseable {
                 try(OutputStream stream=c.getOutputStream()){stream.write(payload);}
             }
             int code=c.getResponseCode();
+            if((code==408||code==504)&&(path.contains("/delay?")||path.contains("/healthcheck?")))
+                throw new SocketTimeoutException();
             if(code<200||code>=300)throw new Problem("内核请求失败（"+code+"）");
             if(code==204)return new JSONObject();
             String data=text(read(c.getInputStream(),10*1024*1024));
@@ -327,12 +329,13 @@ final class Engine implements AutoCloseable {
     int delay(String name,String address){
         try{
             Config.Node node=index.nodes.get(name);
-            if(node==null||node.group)return -1;
+            if(node==null||node.group)return 0;
             String route=node.provider==null?"/proxies/"+segment(name)+"/delay":
                 "/providers/proxies/"+segment(node.provider)+"/"+segment(node.raw())+"/healthcheck";
             return get(route+"?timeout=6000&url="+Uri.encode(address),8500).getInt("delay");
         }
-        catch(Exception e){return -1;}
+        catch(SocketTimeoutException e){return -1;}
+        catch(Exception e){return 0;}
     }
     // Authenticated localhost only. A WAN outage or slow provider is not a
     // reason to replace a working VPN descriptor or the selected node.

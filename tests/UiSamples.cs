@@ -88,6 +88,7 @@ internal static partial class Program
             void Set(string key,object value)=>typeof(Client).GetProperty(key)!.SetValue(c,value);
             Set(nameof(Client.Catalog),catalog);
             if(c.Active!=null)c.Counts[c.Active.Id]=count;
+            foreach(var n in catalog.Nodes.Values)if(n.Delay is {} delay)c.Latencies[n.Name]=delay;
             if(online)
             {
                 var now=DateTimeOffset.Now;

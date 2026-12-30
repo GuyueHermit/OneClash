@@ -116,5 +116,20 @@ internal static partial class Program
         Expect(await ongoing=="verified via OneClash","the existing connection on B still delivers its response");
         await client.Disconnect();
         Expect(fake.Read()==initial,"connected measurement test restores the isolated proxy");
+        var scope=client.Samples;
+        var none=new ResponseSamples(null,null,0,0,0,0,0);
+        var row=new BenchmarkRow("A",none,none,null,1048576,1048576,1000,8.388608,1,"ok");
+        Expect(client.RecordDownload(scope,row)&&client.Rate("A")?.Bytes==1048576,"A06 completed rate belongs to captured subject");
+        await client.Edit(profile.Id,p=>p with { Title="Updated" });
+        Expect(client.Rate("A")!=null&&scope.Matches(client,"A"),"A06 harmless metadata refresh retains a result");
+        await client.Edit(profile.Id,p=>p with { Body=p.Body.Replace("port: "+nodeA.Port,"port: "+nodeB.Port) });
+        Expect(client.Rate("A")==null&&client.Delay("A")==null&&!client.RecordDownload(scope,row),
+            "A06 same subscription and node name with a changed endpoint rejects late results");
+        scope=client.Samples;
+        await client.Customize(client.Prefs with {TestUrl=nodeB.Url+"/delay"});
+        Expect(!client.RecordDownload(scope,row),"A06 test endpoint change rejects old results");
+        scope=client.Samples;
+        await client.Import(Single(profile.Body) with {Title="Another"},true);
+        Expect(!client.RecordDownload(scope,row)&&client.Rate("A")==null,"A06 switching to a subscription with the same names rejects old results");
     }
 }

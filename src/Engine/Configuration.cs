@@ -8,6 +8,7 @@ namespace OneClash.Engine;
 internal sealed partial record Catalog(Dictionary<string,Node> Nodes, List<Policy> Rules, List<string> Providers, List<string> RuleSets, int Skipped)
 {
     // Runtime metadata only. Do not change the on-wire service catalog.
+    internal IReadOnlyDictionary<string,string> ProviderRevisions { get; init; }=new Dictionary<string,string>();
     internal AddressPolicy Addresses { get; init; }
     internal string AddressSummary { get; init; }="";
     internal string? GlobalDefault { get; init; }

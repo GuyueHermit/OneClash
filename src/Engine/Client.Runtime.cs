@@ -68,7 +68,7 @@ internal sealed partial class Client
             }
             if(startup&&!_sandbox) WindowsIntegration.SetStartup(settings.Autostart,settings.Silent);
             await Save(State with { Settings=settings });
-            if(settings.TestUrl!=old.TestUrl||old.UnifiedDelay!=settings.UnifiedDelay) Latencies.Clear();
+            if(reload||settings.Timeout!=old.Timeout)ResetMeasurements();
             if(old.Mode!=settings.Mode) Log.Add("策略模式已更改 · "+settings.Mode.ToString().ToLowerInvariant());
         }
         catch
@@ -94,6 +94,7 @@ internal sealed partial class Client
             await Package.Verify(token);
             if(Active!=null) await CoreSession.Validate(Package,Vault,Active,Prefs,token);
             await Save(State with{ Upgrade=installed });
+            ResetMeasurements();
             Log.Add("已切换至 Mihomo "+Package.Version);
         }
         catch { Package.Choose(State.Upgrade); throw; }
@@ -120,7 +121,9 @@ internal sealed partial class Client
         if(!favorites.Remove(node)) favorites.Add(node);
         await Save(State.Put(p with { Stars=favorites }));
     });
-    public int? Delay(string name)=>Latencies.TryGetValue(name,out var delay)?delay:Catalog.Nodes.GetValueOrDefault(name)?.Delay;
+    // Controller health samples may be from a different URL or a selector's
+    // periodic check. The comparison table only shows an explicit measurement.
+    public int? Delay(string name){lock(_samples)return Latencies.TryGetValue(name,out var delay)?delay:null;}
     public Task Choose(string group,string name,CancellationToken ct=default,bool confirmAlias=false)=>Exclusive(async token=>
     {
         if(Active is not {} p || !Catalog.Nodes.TryGetValue(group,out var g) || !g.Accepts(name))
@@ -218,15 +221,18 @@ internal sealed partial class Client
         using var test=CancellationTokenSource.CreateLinkedTokenSource(ct,_close.Token);
         _test=test;
         Tested=TestCount=0;
+        var subject=Samples;
         CoreSession? isolated=null;
         string? temp=null;
         try
         {
             var requested=names.Distinct(StringComparer.Ordinal).ToList();
+            TestCount=requested.Count;
             CoreSession? session=null;
             IEngineSession? owner=null;
             await Exclusive(async token=>
             {
+                if(!subject.Matches(this))throw new OperationCanceledException();
                 if(!Connected) session=(CoreSession)await ReadyForTests(token);
                 else
                 {
@@ -240,6 +246,8 @@ internal sealed partial class Client
             var list=requested.Select(n=>session!.Catalog.Nodes.GetValueOrDefault(n))
                 .OfType<Node>().Where(n=>n.Name is not ("REJECT" or "REJECT-DROP" or "PASS" or "PASS-RULE" or "COMPATIBLE")).ToArray();
             if(list.Length==0) throw new UserError("当前没有可测速的节点。");
+            if(!subject.Matches(this))throw new OperationCanceledException();
+            var scope=Samples;
             var preferences=Prefs;
             TestCount=list.Length;
             var queue=new Queue<Node>(list);
@@ -252,7 +260,13 @@ internal sealed partial class Client
                     lock(sync){if(!queue.TryDequeue(out n))return;}
                     var value=await session!.Test(n,preferences,test.Token);
                     if(test.IsCancellationRequested||owner!=Runtime)return;
-                    lock(sync){ Latencies[n.Name]=value;Tested++; }
+                    lock(_samples)
+                    {
+                        if(test.IsCancellationRequested||owner!=Runtime||_test!=test||!scope.Matches(this))return;
+                        if(scope.Matches(this,n.Name)&&Catalog.Nodes.TryGetValue(n.Name,out var live)&&live.Provider==n.Provider)
+                            Latencies[n.Name]=value;
+                        Tested++;
+                    }
                     TestProgress?.Invoke();
                 }
             }

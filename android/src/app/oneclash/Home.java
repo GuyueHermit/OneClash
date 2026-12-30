@@ -69,8 +69,8 @@ final class Home {
             LinearLayout left=d.stretch(node,d.col(),WRAP);
             d.put(left,d.label(route.choice,large?16:14,d.ink,true),0);
             d.put(left,d.label(route.label,13,d.muted,false),2);
-            Integer latency=app.latency.get(current);
-            if(latency!=null){d.gap(node,6);d.add(node,d.label(latency>0?latency+" ms":"超时",12,latency>0?d.accent:d.bad,true),WRAP,WRAP);}
+            Integer latency=app.delay(current);
+            if(latency!=null){d.gap(node,6);d.add(node,d.label(latency>0?latency+" ms":latency<0?"超时":"失败",12,latency>0?d.accent:d.bad,true),WRAP,WRAP);}
             d.gap(node,5);d.add(node,d.symbol("next",d.sub),16,16);
             d.add(content,d.click(node,()->a.jump(route.group,route.member),route.label+" · "+route.choice),
                 large?Math.min(372,(int)(a.bodyWidth*.48)):Math.min(310,a.bodyWidth-2*horizontal),large?65:58);

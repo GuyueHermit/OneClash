@@ -221,8 +221,8 @@ final class Dialogs {
             public void onTextChanged(CharSequence s,int start,int before,int count){}
             public void afterTextChanged(Editable text){
                 long node=limit(cap,32),pool=limit(batch,128);
-                estimate.setText(node*pool>0?names.size()+" 项  ·  预计最多 "+Math.min(pool,node*names.size())+
-                    " MiB\n中止时未计的在途正文最多 "+Math.min(pool,node*Math.min(names.size(),2))+" MiB":"请填写范围内的整数");
+                estimate.setText(node*pool>0?names.size()+" 项  ·  预计最多 "+Benchmark.estimate(names.size(),node,pool)+
+                    " MiB 正文\n中止时未计的在途正文最多 "+Math.min(pool,node*Math.min(names.size(),2))+" MiB":"请填写范围内的整数");
             }
         };
         cap.addTextChangedListener(watch);batch.addTextChangedListener(watch);watch.afterTextChanged(null);

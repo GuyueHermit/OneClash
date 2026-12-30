@@ -63,7 +63,15 @@ final class ImportChecks {
             e.body.setText(source+"a");e.submit();
             check(e.confirm.isShown()&&app.state.profiles.size()==5,"A02 duplicate requires confirmation");
             e.dispose();app.service.requestStop();
-            waitFor(()->app.service==null,()->log("READY check-import"));return;
+            waitFor(()->app.service==null,()->{
+                try{
+                    app.onControl(()->{
+                        for(Profile sample:new java.util.ArrayList<>(app.state.profiles))app.remove(sample.id);
+                    });
+                    check(app.store.load().profiles.isEmpty(),"A02 sandbox import fixtures removed");
+                    log("READY check-import");
+                }catch(Exception failure){throw new AssertionError(failure);}
+            });return;
         }
         if(i==0){
             a.dialogs.addProfile(0);a.dialogs.editor.body.setText(source+"b");

@@ -45,6 +45,17 @@ internal static partial class Program
         c.Nodes["⟦One⟧ HK"]=new("⟦One⟧ HK","http",[],"",Provider:"One");
         Group("Main","⟦One⟧ HK","⟦One⟧ HK");
         Expect(Read().Affected.All(i=>i.Name!="Main")&&Read().Leaf=="⟦One⟧ HK","A03 original source restores only its own group");
+        var versions=new Dictionary<string,string>{{"One","session-1/1"},{"Two","session-1/3"}};
+        var initial=c with {ProviderRevisions=versions};
+        var refreshed=c with {ProviderRevisions=new Dictionary<string,string>(versions) {["One"]="session-1/2"}};
+        Expect(!SampleScope.SameMember(initial,refreshed,"⟦One⟧ HK")&&
+            !SampleScope.SameMember(initial,refreshed,"Main")&&SampleScope.SameMember(initial,refreshed,"⟦Two⟧ HK")&&
+            SampleScope.SameMember(initial,refreshed,"A")&&!SampleScope.SameMember(initial,c,"⟦Two⟧ HK"),
+            "A06 provider revision invalidates that source and dependent group only, unknown version is never assumed equal");
+        var plan=new BenchmarkPlan(Enumerable.Range(1,12).Select(i=>"N"+i).ToArray(),"https://one.invalid","https://two.invalid",
+            5*BenchmarkPlan.MiB,20*BenchmarkPlan.MiB,3000);
+        Expect(plan.Estimate==20*BenchmarkPlan.MiB&&(plan with {Names=["A","B"]}).Estimate==10*BenchmarkPlan.MiB,
+            "A07 body estimate uses both shared and per-node limits");
         Group("Main","Video","Video");Group("Video","Series","Series");Group("Series","Video","Video");
         Expect(Read().Leaf==null&&Read().Affected.Count==0,"A04 cycle terminates without inventing an exit");
         Group("Main","B","B");

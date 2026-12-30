@@ -31,6 +31,7 @@ final class Config {
     static final class Index {
         final LinkedHashMap<String,Node> nodes=new LinkedHashMap<>();
         final List<String> groups=new ArrayList<>(),rules=new ArrayList<>(),sets=new ArrayList<>(),providers=new ArrayList<>();
+        Map<String,Long> versions=Collections.emptyMap();
         boolean ipv4Exit,ipv4Dns;
         String globalDefault="";
         int count;

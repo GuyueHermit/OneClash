@@ -80,6 +80,7 @@ final class DirectorySnapshot {
     Config.Index index(Config.Index source,boolean guarded)throws Problem{
         if(!items.containsKey("GLOBAL"))throw new Problem("内核尚未返回完整的节点目录");
         Config.Index out=new Config.Index();
+        out.versions=Collections.unmodifiableMap(new HashMap<>(versions));
         out.globalDefault=source.globalDefault;
         out.ipv4Exit=source.ipv4Exit;out.ipv4Dns=source.ipv4Dns;
         out.rules.addAll(source.rules);out.sets.addAll(source.sets);out.providers.addAll(source.providers);

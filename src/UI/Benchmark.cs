@@ -62,11 +62,6 @@ internal sealed partial class MainShell
                         used=step.Used;finished=step.Finished;
                         _busyProgress?.Invoke(step.End?100:Math.Min(99,100d*step.Finished/names.Length));
                     },token);
-                    foreach(var row in report.Rows)
-                    {
-                        _rates.Remove((owner.Id,row.Name));
-                        if(row.Mbps.HasValue)_rates[(owner.Id,row.Name)]=new(row.Bytes,TimeSpan.FromMilliseconds(row.Elapsed));
-                    }
                     BenchmarkResults(report,plan,single);
                     if(_current==Section.Nodes)Page(false);
                 }

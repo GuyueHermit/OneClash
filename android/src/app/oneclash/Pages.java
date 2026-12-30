@@ -41,8 +41,8 @@ final class Pages {
             count.setText(app.testing?"测速 "+app.tested+" / "+app.total+
                 (app.benchmarkProgress.isEmpty()?"":"  ·  "+app.benchmarkProgress):"共 "+filtered.size()+" 项");
             for(Map.Entry<String,TextView> row:delay.entrySet()){
-                Integer value=app.latency.get(row.getKey());TextView v=row.getValue();
-                v.setText(value==null?"测速":value>0?value+" ms":"超时");
+                Integer value=app.delay(row.getKey());TextView v=row.getValue();
+                v.setText(value==null?"未测":value>0?value+" ms":value<0?"超时":"失败");
                 v.setTextColor(value==null?d.sub:value>0?d.accent:d.bad);
             }
         }
@@ -97,7 +97,7 @@ final class Pages {
             LinearLayout advanced=d.row();
             d.stretch(advanced,d.button("综合测速",false,()->prepare(false)),44);
             d.gap(advanced,7);d.stretch(advanced,d.button("单项下载",false,()->prepare(true)),44);
-            Benchmark.Report report=app.results;
+            Benchmark.Report report=app.lastReport();
             if(report!=null&&report.profile.equals(app.state.activeId)){
                 d.gap(advanced,7);d.stretch(advanced,d.button("查看结果",false,()->dialogs.report(report,0)),44);
             }

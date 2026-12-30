@@ -272,7 +272,7 @@ internal static partial class Ui
         return diff.TotalMinutes<1?"刚刚":diff.TotalHours<1?$"{(int)diff.TotalMinutes} 分钟前":diff.TotalDays<1?$"{(int)diff.TotalHours} 小时前":date.ToLocalTime().ToString("MM-dd HH:mm");
     }
     public static string RouteName(Routing m)=>m switch { Routing.Rule=>"规则",Routing.Global=>"全局",_=>"直连" };
-    public static string Ping(int? ms)=>ms switch {null=>"未测速",<=0=>"超时",_=>ms+" ms"};
+    public static string Ping(int? ms)=>ms switch {null=>"未测",<0=>"超时",0=>"失败",_=>ms+" ms"};
     public static string PingColor(int? ms)=>ms switch {null=>"Muted",<=0=>"Bad",<180=>"Good",<450=>"Warn",_=>"Bad"};
     public static string Limit(string s,int n=70)=>s.Length>n?s[..n]+"…":s;
 }

@@ -31,6 +31,7 @@ final class Benchmark {
         return object("Epoch",epoch,"Names",new JSONArray(names),"Address",address,"Target",target,
             "Cap",cap,"Budget",budget,"Timeout",timeout,"DownloadOnly",download);
     }
+    static long estimate(int count,long cap,long budget){return Math.min(count*cap,budget);}
     static String binary(long count){
         return size(count).replace("KB","KiB").replace("MB","MiB").replace("GB","GiB").replace("TB","TiB");
     }

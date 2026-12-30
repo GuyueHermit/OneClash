@@ -258,6 +258,8 @@ internal sealed partial class CoreSession : IEngineSession
                 if((int)response.StatusCode==409)throw new HttpRequestException("策略配置正在更新，请重试。");
                 if((int)response.StatusCode==422)throw new UserError("节点目录过大或同一集合存在同名节点，请精简订阅或区分节点名称。");
             }
+            if(response.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.GatewayTimeout&&
+                (route.Contains("/delay?")||route.Contains("/healthcheck?")))throw new TimeoutException();
             string msg="";
             try { msg=Journal.Clean((await response.Content.ReadFromJsonAsync<JsonElement>(timeout.Token)).Str("message")); }
             catch { }
@@ -317,7 +319,9 @@ internal sealed partial class CoreSession : IEngineSession
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(prefs.Timeout+3000);
         try { return (int)(await Get(url,timeout.Token)).Num("delay"); }
-        catch(Exception e) when(!ct.IsCancellationRequested && (e is UserError or HttpRequestException or OperationCanceledException)) { return 0; }
+        catch(TimeoutException){return -1;}
+        catch(OperationCanceledException) when(!ct.IsCancellationRequested){return -1;}
+        catch(Exception e) when(!ct.IsCancellationRequested && (e is UserError or HttpRequestException)){return 0;}
     }
     static Node ReadNode(JsonElement item,string? provider=null)
     {
@@ -412,6 +416,7 @@ internal sealed partial class CoreSession : IEngineSession
         if(profile.Selection.TryGetValue("GLOBAL",out var previous)&&previous!=target)
             log.Add("原全局节点已失效，已改用当前配置中的可用线路。","warning");
     }
+    readonly string _directoryId=Guid.NewGuid().ToString("N");
     public async Task<Catalog> Nodes(CancellationToken ct)
     {
         int query=Interlocked.Increment(ref _nodeQuery);
@@ -433,7 +438,9 @@ internal sealed partial class CoreSession : IEngineSession
         foreach(var name in prior.Nodes.Keys)
             if(parsed.TryGetValue(name,out var item))ordered.Add(name,item);
         foreach(var kv in parsed)ordered.TryAdd(kv.Key,kv.Value);
-        var result=prior with {Nodes=ordered};
+        var versions=_guard?data.Get("versions").Fields().ToDictionary(item=>item.Name,
+            item=>_directoryId+"/"+data.Num("epoch")+"/"+item.Value.GetRawText(),StringComparer.Ordinal):new Dictionary<string,string>();
+        var result=prior with {Nodes=ordered,ProviderRevisions=versions};
         if(query==Volatile.Read(ref _nodeQuery))
         {
             if(_guard)_versions=data.Get("versions").GetRawText();

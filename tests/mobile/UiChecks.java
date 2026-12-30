@@ -65,5 +65,33 @@ final class UiChecks {
         index.put(new Config.Node("⟦One⟧ HK","http",null,null,false,"One"));main.now="⟦One⟧ HK";
         index.nodes.put("Main",main);
         check(route(index,p,"rule").affected.isEmpty(),"A03 original source recovery clears the warning");
+        measurements(app);
+    }
+    static void measurements(OneClash app)throws Exception{
+        Store.State original=app.state;
+        String name=original.active().index.nodes.values().stream().filter(n->!n.group&&!Config.BUILT_INS.contains(n.name))
+            .findFirst().get().name;
+        List<String> names=Collections.singletonList(name);
+        MeasurementScope scope=new MeasurementScope(app,names);
+        check(app.acceptDelay(scope,name,27),"A06 explicit measurement accepted");
+        Profile p=new Profile(original.active());p.title="Updated";
+        Store.State metadata=new Store.State(original);metadata.put(p,true);
+        app.adopt(metadata);
+        check(app.delay(name)==27&&scope.matches(app,name),"A06 harmless title change preserves measurement");
+        Profile changed=new Profile(p);changed.body=p.body.replace("18083","18084");
+        Store.State revision=new Store.State(metadata);revision.put(changed,true);
+        app.adopt(revision);
+        check(app.delay(name)==null&&!app.acceptDelay(scope,name,34),"A06 same name at a different address rejects late completion");
+        scope=new MeasurementScope(app,names);
+        Store.State newTest=new Store.State(revision);newTest.test="https://latency.invalid";
+        app.adopt(newTest);
+        check(!app.acceptDelay(scope,name,-1),"A06 test endpoint change rejects old sample");
+        scope=new MeasurementScope(app,names);
+        Store.State another=new Store.State(newTest);Profile other=new Profile();other.index=p.index;other.body=p.body;another.put(other,true);
+        app.adopt(another);
+        check(!app.acceptDelay(scope,name,0)&&app.delay(name)==null,"A06 subscription switch rejects old sample");
+        check(Benchmark.estimate(12,5*Benchmark.MIB,20*Benchmark.MIB)==20*Benchmark.MIB&&
+            Benchmark.estimate(2,5*Benchmark.MIB,20*Benchmark.MIB)==10*Benchmark.MIB,"A07 shared and per-node body limits");
+        app.adopt(original);
     }
 }

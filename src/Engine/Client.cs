@@ -9,7 +9,6 @@ internal sealed partial class Client : IAsyncDisposable
     public Preferences Prefs=>State.Settings;
     public Profile? Active=>State.Active;
     public CorePackage Package {get;}
-    public Catalog Catalog {get;private set;}=Catalog.Empty;
     public IEngineSession? Runtime {get;private set;}
     public bool Connected=>Runtime is {Probe:false,Alive:true};
     public bool Connecting {get;private set;}
@@ -505,8 +504,9 @@ internal sealed partial class Client : IAsyncDisposable
         {
             Catalog=parsed!;
             CheckMissingChoice();
-            if(prior?.Body!=p.Body||before?.Id!=p.Id)Latencies.Clear();
+            ResetMeasurements();
         }
+        else if(current&&replaced)ResetMeasurements();
         if(parsed is {Skipped:>0}) Alert?.Invoke($"有 {parsed.Skipped} 个不支持的分享链接已跳过。",true);
         Log.Add(prior==null?"配置已导入并通过校验。":activate?"已切换配置。":"配置已保存。");
     }
@@ -544,7 +544,7 @@ internal sealed partial class Client : IAsyncDisposable
             if(Runtime!=null)await StopInternal();
             var replacement=next.Active is {} p ? await Task.Run(()=>Configuration.Build(p,Prefs).Catalog,ct) : Catalog.Empty;
             await Save(next,true);
-            Catalog=replacement;Latencies.Clear();
+            Catalog=replacement;ResetMeasurements();
         }
         else await Save(next,true);
         _storageRetry.TryRemove(id,out _);

@@ -51,20 +51,37 @@ internal sealed partial class Client
         var targets=plan.Names.Select(n=>Catalog.Nodes.GetValueOrDefault(n)).ToList();
         if(targets.Any(n=>n==null||n.BuiltIn||n.Group))throw new UserError("测速节点已变化，请重新选择。");
         var prefs=Prefs;
+        var scope=Samples;
+        var rows=new List<BenchmarkRow>();
+        long used=0;int skipped=0;
         using var test=CancellationTokenSource.CreateLinkedTokenSource(ct,_close.Token);
         _test=test;
         Tested=0;TestCount=plan.Names.Length;
+        BeginDownload(plan);
         try
         {
             Changed?.Invoke();
-            return await DownloadTest.Execute(Package,prefs,profile,plan,step=>
+            var result=await DownloadTest.Execute(Package,prefs,profile,plan,step=>
             {
                 test.Token.ThrowIfCancellationRequested();
-                if(Active?.Id!=profile.Id||Active.Body!=profile.Body)throw new OperationCanceledException();
+                if(_test!=test||!scope.Matches(this))throw new OperationCanceledException();
+                if(step.Item is {} row)
+                {
+                    if(!RecordDownload(scope,row))throw new OperationCanceledException();
+                    rows.Add(row);
+                }
+                used=step.Used;skipped=step.Skipped;
                 Tested=step.Finished;
                 progress?.Invoke(step);
                 TestProgress?.Invoke();
             },test.Token);
+            if(!CompleteDownload(scope,plan,result,false))throw new OperationCanceledException();
+            return result;
+        }
+        catch(OperationCanceledException)
+        {
+            CompleteDownload(scope,plan,new(rows.ToArray(),used,skipped),true);
+            throw;
         }
         finally
         {
