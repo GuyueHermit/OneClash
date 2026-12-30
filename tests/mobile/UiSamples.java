@@ -119,6 +119,20 @@ public final class UiSamples extends Activity {
             a.go(1);a.openGroup("GLOBAL",false);a.openGroup(app.index().primary(),true);
             a.pages.nodes.search.setText("东京");a.pages.nodes.measurements();
         }
+        if(scene.equals("check-report")){
+            app.record("canary.example demo.exe https://secret.invalid/token");
+            a.dialogs.logs();EditText query=dialog(a).findViewWithTag("logs.search");query.setText("canary");
+            UiChecks.check(all(dialog(a),TextView.class).stream().anyMatch(t->t.getText().toString().contains("canary.example")),
+                "local logs remain searchable and separate");
+            tap(dialog(a),"运行诊断");tap(dialog(a),"展开详情");tap(dialog(a),"复制诊断摘要");
+            TextView summary=dialog(a).findViewWithTag("diagnostics.summary");
+            String copy=summary.getText().toString();
+            UiChecks.check(copy.contains("Mihomo")&&!copy.contains(app.state.active().title)&&!copy.contains("source.invalid")&&
+                !copy.contains("demo.exe")&&!copy.contains("canary")&&!copy.contains("secret")&&!copy.contains("127.0.0.1"),
+                "A11 summary preview excludes host, process, source, log, token and profile");
+            tap(dialog(a),"返回诊断");tap(dialog(a),"收起详情");
+        }
+        if(scene.equals("diagnose-empty")){app.state=new Store.State();a.dialogs.diagnostics();}
         if(scene.equals("check-flows")){
             try{checkFlows(a);}catch(Exception ex){throw new AssertionError(ex);}
         }

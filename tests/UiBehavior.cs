@@ -415,7 +415,7 @@ internal static partial class Program
         TextBox FlowSearch()=>Children<TextBox>(visual).Single(t=>AutomationProperties.GetAutomationId(t)=="flows.search");
         FlowSearch().Text="test-flow";Layout();
         var identity=ById("flows.detail."+originalFlow.Id);
-        await client.Poll(true);Layout();
+        await client.Poll(true);s.ReadTick();Layout();
         Expect(ReferenceEquals(identity,ById("flows.detail."+originalFlow.Id))&&ById("flows.clear").IsEnabled,
             "filtered flow rows keep the same target and button through refresh");
         Activate("flows.closeAll");Layout();
@@ -436,7 +436,21 @@ internal static partial class Program
         Expect(client.Connected,"single request closes without interrupting the proxy");
         server.Hold.TrySetResult(true);
         try{using var rsp=await pending;}catch(HttpRequestException){}
+        for(int i=0;i<80;i++)client.Log.Add($"timeline-{i:0000}");
         s.Go(Section.Logs);Layout();Expect(Has("暂停"),"log panel exposes pause and filter");
+        var logs=Children<ScrollViewer>(visual).Single(v=>AutomationProperties.GetAutomationId(v)=="logs.list");
+        logs.ScrollToVerticalOffset(160);Layout();Layout();s.ReadTick();Layout();
+        var held=logs.VerticalOffset;
+        Expect(held>0&&Has("继续"),"moving away from the newest log pauses follow");
+        client.Log.Add("arrived later");client.Log.Add("another message");s.ReadTick();Layout();
+        Expect(!Has("arrived later")&&Texts().Any(t=>t.Text.Contains("2 条新日志"))&&logs.VerticalOffset==held,
+            "new entries update only a count while reading a fixed log snapshot");
+        Activate("logs.export");Layout();
+        Expect(Has("选择位置")&&Texts().Any(t=>t.Text.Contains("域名")),"log export explains residual sensitive fields before choosing a file");
+        Press("取消");Activate("logs.clear");Layout();Press("取消");Layout();
+        Expect(Has("继续")&&client.Log.Read().Length>=82,"cancelling clear keeps paused data intact");
+        Activate("logs.pause");Layout();Layout();s.ReadTick();Layout();
+        Expect(Has("arrived later")&&Has("暂停")&&logs.VerticalOffset==0,"resume jumps to latest and removes the new count");
         Press("暂停");Layout();Expect(Has("继续"),"pause holds journal snapshot");Press("继续");
         s.Go(Section.Home);
         for(int i=0;i<9;i++)
@@ -543,9 +557,17 @@ internal static partial class Program
         Press("取消");
         s.Go(Section.Settings);Press("内核与关于");Layout();
         Expect(Has("检查软件更新")&&Has("检查内核更新"),"client and engine release checks have separate buttons");
-        Press("运行检查");await Until(()=>Has("复制摘要"));Layout();
+        client.Log.Add("diagnostic-canary.example process-secret.exe");
+        Press("运行检查");await Until(()=>Has("复制诊断摘要"));Layout();
+        Activate("diagnostics.expand");Layout();
         Expect(Has("全局快捷键")&&Has("Mihomo")&&Has("混合端口"),"diagnostics show state and a shareable local summary");
-        Capture("36-diagnostics");Press("取消");Layout();
+        Capture("36-diagnostics");Press("复制诊断摘要");Layout();
+        string preview=Texts().Last(t=>t.Text.Contains("Mihomo")&&t.Text.Contains("混合端口")).Text;
+        Expect(Has("确认复制")&&!preview.Contains(client.Active!.Title)&&!preview.Contains("diagnostic-canary")&&
+            !preview.Contains("process-secret.exe")&&!preview.Contains("127.0.0.1")&&!preview.Contains("test-flow.invalid"),
+            "A11 only the allow-listed report is previewed for copy, without profile, host, process or log text");
+        Press("返回诊断");Layout();Expect(Has("收起详情"),"copy preview returns to expanded diagnostics");
+        Press("取消");Layout();
         Press("查看许可");Layout();
         Expect(Children<TextBox>(visual).Any(x=>x.Text.Contains("GNU GENERAL PUBLIC LICENSE")),"embedded GPL text is accessible in settings");
         Press("gVisor 许可");Layout();

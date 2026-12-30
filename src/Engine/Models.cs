@@ -197,7 +197,11 @@ internal sealed class Journal
     private readonly object _sync = new();
     private int _version;
     public int Version => Volatile.Read(ref _version);
-    public JournalEntry[] Read() { lock(_sync) return _lines.ToArray(); }
+    public JournalEntry[] Read()=>Read(out _);
+    public JournalEntry[] Read(out int version)
+    {
+        lock(_sync){version=_version;return _lines.ToArray();}
+    }
     public JournalEntry[] Drain() {lock(_sync){var entries=_lines.TakeLast(150).ToArray();_lines.Clear();return entries;}}
     public void Clear() { lock(_sync) { _lines.Clear(); _version++; } }
     public void Add(string message, string level = "info")

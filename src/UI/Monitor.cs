@@ -6,63 +6,115 @@ namespace OneClash.UI;
 internal sealed partial class MainShell
 {
     string _logFilter="",_logLevel="所有级别";
-    int _logPage;
+    int _logPage,_heldVersion;
     JournalEntry[]? _paused;
+    readonly ReadingPosition _logPlace=new();
     FrameworkElement LogsView()
     {
-        var search=EditBox(_logFilter,false,37);
+        var search=Identify(EditBox(_logFilter,false,37),"logs.search");
         var rows=VStack();
-        var list=Scroll(rows);
-        var info=T("",12.4,"Muted");
+        var list=Identify(Scroll(rows),"logs.list");
+        var anchors=new Dictionary<string,FrameworkElement>();
+        var info=T("",13,"Sub");
         var pager=new Border();
+        var transport=new Border();
         const int pageSize=70;
         int version=-1;
-        JournalEntry[] filtered=[];
+        JournalEntry[] displayed=[],filtered=[];
         string Level(string v)=>v switch {"error"=>"错误","warning"=>"警告","debug"=>"调试",_=>"信息"};
         string Tone(string v)=>v switch {"error"=>"Bad","warning"=>"Warn","debug"=>"Purple",_=>"Accent"};
         string FormatLine(JournalEntry line)=>$"{line.Time:yyyy-MM-dd HH:mm:ss} [{line.Level}] {line.Message}";
+        void Status()
+        {
+            int pending=unchecked(C.Log.Version-_heldVersion);
+            info.Text=(_paused==null?"最新在前  ·  ":"已暂停  ·  "+Math.Max(0,pending)+" 条新日志  ·  ")+
+                $"显示 {filtered.Length} / {displayed.Length} 条  ·  保留最近 800 条";
+        }
+        void Switch()
+        {
+            bool on=_paused==null;
+            bool focus=transport.IsKeyboardFocusWithin;
+            var action=Identify(Btn(on?"暂停":"继续",on?Hold:Resume,on?"pause":"play"),"logs.pause");
+            transport.Child=action;
+            if(focus&&action.IsVisible)action.Focus();
+        }
+        void Hold()
+        {
+            if(_paused!=null)return;
+            _paused=displayed;_heldVersion=version;Switch();Status();
+        }
+        void Resume()
+        {
+            _paused=null;_logPage=0;_logPlace.Top();list.ScrollToTop();
+            Switch();Draw();
+        }
         void Draw()
         {
-            if(version==C.Log.Version)return;
-            version=C.Log.Version;
-            filtered=(_paused??C.Log.Read()).Where(x=>(_logLevel=="所有级别"||_logLevel==x.Level)&&
-                x.Message.Contains(_logFilter.Trim(),StringComparison.OrdinalIgnoreCase)).ToArray();
+            if(_paused!=null){displayed=_paused;version=_heldVersion;}
+            else displayed=C.Log.Read(out version);
+            string query=_logFilter.Trim();
+            filtered=displayed.Where(x=>(_logLevel=="所有级别"||_logLevel==x.Level)&&
+                x.Message.Contains(query,StringComparison.OrdinalIgnoreCase)).ToArray();
             int pageCount=Math.Max(1,(filtered.Length+pageSize-1)/pageSize);
             _logPage=Math.Clamp(_logPage,0,pageCount-1);
-            info.Text=$"{(_paused!=null?"已暂停显示  ·  ":"")}共 {filtered.Length} 条日志  ·  保留最近 800 条，点击行可查看详情";
+            Status();
             pager.Child=pageCount>1?Pager(_logPage,pageCount,next=>
             {
-                _logPage=next;
-                version=-1;Draw();list.ScrollToTop();
+                Hold();_logPage=next;_logPlace.Top();Draw();list.ScrollToTop();
             }):null;
-            rows.Children.Clear();
+            rows.Children.Clear();anchors.Clear();
+            int n=filtered.Length-_logPage*pageSize;
             foreach(var record in filtered.Reverse().Skip(_logPage*pageSize).Take(pageSize))
             {
-                var time=T(record.Time.ToString("HH:mm:ss"),12.5,"Muted");time.FontFamily=Mono;
-                var row=Columns("78 60 *",time,T(Level(record.Level),12.4,Tone(record.Level),true),
-                    T(record.Message,13,"Sub"));
-                var btn=Click(row,()=>Modal("日志详情",P(FormatLine(record),13.5,"Ink"),
-                    ()=>{Copy(FormatLine(record));Dismiss();},"复制",620),height:37,padding:Pad(10),tip:Limit(record.Message,180));
-                rows.Children.Add(btn);rows.Children.Add(Line().M(9,0,9));
+                string when=record.Time.ToString("HH:mm:ss"),level=Level(record.Level);
+                var time=T(when,12.5,"Sub");time.FontFamily=Mono;
+                var row=Columns("78 60 *",time,T(level,12.5,Tone(record.Level),true),T(record.Message,13,"Sub"));
+                string id="logs.item."+version+"."+n--;
+                var btn=Identify(Click(row,()=>
+                {
+                    Hold();
+                    Modal("日志详情",P(FormatLine(record),13.5,"Ink"),
+                        ()=>{Copy(FormatLine(record));Dismiss();},"复制此条",620,
+                        subtitle:"内容可能包含域名、进程或地址。需要分享故障信息时，请优先使用诊断摘要。");
+                },height:37,padding:Pad(10),tip:Limit(record.Message,180)),id,when+" "+level+" "+Limit(record.Message,100));
+                rows.Children.Add(btn);rows.Children.Add(Line().M(9,0,9));anchors[id]=btn;
             }
-            if(filtered.Length==0)rows.Children.Add(T("没有匹配的日志",13.5,"Muted").At(Horizontal.Center).M(top:48));
+            if(filtered.Length==0)
+            {
+                bool empty=displayed.Length==0;
+                var caption=empty?(_paused==null?"还没有记录，操作后这里会显示运行日志。":"暂停时没有记录，点击继续查看新日志。"):
+                    "没有匹配的日志，请清空筛选或调整级别。";
+                rows.Children.Add(VStack(P(caption,13.5,"Sub").At(Horizontal.Center),
+                    empty?null:Btn("清空筛选",()=>{_logLevel="所有级别";_logFilter="";_logPage=0;_logPlace.Top();Page(false);},
+                        style:"link").At(Horizontal.Center).M(top:8)).M(top:48));
+            }
         }
+        void Filter(){_logPage=0;_logPlace.Top();list.ScrollToTop();Draw();}
         var options=new[]{("所有级别","所有级别"),("错误","error"),("警告","warning"),("信息","info"),("调试","debug")};
-        var picker=Choice(options,_logLevel,n=>{_logLevel=n;_logPage=0;version=-1;Draw();},114,true);
-        var pause=Btn(_paused==null?"暂停":"继续",()=>{_paused=_paused==null?C.Log.Read():null;Page(false);},_paused==null?"pause":"play");
-        var clear=IBtn("trash","清空日志",()=>{C.Log.Clear();_paused=null;Page(false);});
-        var export=IBtn("download","导出筛选结果",()=>
+        var picker=Choice(options,_logLevel,n=>{_logLevel=n;Filter();},114,true);
+        var clear=Identify(IBtn("trash","清空日志",()=>Ask("清空日志？","将清除本次运行保留的全部日志，包括筛选以外的记录。","确认清空",
+            ()=>{C.Log.Clear();Resume();},true)),"logs.clear");
+        var export=Identify(IBtn("download","导出筛选结果",()=>
         {
             if(filtered.Length==0){Notify("没有可导出的日志");return;}
-            Ask("导出日志","已遮盖常见凭据。日志仍可能包含域名、IP 和应用信息，分享前请检查。","选择位置",()=>
+            var snapshot=filtered;
+            Ask("导出日志",$"将导出 {snapshot.Length} 条记录。已遮盖常见凭据，仍可能包含域名、IP 和应用信息，分享前请检查。","选择位置",()=>
             {
                 var file=new SaveFileDialog{Filter="日志文本|*.log",FileName="OneClash-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+".log"};
-                if(file.ShowDialog(this)==true) Run(ct=>File.WriteAllLinesAsync(file.FileName,filtered.Select(FormatLine),ct),"正在导出","日志已导出");
+                if(file.ShowDialog(this)==true)Run(ct=>File.WriteAllLinesAsync(file.FileName,snapshot.Select(FormatLine),ct),"正在导出","日志已导出");
             });
-        });
-        var top=Columns("* auto auto auto auto",InputWithHint(search,"搜索日志",true),picker.M(left:10),pause.M(left:10),export.M(left:6),clear.M(left:2));
-        search.TextChanged+=(_,_)=>{_logFilter=search.Text;_logPage=0;version=-1;Draw();};
-        _tick=()=>{if(_paused==null)Draw();};Draw();
+        }),"logs.export");
+        var top=Columns("* auto auto auto auto auto",InputWithHint(search,"搜索日志",true),picker.M(left:10),transport.M(left:10),
+            Identify(IBtn("diagnostics","运行诊断",Diagnostics),"logs.diagnostics").M(left:8),export.M(left:4),clear.M(left:4));
+        search.TextChanged+=(_,_)=>{_logFilter=search.Text;Filter();};
+        list.ScrollChanged+=(_,args)=>{if(args.OriginalSource==list&&args.VerticalOffset>1&&args.VerticalChange!=0)Hold();};
+        _tick=()=>
+        {
+            if(_paused!=null){Status();return;}
+            if(list.VerticalOffset>1||rows.IsKeyboardFocusWithin||_logPage!=0){Hold();return;}
+            if(version!=C.Log.Version&&!HoldingInput&&_dialog.Visibility!=Visibility.Visible)Draw();
+        };
+        KeepPlace(_logPlace,list,anchors,search);Switch();Draw();
         return Rows("auto auto *",top,Columns("* auto",info.M(2,14,0,14),pager),Card(list,new Thickness(12,11,10,11)));
     }
 }

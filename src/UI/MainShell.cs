@@ -171,7 +171,7 @@ internal sealed partial class MainShell : Window
         _=C.Maintenance();
     }
 
-    void ReadTick()
+    internal void ReadTick()
     {
         if(_preview||IsVisible&&WindowState!=WindowState.Minimized)_tick?.Invoke();
     }

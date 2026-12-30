@@ -296,36 +296,6 @@ internal sealed partial class MainShell
         if(!C.Connected){Notify("请先连接再操作");return;}
         Run(t=>call(C.Runtime!,t),"正在"+task,task+"完成");
     }
-    void Diagnostics()
-    {
-        if(_dialog.Visibility==Visibility.Visible){Notify("请先完成当前编辑，再运行诊断");return;}
-        Run(async token=>
-        {
-            bool? keys=_shortcutWarning!=null?false:ShortcutMap.Specs.Any(spec=>
-                ShortcutMap.Lookup(C.State.Shortcuts,spec.Action) is {Global:true,Key:not Key.None})?_globalKeys!=null:null;
-            var result=await LocalReport.Inspect(C,keys,token);
-            var data=VStack();
-            foreach(var row in result.Items)
-            {
-                var mark=row.Passed switch
-                {
-                    true=>Tile("check","Good","Mint",25,15),
-                    false=>Tile("info","Warn","Peach",25,15),
-                    null=>Tile("info","Muted","Well",25,15)
-                };
-                data.Children.Add(Columns("auto 116 *",mark.M(right:11),T(row.Test,13,"Ink",true),
-                    P(row.Detail,12.8,"Sub")).M(0,5,0,5));
-            }
-            var host=TunService.InspectHost();
-            bool repair=C.Runtime is not TunSession&&TunService.Installed&&!TunService.Conflict&&
-                (C.LastTunnelIssue!=null||C.Prefs.Transport==Transport.Tun&&(!host.Supported||host.Disabled));
-            Modal("运行诊断",data,()=>Copy(result.Text,"已复制诊断摘要"),"复制摘要",525,
-                subtitle:"仅检查本机。摘要不含地址、节点名称、订阅链接和日志。",
-                leftFooter:result.PortConflict?Btn("调整端口",()=>{Dismiss();PortDialog();},"settings","soft"):
-                    host.UpdateAvailable?Btn("更新服务",()=>{Dismiss();UpdateServiceDialog();},"shield","soft"):
-                    repair?Btn("修复服务",()=>{Dismiss();ServiceDialog(false);},"shield","soft"):null);
-        },"正在检查本机状态");
-    }
     void CheckUpdates()
     {
         Run(async token=>

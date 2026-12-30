@@ -4,7 +4,8 @@ namespace OneClash.Engine;
 
 // Build the shareable report from fixed messages, booleans and numbers only.
 // Never include exception text, logs, links, interface names, paths or labels.
-internal sealed record ReportItem(string Test,bool? Passed,string Detail);
+internal enum CheckTopic { Other, Network, Port, Proxy, Tunnel, Shortcuts, Core, Profile, Control }
+internal sealed record ReportItem(string Test,bool? Passed,string Detail,CheckTopic Topic);
 internal sealed record LocalReport(List<ReportItem> Items,bool PortConflict)
 {
     public string Text=>string.Join(Environment.NewLine,Items.Select(row=>
@@ -13,7 +14,7 @@ internal sealed record LocalReport(List<ReportItem> Items,bool PortConflict)
     internal static async Task<LocalReport> Inspect(Client client,bool? keysOk,CancellationToken ct)
     {
         var rows=new List<ReportItem>();
-        void Item(string test,bool? status,string detail)=>rows.Add(new(test,status,detail));
+        void Item(string test,bool? status,string detail,CheckTopic topic=CheckTopic.Other)=>rows.Add(new(test,status,detail,topic));
         var session=client.Connected?client.Runtime:null;
         var settings=client.Prefs;
         var profile=client.Active;
@@ -24,11 +25,11 @@ internal sealed record LocalReport(List<ReportItem> Items,bool PortConflict)
         try
         {
             bool link=NetworkInterface.GetIsNetworkAvailable();
-            Item("网络接口",link,link?"存在可用网络接口":"未发现可用网络，请先检查 Wi-Fi 或网线");
+            Item("网络接口",link,link?"存在可用网络接口":"未发现可用网络，请先检查 Wi-Fi 或网线",CheckTopic.Network);
         }
-        catch(NetworkInformationException){ Item("网络接口",null,"无法读取网络状态"); }
+        catch(NetworkInformationException){ Item("网络接口",null,"无法读取网络状态",CheckTopic.Network); }
         bool free=session!=null?WindowsIntegration.OwnsPort(settings.Port,session.ProcessId):WindowsIntegration.PortAvailable(settings.Port,settings.AllowLan);
-        Item("混合端口",free,free?(session!=null?"监听正常":"端口可用"):"端口被占用或无法监听");
+        Item("混合端口",free,free?(session!=null?"监听正常":"端口可用"):"端口被占用或无法监听",CheckTopic.Port);
         if(settings.Transport==Transport.SystemProxy)
         {
             try
@@ -36,11 +37,11 @@ internal sealed record LocalReport(List<ReportItem> Items,bool PortConflict)
                 if(session!=null)
                 {
                     bool owned=client.Proxy.OwnsCurrent();
-                    Item("系统代理",owned,owned?"当前由 OneClash 管理":"设置已更改，建议检查其他代理软件");
+                    Item("系统代理",owned,owned?"当前由 OneClash 管理":"设置已更改，建议检查其他代理软件",CheckTopic.Proxy);
                 }
-                else Item("系统代理",null,client.Proxy.HasExternalProxy?"已有其他代理设置":"未启用");
+                else Item("系统代理",null,client.Proxy.HasExternalProxy?"已有其他代理设置":"未启用",CheckTopic.Proxy);
             }
-            catch(Exception e) when(e is not OutOfMemoryException){Item("系统代理",false,"无法读取 Windows 代理状态");}
+            catch(Exception e) when(e is not OutOfMemoryException){Item("系统代理",false,"无法读取 Windows 代理状态",CheckTopic.Proxy);}
         }
         bool installed=TunService.Installed,admin=WindowsIntegration.IsAdministrator;
         var host=TunService.InspectHost();
@@ -49,7 +50,7 @@ internal sealed record LocalReport(List<ReportItem> Items,bool PortConflict)
             TunService.Conflict?"同名服务归属不符或无法读取":
             admin?"未安装服务，当前具备管理员权限":"尚未安装按需服务";
         Item("虚拟网卡服务",settings.Transport==Transport.Tun?
-            (installed?host.Supported&&!host.Disabled:admin):null,state);
+            (installed?host.Supported&&!host.Disabled:admin):null,state,CheckTopic.Tunnel);
         if(settings.Transport==Transport.Tun||client.LastTunnelIssue!=null)
         {
             var link=TunHealth.Inspect();
@@ -60,35 +61,35 @@ internal sealed record LocalReport(List<ReportItem> Items,bool PortConflict)
                 TunLink.Absent=>usingTun?"未检测到对应网卡":"未启用",
                 TunLink.Pending=>"网卡尚未就绪",
                 _=>"无法读取网卡状态"
-            });
-            if(client.LastTunnelIssue is {} error)Item("上次网卡启动",false,error);
+            },CheckTopic.Tunnel);
+            if(client.LastTunnelIssue is {} error)Item("上次网卡启动",false,TunHealth.Summary(error)??"上次网卡未能启动",CheckTopic.Tunnel);
         }
-        Item("全局快捷键",keysOk,keysOk switch {true=>"已注册",false=>"存在冲突或注册失败，请在设置中调整",null=>"未启用"});
-        try {await client.Package.Verify(ct);Item("Mihomo",true,"桌面 "+(client.State.Upgrade==null?ProductInfo.CoreBuild:core)+"  ·  SHA-256 一致");}
+        Item("全局快捷键",keysOk,keysOk switch {true=>"已注册",false=>"存在冲突或注册失败，请在设置中调整",null=>"未启用"},CheckTopic.Shortcuts);
+        try {await client.Package.Verify(ct);Item("Mihomo",true,"桌面 "+(client.State.Upgrade==null?ProductInfo.CoreBuild:core)+"  ·  SHA-256 一致",CheckTopic.Core);}
         catch(Exception e) when(!ct.IsCancellationRequested&&e is not OutOfMemoryException)
-        {Item("Mihomo",false,"无法校验内核，建议修复安装");}
-        if(profile==null)Item("当前配置",false,"尚未导入配置");
+        {Item("Mihomo",false,"无法校验内核，建议修复安装",CheckTopic.Core);}
+        if(profile==null)Item("当前配置",false,"尚未导入配置",CheckTopic.Profile);
         else
         {
             var q=profile.Quota;
             string? issue=q.Expired?"订阅已过期":q.Total>0&&q.Used>=q.Total?"订阅流量已用完":
                 profile.Error.Length>0?"上次更新失败，正在沿用原配置":null;
-            Item("当前配置",issue==null,issue??(profile.Remote?"远程订阅":"本地配置"));
+            Item("当前配置",issue==null,issue??(profile.Remote?"远程订阅":"本地配置"),CheckTopic.Profile);
             try
             {
                 var validated=await CoreSession.Validate(client.Package,client.Vault,profile,settings,ct);
-                Item("配置检查",true,"Mihomo 校验通过");
+                Item("配置检查",true,"Mihomo 校验通过",CheckTopic.Profile);
                 Item("网络协议",null,validated.AddressSummary);
             }
             catch(Exception e) when(!ct.IsCancellationRequested&&e is not OutOfMemoryException)
-            { Item("配置检查",false,"未能通过校验，请检查订阅与自定义规则"); }
+            { Item("配置检查",false,"未能通过校验，请检查订阅与自定义规则",CheckTopic.Profile); }
         }
         if(session!=null)
         {
             Item("网络切换",null,$"本次连接尝试重载 {client.LinkReloads} 次"+(client.SkippedLinkReload?" · 已跳过相同配置":""));
-            try {await session.Stats(false,ct);Item("本地控制器",true,"认证正常");}
+            try {await session.Stats(false,ct);Item("本地控制器",true,"认证正常",CheckTopic.Control);}
             catch(Exception e) when(!ct.IsCancellationRequested&&e is not OutOfMemoryException)
-            {Item("本地控制器",false,"未能读取状态，请检查内核运行情况");}
+            {Item("本地控制器",false,"未能读取状态，请检查内核运行情况",CheckTopic.Control);}
         }
         ct.ThrowIfCancellationRequested();
         if(client.Active!=profile||client.Prefs!=settings||session!=(client.Connected?client.Runtime:null))

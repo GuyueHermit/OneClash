@@ -330,32 +330,8 @@ final class Dialogs {
         dialog("断线排查",v,null,null);
         reopen=Dialogs::background;
     }
-    void diagnostics(){
-        String info=LocalReport.inspect(app);
-        Design d=a.ui;
-        LinearLayout content=d.col();
-        d.put(content,d.body("摘要不含订阅地址、节点和日志。",d.sub),0);
-        LinearLayout rows=d.round(d.col(),d.well,13,0);
-        d.pad(rows,12,6,12,9);
-        for(String entry:info.split("\n")){
-            String[] pair=entry.split("    ",2);
-            LinearLayout row=d.row();
-            d.add(row,d.label(pair[0],12.5f,d.sub,true),77,WRAP);
-            d.stretch(row,d.body(pair.length==2?pair[1]:"",d.ink),WRAP);
-            d.put(rows,row,5);
-        }
-        d.put(content,rows,12);
-        d.put(content,d.action("断线排查","查看系统 VPN 和后台限制",null,this::background,"info"),10);
-        dialog("运行诊断",content,"复制摘要",()->{
-            try{
-                a.getSystemService(android.content.ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("OneClash",info));
-                a.notice("已复制诊断摘要");
-            }catch(RuntimeException e){a.notice("无法使用剪贴板");}
-        });
-    }
-    void logs(){
-        List<String> items=new ArrayList<>(app.log);Collections.reverse(items);text("运行日志",items.isEmpty()?"暂无记录":TextUtils.join("\n\n",items));
-    }
+    void diagnostics(){ReportPanel.show(this,new LocalReport(app),false);}
+    void logs(){ReportPanel.logs(this);}
     void flows(){FlowPanel.open(this,new FlowPanel.Visit(app));}
     void licenses(){
         List<String> titles=Arrays.asList("Mihomo · GPL-3.0","gVisor 许可","SnakeYAML · Apache-2.0","GEO 数据来源与许可");
