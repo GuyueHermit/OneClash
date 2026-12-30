@@ -43,8 +43,8 @@ internal sealed partial class MainShell
         }
         var words=VStack(status,scope.M(top:4),elapsed.M(top:3)).At(Horizontal.Stretch);
         var heading=Columns("auto *",power.M(right:18),words);
-        var picked=T("",16,"Ink",true);
-        var detail=T("",13,"Sub");
+        var picked=LineName("",16,"Ink",true);
+        var detail=LineName("",13,"Sub");
         var delay=T("",14,"Accent",true);
         var nodeRow=Columns("auto * auto auto",Tile("nodes",size:36,iconSize:21).M(right:12),
             VStack(detail,picked.M(top:3)).At(Horizontal.Stretch),delay.M(left:8),Icon("chevron",17,"Sub").M(left:10));
@@ -76,7 +76,7 @@ internal sealed partial class MainShell
         var controls=HomeControls();
         var lower=Columns("1.5* 16 *",graph,null,controls);
         lower.RowDefinitions.Add(new());lower.RowDefinitions.Add(new());
-        var title=T(C.Active?.Title??"支持拖入 YAML 配置",14,"Ink",true);
+        var title=LineName(C.Active?.Title??"支持拖入 YAML 配置",14,"Ink",true);
         var count=T("",13,"Sub");
         var profile=Identify(Click(Columns("auto auto * auto auto",Sticker("bow",22).M(right:10),
             T(C.Active==null?"尚未添加订阅":C.Active.Remote?"当前订阅":"当前配置",13,"Sub").M(right:12),
@@ -137,8 +137,8 @@ internal sealed partial class MainShell
             if(configured)
             {
                 var route=Route();
-                picked.Text=route.Choice;
-                detail.Text=route.Label;
+                SetLineName(picked,route.Choice);
+                SetLineName(detail,route.Label);
                 choose.Tip(route.Label+" · "+route.Choice+" · 查看节点");
                 issue.Text=route.Warning(online);
                 warning.Visibility=route.Affected.Count>0?Visibility.Visible:Visibility.Collapsed;

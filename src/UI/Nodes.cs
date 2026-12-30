@@ -327,9 +327,9 @@ internal sealed partial class MainShell
         var mark=chosen?Tile("check","OnSolid","Solid",19,13):canSelect?new Border {
             Width=18,Height=18,CornerRadius=new(10),BorderBrush=B("Switch"),BorderThickness=new(1.5),VerticalAlignment=Vertical.Center
         }:(FrameworkElement)Icon(n.Group?"list":"nodes",18,"Sub");
-        var title=T(n.RawName,14,chosen?"Accent":"Ink",true);
+        var title=LineName(n.RawName,14,chosen?"Accent":"Ink",true);
         var labels=Columns("* auto",title,chosen?T("已选",13,"Accent",true).M(left:8):null);
-        var subtitle=T(source,13,"Sub").M(top:3);
+        var subtitle=LineName(source,13,"Sub").M(top:3);
         var identity=Columns("28 *",mark.At(Horizontal.Left),VStack(labels,subtitle).At(Horizontal.Stretch));
         void Choose()
         {

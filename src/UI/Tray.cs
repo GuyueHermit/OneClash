@@ -113,10 +113,10 @@ internal sealed partial class MainShell
         {
             bool issue=glyph=="info"&&detail!=null;
             string ink=issue?"Warn":selected?"Accent":"Ink";
-            var title=T(text,14,ink,selected);
+            var title=id?.StartsWith("member.")==true||id?.StartsWith("profile.")==true?LineName(text,14,ink,selected):T(text,14,ink,selected);
             var description=detail==null?null:(issue?P(detail,13,"Warn"):T(detail,13,"Sub")).M(top:2);
             FrameworkElement label=description==null?title:VStack(title,description).At(Horizontal.Stretch);
-            var field=value==null?null:T(value,13,"Sub").M(left:8);
+            var field=value==null?null:(next&&glyph is "nodes" or "link"?LineName(value,13,"Sub"):T(value,13,"Sub")).M(left:8);
             if(field!=null)field.MaxWidth=124;
             var item=Columns("auto * auto auto",Icon(glyph,19,selected?"Accent":"Sub",fill:glyph=="star").M(right:10),
                 label,field,selected?Icon("check",16,"Accent").M(left:8):next?Icon("chevron",15,"Sub").M(left:8):null);

@@ -59,7 +59,7 @@ internal sealed partial class MainShell
         bool failed=p.Error.Length>0;
         string key="profile."+p.Id+".";
         var mark=Tile(p.Remote?"link":"logs",active?"Accent":"Sub",active?"Selected":"Well",40,20);
-        var label=T(p.Title,16,"Ink",true).Tip(p.Title);
+        var label=LineName(p.Title,16,"Ink",true).Tip(p.Title);
         var line=Columns("auto * auto",active?Badge("使用中","Accent","Selected").M(right:8):null,label,
             failed?Badge("更新失败","Bad","Rose").M(left:8):null);
         string kind=p.Remote?"远程订阅":"本地配置";

@@ -51,6 +51,14 @@ internal static partial class Program
         Expect(Ui.Size(0)=="0 B"&&Ui.Size(1048576,true)=="1.00 MiB/s"&&Ui.Size(999*1024,true)=="999 KiB/s"&&
             Ui.Size(10*1024,true)=="10.0 KiB/s"&&Ui.Size(9.99*1024,true)=="9.99 KiB/s",
             "A10 natural zero and fixed-precision IEC rate boundaries");
+        string name="🇯🇵 東京 🧑🏽‍💻 同一地区相同前缀 · 長い名前 · Edge node 088";
+        var label=Ui.LineName(name,14,"Ink",true);
+        label.Measure(new(154,42));label.Arrange(new(0,0,154,42));label.UpdateLayout();
+        Expect(label.Text.StartsWith("🇯🇵")&&label.Text.Contains('…')&&label.Text.EndsWith("088")&&
+            System.Windows.Automation.AutomationProperties.GetName(label)==name,
+            "A11 multilingual names preserve graphemes, suffix and full automation label");
+        label.Measure(new(900,42));label.Arrange(new(0,0,900,42));label.UpdateLayout();
+        Expect(label.Text==name,"A11 widening restores the full name");
         Expect(Ui.Ping(null)=="未测"&&Ui.Ping(-1)=="超时"&&Ui.Ping(0)=="失败"&&Ui.Ping(5)=="5 ms",
             "A06 timeouts, errors, no measurement and success remain distinct");
     }
