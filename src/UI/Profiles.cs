@@ -205,7 +205,8 @@ internal sealed partial class MainShell
                 detail.Text=Use?"正在使用的连接可能短暂中断。":"开启右侧选项可添加并切换，连接可能短暂中断。";
             }
             Update();
-            var toggle=Switch(Use,value=>{Target=client.NewTarget();Use=value;Explicit=true;Update();},"添加并切换");
+            var toggle=Identify(Switch(Use,value=>{Target=client.NewTarget();Use=value;Explicit=true;Update();},"添加并切换"),
+                "import.switch");
             Available(toggle,!client.Recovering&&!client.Connecting&&!client.Disconnecting,"连接正在变化，本次仅添加");
             if(!toggle.IsEnabled)detail.Text="连接正在变化，本次仅添加。";
             return Columns("* auto",VStack(title,detail.M(top:4)).M(right:12),toggle).M(top:16);

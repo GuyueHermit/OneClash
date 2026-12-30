@@ -121,7 +121,7 @@ public final class UiSamples extends Activity {
         if(scene.equals("check-navigation")){new NavigationChecks(this).begin(a);return;}
         if(scene.equals("busy")){
             app.testing=true;app.total=8;app.tested=3;
-            app.download=new Util.Request();app.checkingUpdate=false;app.transferProgress(6,16,1);
+            app.download=new Util.Request();app.checkingUpdate=false;app.transferProgress(6*1048576,16*1048576,1);
             a.go(1);
         }
         if(scene.equals("back-stack")){

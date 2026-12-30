@@ -37,6 +37,8 @@ final class UpdateUiChecks {
         app.download=current;app.checkingUpdate=false;app.transferProgress(6,16,1);a.go(2);
         cancel.performClick();
         check(!old.stopped()&&!current.stopped(),"A12 a delayed cancellation cannot cancel another transfer");
+        check(app.downloadStatus().contains("取消下载更新")&&app.downloadStatus().contains("6\u00a0B"),
+            "A12 transfer names its own stop action and keeps the amount with the unit");
         tap(a.root,"取消下载更新");
         check(current.stopped()&&app.testing,"A12 cancel download from another page leaves a simultaneous test running");
         app.testing=false;app.download=null;app.pending=saved;a.go(4);

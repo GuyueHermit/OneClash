@@ -355,6 +355,23 @@ internal static partial class Program
         Expect(s.Status==LinkState.Online&&!linking&&testTray.Icon==online&&client.Runtime==activeSession&&
             client.Catalog.CurrentNode(Routing.Rule)=="回环测试 B","online probes reuse the current session, node and notification icon");
         Expect(client.Catalog.Count==2,"built-in PASS-RULE is not counted as a proxy");
+        s.ProfileDialog(initial:2);Layout();
+        var staged=Children<TextBox>(visual).Single(t=>Visible(t)&&t.AcceptsReturn);
+        staged.Text=server.Body;
+        var swap=Children<CheckBox>(visual).Single(x=>AutomationProperties.GetAutomationId(x)=="import.switch");
+        swap.IsChecked=true;swap.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));Layout();
+        Expect(Has("添加并切换"),"A02 explicit switch needs an affirmative selection");
+        var previousRestores=client.RestoredChanges;
+        using(File.Open(vault.Data,FileMode.Open,FileAccess.Read,FileShare.None))
+        {
+            Press("导入");
+            await Until(()=>Texts().Any(t=>t.Text.Contains("切换失败")));
+        }
+        Expect(KeptSession()&&client.RestoredChanges==previousRestores+1&&
+            client.Catalog.CurrentNode(Routing.Rule)=="回环测试 B"&&vault.Load().Profiles.Count==1&&
+            Texts().Any(t=>t.Text.Contains("切换失败，已恢复原设置"))&&staged.Text.Contains("回环测试 A"),
+            "A02 failed save after switching restores the original live choice and keeps the editor actionable");
+        Press("取消");Layout();
         s.Go(Section.Home);Layout();
         if(!TunService.Conflict)
         {

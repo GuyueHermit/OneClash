@@ -114,8 +114,9 @@ public final class OneClash extends Application {
     void rememberOffer(Updates.Release release){
         offer=release.newer(this)?release:null;
     }
+    private static final java.util.regex.Pattern UNIT_SPACE=java.util.regex.Pattern.compile("(?<=\\d) (?=[KMGT]?i?B\\b)");
     void transferProgress(long count,long size,int retry){
-        transferText=UpdateTransfer.status(count,size,retry);
+        transferText=UNIT_SPACE.matcher(UpdateTransfer.status(count,size,retry)).replaceAll("\u00a0");
         tick();
     }
     private final ExecutorService updater=Executors.newSingleThreadExecutor();
@@ -178,7 +179,7 @@ public final class OneClash extends Application {
         Request request=download;
         if(request==null)return "";
         if(checkingUpdate)return request.stopped()?"正在取消检查…":"正在检查软件更新    ·    点此取消";
-        return request.stopped()?"正在取消下载…":transferText+"   ·   取消";
+        return request.stopped()?"正在取消下载…":transferText+"  ·  取消下载更新";
     }
     @Override public void onCreate(){
         super.onCreate();store=new Store(this);

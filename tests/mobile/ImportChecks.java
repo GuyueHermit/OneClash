@@ -105,8 +105,38 @@ final class ImportChecks {
                 check(refreshed.refreshed>when&&refreshed.rules.equals(saved.rules)&&app.connected==engine&&active.equals(app.state.activeId)
                     &&a.pages.ruleOwner().id.equals(b.id)&&a.nav.rules().filter.equals("inactive.example"),
                     "A09 B refresh preserves B rules, view and live A");
-                cleanup();
+                failedSwitch(a);
             });
+        });
+    }
+    void failedSwitch(MainActivity a){
+        // Fail only the final vault write. Give the real sandbox engine its
+        // normal private working directory for both restarts and preflight.
+        Store original=app.store;
+        java.io.File block;
+        try{block=java.io.File.createTempFile("switch-", ".block",a.getCacheDir());}
+        catch(java.io.IOException ex){throw new AssertionError(ex);}
+        class IsolatedWrite extends android.content.ContextWrapper {
+            boolean constructing=true;
+            IsolatedWrite(){super(app);}
+            @Override public java.io.File getNoBackupFilesDir(){return constructing?block:super.getNoBackupFilesDir();}
+        }
+        IsolatedWrite context=new IsolatedWrite();
+        Store denied=new Store(context);context.constructing=false;
+        a.dialogs.addProfile(1);
+        ImportEditor e=a.dialogs.editor;
+        e.body.setText(FILE);
+        dialog(a).findViewWithTag("import.switch").performClick();
+        check(e.draft.manual&&e.draft.activate,"A02 user explicitly requests a switch");
+        app.store=denied;
+        e.submit();
+        waitFor(()->!e.draft.working&&app.working.isEmpty(),()->{
+            app.store=original;
+            if(!block.delete())throw new AssertionError("temporary storage blocker");
+            check(app.online()&&app.connected!=engine&&active.equals(app.state.activeId)&&app.state.profiles.size()==5&&
+                e.window.isShowing()&&e.feedback.getText().toString().contains("切换失败，已恢复原设置")&&
+                FILE.contentEquals(e.body.getText()),"A02 failed write restores live A and leaves B editable with the real result");
+            e.dispose();cleanup();
         });
     }
     void online(MainActivity a,int i){
