@@ -25,7 +25,14 @@ final class ImportEditor {
         OneClash.ImportTarget target;
         final Request request=new Request();
         int reading,pickerCode=12;
-        boolean receivedFile;
+        boolean receivedFile,asking;
+        Future<?> file;
+        boolean dirty(){
+            if(working||picking||candidate!=null)return true;
+            if(web)return false;
+            for(int i=0;i<values.length;i++)if(!names[i].isEmpty()||!values[i].isEmpty())return true;
+            return manual&&activate!=target.initial;
+        }
         String duplicate="",lastFile="",candidate;
         boolean canReplace(){return candidate!=null&&tab==2;}
         void acceptFile(String value){
@@ -35,7 +42,9 @@ final class ImportEditor {
             this.tab=tab;target=new OneClash.ImportTarget(app);activate=target.initial;
         }
         void clear(){
-            request.stop();closed=true;reading++;Arrays.fill(names,"");Arrays.fill(values,"");
+            closed=true;reading++;request.stop();
+            if(file!=null){file.cancel(true);file=null;}
+            Arrays.fill(names,"");Arrays.fill(values,"");
             candidate=null;lastFile=duplicate=error=origin="";target=null;
         }
     }
@@ -52,7 +61,7 @@ final class ImportEditor {
     }
     static void open(MainActivity a,int tab){open(a,new Draft(a.app,tab));}
     static void open(MainActivity a,Draft draft){
-        if(a.app.covered)return;
+        if(a.app.covered||draft.closed)return;
         if(a.memory.add!=null&&a.memory.add!=draft&&!a.memory.add.closed){
             a.notice("请先完成当前导入");return;
         }
@@ -64,7 +73,7 @@ final class ImportEditor {
         draft.names[0]=title;draft.values[0]=url;open(a,draft);
     }
     void capture(){
-        if(draft.web||draft.closed||body==null||draft.working)return;
+        if(draft.web||draft.closed||draft.asking||body==null||draft.working)return;
         int i=draft.tab;
         // A provider may finish in the same main-loop turn as a tap or rotation.
         // Never overwrite a newly received file with the previous editor text.
@@ -81,7 +90,28 @@ final class ImportEditor {
         if(body!=null){body.setText("");name.setText("");}
         if(window==a.dialogs.visible)a.dialogs.dismiss();
     }
+    void close(){
+        if(draft.closed||a.dialogs.editor!=this||window!=a.dialogs.visible)return;
+        if(draft.asking){draft.asking=false;draw();return;}
+        capture();
+        if(!draft.dirty()){dispose();return;}
+        draft.asking=true;draw();
+    }
+    private void bindWindow(){
+        Dialog current=window=a.dialogs.visible;
+        current.setOnDismissListener(ignored->{
+            if(window==current&&!a.isChangingConfigurations()&&!draft.closed)dispose();
+        });
+    }
     void draw(){
+        // Replacing our own panel (tabs or confirmation) must not dispose the draft.
+        if(window!=null)window.setOnDismissListener(null);
+        if(draft.asking){
+            a.dialogs.dialog("放弃本次导入？",d.body("所有标签的草稿都会清空。",d.sub),"放弃修改",()->{
+                if(draft.asking&&a.dialogs.editor==this&&window==a.dialogs.visible)dispose();
+            },"继续编辑");
+            bindWindow();return;
+        }
         int tab=draft.tab;
         LinearLayout panel=d.col();
         if(draft.web){
@@ -91,7 +121,7 @@ final class ImportEditor {
             d.put(panel,d.segment(new String[]{"订阅链接","粘贴配置","本地文件"},tab,i->{
                 if(draft.working||draft.picking||draft.tab==i)return;
                 capture();draft.tab=i;draft.error="";draft.duplicate="";draw();
-                if(i==2&&draft.values[2].isEmpty())pick();
+                if(i==2&&draft.values[2].isEmpty()&&!draft.canReplace())pick();
             }),0);
             name=d.input("订阅名称（可选）",draft.names[tab],false);
             body=d.input(tab==0?"https://…":tab==1?"粘贴 YAML 或节点链接":"选择本地配置文件",draft.values[tab],tab!=0);
@@ -148,11 +178,7 @@ final class ImportEditor {
             }),6);
         }
         a.dialogs.dialog(draft.web?"导入订阅":"添加订阅",panel,draft.web?"确认导入":"导入",this::submit);
-        window=a.dialogs.visible;
-        Dialog current=window;
-        current.setOnDismissListener(ignored->{
-            if(window==current&&!a.isChangingConfigurations()&&!draft.closed)dispose();
-        });
+        bindWindow();
         if(!draft.web&&(draft.focusName||draft.cursors[tab]>0))
             (draft.focusName?name:body).requestFocus();
         refresh();
@@ -174,6 +200,7 @@ final class ImportEditor {
             }else a.notice(result+(active?" · 已切换":" · 保留当前订阅"));
             return;
         }
+        if(draft.asking)return;
         if(body!=null&&draft.receivedFile&&draft.tab==2)receiveFile();
         String reason="正在校验，请稍候";
         if(body!=null){d.available(body,!draft.working,reason);d.available(name,!draft.working,reason);}
@@ -210,7 +237,7 @@ final class ImportEditor {
         dispose();app.subscriptions.refresh(prior.id);
     }
     void submit(){
-        if(draft.working||draft.closed)return;
+        if(draft.working||draft.closed||draft.asking)return;
         if(draft.canReplace()){error("请先选择保留原稿或替换正文");return;}
         capture();draft.duplicate="";
         String value=draft.values[draft.tab].trim();
@@ -237,14 +264,14 @@ final class ImportEditor {
                 });
             }catch(Exception failure){
                 String safe=problem(failure).replaceAll("(?i)[a-z][a-z0-9+.-]*://\\S+","[地址已隐藏]");
-                app.main.post(()->{draft.error=safe;draft.working=false;});
+                app.main.post(()->{if(!draft.closed){draft.error=safe;draft.working=false;}});
             }
         },"")){
             draft.error="请等待上一项操作完成，再重试。";draft.working=false;app.change();
         }
     }
     void pick(){
-        if(draft.working||draft.picking)return;
+        if(draft.closed||draft.asking||draft.working||draft.picking)return;
         capture();
         try{
             Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
@@ -264,7 +291,7 @@ final class ImportEditor {
         if(draft.closed||draft.working)return;
         draft.working=true;draft.candidate=null;draft.error="";int version=++draft.reading;app.change();
         // A slow content provider must not own the VPN control executor.
-        Future<?> file=app.network.submit(()->{
+        Future<?> file=draft.file=app.network.submit(()->{
             try{
                 String value=text(read(app.getContentResolver().openInputStream(uri),MAX_CONFIG));
                 app.main.post(()->finishRead(app,draft,version,value,""));
@@ -280,7 +307,7 @@ final class ImportEditor {
     }
     static void finishRead(OneClash app,Draft draft,int version,String value,String problem){
         if(draft.closed||draft.reading!=version)return;
-        draft.working=false;draft.reading++;draft.error=problem;
+        draft.file=null;draft.working=false;draft.reading++;draft.error=problem;
         if(value!=null){
             if(!draft.values[2].equals(draft.lastFile)&&!draft.values[2].equals(value))draft.candidate=value;
             else draft.acceptFile(value);

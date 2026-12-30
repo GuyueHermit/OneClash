@@ -35,7 +35,11 @@ final class Dialogs {
     }
     ImportEditor editor;
     FormEditor form;
-    void requestDismiss(){if(form!=null)form.close();else dismiss();}
+    void requestDismiss(){
+        if(form!=null)form.close();
+        else if(editor!=null&&editor.window==visible)editor.close();
+        else dismiss();
+    }
     void dialog(String title,View content,String ok,Runnable fn){dialog(title,content,ok,fn,"取消");}
     void dialog(String title,View content,String ok,Runnable fn,String cancel){
         dismiss();Design d=a.ui;
@@ -53,7 +57,7 @@ final class Dialogs {
                 }
             }
             @Override public void cancel(){
-                if(visible==this&&form!=null)requestDismiss();
+                if(visible==this&&(form!=null||editor!=null&&editor.window==this))requestDismiss();
                 else super.cancel();
             }
         };

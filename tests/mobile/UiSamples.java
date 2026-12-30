@@ -70,7 +70,7 @@ public final class UiSamples extends Activity {
     Store.State model()throws Exception{
         Store.State s=new Store.State();s.illustration=!scene.equals("plain")&&!scene.startsWith("check-plain");
         s.systemHeadings=getIntent().getBooleanExtra("system",false);s.theme=scene.contains("dark")?"dark":"light";
-        if(scene.equals("empty")||scene.equals("import-error")||scene.equals("check-import"))return s;
+        if(scene.equals("empty")||scene.equals("import-error")||scene.equals("check-import")||scene.equals("check-drafts"))return s;
         boolean reject=scene.equals("reject")||scene.equals("check-repair"),held=reject||scene.equals("held");
         Profile p=new Profile();p.title=data.getString("title");p.hours=0;p.url="https://source.invalid";
         p.refreshed=System.currentTimeMillis()-1800000;
@@ -244,6 +244,7 @@ public final class UiSamples extends Activity {
         if(scene.equals("check-import")){new ImportChecks(app).start(a);return;}
         if(scene.equals("check-data")){new DataChecks(a).start();return;}
         if(scene.equals("check-retry")){new RetryChecks(a).start();return;}
+        if(scene.equals("check-drafts")){new DraftChecks(a).start();return;}
         if(scene.equals("check-forms")){new FormChecks(a).start();return;}
         if(scene.equals("check-state")){
             try{UiChecks.visuals(a,data);UiChecks.state(a);}catch(Exception e){throw new AssertionError(e);}
