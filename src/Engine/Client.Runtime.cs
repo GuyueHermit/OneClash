@@ -27,6 +27,9 @@ internal sealed partial class Client
         var settings=old.Merge(original,draft);
         settings.Validate();
         if(old==settings)return;
+        int requestedPort=settings.Port;
+        // Resolve a requested replacement before touching the live session.
+        if(settings.Port!=old.Port)settings=WindowsIntegration.AvailablePort(settings);
         bool startup=settings.Autostart!=old.Autostart || (settings.Silent!=old.Silent && settings.Autostart);
         bool restart=old.Transport!=settings.Transport || old.AllowLan!=settings.AllowLan || old.Port!=settings.Port ||
             (old.Transport==Transport.SystemProxy && old.Bypass!=settings.Bypass) ||
@@ -45,8 +48,6 @@ internal sealed partial class Client
             ? priorProxy??Proxy.Current() : null;
         if(settings.Transport==Transport.Tun && wasConnected && NeedsTunnelSetup)
             throw new UserError("请先在设置中安装虚拟网卡服务。");
-        if(restart && wasConnected && settings.Port!=old.Port && !WindowsIntegration.PortAvailable(settings.Port,settings.AllowLan))
-            throw new UserError("新端口已占用，当前连接未更改。");
         if(reload && Active!=null) await CoreSession.Validate(Package,Vault,Active,settings,token);
         try
         {
@@ -60,7 +61,7 @@ internal sealed partial class Client
                         throw new UserError("其他应用已更改系统代理。请先断开，再确认新的接入设置。");
                     attempted=true;
                     await StopInternal(path);
-                    await StartInternal(Active,settings,false,token,expectedProxy);
+                    settings=await StartInternal(Active,settings,token,expectedProxy,editing:true);
                 }
                 else if(reload)
                 {
@@ -83,6 +84,7 @@ internal sealed partial class Client
                 await local.SetLogLevel(settings.Level,token);
             if(startup&&!_sandbox) WindowsIntegration.SetStartup(settings.Autostart,settings.Silent);
             await Save(State with { Settings=settings });
+            ReportPort(requestedPort,settings.Port);
             if(path)ResetMeasurements(keepReport:true);
             else if(target)
             {

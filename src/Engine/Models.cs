@@ -32,6 +32,9 @@ internal sealed record Preferences
     public Routing Mode { get; init; } = Routing.Rule;
     public Appearance Theme { get; init; } = Appearance.Light;
     public int Port { get; init; } = 7897;
+    // Missing in older vaults. The default recovers automatically on conflicts.
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool FixedPort { get; init; }
     public bool Autostart { get; init; }
     public bool Silent { get; init; }
     public bool AutoConnect { get; init; }
@@ -77,6 +80,7 @@ internal sealed record Preferences
             Mode=Pick(original.Mode,draft.Mode,Mode),
             Theme=Pick(original.Theme,draft.Theme,Theme),
             Port=Pick(original.Port,draft.Port,Port),
+            FixedPort=Pick(original.FixedPort,draft.FixedPort,FixedPort),
             Autostart=Pick(original.Autostart,draft.Autostart,Autostart),
             Silent=Pick(original.Silent,draft.Silent,Silent),
             AutoConnect=Pick(original.AutoConnect,draft.AutoConnect,AutoConnect),

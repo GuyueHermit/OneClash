@@ -49,6 +49,7 @@ internal static partial class Program
             "P09 absent, partial and explicit zero quota fields remain distinct");
         Expect(SubscriptionSource.ParseQuota("garbage=4; expire=-1")==null&&
             MainShell.QuotaLabel(new Quota(1,3,45)).Contains("时间未知"),"P09 invalid headers and older profiles never manufacture a date");
+        await CheckPorts(root,profile,ct);
         feed.Body=profile.Body;
         var previous=profile with {Quota=complete,ETag="\"valid\""};
         foreach(string path in new[]{"/subscription/bare","/notmodified"})

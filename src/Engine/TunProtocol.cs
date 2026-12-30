@@ -15,7 +15,7 @@ internal sealed record TunnelInput(string Body, Dictionary<string,string> Select
         var policy=network??AddressPolicy.Inspect();
         var (body,allow)=readsAddressPolicy?(p.Body,policy.AllowV6):policy.ForOlderService(p.Body);
         return new(body,p.Selection,p.Overrides,
-            prefs with {Ipv6=allow,LanPassword=prefs.AllowLan?prefs.LanPassword:"",Autostart=false,Silent=false,AutoConnect=false})
+            prefs with {Ipv6=allow,FixedPort=false,LanPassword=prefs.AllowLan?prefs.LanPassword:"",Autostart=false,Silent=false,AutoConnect=false})
             {Addresses=policy};
     }
     public Profile AsProfile()
@@ -119,6 +119,17 @@ internal sealed class TunSession : IEngineSession
             var ready=await session.Call(new("start",input,Value:"scope-v1/"+CoreSession.ProofScope),ct);
             if(ready.Pid<=0||ready.Nodes==null)throw new UserError("虚拟网卡服务没有返回内核状态。");
             session.ProcessId=ready.Pid;
+            // Older helpers verified only TCP. Do not publish a half-open
+            // mixed listener if UDP was taken between preflight and start.
+            for(int attempt=0;!WindowsIntegration.OwnsMixedPort(settings.Port,ready.Pid);attempt++)
+            {
+                if(attempt>=6)
+                {
+                    await session.DisposeAsync();
+                    throw new UserError("内核未能监听混合端口，请检查端口设置。");
+                }
+                await Task.Delay(100,ct);
+            }
             session._checkHealth=ready.Answers?.Contains("health-v1")==true;
             session._queryV6=ready.Answers?.Contains("dns-aaaa")==true;
             session.Catalog=ready.Nodes with {Addresses=input.Addresses};
@@ -232,7 +243,7 @@ internal sealed class TunSession : IEngineSession
         {
             // Hosts before 1.3 understand "stats" but not the new verb.
             await Stats(false,ct);
-            return WindowsIntegration.OwnsPort(port,ProcessId);
+            return WindowsIntegration.OwnsMixedPort(port,ProcessId);
         }
         return (await Call(new("health"),ct)).Answers is ["ready"];
     }

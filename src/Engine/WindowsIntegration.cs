@@ -31,52 +31,63 @@ internal static class WindowsIntegration
         if(enabled) key.SetValue("OneClash",StartupCommand(silent),RegistryValueKind.String);
         else key.DeleteValue("OneClash",false);
     }
-    public static int FreePort()
+    // A bind is a preflight, never a reservation. Recheck ownership after
+    // the core starts. Mixed HTTP/SOCKS needs the same port for TCP and UDP.
+    static bool TryPort(int preferred,bool lan,out int selected)
     {
-        // A TCP-assigned ephemeral port can still be occupied by UDP. Mixed
-        // listeners (including the isolated download test) need both protocols.
-        for(int attempt=0;attempt<24;attempt++)
-        {
-            try
-            {
-                // Windows may hand out a long consecutive run of TCP ports
-                // reserved for UDP. Retry with non-consecutive candidates.
-                using var probe=new TcpListener(IPAddress.Loopback,attempt==0?0:Random.Shared.Next(16384,65536));
-                probe.Start();
-                int port=((IPEndPoint)probe.LocalEndpoint).Port;
-                using var udp=new UdpClient(new IPEndPoint(IPAddress.Loopback,port));
-                return port;
-            }
-            catch(SocketException){}
-        }
-        throw new UserError("暂时没有可用的本地端口，请稍后重试。");
-    }
-    public static bool PortAvailable(int port, bool lan=false)
-    {
+        selected=0;
         try
         {
-            var address=lan?IPAddress.Any:IPAddress.Loopback;
-            using var p=new TcpListener(address,port){ExclusiveAddressUse=true};
-            p.Start();
-            using var udp=new UdpClient(new IPEndPoint(address,port));
-            return true;
+            var address=lan?(Socket.OSSupportsIPv6?IPAddress.IPv6Any:IPAddress.Any):IPAddress.Loopback;
+            using var tcp=new Socket(address.AddressFamily,SocketType.Stream,ProtocolType.Tcp){ExclusiveAddressUse=true};
+            using var udp=new Socket(address.AddressFamily,SocketType.Dgram,ProtocolType.Udp){ExclusiveAddressUse=true};
+            if(address==IPAddress.IPv6Any)tcp.DualMode=udp.DualMode=true;
+            tcp.Bind(new IPEndPoint(address,preferred));
+            var endpoint=(IPEndPoint)tcp.LocalEndPoint!;
+            udp.Bind(endpoint);
+            selected=endpoint.Port;
+            return selected is >=1024 and <=65535;
         }
         catch(SocketException){return false;}
     }
-    [DllImport("iphlpapi.dll")] static extern uint GetExtendedTcpTable(IntPtr p,ref int size,bool order,int family,int cls,uint reserved);
-    public static bool OwnsPort(int port,int pid)
+    public static bool PortAvailable(int port,bool lan=false)=>port is >=1024 and <=65535&&TryPort(port,lan,out _);
+    public static int FreePort(bool lan=false,int after=0)
     {
+        // Prefer a nearby port, then skip long Windows reservation ranges.
+        for(int i=1;after>=1024&&i<=16&&after+i<=65535;i++)
+            if(TryPort(after+i,lan,out int next))return next;
+        for(int attempt=0;attempt<32;attempt++)
+            if(TryPort(attempt==0?0:Random.Shared.Next(16384,65536),lan,out int port)&&port!=after)return port;
+        throw new UserError("暂时没有可用的混合端口，请稍后重试。");
+    }
+    internal static string PortBusy(int port)=>$"端口 {port} 已被占用。请在设置中更改混合端口。";
+    internal static Preferences AvailablePort(Preferences settings)
+    {
+        if(PortAvailable(settings.Port,settings.AllowLan))return settings;
+        if(settings.FixedPort)throw new UserError(PortBusy(settings.Port));
+        return settings with{Port=FreePort(settings.AllowLan,settings.Port)};
+    }
+    [DllImport("iphlpapi.dll")] static extern uint GetExtendedTcpTable(IntPtr p,ref int size,bool order,int family,int cls,uint reserved);
+    [DllImport("iphlpapi.dll")] static extern uint GetExtendedUdpTable(IntPtr p,ref int size,bool order,int family,int cls,uint reserved);
+    public static bool OwnsMixedPort(int port,int pid)=>OwnsPort(port,pid)&&OwnsPort(port,pid,true);
+    public static bool OwnsPort(int port,int pid,bool udp=false)
+    {
+        uint Query(IntPtr table,ref int length,int af)=>udp
+            ?GetExtendedUdpTable(table,ref length,false,af,1,0)
+            :GetExtendedTcpTable(table,ref length,false,af,3,0);
         // IPv4 or dual-stack IPv6 listener. Read only the local owner, never remote endpoints.
         foreach(int af in new[]{2,23})
         {
             int len=0;
-            GetExtendedTcpTable(IntPtr.Zero,ref len,false,af,3,0);
+            Query(IntPtr.Zero,ref len,af);
             if(len<=4 || len>16*1024*1024) continue;
+            len+=4096; // Other applications can open sockets between the two queries.
             var table=Marshal.AllocHGlobal(len);
             try
             {
-                if(GetExtendedTcpTable(table,ref len,false,af,3,0)!=0) continue;
-                int size=af==2?24:56, offset=af==2?8:20;
+                if(Query(table,ref len,af)!=0) continue;
+                int size=udp?(af==2?12:28):(af==2?24:56);
+                int offset=af==2?(udp?4:8):20;
                 int count=Marshal.ReadInt32(table);
                 for(int i=0; i<count && 4+(i+1)*size<=len; i++)
                 {

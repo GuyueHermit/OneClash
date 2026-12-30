@@ -138,10 +138,18 @@ internal sealed partial class Client : IAsyncDisposable
         LinkReloads=0;SkippedLinkReload=false;
         _links.Reset(Environment.TickCount64);
     }
-    async Task StartInternal(Profile p,Preferences settings,bool probe,CancellationToken ct,ProxyValues? expectedProxy=null)
+    internal int PortChanges {get;private set;}
+    void ReportPort(int requested,int working)
     {
-        // A measurement-only core must never make the desktop look connected.
-        if(probe){await OpenCore(p,settings,true,ct);return;}
+        if(requested==working)return;
+        PortChanges++;
+        var note=$"端口 {requested} 被占用，已切换到 {working}";
+        Log.Add(note);
+        Alert?.Invoke(note,false);
+    }
+    async Task<Preferences> StartInternal(Profile p,Preferences settings,CancellationToken ct,
+        ProxyValues? expectedProxy=null,bool editing=false)
+    {
         using var start=CancellationTokenSource.CreateLinkedTokenSource(ct,_close.Token);
         _starting=start;
         try
@@ -150,9 +158,11 @@ internal sealed partial class Client : IAsyncDisposable
             Connecting=true;
             Changed?.Invoke();
             start.Token.ThrowIfCancellationRequested();
-            await OpenCore(p,settings,false,start.Token,expectedProxy);
+            var live=await OpenCore(p,settings,start.Token,expectedProxy,editing);
             if(settings.Transport==Transport.Tun)LastTunnelIssue=null;
             LastConnectionIssue=null;
+            if(!editing)ReportPort(settings.Port,live.Port);
+            return live;
         }
         catch(UserError e) when(settings.Transport==Transport.Tun)
         {
@@ -165,33 +175,58 @@ internal sealed partial class Client : IAsyncDisposable
         }
         finally {_starting=null;Connecting=false;}
     }
-    async Task OpenCore(Profile p,Preferences settings,bool probe,CancellationToken ct,ProxyValues? expectedProxy=null)
+    async Task<Preferences> OpenCore(Profile p,Preferences settings,CancellationToken ct,
+        ProxyValues? expectedProxy,bool editing)
     {
-        bool tun=!probe&&settings.Transport==Transport.Tun;
+        bool tun=settings.Transport==Transport.Tun;
         if(tun&&NeedsTunnelSetup)throw new UserError("请先在设置中安装虚拟网卡服务。");
         IEngineSession session;
-        if(tun&&_sandboxTunnel!=null)session=await _sandboxTunnel(Log,p,settings,ct);
-        else if(tun&&TunService.Ready)session=await TunSession.Connect(Log,p,settings,ct);
-        else session=await CoreSession.Start(Package,Vault,Log,p,settings,probe,ct);
+        settings=WindowsIntegration.AvailablePort(settings);
+        for(int attempt=0;;attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                if(tun&&_sandboxTunnel!=null)session=await _sandboxTunnel(Log,p,settings,ct);
+                else if(tun&&TunService.Ready)session=await TunSession.Connect(Log,p,settings,ct);
+                else session=await CoreSession.Start(Package,Vault,Log,p,settings,false,ct);
+                break;
+            }
+            // The v1 service returns the same fixed diagnostic as the local
+            // core. Never retry a proxy lease, profile, permission or TUN error.
+            catch(UserError e) when(!settings.FixedPort&&attempt<2&&!ct.IsCancellationRequested&&
+                (e.Message==WindowsIntegration.PortBusy(settings.Port)||
+                 e.Message.StartsWith("内核未能监听混合端口",StringComparison.Ordinal)&&
+                 !WindowsIntegration.PortAvailable(settings.Port,settings.AllowLan)))
+            {
+                settings=settings with{Port=WindowsIntegration.FreePort(settings.AllowLan,settings.Port)};
+            }
+        }
         try
         {
             ct.ThrowIfCancellationRequested();
-            if(!probe&&settings.Transport==Transport.SystemProxy)
+            if(!session.Alive)throw new UserError("启动时内核已退出。");
+            if(settings.Transport==Transport.SystemProxy)
                 Proxy.Apply(settings.Port,settings.Bypass,expectedProxy);
             // Commit a legacy name only after a complete live source lookup.
             var bound=session.Catalog.BindSources(p);
-            if(!ReferenceEquals(p,bound)&&Active==p)await Save(State.Put(bound));
+            var next=!ReferenceEquals(p,bound)&&Active==p?State.Put(bound):State;
+            // Explicit edits commit their entire draft in CustomizeCore. For
+            // ordinary starts, commit the listening port with any source pin.
+            if(!editing&&settings.Port!=Prefs.Port)next=next with{Settings=Prefs with{Port=settings.Port}};
+            if(next!=State)await Save(next);
             ct.ThrowIfCancellationRequested();
             Runtime=session;
             Runtime.Exited+=UnexpectedExit;
             if(!session.Alive) throw new UserError("启动时内核已退出。");
             Catalog=session.Catalog;
             Counts[p.Id]=Catalog.Count;
-            StartedAt=probe?null:DateTimeOffset.Now;
+            StartedAt=DateTimeOffset.Now;
             ResetStats();
             CheckMissingChoice();
             _probeUsed=DateTimeOffset.Now;
-            Log.Add(probe?"测速内核已就绪，未开启流量接入。":"已启动 · "+Describe(settings.Transport));
+            Log.Add("已启动 · "+Describe(settings.Transport));
+            return settings;
         }
         catch
         {
@@ -257,7 +292,7 @@ internal sealed partial class Client : IAsyncDisposable
             if(ChangingTestPath)throw new UserError("开启虚拟网卡将改变测速路径，请先确认停止本轮测速。");
             if(Runtime!=null)await StopInternal(cancelMeasurement:!Runtime.Probe);
             _failures=0;
-            await StartInternal(p,Prefs,false,token,expected);
+            await StartInternal(p,Prefs,token,expected);
         },ct);
     }
     public async Task Disconnect()
@@ -301,7 +336,7 @@ internal sealed partial class Client : IAsyncDisposable
                 // Also recover after a declined UAC prompt, but always respect
                 // a newer disconnect, cancellation or application shutdown.
                 if(resume!=null&&!token.IsCancellationRequested&&!_stopping&&intent==Volatile.Read(ref _stopIntent))
-                    await StartInternal(resume,Prefs,false,token);
+                    await StartInternal(resume,Prefs,token);
             }
             token.ThrowIfCancellationRequested();
         },ct);
@@ -320,7 +355,7 @@ internal sealed partial class Client : IAsyncDisposable
         await StopInternal();
         if(intent!=Volatile.Read(ref _stopIntent))return;
         _failures=0;
-        try { await StartInternal(profile,Prefs,false,token,expected); }
+        try { await StartInternal(profile,Prefs,token,expected); }
         catch(ProxyChangedException ex){throw new UserError(ex.Message,ex);}
     },ct);
     void UnexpectedExit(IEngineSession session)
@@ -368,8 +403,9 @@ internal sealed partial class Client : IAsyncDisposable
                             try
                             {
                                 Proxy.CheckUnchanged(expectedProxy);
-                                await StartInternal(Active!,Prefs,false,retry.Token,expectedProxy);
-                                Alert?.Invoke("内核已重新连接。",false);
+                                int priorPort=Prefs.Port;
+                                await StartInternal(Active!,Prefs,retry.Token,expectedProxy);
+                                if(priorPort==Prefs.Port)Alert?.Invoke("内核已重新连接。",false);
                                 return;
                             }
                             catch(ProxyChangedException e)
@@ -535,7 +571,7 @@ internal sealed partial class Client : IAsyncDisposable
             else
             {
                 await StopInternal();
-                await StartInternal(prior,prefs,false,timeout.Token,expectedProxy);
+                await StartInternal(prior,prefs,timeout.Token,expectedProxy);
             }
             RestoredChanges++;
             Log.Add("已恢复原有运行配置。","warning");

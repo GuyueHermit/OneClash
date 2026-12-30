@@ -93,9 +93,9 @@ internal sealed partial class MainShell
                 recovery.Width=215;
                 Add(Row("access",Setting("接入方式",C.Connected?"切换时将重连":"",access)),
                     Row("port",Setting("HTTP / SOCKS5 混合端口","127.0.0.1:"+prefs.Port+"  ·  "+restart,HStack(
-                        IBtn("copy","复制 HTTP 地址",()=>Copy("http://127.0.0.1:"+prefs.Port)),
+                        IBtn("copy","复制 HTTP 地址",()=>CopyAddress()),
                         IBtn("terminal","复制 PowerShell 环境变量",CopyTerminal).M(right:8),
-                        Btn("更改",PortDialog)))),
+                        Identify(Btn("更改",PortDialog),"settings.port.edit")))),
                     Setting("系统代理绕过列表",C.Connected&&prefs.Transport==Transport.SystemProxy?"保存时将重连":"",Btn("编辑列表",BypassDialog)),
                     Setting("允许局域网连接",(prefs.AllowLan?"已开启，私有网段设备需认证。":"仅本机。共享需认证。")+restart,
                         Btn(prefs.AllowLan?"管理共享":"配置共享",LanDialog,"network")));
@@ -211,15 +211,21 @@ internal sealed partial class MainShell
     {
         var opened=C.Prefs;
         var input=Identify(EditBox(C.Prefs.Port.ToString()),"settings.field.port","混合端口，1024 至 65535");
-        var random=Btn("查找可用端口",()=>input.Text=WindowsIntegration.FreePort().ToString(),"refresh","soft",39);
+        var random=Btn("查找可用端口",()=>
+        {
+            try{input.Text=WindowsIntegration.FreePort(C.Prefs.AllowLan).ToString();}
+            catch(UserError ex){Report(ex);}
+        },"refresh","soft",39);
         var row=Columns("* auto",input,random.M(left:10));
-        Modal("混合端口",VStack(Label("本地端口  ·  1024–65535"),row),()=>
+        const string label="端口被占用时自动切换";
+        var auto=Identify(Switch(!opened.FixedPort,_=>{},label),"settings.port.auto");
+        var choice=Columns("* auto",T(label,14,"Ink",true),auto).M(top:16);
+        Modal("混合端口",VStack(Label("本地端口  ·  1024–65535"),row,choice),()=>
         {
             int port=Number(input);
             if(port is <1024 or >65535){Notify("端口应在 1024–65535 之间。",true);return;}
-            if(port!=C.Prefs.Port&&!WindowsIntegration.PortAvailable(port,C.Prefs.AllowLan)){Notify("端口已被占用",true);return;}
-            ApplySettings(opened with {Port=port},true,opened);
-        },"保存",450,subtitle:"更改端口后，活动连接会重新建立。",focus:input);
+            ApplySettings(opened with {Port=port,FixedPort=auto.IsChecked!=true},true,opened);
+        },"保存",450,subtitle:C.Connected?"更改端口后将重新连接。":null,focus:input);
     }
     void BypassDialog()
     {

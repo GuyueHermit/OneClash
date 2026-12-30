@@ -46,6 +46,7 @@ internal sealed partial class MainShell
         Action<Exception>? failed=null,Action? completed=null)
     {
         if(_operation!=null||_exiting)return;
+        int portChanges=C.PortChanges;
         var origin=Origin();
         var editor=Keyboard.FocusedElement as FrameworkElement;
         if(editor!=null&&!_dialog.IsAncestorOf(editor))editor=null;
@@ -72,7 +73,7 @@ internal sealed partial class MainShell
         {
             await work(cts.Token);
             if(dismiss)Dismiss();
-            if(success!=null)Notify(success);
+            if(success!=null&&portChanges==C.PortChanges)Notify(success);
             completed?.Invoke();
         }
         catch(Exception e) {if(failed!=null)failed(e);else Report(e);}

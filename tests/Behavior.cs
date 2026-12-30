@@ -108,7 +108,7 @@ internal static partial class Program
             Expect(!app.Log.Read().Any(x=>x.Message.Contains("never-print-me")),"subscription secrets not logged");
             await app.Customize(app.Prefs with{Transport=Transport.Local});
             Expect(app.Connected&&internet.Read()==original,"switch to local transport restores previous proxy");
-            await Reject(()=>app.Customize(app.Prefs with{Port=server.Port}),"port conflict reported");
+            await Reject(()=>app.Customize(app.Prefs with{Port=server.Port,FixedPort=true}),"fixed port conflict reported");
             Expect(app.Prefs.Port==port&&app.Connected,"conflict does not tear down live core");
             await app.Poll(true);
             Expect(app.History.Count>0,"real traffic snapshot stored");

@@ -84,13 +84,14 @@ internal static partial class Program
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(65));
         var ct=limit.Token;
         await CheckTunStartup(sid,ct);
-        var start=TunnelInput.From(profile,settings);
+        var start=TunnelInput.From(profile,settings with{FixedPort=true});
         await Reject(()=>Task.Run(()=>(start with{Settings=settings with{Transport=Transport.Local}}).AsProfile()),"service rejects a non-TUN launch");
         await Reject(()=>Task.Run(()=>(start with{Settings=settings with{TunStack="bogus"}}).AsProfile()),"service enforces the allowed tunnel stacks");
         using(var stream=new MemoryStream())
         {
             await TunProtocol.Write(stream,new TunRequest("start",start),ct);
             string text=System.Text.Encoding.UTF8.GetString(stream.ToArray());
+            Expect(!text.Contains("FixedPort"),"port policy is client-side and never expands the v1 service request");
             Expect(!text.Contains("never-send")&&!text.Contains("subscription.invalid"),"request excludes subscription URL and previous revisions");
         }
         bool large=false;
@@ -141,12 +142,18 @@ internal static partial class Program
                 "cancelling an unfinished tunnel launch releases the lease and cancels the service operation");
         }
         int launches=0;
+        System.Net.Sockets.TcpListener? race=null;
         var pkg=new CorePackage(vault);
         async Task<CoreSession> LocalOnly(Journal log,Profile p,Preferences config,CancellationToken token)
         {
             // Real pipe and real core. Only the OS-facing transport is stubbed.
             if(config.Transport!=Transport.Tun)throw new InvalidOperationException("Expected TUN request");
             launches++;
+            if(race!=null&&!race.Server.IsBound)
+            {
+                race.Server.Bind(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback,config.Port));
+                race.Server.Listen(1);
+            }
             return await CoreSession.Start(pkg,vault,log,p,config with{Transport=Transport.Local,AllowLan=false},false,token);
         }
         {
@@ -334,5 +341,18 @@ internal static partial class Program
             app.Catalog.CurrentNode(Routing.Rule)=="节点 B","switching back waits for tunnel shutdown and keeps the manual node");
         await app.Disconnect();
         Expect(fake.Read()==original&&!app.Proxy.Active&&!app.Connected,"no handler or proxy left over after the round trip");
+        await app.Customize(settings,ct);
+        using var conflict=new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,settings.Port);
+        conflict.Start();
+        using var other=new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,0);
+        race=other;
+        int count=launches;
+        await app.Connect(ct);
+        Expect(app.Connected&&app.Runtime is TunSession&&launches==count+2&&app.Prefs.Port!=settings.Port&&
+            app.Prefs.Port!=((System.Net.IPEndPoint)other.Server.LocalEndPoint!).Port&&
+            WindowsIntegration.OwnsMixedPort(app.Prefs.Port,app.Runtime.ProcessId)&&vault.Load().Settings==app.Prefs&&
+            fake.Read()==original,"TUN resolves a pre-existing conflict and a second conflict after service handoff");
+        await app.Disconnect();
+        await Task.WhenAll(servingTasks).WaitAsync(TimeSpan.FromSeconds(6),ct);
     }
 }

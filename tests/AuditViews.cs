@@ -130,6 +130,20 @@ internal static partial class Program
             shell.OpenRules(p.Id);Layout();Click("rules.undo");
             await Wait(()=>c.Active!.Overrides.SequenceEqual(rules),"undo");
             Expect(c.Active!.Overrides.SequenceEqual(rules),"R02 undo restores the complete priority order");
+            shell.ObserveClient();shell.SettingsTab(SettingsGroup.Network);Layout();Click("settings.port.edit");
+            var choose=Part<CheckBox>("settings.port.auto");
+            Expect(choose.IsChecked==true&&Text("端口被占用时自动切换"),"port dialog defaults to automatic recovery");
+            choose.IsChecked=false;Click("dialog.accept");
+            await Wait(()=>c.Prefs.FixedPort&&Find<CheckBox>("settings.port.auto")==null,"save fixed port");
+            Click("settings.port.edit");
+            choose=Part<CheckBox>("settings.port.auto");
+            Expect(choose.IsChecked==false,"fixed port policy survives reopening the dialog");
+            choose.IsChecked=true;
+            Part<TextBox>("settings.field.port").Text=feed.Port.ToString();
+            Click("dialog.accept");
+            await Wait(()=>!c.Prefs.FixedPort&&Find<CheckBox>("settings.port.auto")==null,"auto replacement");
+            Expect(c.Prefs.Port!=feed.Port&&Text("已切换到 "+c.Prefs.Port)&&Text("127.0.0.1:"+c.Prefs.Port)&&
+                shell.MixedAddress("HTTP").EndsWith(":"+c.Prefs.Port),"port dialog and clipboard formatter show the replacement");
             var port=WindowsIntegration.FreePort();
             await c.Customize(prefs with{Port=port});
             Expect(shell.MixedAddress("HTTP")=="http://127.0.0.1:"+port&&shell.MixedAddress("SOCKS5")=="socks5://127.0.0.1:"+port&&

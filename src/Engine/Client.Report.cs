@@ -28,8 +28,10 @@ internal sealed record LocalReport(List<ReportItem> Items,bool PortConflict)
             Item("网络接口",link,link?"存在可用网络接口":"未发现可用网络，请先检查 Wi-Fi 或网线",CheckTopic.Network);
         }
         catch(NetworkInformationException){ Item("网络接口",null,"无法读取网络状态",CheckTopic.Network); }
-        bool free=session!=null?WindowsIntegration.OwnsPort(settings.Port,session.ProcessId):WindowsIntegration.PortAvailable(settings.Port,settings.AllowLan);
-        Item("混合端口",free,free?(session!=null?"监听正常":"端口可用"):"端口被占用或无法监听",CheckTopic.Port);
+        bool free=session!=null?WindowsIntegration.OwnsMixedPort(settings.Port,session.ProcessId):WindowsIntegration.PortAvailable(settings.Port,settings.AllowLan);
+        bool recoverable=session==null&&!settings.FixedPort&&!free;
+        Item("混合端口",recoverable?null:free,free?(session!=null?"监听正常":"端口可用"):
+            recoverable?"端口被占用，连接时自动切换":"端口被占用或无法监听",CheckTopic.Port);
         if(settings.Transport==Transport.SystemProxy)
         {
             try

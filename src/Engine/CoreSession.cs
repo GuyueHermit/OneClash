@@ -125,7 +125,7 @@ internal sealed partial class CoreSession : IEngineSession
     public static async Task<CoreSession> Start(CorePackage pkg,Vault vault,Journal log, Profile profile,Preferences prefs,bool probe,CancellationToken ct,bool measurement=false)
     {
         if(!probe && !WindowsIntegration.PortAvailable(prefs.Port,prefs.AllowLan))
-            throw new UserError($"端口 {prefs.Port} 已被占用。请在设置中更改混合端口。");
+            throw new UserError(WindowsIntegration.PortBusy(prefs.Port));
         if(!probe && prefs.Transport==Transport.Tun && !WindowsIntegration.IsAdministrator)
             throw new UserError("虚拟网卡服务尚未就绪，请前往设置中的网络页安装服务。");
         if(!probe&&prefs.Transport==Transport.Tun)await TunHealth.WaitForRelease(ct);
@@ -195,9 +195,11 @@ internal sealed partial class CoreSession : IEngineSession
                     var cfg=await Get("configs",ct);
                     if(_probe) { if(cfg.Num("mixed-port")!=0) throw new UserError("测速环境异常，已停止内核。"); return; }
                     apiClock??=Stopwatch.StartNew();
-                    if(cfg.Num("mixed-port")!=prefs.Port||!WindowsIntegration.OwnsPort(prefs.Port,_process.Id))
+                    if(cfg.Num("mixed-port")!=prefs.Port||!WindowsIntegration.OwnsMixedPort(prefs.Port,_process.Id))
                     {
-                        if(apiClock.Elapsed>TimeSpan.FromSeconds(12))
+                        if(apiClock.Elapsed>TimeSpan.FromSeconds(12)||
+                           apiClock.Elapsed>TimeSpan.FromSeconds(1)&&cfg.Num("mixed-port")==prefs.Port&&
+                           !WindowsIntegration.PortAvailable(prefs.Port,prefs.AllowLan))
                             throw new UserError("内核未能监听混合端口，请检查端口设置。"+_lastError);
                     }
                     else if(!_tun)return;
@@ -484,7 +486,7 @@ internal sealed partial class CoreSession : IEngineSession
     {
         if(!Alive||_probe)return false;
         var cfg=await Get("configs",ct);
-        if(cfg.Num("mixed-port")!=port||!WindowsIntegration.OwnsPort(port,_process.Id))return false;
+        if(cfg.Num("mixed-port")!=port||!WindowsIntegration.OwnsMixedPort(port,_process.Id))return false;
         if(!_tun)return true;
         var tun=cfg.Get("tun");
         if(tun.Get("enable").ValueKind!=JsonValueKind.True)return false;
