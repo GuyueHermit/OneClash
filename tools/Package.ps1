@@ -28,7 +28,7 @@ if ($SourceArchive) {
             if ($entry -match '/(bin|obj)/') { continue }
             if ($entry -match '^(android|tests/mobile)/.+\.(c|java|xml)$' -or
                 $entry -match '^(tools|tests)/mihomo/[^/]+\.go$' -or
-                $entry -match '^docs/ui/(before|after)/[a-z0-9-]+\.png$' -or
+                $entry -match '^docs/ui/(before|after|study)/[a-z0-9-]+\.png$' -or
                 $entry -match '^docs/[^/]+\.md$' -or
                 $entry -match '^docs/(desktop|phone|tablet|nodes|tray|status)\.png$' -or
                 $entry -match '^(src|tests|tools)/.+(\.cs|\.csproj|\.xaml|\.ps1|\.manifest|\.props|\.nsi|\.lock\.json)$' -or

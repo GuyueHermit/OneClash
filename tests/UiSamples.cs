@@ -298,6 +298,38 @@ internal static partial class Program
         }
         if(matrix)
         {
+            var icons=new StackPanel{Width=816};
+            foreach(var theme in new[]{Appearance.Light,Appearance.Dark})
+            {
+                Ui.Palette(theme);
+                var rows=new StackPanel{Background=Ui.B("Canvas")};
+                var keys=Ui.Actions.Value.Keys.Append("starred").ToArray();
+                foreach(var batch in keys.Chunk(12))
+                {
+                    var line=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(24,5,0,5)};
+                    foreach(var key in batch)
+                    {
+                        var group=new StackPanel{Width=64};
+                        var pair=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center};
+                        foreach(int size in new[]{24,16})
+                        {
+                            var glyph=key=="starred"?Ui.Icon("star",size,fill:true):Ui.Icon(key,size);
+                            glyph.Margin=new Thickness(3);pair.Children.Add(glyph);
+                        }
+                        group.Children.Add(pair);
+                        line.Children.Add(group);
+                    }
+                    rows.Children.Add(line);
+                }
+                var bar=new StackPanel{Orientation=Orientation.Horizontal,Background=Ui.B("Solid"),Margin=new Thickness(24,0,24,0)};
+                foreach(var key in new[]{"power","check","star","throughput","speed","info","stop","privacy","up","down","close","back"})
+                {
+                    var glyph=Ui.Icon(key,20,"OnSolid");glyph.Margin=new Thickness(22,10,22,10);bar.Children.Add(glyph);
+                }
+                rows.Children.Add(bar);icons.Children.Add(rows);
+            }
+            icons.Measure(new Size(816,double.PositiveInfinity));icons.Arrange(new Rect(icons.DesiredSize));icons.UpdateLayout();
+            Save(icons,"icons");Ui.Palette(Appearance.Light);
             var target=Scene();
             int cases=0;
             foreach(var (w,h) in new[]{(890,605),(981,690),(982,690),(983,690),(1140,744),(1440,910)})

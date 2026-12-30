@@ -155,7 +155,7 @@ internal static partial class Ui
             "primary"=>"OnSolid","soft" or "link"=>"Accent","danger"=>"Bad","white"=>"Ink",_=>"Sub"
         };
         bool painted=style is not ("ghost" or "link");
-        var row=HStack(icon==null?null:Icon(icon,painted?18:16.5,fg,1.7).M(right:7),T(label,14,fg,true)).At(Horizontal.Center);
+        var row=HStack(icon==null?null:Icon(icon,painted?18:17,fg).M(right:7),T(label,14,fg,true)).At(Horizontal.Center);
         var b=painted?Click(Painted(row,style,new Thickness(inset,0,inset,style=="primary"?1:0)),onClick,radius:12,height:height)
             :Click(row,onClick,radius:10,height:height,padding:Pad(inset));
         AutomationProperties.SetName(b,label);
@@ -172,7 +172,7 @@ internal static partial class Ui
     public static Button IBtn(string name,string tip,Action onClick,string fg="Sub",double size=34,double iconSize=17,bool filled=false)
     {
         size=Math.Max(32,size);
-        var b=Click(Icon(name,iconSize,fg,1.7,filled).At(Horizontal.Center),onClick,height:size,tip:tip,radius:9);
+        var b=Click(Icon(name,iconSize,fg,fill:filled).At(Horizontal.Center),onClick,height:size,tip:tip,radius:9);
         b.Width=size;return b;
     }
     public static Grid Segment<TValue>(IEnumerable<(string Label,TValue Key)> list,TValue current,Action<TValue> action,double height=36,string? id=null)

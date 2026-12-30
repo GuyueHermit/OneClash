@@ -198,7 +198,7 @@
                     <Grid>
                         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="20"/></Grid.ColumnDefinitions>
                         <ContentPresenter ContentSource="Header" VerticalAlignment="Center" RecognizesAccessKey="False"/>
-                        <Path Grid.Column="1" Data="M2,6 L6,10 14,2" StrokeThickness="1.8" Stroke="{DynamicResource Accent}" Margin="4,3,0,0" x:Name="Check" Visibility="Hidden" />
+                        <Path Grid.Column="1" Data="M1.7,6.1 Q4,7.6 5.9,10 Q9.4,5.2 14,1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.9" Stroke="{DynamicResource Accent}" Margin="4,3,0,0" x:Name="Check" Visibility="Hidden" />
                     </Grid>
                 </Border>
                 <ControlTemplate.Triggers>

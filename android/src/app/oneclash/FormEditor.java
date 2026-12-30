@@ -161,7 +161,12 @@ final class FormEditor {
         spinner.setAdapter(new ArrayAdapter<String>(theme,android.R.layout.simple_spinner_dropdown_item,items){
             private TextView item(int pos,boolean popup){
                 boolean selected=pos==spinner.getSelectedItemPosition();
-                TextView v=d.label(items.get(pos)+(popup?(selected?"  ✓":""):"    ▾"),14,selected?d.accent:d.ink,selected);
+                TextView v=d.label(items.get(pos),14,selected?d.accent:d.ink,selected);
+                if(!popup||selected){
+                    v.setCompoundDrawablePadding(d.dp(7));
+                    v.setCompoundDrawables(null,null,d.actionIcon(popup?"check":"unfold",18,d.accent),null);
+                    if(popup)v.setContentDescription(items.get(pos)+"，已选中");
+                }
                 d.pad(v,14,10,14,10);v.setMinHeight(d.dp(48));v.setMaxLines(4);
                 v.setGravity(Gravity.CENTER_VERTICAL);
                 if(popup){

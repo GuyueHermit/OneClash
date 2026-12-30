@@ -17,12 +17,19 @@ final class UiChecks {
                 throw new AssertionError("color "+name);
         }
         JSONArray actions=scenario.getJSONArray("actions");
+        int illustrated=0;
         for(int i=0;i<actions.length();i++){
             String name=actions.getString(i);
-            if(Ink.action(name)==0||a.ui.actionIcon(name,18,a.ui.accent)==null)
-                throw new AssertionError("icon "+name);
+            if(Ink.action(name)==0||a.ui.actionIcon(name,18,a.ui.accent)==null||
+                a.ui.actionIcon(name,16,a.ui.onSolid)==null)throw new AssertionError("missing outline "+name);
+            int light=Ink.actionArt(name,false),dark=Ink.actionArt(name,true);
+            if(light!=0||dark!=0){
+                if(light==0||dark==0||light==dark||a.getDrawable(light)==null||a.getDrawable(dark)==null)
+                    throw new AssertionError("missing drawing "+name);
+                illustrated++;
+            }
         }
-        check(actions.length()>=30&&choices.length()>=14,"P1 shared colors and native control glyphs in both themes");
+        check(actions.length()>=58&&illustrated>=40&&choices.length()>=14,"P1 pen outlines and day/night actions share the same control set");
         check(Util.size(1048576).equals("1.00 MiB")&&Util.size(1022976).equals("999 KiB")&&Util.size(0).equals("0 B"),
             "A10 binary size labels, true zero and unit boundaries");
     }

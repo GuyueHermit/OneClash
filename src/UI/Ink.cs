@@ -34,7 +34,11 @@ internal static partial class Ui
         {StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round,LineJoin=PenLineJoin.Round,DashCap=PenLineCap.Round};
     internal static Viewbox Sticker(string name,double size=23)
     {
-        var paper=new InkIcon(Stamp(name)){Width=24,Height=24};
+        return DrawingBox(Stamp(name),size);
+    }
+    static Viewbox DrawingBox(DrawingGroup image,double size)
+    {
+        var paper=new InkIcon(image){Width=24,Height=24};
         return new Viewbox {Width=size,Height=size,Child=paper,VerticalAlignment=Vertical.Center,
             IsHitTestVisible=false,UseLayoutRounding=false,SnapsToDevicePixels=false};
     }

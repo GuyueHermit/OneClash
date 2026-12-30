@@ -220,10 +220,14 @@ final class Design {
         pad(line,1,13,1,13);line.setMinimumHeight(dp(50));return line;
     }
     Drawable actionIcon(String key,int size,int color){
-        int id=Ink.action(key);
+        boolean colorArt=color==sub||color==muted||color==accent||color==ink||
+            "starred".equals(key)&&color==warn;
+        int art=colorArt?Ink.actionArt(key,dark):0;
+        int id=art!=0?art:Ink.action(key);
         if(id==0)throw new IllegalArgumentException("Unknown control icon "+key);
         Drawable drawing=c.getDrawable(id).mutate();
-        drawing.setTint(color);drawing.setBounds(0,0,dp(size),dp(size));return drawing;
+        if(art==0)drawing.setTint(color);
+        drawing.setBounds(0,0,dp(size),dp(size));return drawing;
     }
     ImageView symbol(String key,int color){
         ImageView v=new ImageView(c);

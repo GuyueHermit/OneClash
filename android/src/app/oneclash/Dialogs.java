@@ -67,7 +67,8 @@ final class Dialogs {
             mask.addView(d.symbol("privacy",d.sub),new FrameLayout.LayoutParams(d.dp(21),d.dp(21),Gravity.CENTER));
             d.add(heading,d.click(mask,()->FeedbackScreen.enter(a),"遮盖当前弹窗和主界面"),48,48);
         }
-        TextView close=d.label("×",24,d.muted,false);close.setGravity(Gravity.CENTER);
+        FrameLayout close=new FrameLayout(a);
+        close.addView(d.symbol("close",d.muted),new FrameLayout.LayoutParams(d.dp(20),d.dp(20),Gravity.CENTER));
         d.add(heading,d.click(close,this::requestDismiss,"关闭"),48,48);d.put(panel,heading,0);d.space(panel,11);
         area=new ScrollView(a){
             @Override protected void onMeasure(int w,int h){

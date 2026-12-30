@@ -53,10 +53,18 @@ function Export-OneClashSketches([string]$Source,[string]$Build){
         }
         '            case "{0}": return dark ? 0xff{1} : 0xff{2};' -f $name,$night.Substring(1),$day.Substring(1)
     }
+    $artCases=[Collections.Generic.List[string]]::new()
     $actions=foreach($glyph in $sheet.interface.action){
         $name=$glyph.GetAttribute('name')
         if($name -cnotmatch '^[a-z][a-z0-9_]*$'){throw 'Bad action name'}
-        $pen='<path android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" android:strokeColor="#FF000000" android:strokeWidth="1.7" android:pathData="{0}" />' -f $glyph.GetAttribute('d')
+        $art=$glyph.GetAttribute('art')
+        if($art){
+            if($art -cnotin $sheet.icon.name){throw "Missing $name sketch"}
+            $artCases.Add(('            case "{0}": return get("{1}",dark);' -f $name,$art))
+        }
+        $width=$glyph.GetAttribute('w')
+        if($width -cnotmatch '^[1-3](\.[0-9]+)?$'){throw "Bad nib for $name"}
+        $pen='<path android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" android:strokeColor="#FF000000" android:strokeWidth="{1}" android:pathData="{0}" />' -f $glyph.GetAttribute('d'),$width
         [IO.File]::WriteAllText("$Build\res\drawable\action_$name.xml",$head+$pen+'</vector>')
         '            case "{0}": return R.drawable.action_{0};' -f $name
         if($name -ceq 'star'){
@@ -72,6 +80,13 @@ final class Ink {
         switch(name){
 $($tokens -join [char]10)
             default: throw new IllegalArgumentException(name);
+        }
+    }
+    static int actionArt(String name,boolean dark){
+        switch(name){
+$($artCases -join [char]10)
+            case "starred": return get("starred",dark);
+            default: return 0;
         }
     }
     static int action(String name){

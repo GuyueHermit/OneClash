@@ -12,8 +12,8 @@ internal static partial class Program
     {
         using var scenario=JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"UiScenario.json")));
         var keys=scenario.RootElement.GetProperty("actions").EnumerateArray().Select(v=>v.GetString()!).ToArray();
-        Expect(keys.Length>=30&&keys.All(k=>Ui.Actions.Value.ContainsKey(k)&&Ui.Icon(k,18,"Warn").Child!=null),
-            "P1 shared functional icons resolve as native monochrome paths");
+        Expect(keys.Length>=58&&keys.ToHashSet().SetEquals(Ui.Actions.Value.Keys)&&
+            keys.All(k=>Ui.Icon(k,18,"Warn").Child!=null),"shared actions include hand-inked monochrome paths for semantic colours");
         static double Luminance(string token)
         {
             static double Linear(double c)=>c<=.04045?c/12.92:Math.Pow((c+.055)/1.055,2.4);
@@ -28,6 +28,26 @@ internal static partial class Program
         foreach(var theme in new[]{Appearance.Light,Appearance.Dark})
         {
             Ui.Palette(theme);
+            foreach(var key in keys)
+            {
+                var drawing=Ui.Actions.Value[key];
+                var silhouette=drawing.Outline.Bounds;
+                if(!new System.Windows.Rect(-.01,-.01,24.02,24.02).Contains(silhouette)||silhouette.IsEmpty)
+                    throw new InvalidOperationException("Unusable action "+key+" "+silhouette);
+                if(drawing.Art!=null)
+                {
+                    var bounds=Ui.Stamp(drawing.Art).Bounds;
+                    if(!new System.Windows.Rect(-.5,-.5,25,25).Contains(bounds)||bounds.Width<8||bounds.Height<6)
+                        throw new InvalidOperationException("Sketch clipped "+key+" "+bounds);
+                }
+                foreach(int size in new[]{16,20,24,32})
+                {
+                    var glyph=Ui.Icon(key,size);
+                    if(glyph.IsHitTestVisible||glyph.Focusable||glyph.Width!=size||glyph.Height!=size)
+                        throw new InvalidOperationException("Icon captured the hit area for "+key);
+                }
+            }
+            Expect(Ui.Actions.Value.Values.Count(v=>v.Art!=null)>=40,$"{theme} sketch coverage, bounds and input transparency at four sizes");
             var tones=scenario.RootElement.GetProperty("tones");
             Expect(tones.EnumerateObject().All(p=>Ui.B(p.Name).Color.ToString()=="#FF"+p.Value[Ui.Dark?1:0].GetString()),
                 $"P1 {theme} semantic colors match mobile");
