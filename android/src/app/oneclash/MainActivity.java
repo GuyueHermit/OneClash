@@ -44,6 +44,8 @@ public final class MainActivity extends Activity implements OneClash.Events {
     private BackNavigation back;
     private boolean touching,deferred;
     private TextView testStatus;
+    // Only the UI benchmark attaches this observer on a disposable screen.
+    Runnable afterSearchFilter;
     int page=0,width,bodyWidth;
     final String[] labels={"概览","节点","订阅","规则","设置"};
     final String[] icons={"headset","globe","bow","score","mixer"};
@@ -364,6 +366,9 @@ public final class MainActivity extends Activity implements OneClash.Events {
         }
     }
     java.lang.ref.WeakReference<View> spokenControl;
+    boolean canRecycle(View row){
+        return !touching&&!row.hasFocus()&&!row.isPressed()&&(spokenControl==null||spokenControl.get()!=row);
+    }
     void remember(){
         if(scroll==null||!scroll.isLaidOut()||pages==null)return;
         nav.profile.scroll[page]=scroll.getScrollY();

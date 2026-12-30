@@ -13,6 +13,8 @@ internal sealed partial class MainShell : Window
 {
     internal readonly Client C;
     readonly bool _preview;
+    // Local benchmark boundary, unset in the desktop client.
+    internal Action? AfterSearchFilter {get;set;}
     // Freeze only the visual snapshot. Session and retry clocks stay live.
     readonly DateTimeOffset? _snapshotAt;
     DateTimeOffset DisplayNow=>_snapshotAt??DateTimeOffset.Now;

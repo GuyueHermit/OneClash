@@ -257,19 +257,44 @@ internal static partial class Program
         if(perf)
         {
             var seen=new List<WeakReference>();
-            var watch=new Stopwatch();
-            void Measure(string label,Action<int> op)
+            void Measure(string label,TextBox input,string prefix)
             {
-                var times=new List<double>();
+                // Measure on the same UI thread. Filter includes handling the
+                // input event. Layout includes the dispatcher drain and draw
+                // is the synchronous 96 DPI bitmap, not a compositor fence.
+                var stages=new[]{"total","filter","views","layout","draw","bytes"};
+                var samples=stages.Select(_=>new List<double>()).ToArray();
+                long split=0;
+                large.AfterSearchFilter=()=>split=Stopwatch.GetTimestamp();
                 for(int i=0;i<34;i++)
                 {
-                    watch.Restart();op(i);Layout(large);
+                    large.C.Log.Add($"event-{i:0000}.example");
+                    string query=prefix+(i%10).ToString("00");
+                    split=0;
+                    long mem=GC.GetAllocatedBytesForCurrentThread();
+                    long start=Stopwatch.GetTimestamp();
+                    input.Text=query;
+                    long created=Stopwatch.GetTimestamp();
+                    Layout(large);
+                    long drawn=Stopwatch.GetTimestamp();
                     _=Bitmap(large.Root,1);
-                    watch.Stop();
-                    if(i>=4)times.Add(watch.Elapsed.TotalMilliseconds);
+                    long end=Stopwatch.GetTimestamp();
+                    long bytes=GC.GetAllocatedBytesForCurrentThread()-mem;
+                    if(split<start||split>created||input.Text!=query||!large.Root.IsAncestorOf(input))
+                        throw new InvalidOperationException("Missing search boundary or replaced input "+label);
+                    if(i<4)continue;
+                    long[] ticks=[end-start,split-start,created-split,drawn-created,end-drawn];
+                    for(int j=0;j<ticks.Length;j++)samples[j].Add(ticks[j]*1000d/Stopwatch.Frequency);
+                    samples[^1].Add(bytes);
                 }
-                times.Sort();
-                Console.WriteLine($"PERF {label} n={times.Count} median={times[14]:F2} p95={times[28]:F2} ms");
+                large.AfterSearchFilter=null;
+                for(int j=0;j<samples.Length;j++)
+                {
+                    var times=samples[j];
+                    times.Sort();
+                    string tag=j==0?"PERF "+label:"PHASE "+label+" "+stages[j];
+                    Console.WriteLine(FormattableString.Invariant($"{tag} n={times.Count} median={times[14]:F2} p95={times[28]:F2} {(j==5?"bytes":"ms")}"));
+                }
             }
             foreach(var area in new[]{Section.Nodes,Section.Rules,Section.Logs})
             {
@@ -277,10 +302,20 @@ internal static partial class Program
                 large.Go(area);Layout(large);
                 var input=Children<TextBox>(large.Root).First(Visible);
                 string prefix=area==Section.Nodes?"线路 ":area==Section.Rules?"demo":"event-";
-                Measure(area.ToString(),i=>{
-                    large.C.Log.Add($"event-{i:0000}.example");
-                    input.Text=prefix+(i%10).ToString("00");
-                });
+                Measure(area.ToString(),input,prefix);
+                if(area==Section.Rules)
+                {
+                    Button Match(string name)=>Children<Button>(large.Root).Single(x=>Visible(x)&&
+                        AutomationProperties.GetName(x).Contains(name));
+                    input.Text="demo00";Layout(large);var first=Match("demo0000.example");
+                    input.Text="no-such-rule";Layout(large);
+                    if(Visible(first))throw new InvalidOperationException("F09 filtered-out rule remained visible");
+                    input.Text="DEMO01";input.Select(1,3);Layout(large);
+                    if(!ReferenceEquals(first,Match("demo0100.example"))||input.SelectionStart!=1||
+                        input.SelectionLength!=3||!((string)first.ToolTip).Contains("demo0100.example"))
+                        throw new InvalidOperationException("F09 rebound rule retained stale tooltip, target or input");
+                    Console.WriteLine("PASS F09 rules search restores the correct label and selection");
+                }
             }
             for(int i=0;i<50;i++)
             {

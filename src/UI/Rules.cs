@@ -65,14 +65,34 @@ internal sealed partial class MainShell
         var names=Columns(widths,T("类型",12.5,"Muted"),T("匹配内容",12.5,"Muted"),T("策略",12.5,"Muted"),T("来源 / 管理",12.5,"Muted").At(Horizontal.Right));
         var heading=Box(names,"Well",10,Pad(15,11));
         var rows=new StackPanel();
-        var scroll=Identify(Scroll(rows),"rules.list","规则顺序");
+        var body=VStack();
+        var remote=new SearchRows<Policy>(12,body);
+        (FrameworkElement,Action<Policy>) MakeRemote()
+        {
+            var kind=T("",12.5,"Sub",true).M(right:6);
+            var match=T("",13.4).M(right:12);
+            var target=T("",13,"Sub",true).M(right:5);
+            string value="";
+            var copy=Click(match,()=>Copy(value),height:40);
+            var source=T(p.Remote?"订阅":"配置",13,"Sub").At(Horizontal.Right);
+            var item=Columns(widths,kind,copy,target,source).M(15,0,15);
+            item.Height=46;
+            return (item,r=>
+            {
+                value=r.Match.Length==0?r.Target:r.Match;
+                if(kind.Text!=r.Kind){kind.Text=r.Kind;kind.Tip(r.Kind);}
+                if(target.Text!=r.Target){target.Text=r.Target;target.Tip(r.Target);}
+                match.Text=r.Match.Length==0?"所有其他流量":r.Match;
+                copy.Tip(match.Text+" · 点击复制");
+            });
+        }
+        var scroll=Identify(Scroll(VStack(rows,body)),"rules.list","规则顺序");
         var anchors=new Dictionary<string,FrameworkElement>();
         var caption=T("",12.4,"Muted");
         var paging=new Border();
         var list=Card(Rows("auto * auto",heading,scroll,Columns("* auto",caption,paging).M(6,8,1)),new Thickness(11,11,11,8));
         void Paint()
         {
-            rows.Children.Clear();anchors.Clear();
             var terms=visit.Search.Trim();
             bool Fits(Policy r)=>string.IsNullOrEmpty(terms) || r.Kind.Contains(terms,StringComparison.OrdinalIgnoreCase)
                 ||r.Match.Contains(terms,StringComparison.OrdinalIgnoreCase)||r.Target.Contains(terms,StringComparison.OrdinalIgnoreCase);
@@ -80,6 +100,8 @@ internal sealed partial class MainShell
             var candidates=local.Where(Fits).Select(r=>(Policy:r,Local:true));
             if(!visit.CustomOnly)candidates=candidates.Concat(book.Rules.Where(Fits).Select(r=>(Policy:r,Local:false)));
             var data=candidates.ToList();
+            AfterSearchFilter?.Invoke();
+            rows.Children.Clear();anchors.Clear();remote.Begin();
             const int perPage=45;
             int pages=Math.Max(1,(data.Count+perPage-1)/perPage);
             static string Key(Policy r,bool custom)=>$"{custom}\u001F{r.Index}\u001F{r.Kind}\u001F{r.Match}\u001F{r.Target}";
@@ -94,47 +116,49 @@ internal sealed partial class MainShell
             paging.Child=pages>1?Pager(visit.Page,pages,index=>{visit.Reading.Top();visit.Page=index;Paint();scroll.ScrollToTop();}):null;
             foreach(var (r,editable) in data.Skip(visit.Page*perPage).Take(perPage))
             {
-                var match=r.Match==""?"所有其他流量":r.Match;
-                FrameworkElement tools=T(p.Remote?"订阅":"配置",13,"Sub").At(Horizontal.Right);
-                var target=T(r.Target,13,"Sub",true).Tip(r.Target);
-                var selector=T(r.Kind,12.5,editable?"Accent":"Sub",true).Tip(r.Kind).M(right:6);
-                var test=Click(T(match,13.4).M(right:12),()=>Copy(r.Match.Length==0?r.Target:r.Match),height:40,tip:match+" · 点击复制");
-                if(editable)
+                if(!editable)
                 {
-                    int idx=r.Index;
-                    var custom=p.Overrides[idx];
-                    string id="rules."+idx+".",refName=" · 第 "+(idx+1)+" 条个人规则 · "+match;
-                    void Move(int other)
-                    {
-                        if(other<0||other>=p.Overrides.Count)return;
-                        void Commit()
-                        {
-                            ChangeRules(p,l=>(l[other],l[idx])=(l[idx],l[other]),completed:()=>
-                            {
-                                var after=C.State.Profiles.FirstOrDefault(x=>x.Id==p.Id);
-                                if(after!=null)visit.Undo=(after.Overrides,idx,other);
-                            });
-                        }
-                        if(terms.Length==0&&idx/perPage==other/perPage){Commit();return;}
-                        var adjacent=p.Overrides[other];
-                        string Detail(OverrideRule row)=>row.Match+" → "+row.Target+(row.Enabled?"":"（已停用）");
-                        Ask("交换个人规则顺序？",$"第 {idx+1} 条  {Detail(custom)}"+Environment.NewLine+
-                            $"第 {other+1} 条  {Detail(adjacent)}","确认交换",Commit);
-                    }
-                    var up=Identify(IBtn("up","提高优先级"+refName,()=>Move(idx-1)),id+"up");
-                    var down=Identify(IBtn("down","降低优先级"+refName,()=>Move(idx+1)),id+"down");
-                    Available(up,idx>0,"已经是第一条");Available(down,idx<p.Overrides.Count-1,"已经是最后一条");
-                    var toggle=Identify(Switch(custom.Enabled,v=>ChangeRules(p,l=>l[idx]=custom with{Enabled=v}),"启用规则"+refName),id+"switch");
-                    tools=HStack(toggle.M(right:4),up,down,Identify(IBtn("edit","编辑"+refName,()=>RuleDialog(idx,owner:p)),id+"edit"),
-                        Identify(IBtn("trash","删除"+refName,()=>Ask("删除规则？",custom.Text,"删除",()=>ChangeRules(p,l=>l.RemoveAt(idx)),true),"Bad"),id+"remove")).At(Horizontal.Right);
-                    selector.Text=$"{idx+1}  "+(custom.Enabled?r.Kind:"已停用 · "+r.Kind);
-                    selector.ToolTip=selector.Text;
+                    anchors.TryAdd(Key(r,false),remote.Add(r,MakeRemote));
+                    continue;
                 }
+                var match=r.Match==""?"所有其他流量":r.Match;
+                var target=T(r.Target,13,"Sub",true).Tip(r.Target);
+                var selector=T(r.Kind,12.5,"Accent",true).Tip(r.Kind).M(right:6);
+                var test=Click(T(match,13.4).M(right:12),()=>Copy(r.Match.Length==0?r.Target:r.Match),height:40,tip:match+" · 点击复制");
+                int idx=r.Index;
+                var custom=p.Overrides[idx];
+                string id="rules."+idx+".",refName=" · 第 "+(idx+1)+" 条个人规则 · "+match;
+                void Move(int other)
+                {
+                    if(other<0||other>=p.Overrides.Count)return;
+                    void Commit()
+                    {
+                        ChangeRules(p,l=>(l[other],l[idx])=(l[idx],l[other]),completed:()=>
+                        {
+                            var after=C.State.Profiles.FirstOrDefault(x=>x.Id==p.Id);
+                            if(after!=null)visit.Undo=(after.Overrides,idx,other);
+                        });
+                    }
+                    if(terms.Length==0&&idx/perPage==other/perPage){Commit();return;}
+                    var adjacent=p.Overrides[other];
+                    string Detail(OverrideRule row)=>row.Match+" → "+row.Target+(row.Enabled?"":"（已停用）");
+                    Ask("交换个人规则顺序？",$"第 {idx+1} 条  {Detail(custom)}"+Environment.NewLine+
+                        $"第 {other+1} 条  {Detail(adjacent)}","确认交换",Commit);
+                }
+                var up=Identify(IBtn("up","提高优先级"+refName,()=>Move(idx-1)),id+"up");
+                var down=Identify(IBtn("down","降低优先级"+refName,()=>Move(idx+1)),id+"down");
+                Available(up,idx>0,"已经是第一条");Available(down,idx<p.Overrides.Count-1,"已经是最后一条");
+                var toggle=Identify(Switch(custom.Enabled,v=>ChangeRules(p,l=>l[idx]=custom with{Enabled=v}),"启用规则"+refName),id+"switch");
+                var tools=HStack(toggle.M(right:4),up,down,Identify(IBtn("edit","编辑"+refName,()=>RuleDialog(idx,owner:p)),id+"edit"),
+                    Identify(IBtn("trash","删除"+refName,()=>Ask("删除规则？",custom.Text,"删除",()=>ChangeRules(p,l=>l.RemoveAt(idx)),true),"Bad"),id+"remove")).At(Horizontal.Right);
+                selector.Text=$"{idx+1}  "+(custom.Enabled?r.Kind:"已停用 · "+r.Kind);
+                selector.ToolTip=selector.Text;
                 var item=Columns(widths,selector,test,target.M(right:5),tools).M(15,0,15);
                 item.Height=46;
                 rows.Children.Add(item);rows.Children.Add(Line().M(12,0,12));
                 anchors.TryAdd(Key(r,editable),item);
             }
+            remote.Finish();
             if(data.Count==0)
                 rows.Children.Add(VStack(T(terms.Length>0?"暂无匹配规则":visit.CustomOnly?"尚未添加个人规则":"这份配置没有可显示的规则",14,"Sub"),
                     terms.Length>0?Btn("清除搜索",()=>field.Clear(),style:"link"):Btn("新建个人规则",()=>RuleDialog(owner:p),style:"link"))

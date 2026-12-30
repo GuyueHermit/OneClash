@@ -13,7 +13,6 @@ internal sealed partial class MainShell
     {
         var search=Identify(EditBox(_logFilter,false,37),"logs.search");
         var rows=VStack();
-        var list=Identify(Scroll(rows),"logs.list");
         var anchors=new Dictionary<string,FrameworkElement>();
         var info=T("",13,"Sub").Tip("最新在前，保留最近 800 条");
         var pager=new Border();
@@ -31,6 +30,38 @@ internal sealed partial class MainShell
             string paused=_paused==null?"":pending>0?$"已暂停 · {pending} 条新日志 · ":"已暂停 · ";
             info.Text=paused+count;
             info.Visibility=displayed.Length>0||_paused!=null?Visibility.Visible:Visibility.Hidden;
+        }
+        var results=VStack();
+        var list=Identify(Scroll(VStack(results,rows)),"logs.list");
+        var entries=new SearchRows<(JournalEntry Record,string Id)>(9,results);
+        int retainedAt=C.Log.Version;
+        (FrameworkElement,Action<(JournalEntry Record,string Id)>) MakeRow()
+        {
+            var time=T("",12.5,"Sub");time.FontFamily=Mono;
+            var level=T("",12.5,"Sub",true);
+            var message=T("",13,"Sub");
+            JournalEntry displayedRow=null!;
+            var button=Click(Columns("78 60 *",time,level,message),()=>
+            {
+                // Pin the entry, including the copy action, before opening.
+                var record=displayedRow;
+                Hold();
+                Modal("日志详情",P(FormatLine(record),13.5,"Ink"),
+                    ()=>{Copy(FormatLine(record));Dismiss();},"复制此条",620,
+                    subtitle:"内容可能包含域名、进程或地址。需要分享故障信息时，请优先使用诊断摘要。");
+            },height:37,padding:Pad(10));
+            return (button,value=>
+            {
+                var record=value.Record;
+                if(!ReferenceEquals(record,displayedRow))
+                {
+                    time.Text=record.Time.ToString("HH:mm:ss");
+                    level.Text=Level(record.Level);level.Foreground=B(Tone(record.Level));
+                    message.Text=record.Message;button.ToolTip=Limit(record.Message,180);
+                    displayedRow=record;
+                }
+                Identify(button,value.Id,time.Text+" "+level.Text+" "+Limit(record.Message,100));
+            });
         }
         void Switch()
         {
@@ -57,6 +88,7 @@ internal sealed partial class MainShell
             string query=_logFilter.Trim();
             filtered=displayed.Where(x=>(_logLevel=="所有级别"||_logLevel==x.Level)&&
                 x.Message.Contains(query,StringComparison.OrdinalIgnoreCase)).ToArray();
+            AfterSearchFilter?.Invoke();
             int pageCount=Math.Max(1,(filtered.Length+pageSize-1)/pageSize);
             _logPage=Math.Clamp(_logPage,0,pageCount-1);
             Status();
@@ -64,23 +96,18 @@ internal sealed partial class MainShell
             {
                 Hold();_logPage=next;_logPlace.Top();Draw();list.ScrollToTop();
             }):null;
-            rows.Children.Clear();anchors.Clear();
-            int n=filtered.Length-_logPage*pageSize;
-            foreach(var record in filtered.Reverse().Skip(_logPage*pageSize).Take(pageSize))
-            {
-                string when=record.Time.ToString("HH:mm:ss"),level=Level(record.Level);
-                var time=T(when,12.5,"Sub");time.FontFamily=Mono;
-                var row=Columns("78 60 *",time,T(level,12.5,Tone(record.Level),true),T(record.Message,13,"Sub"));
-                string id="logs.item."+version+"."+n--;
-                var btn=Identify(Click(row,()=>
-                {
-                    Hold();
-                    Modal("日志详情",P(FormatLine(record),13.5,"Ink"),
-                        ()=>{Copy(FormatLine(record));Dismiss();},"复制此条",620,
-                        subtitle:"内容可能包含域名、进程或地址。需要分享故障信息时，请优先使用诊断摘要。");
-                },height:37,padding:Pad(10),tip:Limit(record.Message,180)),id,when+" "+level+" "+Limit(record.Message,100));
-                rows.Children.Add(btn);rows.Children.Add(Line().M(9,0,9));anchors[id]=btn;
+            // Don't pin stale content indefinitely under an unmatched filter.
+            if(_paused==null&&unchecked(version-retainedAt)>=800){
+                entries.Clear();retainedAt=version;
             }
+            rows.Children.Clear();anchors.Clear();entries.Begin();
+            int n=filtered.Length-_logPage*pageSize;
+            for(int i=n;i>Math.Max(0,n-pageSize);i--)
+            {
+                string id="logs.item."+version+"."+i;
+                anchors[id]=entries.Add((filtered[i-1],id),MakeRow);
+            }
+            entries.Finish();
             if(filtered.Length==0)
             {
                 bool empty=displayed.Length==0;
@@ -94,7 +121,7 @@ internal sealed partial class MainShell
         var options=new[]{("所有级别","所有级别"),("错误","error"),("警告","warning"),("信息","info"),("调试","debug")};
         var picker=Choice(options,_logLevel,n=>{_logLevel=n;Filter();},114,true);
         var clear=Identify(IBtn("trash","清空日志",()=>Ask("清空日志？","将清除本次运行保留的全部日志，包括筛选以外的记录。","确认清空",
-            ()=>{C.Log.Clear();Resume();},true)),"logs.clear");
+            ()=>{C.Log.Clear();entries.Clear();Resume();},true)),"logs.clear");
         var export=Identify(IBtn("download","导出筛选结果",()=>
         {
             if(filtered.Length==0){Notify("没有可导出的日志");return;}
@@ -112,7 +139,7 @@ internal sealed partial class MainShell
         _tick=()=>
         {
             if(_paused!=null){Status();return;}
-            if(list.VerticalOffset>1||rows.IsKeyboardFocusWithin||_logPage!=0){Hold();return;}
+            if(list.VerticalOffset>1||results.IsKeyboardFocusWithin||rows.IsKeyboardFocusWithin||_logPage!=0){Hold();return;}
             if(version!=C.Log.Version&&!HoldingInput&&_dialog.Visibility!=Visibility.Visible)Draw();
         };
         KeepPlace(_logPlace,list,anchors,search);Switch();Draw();

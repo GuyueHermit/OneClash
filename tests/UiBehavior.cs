@@ -509,6 +509,18 @@ internal static partial class Program
         Activate("logs.pause");Layout();Layout();s.ReadTick();Layout();
         Expect(Has("arrived later")&&Has("暂停")&&logs.VerticalOffset==0,"resume jumps to latest and removes the new count");
         Press("暂停");Layout();Expect(Has("继续"),"pause holds journal snapshot");Press("继续");
+        var logSearch=Children<TextBox>(visual).Single(x=>AutomationProperties.GetAutomationId(x)=="logs.search");
+        logSearch.Text="timeline-";Layout();
+        logSearch.Text="__nothing_matches__";Layout();
+        Expect(Has("没有匹配的日志")&&!Buttons().Any(b=>AutomationProperties.GetAutomationId(b).StartsWith("logs.item.")),
+            "F09 empty search hides the previous journal page");
+        logSearch.Text="Arrived LATER";logSearch.Select(2,3);Layout();
+        var rebound=Buttons().Single(b=>AutomationProperties.GetAutomationId(b).StartsWith("logs.item."));
+        Expect(logSearch.SelectionStart==2&&logSearch.SelectionLength==3&&
+            AutomationProperties.GetName(rebound).Contains("arrived later"),"F09 restored journal row and selection");
+        rebound.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Layout();
+        Expect(Has("日志详情")&&Texts().Any(t=>t.Text.Contains("[info] arrived later")),"F09 log details follow the rebound record");
+        Press("取消");Layout();logSearch.Clear();Activate("logs.pause");
         s.Go(Section.Home);
         for(int i=0;i<9;i++)
         {

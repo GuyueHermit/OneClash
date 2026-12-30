@@ -63,7 +63,7 @@ function Invoke-UiScene([string]$Name) {
             if($report -and $report -ne $last){$report;$last=$report}
         }
         if($lines -cmatch "OneClashUI\s*:\s*READY $Name(\s|$)"){
-            $lines -cmatch 'OneClashUI\s*:\s*(PASS |PERF |LIFE |SETTLED |READY )'
+            $lines -cmatch 'OneClashUI\s*:\s*(PASS |PERF |PHASE |LIFE |SETTLED |READY )'
             return
         }
     }while([DateTime]::UtcNow -lt $end)

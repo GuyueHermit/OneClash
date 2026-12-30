@@ -73,6 +73,7 @@ final class LogPanel {
             ids.put(found.length(),visit.newest-i);
             found.append(visit.lines.get(i));
         }
+        if(dialogs.a.afterSearchFilter!=null)dialogs.a.afterSearchFilter.run();
         out.setText(visit.lines.isEmpty()?"暂无日志":found.length()==0?"没有匹配的日志":found.toString());
         displayed=-1;pulse();
     }

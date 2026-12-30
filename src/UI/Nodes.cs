@@ -249,6 +249,7 @@ internal sealed partial class MainShell
                 "延迟优先"=>items.OrderBy(n=>DelayRank(n.Name)).ToList(),
                 _=>items.ToList()
             };
+            AfterSearchFilter?.Invoke();
             string kind=group==null?"全部节点":NodeType(group);
             if(held)kind+=" · 需重选";
             else if(group is {Automatic:true}&&p.Selection.TryGetValue(group.Name,out var saved))

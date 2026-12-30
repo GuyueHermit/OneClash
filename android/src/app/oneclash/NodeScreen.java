@@ -130,6 +130,7 @@ final class NodeScreen {
         }else if(spot.order==2)filtered.sort(String.CASE_INSENSITIVE_ORDER);
         for(String key:filtered)if(testable(index.nodes.get(key)))targets.add(key);
         clearFilters.setVisibility(spot.stars||!term.isEmpty()?View.VISIBLE:View.GONE);
+        if(a.afterSearchFilter!=null)a.afterSearchFilter.run();
         String amount=(filtered.size()==targets.size()?"":filtered.size()+" 项 · ")+targets.size()+" 项可测";
         count.setText(amount+(spot.order==0?"":" · "+ORDER[spot.order])+(spot.stars?" · 收藏":""));
         if(filtered.isEmpty()){

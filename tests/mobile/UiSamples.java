@@ -375,40 +375,94 @@ public final class UiSamples extends Activity {
         });
         v.invalidate();
     }
+    private static final class Phases {
+        final long[][] readings=new long[7][30];
+        long filtered,frameStart,layoutEnd;
+        void report(String label){
+            String[] names={"total","filter","views","layout","draw","wait","bytes"};
+            for(int j=0;j<readings.length;j++){
+                long[] row=readings[j];Arrays.sort(row);
+                String tag=j==0?"PERF "+label:"PHASE "+label+" "+names[j];
+                boolean bytes=j==6;
+                double factor=bytes?1:1e6;
+                log(String.format(Locale.ROOT,"%s n=30 median=%.2f p95=%.2f %s",
+                    tag,row[14]/factor,row[28]/factor,bytes?"bytes":"ms"));
+            }
+        }
+        static long allocated(){
+            return Long.parseLong(android.os.Debug.getRuntimeStat("art.gc.bytes-allocated"));
+        }
+    }
     void bench(MainActivity a,int page){
         a.go(page);
-        afterFrame(a.root,()->sample(a,page,all(a.root,EditText.class).get(0),-4,new long[30]));
+        afterFrame(a.root,()->sample(a,page,a.root,all(a.root,EditText.class).get(0),-4,new Phases()));
     }
-    void sample(MainActivity a,int page,EditText input,int i,long[] times){
-        app.record("event-"+i+".example");
-        String text=String.format(Locale.ROOT,page==1?"线路 %02d":"demo%02d",(i+10)%10);
-        long start=System.nanoTime();input.setText(text);
-        afterFrame(a.root,()->{
-            if(i>=0)times[i]=System.nanoTime()-start;
-            if(i<times.length-1){sample(a,page,input,i+1,times);return;}
-            Arrays.sort(times);
-            log(String.format(Locale.ROOT,"PERF %s n=30 median=%.2f p95=%.2f ms",page==1?"Nodes":"Rules",
-                times[14]/1e6,times[28]/1e6));
+    void sample(MainActivity a,int page,View root,EditText input,int i,Phases p){
+        boolean logs=page<0;
+        app.record((logs?"log-":"event-")+i+".example");
+        String text=logs?"event-"+(i+10)%10:String.format(Locale.ROOT,page==1?"线路 %02d":"demo%02d",(i+10)%10);
+        p.filtered=p.frameStart=p.layoutEnd=0;
+        a.afterSearchFilter=()->p.filtered=System.nanoTime();
+        long bytes=Phases.allocated();
+        long start=System.nanoTime();
+        try{input.setText(text);}finally{a.afterSearchFilter=null;}
+        long built=System.nanoTime();
+        if(p.filtered<start||p.filtered>built)throw new AssertionError("missing filter boundary "+page);
+        // A frame callback runs before traversal. Keep the wait for that frame
+        // separate from measure/layout and dispatch-to-post-draw time.
+        Choreographer.getInstance().postFrameCallback(unused->p.frameStart=System.nanoTime());
+        root.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener(){
+            public boolean onPreDraw(){
+                p.layoutEnd=System.nanoTime();
+                root.getViewTreeObserver().removeOnPreDrawListener(this);return true;
+            }
+        });
+        afterFrame(root,()->{
+            long end=System.nanoTime(),allocated=Phases.allocated()-bytes;
+            if(!input.isAttachedToWindow()||!text.contentEquals(input.getText())||
+                p.frameStart<built||p.layoutEnd<p.frameStart||end<p.layoutEnd)
+                throw new AssertionError("detached field or missing traversal "+page);
+            if(i>=0){
+                long[] values={end-start,p.filtered-start,built-p.filtered,p.layoutEnd-p.frameStart,
+                    end-p.layoutEnd,p.frameStart-built,allocated};
+                for(int j=0;j<values.length;j++)p.readings[j][i]=values[j];
+            }
+            if(i<29){sample(a,page,root,input,i+1,p);return;}
+            p.report(page==1?"Nodes":logs?"Logs":"Rules");
             if(page==1)bench(a,3);
-            else{
+            else if(!logs){
+                verifyRuleRows(a,input);
                 a.dialogs.logs();
-                View root=dialog(a);
-                afterFrame(root,()->sampleLog(a,root,root.findViewWithTag("logs.search"),-4,new long[30]));
+                View panel=dialog(a);
+                afterFrame(panel,()->sample(a,-1,panel,panel.findViewWithTag("logs.search"),-4,new Phases()));
+            }else{
+                a.dialogs.dismiss();cycle(a,0,new ArrayList<>());
             }
         });
     }
-    void sampleLog(MainActivity a,View root,EditText input,int i,long[] times){
-        app.record("log-"+i+".example");
-        long start=System.nanoTime();
-        input.setText("event-"+(i+10)%10);
-        afterFrame(root,()->{
-            if(i>=0)times[i]=System.nanoTime()-start;
-            if(i<times.length-1){sampleLog(a,root,input,i+1,times);return;}
-            Arrays.sort(times);
-            log(String.format(Locale.ROOT,"PERF Logs n=30 median=%.2f p95=%.2f ms",times[14]/1e6,times[28]/1e6));
-            a.dialogs.dismiss();
-            cycle(a,0,new ArrayList<>());
-        });
+    void verifyRuleRows(MainActivity a,EditText input){
+        input.setText("demo00");
+        View first=a.root.findViewWithTag("rules.item");
+        UiChecks.check(first.getContentDescription().toString().contains("demo0000.example"),"F09 initial rule");
+        input.setText("no-such-rule");
+        UiChecks.check(a.root.findViewWithTag("rules.item")==null,"F09 empty search detaches former results");
+        input.setText("DEMO01");input.setSelection(1,3);
+        View next=a.root.findViewWithTag("rules.item");
+        UiChecks.check(next==first&&next.getContentDescription().toString().contains("demo0100.example")&&
+            input.getSelectionStart()==1&&input.getSelectionEnd()==3,"F09 rebound label and selection");
+        next.performClick();
+        UiChecks.check(all(dialog(a),TextView.class).stream().anyMatch(t->t.getText().toString().contains("demo0100.example")),
+            "F09 rebound rule opens the current detail");a.dialogs.dismiss();
+        a.spokenControl=new java.lang.ref.WeakReference<>(next);
+        input.setText("demo02");
+        UiChecks.check(next.getParent()==null&&next!=a.root.findViewWithTag("rules.item")&&
+            next.getContentDescription().toString().contains("demo0100.example"),"F09 never reassign a spoken result");
+        a.spokenControl=null;
+        List<String> data=new ArrayList<>(Arrays.asList("ONE","日本語","three")),matches=new ArrayList<>();
+        RuleFilter cache=new RuleFilter(2);
+        cache.find(data,"one",matches);
+        data.set(0,"FOUR");cache.find(data,"one",matches);cache.find(data,"four",matches);cache.find(data,"three",matches);
+        UiChecks.check(matches.equals(Arrays.asList("ONE","FOUR","three")),"F09 changed rules and uncached tail");
     }
     void settle(MainActivity a,List<WeakReference<View>> editors,long finished,int index){
         int[] at={250,750,1750,3000};

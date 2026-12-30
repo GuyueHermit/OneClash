@@ -25,6 +25,9 @@ final class Pages {
     private EditText ruleSearch;
     private Navigation.Position rules;
     private final Map<String,View> ruleRows=new LinkedHashMap<>();
+    private final List<RuleLine> remoteRows=new ArrayList<>();
+    private RuleFilter remoteFilter;
+    private LinearLayout ruleTable;
     Pages(MainActivity activity,LinearLayout panel){
         a=activity;app=a.app;root=panel;d=a.ui;dialogs=a.dialogs;
     }
@@ -217,7 +220,10 @@ final class Pages {
             d.put(root,sets,4);
         }
         LinearLayout line=d.row();
-        filter(line,"搜索规则或策略",rules.filter,q->{rules.filter=q;rules.top();ruleList(p);});
+        filter(line,"搜索规则或策略",rules.filter,q->{
+            if(rules.filter.equals(q))return;
+            rules.filter=q;rules.top();ruleList(p);
+        });
         ruleSearch.setTag("rules.search");ruleSearch.setContentDescription("搜索当前编辑对象的规则");
         d.gap(line,8);
         ImageView clear=d.round(d.symbol("close",d.sub),d.card,10,d.line);
@@ -226,6 +232,11 @@ final class Pages {
         d.put(root,line,10);cards=d.put(root,d.col(),0);ruleList(p);
     }
     private void ruleList(Profile p){
+        if(ruleTable!=null){
+            remoteRows.removeIf(line->!a.canRecycle(line.row));
+            for(RuleLine line:remoteRows)line.row.cancelPendingInputEvents();
+            ruleTable.removeAllViews();
+        }
         ruleRows.clear();cards.removeAllViews();
         if(p.index==null){
             d.put(cards,d.body("规则目录未就绪，请检查订阅内容。",d.bad),12);
@@ -240,7 +251,12 @@ final class Pages {
             if(q.isEmpty()||rule.toLowerCase(Locale.ROOT).contains(q)){matches.add(rule);original.add(i);}
         }
         int custom=matches.size();
-        for(String line:p.index.rules)if(q.isEmpty()||line.toLowerCase(Locale.ROOT).contains(q))matches.add(line);
+        if(q.isEmpty())matches.addAll(p.index.rules);
+        else{
+            if(remoteFilter==null)remoteFilter=new RuleFilter(p.index.rules.size());
+            remoteFilter.find(p.index.rules,q,matches);
+        }
+        if(a.afterSearchFilter!=null)a.afterSearchFilter.run();
         if(!matches.isEmpty()){
             String counts=custom==0?"订阅规则 "+matches.size()+" 条":custom==matches.size()?"个人规则 "+custom+" 条":
                 "个人规则 "+custom+" 条   ·   订阅规则 "+(matches.size()-custom)+" 条";
@@ -253,35 +269,59 @@ final class Pages {
         }
         int step=32;
         rules.locate(matches,step);
-        LinearLayout table=d.panel();d.pad(table,12,4,12,4);
+        if(ruleTable==null){ruleTable=d.panel();d.pad(ruleTable,12,4,12,4);}
+        LinearLayout table=ruleTable;
+        int used=0;
         for(int i=rules.offset;i<Math.min(matches.size(),rules.offset+step);i++){
-            String rule=matches.get(i);int pos=rule.lastIndexOf(',');
+            String rule=matches.get(i);
+            if(i>rules.offset)d.divider(table);
+            int at=i<custom?original.get(i):-1;
+            RuleLine line=at>=0?new RuleLine(true):remoteLine(used++);
+            line.bind(p,rule,at);
+            d.put(table,line.row,0);
+            ruleRows.putIfAbsent(rule,line.row);
+        }
+        d.put(cards,table,8);
+        pages(cards,rules.offset,matches.size(),step,start->{rules.top();rules.offset=start;ruleList(p);a.scroll.scrollTo(0,0);});
+    }
+
+    // Only one page of read-only controls. Never reassign a focused or
+    // pressed row and always give personal edits a new immutable index.
+    private RuleLine remoteLine(int slot){
+        if(slot==remoteRows.size())remoteRows.add(new RuleLine(false));
+        return remoteRows.get(slot);
+    }
+    private final class RuleLine {
+        final LinearLayout row;
+        final TextView label,type,dest;
+        RuleLine(boolean own){
+            boolean narrow=a.getResources().getConfiguration().fontScale>1.3f&&a.bodyWidth<460;
+            row=d.box(!narrow);d.pad(row,0,10,0,10);
+            LinearLayout left=d.col();
+            if(narrow)d.put(row,left,0);else d.stretch(row,left,WRAP);
+            label=d.label("",15,d.ink,own);label.setMaxLines(narrow?5:2);
+            label.setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE);d.put(left,label,0);
+            type=d.label("",13,d.sub,false);type.setMaxLines(2);d.put(left,type,3);
+            dest=d.label("",14,d.accent,true);dest.setMaxLines(2);
+            if(narrow)d.put(row,dest,4);
+            else{dest.setMaxWidth(d.dp(Math.min(148,a.bodyWidth/3)));d.gap(row,8);d.add(row,dest,WRAP,WRAP);}
+        }
+        void bind(Profile p,String rule,int at){
+            boolean own=at>=0;
+            int pos=rule.lastIndexOf(',');
             String target=pos<0?"":rule.substring(pos+1);
             if("no-resolve".equals(target)&&pos>0){int end=pos;pos=rule.lastIndexOf(',',end-1);target=rule.substring(pos+1,end);}
-            if(i>rules.offset)d.divider(table);
-            boolean narrow=a.getResources().getConfiguration().fontScale>1.3f&&a.bodyWidth<460;
-            LinearLayout r=d.box(!narrow);d.pad(r,0,10,0,10);
-            boolean own=i<custom;
-            int at=own?original.get(i):-1;
             String predicate=pos>0?rule.substring(0,pos):rule;
             int comma=predicate.indexOf(',');
             String kind=comma>0?predicate.substring(0,comma):predicate;
             String match=comma>0?predicate.substring(comma+1):"MATCH".equals(kind)?"所有其他流量":predicate;
-            LinearLayout left=d.col();
-            if(narrow)d.put(r,left,0);else d.stretch(r,left,WRAP);
-            TextView label=d.label(match,15,d.ink,own);label.setMaxLines(narrow?5:2);
-            label.setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE);d.put(left,label,0);
-            TextView type=d.label((own?"个人规则 "+(at+1)+" · ":"")+kind,13,d.sub,false);
-            type.setMaxLines(2);d.put(left,type,3);
-            TextView dest=d.label(target,14,d.accent,true);dest.setMaxLines(2);
-            if(narrow)d.put(r,dest,4);
-            else{dest.setMaxWidth(d.dp(Math.min(148,a.bodyWidth/3)));d.gap(r,8);d.add(r,dest,WRAP,WRAP);}
+            String title=(own?"个人规则 "+(at+1)+" · ":"")+kind;
+            if(!match.contentEquals(label.getText()))label.setText(match);
+            if(!title.contentEquals(type.getText()))type.setText(title);
+            if(!target.contentEquals(dest.getText()))dest.setText(target);
             String description=(own?"编辑第 "+(at+1)+" 条个人规则 · ":"订阅规则 · ")+rule;
-            d.put(table,d.click(r,()->{if(own)dialogs.rule(p,at);else dialogs.text("订阅规则",rule);},description),0);
-            r.setTag(own?"rule.edit."+at:"rules.item");
-            ruleRows.putIfAbsent(rule,r);
+            d.click(row,()->{if(own)dialogs.rule(p,at);else dialogs.text("订阅规则",rule);},description);
+            row.setTag(own?"rule.edit."+at:"rules.item");
         }
-        d.put(cards,table,8);
-        pages(cards,rules.offset,matches.size(),step,start->{rules.top();rules.offset=start;ruleList(p);a.scroll.scrollTo(0,0);});
     }
 }
