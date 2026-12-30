@@ -629,11 +629,14 @@ internal static partial class Program
         Press("快捷键");Press("全部恢复默认");Press("保存");
         await Until(()=>client.State.Shortcuts.Count==0&&!Has("全部恢复默认"));
         Press("系统");await Until(()=>client.State.SystemHeadings);
-        Expect(vault.Load().SystemHeadings&&Texts().Any(t=>t.Text=="设置"&&t.FontSize==22&&t.FontFamily==Ui.Font),
-            "V03 system headings persist and restore actual title typeface");
+        Expect(vault.Load().SystemHeadings&&Texts().Any(t=>t.Text=="设置"&&t.FontSize==22&&t.FontFamily==Ui.Font)&&
+            Texts().All(t=>!t.FontFamily.Source.Contains("#OneClash ")),
+            "V03 system setting resets all short labels, navigation, buttons and title typeface");
         Press("圆润");await Until(()=>!client.State.SystemHeadings);
         Expect(!vault.Load().SystemHeadings&&Texts().Any(t=>t.Text=="设置"&&t.FontSize==22&&
-            t.FontFamily.Source.Contains("OneClash Round")),"V03 title-only local typeface is back");
+            t.FontFamily.Source.Contains("OneClash Round"))&&Texts().Any(t=>t.Text=="概览"&&t.FontFamily.Source.Contains("OneClash Soft"))&&
+            Ui.ControlText("0/O 1/l/I",14).FontFamily==Ui.Font&&Ui.ControlText("日本語🍃",14).FontFamily==Ui.Font,
+            "V03 two weights and whole-line system fallback for mixed or unknown scripts");
         Press("深色");await Until(()=>Ui.Dark);
         Expect(client.Prefs.Theme==Appearance.Dark,"theme button persists selection");
         Press("浅色");await Until(()=>!Ui.Dark);

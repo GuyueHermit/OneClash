@@ -114,15 +114,23 @@ final class Design {
         TextView v=label(text,13,color,false);v.setSingleLine(false);v.setMaxLines(Integer.MAX_VALUE);
         v.setLineSpacing(dp(2),1.08f);return v;
     }
-    TextView header(String title){return label(title,17,ink,true);}
+    TextView controlText(String text,float size,int color,boolean strong){
+        TextView v=label(text,size,color,strong);
+        if(!c.app.state.systemHeadings&&Ink.hasLabel(text))
+            useFont(v,strong?R.font.title:R.font.controls);
+        return v;
+    }
+    TextView header(String title){return controlText(title,17,ink,true);}
     TextView heading(String text,float size,int color){
         TextView v=label(text,size,color,true);
-        if(c.app.state.systemHeadings)return v;
+        if(!c.app.state.systemHeadings)useFont(v,text.equals("OneClash")?R.font.brand:R.font.title);
+        return v;
+    }
+    private void useFont(TextView v,int resource){
         try{
-            Typeface face=c.getResources().getFont(text.equals("OneClash")?R.font.brand:R.font.title);
+            Typeface face=c.getResources().getFont(resource);
             if(face!=null)v.setTypeface(face);
         }catch(RuntimeException absent){/* keep the normal system typeface */}
-        return v;
     }
     TextView chip(String text,int fg,int fill){
         TextView l=round(label(text,12,fg,true),fill,9,0);l.setGravity(Gravity.CENTER);pad(l,9,4,9,4);return l;
@@ -141,6 +149,7 @@ final class Design {
     TextView button(String text,boolean primary,String icon,Runnable go){
         int fg=primary?onSolid:accent;
         TextView v=label(text,15,fg,true);
+        if(!c.app.state.systemHeadings&&Ink.hasLabel(text))useFont(v,primary?R.font.title:R.font.controls);
         v.setBackground(new InkPaper(this,primary?InkPaper.PRIMARY:icon!=null?InkPaper.PAPER:InkPaper.TINT));
         v.setGravity(Gravity.CENTER);pad(v,12,6,12,6);v.setMinHeight(dp(48));v.setMaxLines(3);
         if(icon!=null){
@@ -188,7 +197,7 @@ final class Design {
         round(strip,well,12,0);pad(strip,4,4,4,4);
         for(int i=0;i<names.length;i++){
             boolean yes=i==selected;int pos=i;
-            TextView v=round(label(names[i],14,yes?accent:sub,yes),yes?card:Color.TRANSPARENT,9,0);
+            TextView v=round(controlText(names[i],14,yes?accent:sub,yes),yes?card:Color.TRANSPARENT,9,0);
             v.setGravity(Gravity.CENTER);v.setSelected(yes);
             if(yes){v.setBackground(new InkPaper(this,InkPaper.TAB));pad(v,0,0,0,2);}
             v.setMaxLines(3);v.setMinHeight(dp(48));

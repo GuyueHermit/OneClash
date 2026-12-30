@@ -498,14 +498,14 @@ public final class MainActivity extends Activity implements OneClash.Events {
                 item.setGravity(Gravity.CENTER_VERTICAL);ui.pad(item,16,0,6,0);
                 if(yes)item.setBackground(new InkPaper(ui,InkPaper.NAV));
                 ui.add(item,ui.sticker(icons[i]),25,25);ui.gap(item,12);
-                ui.add(item,ui.label(titles[i],15,tint,yes),WRAP,WRAP);
+                ui.add(item,ui.controlText(titles[i],15,tint,yes),WRAP,WRAP);
                 if(yes){ui.stretch(item,new Space(this),1);ui.add(item,ui.sticker("spark"),15,15);ui.gap(item,4);}
                 ui.add(nav,item,MATCH,48,0,6);
             }else{
                 FrameLayout icon=ui.round(new FrameLayout(this),yes?ui.mint:Color.TRANSPARENT,15,0);
                 if(yes)icon.setBackground(new InkPaper(ui,InkPaper.NAV));
                 icon.addView(ui.sticker(icons[i]),new FrameLayout.LayoutParams(ui.dp(24),ui.dp(24),Gravity.CENTER));
-                ui.add(item,icon,48,28);ui.add(item,ui.label(labels[i],12,tint,yes),WRAP,WRAP);
+                ui.add(item,icon,48,28);ui.add(item,ui.controlText(labels[i],12,tint,yes),WRAP,WRAP);
                 if(wide)ui.add(nav,item,MATCH,WRAP,0,shortRail?3:10);else ui.stretch(nav,item,MATCH);
                 item.setMinimumHeight(ui.dp(52));
             }

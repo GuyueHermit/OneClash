@@ -1,4 +1,4 @@
-"""Rebuild the two private UI subsets from local originals with fonttools 4.69.1.
+"""Rebuild the private UI subsets from local originals with fonttools 4.69.1.
 Normal builds use the checked-in files. No network, installation or OS font edits.
 See THIRD-PARTY.md for upstream versions and the original licenses.
 """
@@ -62,7 +62,11 @@ def make(source, output, family, chars, filename, expected, notice):
 if __name__ == "__main__":
     inputs = Path(sys.argv[1])
     out = Path(__file__).resolve().parents[1] / "assets" / "fonts"
-    make(inputs, out / "title.ttf", "OneClash Round", TITLES,
+    labels = "".join((out / "labels.txt").read_text(encoding="utf8").split())
+    make(inputs, out / "controls.ttf", "OneClash Soft", labels,
+         "ResourceHanRoundedCN-Medium.ttf", "b2ec1727fbc04b70255db6cb71be0eca3b7a7167ef11655059c5576cc920143f",
+         out / "OFL-Rounded.txt")
+    make(inputs, out / "title.ttf", "OneClash Round", TITLES + labels,
          "ResourceHanRoundedCN-Bold.ttf", "f713907a21a10701cd68a7ce3e345ccdce46c789e1809d65ace54e095d7107c3",
          out / "OFL-Rounded.txt")
     make(inputs, out / "brand.ttf", "OneClash Label", WORDMARK,

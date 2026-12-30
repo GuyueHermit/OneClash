@@ -86,7 +86,7 @@ internal sealed partial class MainShell
             height:40,padding:Pad(6),tip:"查看订阅管理"),"home.profile");
         if(configured)profile.Tip((C.Active!.Remote?"当前订阅":"当前配置")+" · "+C.Active.Title+" · 查看订阅管理");
         var summary=T("",15,"Ink",true);
-        var flows=Identify(Click(HStack(Icon("connections",19,"Sub"),T("活动连接",14,"Ink").M(left:8),summary.M(left:8),
+        var flows=Identify(Click(HStack(Icon("connections",19,"Sub"),ControlText("活动连接",14,"Ink").M(left:8),summary.M(left:8),
             Icon("chevron",16,"Sub").M(left:8)),()=>Go(Section.Flows),height:40,padding:Pad(8),tip:"查看活动连接"),"home.flows");
         var diagnostics=Identify(Btn("运行诊断",Diagnostics,"diagnostics","link",40,6),"home.diagnostics");
         var footer=Card(Columns("* auto auto auto",profile,flows.M(left:16),Line(true).M(12,10,12,10),diagnostics),Pad(12,6));

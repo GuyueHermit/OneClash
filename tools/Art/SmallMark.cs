@@ -30,11 +30,13 @@ internal static class SmallMark
 
     internal static Bitmap Draw(string state,int size)
     {
-        const string ink="#020719",cream="#FFF5E9",rose="#FE598A";
+        const string ink="#0C2A41",cream="#FFEFDE",rose="#FF5685";
         string hair=state switch{
-            "Idle"=>"#A6AFE3", "Linking"=>"#FECA32", "OneClash"=>"#38EFDB",
+            "Idle"=>"#ABB1EC", "Linking"=>"#FFCE48", "OneClash"=>"#50E7D1",
             _=>throw new ArgumentOutOfRangeException(nameof(state))
         };
+        string shadow=state switch{"Idle"=>"#777FC7","Linking"=>"#EF9347",_=>"#10B4B7"};
+        string chalk=state switch{"Idle"=>"#CDD1F5","Linking"=>"#FFE490",_=>"#92F7E3"};
         bool small=size<=32,tiny=size<=20;
         // Align the eyes to pixel centers so a glance is still legible at 16 DIP.
         float pixel=400f/size;
@@ -80,6 +82,16 @@ internal static class SmallMark
                 .C(214,406,230,392,229.5f,374)
                 .C(229,359,229,348,241,334)
                 .L(245,168),hair,edge);
+            if(!small)
+            {
+                // Two tapered strokes follow the outside and return of the tail.
+                Fill(new Shape(132,308).C(148,358,193,387,221,366)
+                    .C(227,413,153,428,132,308),shadow);
+                Fill(new Shape(137,269).C(129,231,148,201,166,190)
+                    .C(148,211,143,233,137,269),chalk);
+                using var pencil=Line(shadow,5.4f);
+                g.DrawBezier(pencil,160,239,149,270,156,324,180,347);
+            }
             Fill(new Shape(177,280)
                 .C(174,295,180,316,188,325)
                 .C(194,333,208,327,224,323)
@@ -141,6 +153,25 @@ internal static class SmallMark
         // details at notification sizes instead of averaging them into gray.
         if(!small)
         {
+            Fill(new Shape(207,196).C(217,146,263,116,314,127)
+                .C(259,129,230,150,207,196),chalk);
+            Fill(new Shape(292,62).C(276,65,263,83,269,103)
+                .C(270,84,279,72,292,62),chalk);
+            Fill(new Shape(306,180).C(340,223,391,219,407,258)
+                .C(385,229,333,241,306,180),shadow);
+            Fill(new Shape(226,214).C(237,240,268,248,299,254)
+                .C(268,224,257,216,255,199)
+                .C(264,226,239,230,226,214),shadow);
+            // A few short parallel strokes soften the large areas of flat
+            // colour. They never enter the 16 to 32 px status marks.
+            using(var hatch=Line(chalk,4.4f))
+            {
+                g.DrawBezier(hatch,324,151,335,154,348,164,353,171);
+                g.DrawLine(hatch,337,166,345,173);
+                g.DrawLine(hatch,257,169,250,180);
+                g.DrawLine(hatch,267,165,259,179);
+                g.DrawLine(hatch,275,166,271,172);
+            }
             Fill(new Shape(242,150).C(221,166,207,195,221,227)
                 .L(227,221).C(216,195,224,168,242,150),ink);
             Fill(new Shape(220,180).C(195,187,177,205,172,227)
@@ -159,6 +190,7 @@ internal static class SmallMark
         using(var boom=Line(ink,small?11:7))
             g.DrawBezier(boom,203,316,205,333,217,338,232,339);
         Dot(232.5f,338.8f,small?30:25,small?23:20,ink);
+        if(!small)Dot(232,338,15,10,rose);
         foreach(int x in new[]{224,346})
         {
             if(small)Dot(x+10,320,tiny?27:24,tiny?13:11,rose);
@@ -261,8 +293,18 @@ internal static class SmallMark
                     Dot(x+9.6f,294,4.3f,4.3f,"#A8FFF3");
                 }
             }
-            using var smile=Line(ink,tiny?16:small?11:5.5f);
-            g.DrawBezier(smile,small?276:282.5f,320.7f,287,332,304,332,small?315:309,320.7f);
+            if(small)
+            {
+                using var smile=Line(ink,tiny?16:11);
+                g.DrawBezier(smile,276,320.7f,287,332,304,332,315,320.7f);
+            }
+            else
+            {
+                Fill(new Shape(275.5f,315).C(284,312,307,310,313,313)
+                    .C(316,334,290,350,275.5f,315),"#F88783",5);
+                Fill(new Shape(286,324).C(291,321,301,320,308,322)
+                    .C(303,333,293,336,286,324),"#FFB7A2");
+            }
         }
         return bitmap;
     }

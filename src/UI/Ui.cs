@@ -155,7 +155,7 @@ internal static partial class Ui
             "primary"=>"OnSolid","soft" or "link"=>"Accent","danger"=>"Bad","white"=>"Ink",_=>"Sub"
         };
         bool painted=style is not ("ghost" or "link");
-        var row=HStack(icon==null?null:Icon(icon,painted?18:17,fg).M(right:7),T(label,14,fg,true)).At(Horizontal.Center);
+        var row=HStack(icon==null?null:Icon(icon,painted?18:17,fg).M(right:7),ControlText(label,14,fg,style is "primary" or "danger",boldFallback:true)).At(Horizontal.Center);
         var b=painted?Click(Painted(row,style,new Thickness(inset,0,inset,style=="primary"?1:0)),onClick,radius:12,height:height)
             :Click(row,onClick,radius:10,height:height,padding:Pad(inset));
         AutomationProperties.SetName(b,label);
@@ -185,7 +185,7 @@ internal static partial class Ui
         foreach(var option in options)
         {
             bool on=Equals(option.Key,current);
-            var text=T(option.Label,13,on?"Accent":"Sub",on).At(Horizontal.Center);
+            var text=ControlText(option.Label,13,on?"Accent":"Sub",on).At(Horizontal.Center);
             var button=Click(on?Painted(text.M(bottom:2),"tab"):text,()=>action(option.Key),radius:9);
             AutomationProperties.SetName(button,option.Label+(on?"，已选中":""));
             AutomationProperties.SetItemStatus(button,on?"已选中":"未选中");

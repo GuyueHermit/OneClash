@@ -212,6 +212,7 @@ internal sealed partial class MainShell : Window
     }
     void RenderFrame()
     {
+        SystemLettering=C.State.SystemHeadings;
         RememberPage();
         Background=B("Canvas");Root.Background=Background;
         _shell.Children.Clear();
@@ -274,7 +275,7 @@ internal sealed partial class MainShell : Window
             bool active=_current==item.Key;
             string fg=active?"Accent":"Sub";
             var icon=Sticker(NavArt[(int)item.Key],rail?22:24);
-            var label=T(item.Label,rail?13:15,fg,active);
+            var label=ControlText(item.Label,rail?13:15,fg,active);
             var row=rail?VStack(icon.At(Horizontal.Center),label.At(Horizontal.Center).M(top:2)).At(Horizontal.Center):
                 HStack(icon.M(right:12),label).M(left:compact?12:16);
             var btn=Identify(Click(active?Painted(row,"nav"):row,()=>

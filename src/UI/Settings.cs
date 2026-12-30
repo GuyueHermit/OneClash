@@ -136,7 +136,7 @@ internal sealed partial class MainShell
                     value=>Run(async _=>{await C.Display(systemHeadings:value);RenderFrame();}),38);
                 headings.Width=176;
                 Add(Row("theme",Setting("界面外观","",appearance)),
-                    Row("headings",Setting("标题字体","",headings)),
+                    Row("headings",Setting("界面字体","",headings)),
                     Row("art",Setting("显示首页插画","",
                         Switch(C.State.ShowIllustration,v=>Run(_=>C.Display(illustration:v)),"显示首页插画"))),
                     Setting("节点布局","",cards));

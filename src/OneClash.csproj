@@ -45,6 +45,7 @@
     <Resource Include="..\assets\night.png" Link="Art\night.png" />
     <Resource Include="..\assets\fonts\brand.ttf" Link="Art\fonts\brand.ttf" />
     <Resource Include="..\assets\fonts\title.ttf" Link="Art\fonts\title.ttf" />
+    <Resource Include="..\assets\fonts\controls.ttf" Link="Art\fonts\controls.ttf" />
     <EmbeddedResource Include="..\assets\fonts\OFL-Rounded.txt" LogicalName="OneClash.RoundLicense" />
     <EmbeddedResource Include="..\assets\fonts\OFL-Nunito.txt" LogicalName="OneClash.LabelLicense" />
     <Resource Include="..\assets\mascot.png" Link="Art\mascot.png" />

@@ -48,8 +48,8 @@ final class SettingsScreen {
         d.put(appearance,d.segment(new String[]{"跟随系统","浅色","深色"},Arrays.asList(themes).indexOf(s.theme),
             i->a.setPrefs(themes[i],s.test)),12);
         d.space(appearance,8);
-        row(appearance,"headings","标题字体",s.systemHeadings?"系统":"圆润",
-            ()->dialogs.choose("标题字体",Arrays.asList("系统","圆润"),s.systemHeadings?0:1,i->{
+        row(appearance,"headings","界面字体",s.systemHeadings?"系统":"圆润",
+            ()->dialogs.choose("界面字体",Arrays.asList("系统","圆润"),s.systemHeadings?0:1,i->{
                 if((i==0)!=app.state.systemHeadings)app.task("正在保存外观",()->app.headings(i==0),"");
             }),"type");
         row(appearance,"art","显示首页插画",s.illustration?"已开启":"已关闭",
@@ -64,7 +64,7 @@ final class SettingsScreen {
     }
     LinearLayout section(LinearLayout parent,String name,String id){
         LinearLayout card=d.panel();d.pad(card,16,14,16,4);
-        TextView head=d.label(name,16,d.ink,true);
+        TextView head=d.controlText(name,16,d.ink,true);
         head.setMaxLines(2);head.setAccessibilityHeading(true);d.put(card,head,0);
         d.put(parent,card,parent.getChildCount()==0?0:14);
         rows.put(id,head);return card;

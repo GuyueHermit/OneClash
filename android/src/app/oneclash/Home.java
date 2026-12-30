@@ -195,7 +195,7 @@ final class Home {
     private LinearLayout mode(){
         LinearLayout panel=d.panel();d.pad(panel,14,12,14,12);
         panel.setTag("home.mode");panel.setGravity(Gravity.CENTER_VERTICAL);
-        d.put(panel,d.label("代理模式",16,d.ink,true),0);
+        d.put(panel,d.controlText("代理模式",16,d.ink,true),0);
         int choice=java.util.Arrays.asList(a.modes).indexOf(app.state.mode);
         LinearLayout modes=d.segment(a.modeLabels,choice,i->{
             if(i!=choice)app.task("正在切换模式",()->app.mode(a.modes[i]),"");
@@ -207,7 +207,7 @@ final class Home {
     private LinearLayout connections(){
         flows=d.round(d.row(),d.card,16,d.line);d.pad(flows,14,12,12,12);
         d.add(flows,d.symbol("connections",d.accent),22,22);d.gap(flows,10);
-        d.stretch(flows,d.label("活动连接",15,d.ink,true),WRAP);
+        d.stretch(flows,d.controlText("活动连接",15,d.ink,true),WRAP);
         connections=d.label("—",15,d.sub,true);d.add(flows,connections,WRAP,WRAP);d.gap(flows,8);
         d.add(flows,d.symbol("chevron",d.sub),18,18);
         flows.setTag("home.flows");
@@ -219,7 +219,7 @@ final class Home {
         Value(LinearLayout container,String key,String icon,int color,boolean column){
             LinearLayout item=d.box(!column),label=d.row();
             d.add(label,d.symbol(icon,color),16,16);d.gap(label,4);
-            TextView text=d.label(key,13,color,true);text.setMaxLines(2);d.add(label,text,WRAP,WRAP);
+            TextView text=d.controlText(key,13,color,true);text.setMaxLines(2);d.add(label,text,WRAP,WRAP);
             LinearLayout value=d.row();
             value.setBaselineAligned(true);value.setGravity(Gravity.TOP);
             d.add(value,number,WRAP,WRAP);d.gap(value,4);d.add(value,unit,WRAP,WRAP);
@@ -241,13 +241,13 @@ final class Home {
         LinearLayout graph=d.panel(),title=d.row();d.pad(graph,14,4,14,12);
         graph.setTag("home.traffic");
         boolean columns=scale<=1.3f||large&&!a.split;
-        TextView stats=d.click(d.label("流量统计",access.online?14:16,access.online?d.accent:d.ink,true),
+        TextView stats=d.click(d.controlText("流量统计",access.online?14:16,access.online?d.accent:d.ink,true),
             a.dialogs::usage,"流量统计");
         if(!access.online){
             stats.setCompoundDrawables(null,null,d.actionIcon("chevron",18,d.sub),null);
             stats.setCompoundDrawablePadding(d.dp(8));d.put(graph,stats,0);
         }else{
-            TextView label=d.label("实时流量",16,d.ink,true);label.setMaxLines(2);
+            TextView label=d.controlText("实时流量",16,d.ink,true);label.setMaxLines(2);
             d.stretch(title,label,WRAP);d.add(title,stats,WRAP,WRAP);d.put(graph,title,0);
             // Reserve enough room for the widest value in each fixed cell.
             // Stack the three metrics, never split a number from its unit.

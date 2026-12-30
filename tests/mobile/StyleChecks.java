@@ -17,6 +17,16 @@ final class StyleChecks extends SceneDriver {
         }catch(Exception ignored){}
         return -1;
     }
+    private void verifyFont(boolean system){
+        android.graphics.Typeface regular=a.getResources().getFont(R.font.controls);
+        android.graphics.Typeface strong=a.getResources().getFont(R.font.title);
+        Design d=a.ui;
+        check(regular.equals(d.controlText("概览",14,d.ink,false).getTypeface())!=system&&
+            strong.equals(d.controlText("概览",14,d.ink,true).getTypeface())!=system&&
+            strong.equals(d.button("测延迟",true,()->{}).getTypeface())!=system&&
+            !Ink.hasLabel("0/O 1/l/I")&&!Ink.hasLabel("日本語🍃")&&
+            !regular.equals(d.label("节点",15,d.ink,true).getTypeface()),"V03 actual font roles system="+system);
+    }
     void begin(String scene){
         long first=SystemClock.elapsedRealtime()-android.os.Process.getStartElapsedRealtime();
         int width=a.width;float font=a.getResources().getConfiguration().fontScale;
@@ -58,10 +68,10 @@ final class StyleChecks extends SceneDriver {
                     }
                     ui(()->{a.go(4);a.root.findViewWithTag("settings.headings").performClick();tap(dialog(a),"系统");});
                     waitFor(()->app.working.isEmpty()&&app.state.systemHeadings,"system headings");
-                    check(app.store.load().systemHeadings,"V03 system headings persist");
+                    check(app.store.load().systemHeadings,"V03 system headings persist");ui(()->verifyFont(true));
                     ui(()->{a.root.findViewWithTag("settings.headings").performClick();tap(dialog(a),"圆润");});
                     waitFor(()->app.working.isEmpty()&&!app.state.systemHeadings,"rounded headings");
-                    check(!app.store.load().systemHeadings,"V03 rounded headings persist");
+                    check(!app.store.load().systemHeadings,"V03 rounded headings persist");ui(()->verifyFont(false));
                     ui(()->{a.root.findViewWithTag("settings.art").performClick();});
                     waitFor(()->app.working.isEmpty()&&!app.state.illustration&&art.bytes()==0,"hide and release");
                     ui(()->a.go(0));rotated();

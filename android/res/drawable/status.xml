@@ -22,6 +22,6 @@
               M329,284 C329,250 366,250 366,284 C366,318 329,318 329,284 Z"/>
         <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF"
             android:strokeWidth="13" android:strokeLineCap="round"
-            android:pathData="M276,314 Q294,336 312,314"/>
+            android:pathData="M274,313 Q285,314 313,312 C313,338 284,340 274,313 Z"/>
     </group>
 </vector>

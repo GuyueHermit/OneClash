@@ -14,7 +14,7 @@ internal sealed partial class MainShell
             _value.Typography.NumeralAlignment=FontNumeralAlignment.Tabular;
             var number=new Viewbox{Stretch=Stretch.Uniform,StretchDirection=StretchDirection.DownOnly,
                 HorizontalAlignment=Horizontal.Left,Child=HStack(_value,_unit.M(5,6))};
-            Element=VStack(HStack(Icon(icon,16,color).M(right:4),T(label,14,color)),number.M(top:4,right:6));
+            Element=VStack(HStack(Icon(icon,16,color).M(right:4),ControlText(label,14,color)),number.M(top:4,right:6));
         }
         internal void Update(double? sample,bool rate=true)
         {
@@ -34,7 +34,7 @@ internal sealed partial class MainShell
             n=>{_interval=n;Page(false);},122),"traffic.range","曲线范围");
         interval.Height=34;interval.Margin=new(0,0,-6,0);
         var stale=Identify(P("",13,"Bad"),"traffic.stale");
-        var title=VStack(Columns("* auto",T("实时流量",16,"Ink",true),interval),stale);
+        var title=VStack(Columns("* auto",ControlText("实时流量",16,"Ink",true),interval),stale);
         var plot=new TrafficPlot{History=C.History,Seconds=_interval};
         var plotArea=new Grid();
         plotArea.Children.Add(plot);
@@ -100,7 +100,7 @@ internal sealed partial class MainShell
         var net=IBtn("adjust","网络设置",()=>SettingsTab(SettingsGroup.Network,"access"),"Sub",32,18);
         var update=prefs.Transport==Transport.Tun&&!_preview&&TunService.InspectHost().UpdateAvailable
             ?Btn("更新服务",UpdateServiceDialog,style:"link",height:32,inset:5):null;
-        var heading=Columns("* auto",T("接入方式",16,"Ink",true),HStack(update,net));
+        var heading=Columns("* auto",ControlText("接入方式",16,"Ink",true),HStack(update,net));
         var local=prefs.Transport==Transport.Local;
         var address="127.0.0.1:"+prefs.Port;
         var endpoint=T(address,13,local?"Accent":"Ink",true);
@@ -113,7 +113,7 @@ internal sealed partial class MainShell
             .Select(x=>("复制 "+x,false,(Action)(()=>CopyAddress(x))))),size:32,iconSize:17),"home.port.format");
         var body=Rows("* auto auto * auto auto * auto auto *",
             null,heading,AccessSwitch(40).M(top:6),null,
-            T("代理模式",16,"Ink",true).M(top:10),Segment(Modes,prefs.Mode,SelectMode,40).M(top:7),
+            ControlText("代理模式",16,"Ink",true).M(top:10),Segment(Modes,prefs.Mode,SelectMode,40).M(top:7),
             null,Line().M(top:10),Columns("* auto",copy,menu.M(left:2)).M(top:4),null);
         body.RowDefinitions[3].MaxHeight=14;
         body.RowDefinitions[6].MaxHeight=14;
