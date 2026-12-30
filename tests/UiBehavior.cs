@@ -22,7 +22,7 @@ internal static partial class Program
         for(int i=0;i<VisualTreeHelper.GetChildrenCount(obj);i++)
             foreach(var c in Children<T>(VisualTreeHelper.GetChild(obj,i)))yield return c;
     }
-    static void RunWpfChecks(Vault vault,string outputs,bool load)
+    static void RunWpfChecks(Vault vault,string outputs,bool load,int stability=0)
     {
         Directory.CreateDirectory(outputs);
         var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
@@ -34,7 +34,11 @@ internal static partial class Program
         app.DispatcherUnhandledException+=(_,e)=>{e.Handled=true;errors.Add(e.Exception);};
         app.Dispatcher.BeginInvoke(async ()=>
         {
-            try {await Simulate(vault,outputs,errors,load);}
+            try
+            {
+                if(stability!=0)await UiStability(vault,stability);
+                else await Simulate(vault,outputs,errors,load);
+            }
             catch(Exception ex){failure=ex;}
             finally{frame.Continue=false;}
         });

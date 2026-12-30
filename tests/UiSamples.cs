@@ -38,7 +38,7 @@ internal static partial class Program
         public Task<bool> Healthy(int port,CancellationToken ct)=>throw new NotSupportedException();
     }
 
-    static void UiSamples(Vault vault,string output,bool perf)
+    static void UiSamples(Vault vault,string output,bool perf,bool matrix)
     {
         var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
         app.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("pack://application:,,,/OneClash;component/UI/Styles.xaml")});
@@ -238,6 +238,55 @@ internal static partial class Program
                     Console.WriteLine($"LIFE {i+1} liveEditors={seen.Count(x=>x.IsAlive)} visualCount={Children<UIElement>(large.Root).Count()} managed={GC.GetTotalMemory(false)}");
                 }
             }
+        }
+        if(matrix)
+        {
+            var target=Scene();
+            int cases=0;
+            foreach(var (w,h) in new[]{(890,605),(981,690),(982,690),(983,690),(1140,744),(1440,910)})
+            {
+                Layout(target,w,h);Layout(target,w,h);
+                foreach(string id in new[]{"home.power","home.route","home.profile","home.diagnostics"})
+                {
+                    var item=Children<Button>(target.Root).Single(v=>Visible(v)&&AutomationProperties.GetAutomationId(v)==id);
+                    var bounds=item.TransformToAncestor(target.Root).TransformBounds(new Rect(item.RenderSize));
+                    if(bounds.Width<32||bounds.Height<32||bounds.X<0||bounds.Y<0||bounds.Right>w+1||bounds.Bottom>h+1)
+                        throw new Exception($"Unreachable {id} at {w}×{h}: {bounds}");
+                }
+                foreach(double scale in new[]{1d,1.25d,1.5d,2d})
+                {
+                    var frame=Bitmap(target.Root,scale);
+                    if(frame.PixelWidth!=(int)Math.Ceiling(w*scale)||frame.PixelHeight!=(int)Math.Ceiling(h*scale))
+                        throw new Exception("render dimensions");
+                    cases++;
+                }
+            }
+            Console.WriteLine($"PASS {cases} desktop offline combinations of logical size and bitmap DPI");
+            target.Cover();Capture(target,"covered");
+            target.Uncover();target.Notify("更新失败，已保留上次配置。请检查网络后重试。",true);
+            Capture(target,"problem",890,605);
+            var actions=Scene(online:false);
+            actions.Go(Section.Nodes);Layout(actions);
+            Find(actions,"更多测速").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Capture(actions,"measurements");
+            Find(actions,"综合测速").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Capture(actions,"budget");
+            var delayed=Scene(online:false);
+            var catalog=delayed.C.Catalog;
+            string extra="🇯🇵 東京 🧑🏽‍💻 相同地区长前缀 · 横浜 / Region 002 — 高速入口 — 0097";
+            catalog.Nodes[extra]=new(extra,"trojan",[],"");
+            catalog.Nodes[main]=catalog.Nodes[main] with{Members=[extra,..catalog.Nodes[main].Members],Now=extra};
+            delayed.C.Active!.Selection[main]=extra;
+            delayed.Go(Section.Nodes);
+            Capture(delayed,"names",890,605);
+            using var stop=new CancellationTokenSource();
+            var field=typeof(Client).GetField("_test",BindingFlags.NonPublic|BindingFlags.Instance)!;
+            field.SetValue(delayed.C,stop);
+            typeof(Client).GetProperty(nameof(Client.TestCount))!.SetValue(delayed.C,9);
+            typeof(Client).GetProperty(nameof(Client.Tested))!.SetValue(delayed.C,3);
+            delayed.Go(Section.Nodes);Capture(delayed,"testing",890,605);
+            field.SetValue(delayed.C,null);
+            var cards=Scene();
+            typeof(Client).GetProperty(nameof(Client.State))!.SetValue(cards.C,cards.C.State with{NodeCards=true});
+            cards.Go(Section.Nodes);Capture(cards,"cards");
         }
         app.Shutdown();
     }

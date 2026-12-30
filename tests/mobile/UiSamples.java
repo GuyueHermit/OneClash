@@ -114,6 +114,7 @@ public final class UiSamples extends Activity {
                 throw new AssertionError("A10 illustration default");
             log("PASS A05 A10 A11 initial frame has power, selectable group, usage and no empty plot");
         }
+        if(scene.equals("check-soak")){new UiStability(a).check();return;}
         if(scene.equals("check-access")){new AccessChecks(a).run();return;}
         if(scene.equals("check-navigation")){new NavigationChecks(this).begin(a);return;}
         if(scene.equals("back-stack")){
@@ -316,7 +317,25 @@ public final class UiSamples extends Activity {
             Arrays.sort(times);
             log(String.format(Locale.ROOT,"PERF %s n=30 median=%.2f p95=%.2f ms",page==1?"Nodes":"Rules",
                 times[14]/1e6,times[28]/1e6));
-            if(page==1)bench(a,3);else cycle(a,0,new ArrayList<>());
+            if(page==1)bench(a,3);
+            else{
+                a.dialogs.logs();
+                View root=dialog(a);
+                afterFrame(root,()->sampleLog(a,root,root.findViewWithTag("logs.search"),-4,new long[30]));
+            }
+        });
+    }
+    void sampleLog(MainActivity a,View root,EditText input,int i,long[] times){
+        app.record("log-"+i+".example");
+        long start=System.nanoTime();
+        input.setText("event-"+(i+10)%10);
+        afterFrame(root,()->{
+            if(i>=0)times[i]=System.nanoTime()-start;
+            if(i<times.length-1){sampleLog(a,root,input,i+1,times);return;}
+            Arrays.sort(times);
+            log(String.format(Locale.ROOT,"PERF Logs n=30 median=%.2f p95=%.2f ms",times[14]/1e6,times[28]/1e6));
+            a.dialogs.dismiss();
+            cycle(a,0,new ArrayList<>());
         });
     }
     void cycle(MainActivity a,int i,List<WeakReference<View>> editors){

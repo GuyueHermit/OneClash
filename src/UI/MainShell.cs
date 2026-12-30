@@ -99,26 +99,6 @@ internal sealed partial class MainShell : Window
             if(e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length>0) OpenLocal(files[0]);
         };
         ObserveClient();
-        _timer.Tick+=async (_,_)=>
-        {
-            if(_exiting||!_ready)return;
-            try
-            {
-                if(IsVisible&&WindowState!=WindowState.Minimized)
-                {
-                    if(C.Connected)await C.Poll(_current==Section.Flows);
-                    else ReadTick();
-                }
-                else if(C.Connected&&Environment.TickCount64-_lastHiddenPoll>=5000)
-                {
-                    _lastHiddenPoll=Environment.TickCount64;
-                    await C.Poll(false);
-                }
-                UpdateTrayText();
-            }
-            catch(Exception e){C.Log.Add(Journal.Friendly(e),"warning");}
-        };
-        _maintenance.Tick+=async (_,_)=>await C.Maintenance();
         try {SystemEvents.PowerModeChanged+=PowerChanged;_watchingPower=true;}
         catch(Exception e) when(e is InvalidOperationException or System.Runtime.InteropServices.ExternalException)
         { C.Log.Add("系统电源事件不可用，将继续定期检查连接。","warning"); }
@@ -159,7 +139,7 @@ internal sealed partial class MainShell : Window
         _ready=true;
         await StartShortcuts();
         RenderFrame();
-        _timer.Start();_maintenance.Start();
+        StartWatching();
         if(!_preview&&!DesktopStartup.Probe)_=RecoverUpdate();
         if((resume??C.Prefs.AutoConnect)&&C.Active!=null)
         {
@@ -173,7 +153,28 @@ internal sealed partial class MainShell : Window
         C.Changed+=RequestRedraw;
         C.Alert+=Notify;
         C.Tick+=ReadTick;
+        _timer.Tick+=async (_,_)=>
+        {
+            if(_exiting||!_ready)return;
+            try
+            {
+                if(IsVisible&&WindowState!=WindowState.Minimized)
+                {
+                    if(C.Connected)await C.Poll(_current==Section.Flows);
+                    else ReadTick();
+                }
+                else if(C.Connected&&Environment.TickCount64-_lastHiddenPoll>=5000)
+                {
+                    _lastHiddenPoll=Environment.TickCount64;
+                    await C.Poll(false);
+                }
+                UpdateTrayText();
+            }
+            catch(Exception e){C.Log.Add(Journal.Friendly(e),"warning");}
+        };
+        _maintenance.Tick+=async (_,_)=>await C.Maintenance();
     }
+    internal void StartWatching(){_timer.Start();_maintenance.Start();}
     internal void ReadTick()
     {
         if(_preview||IsVisible&&WindowState!=WindowState.Minimized)(_feedbackTick??_tick)?.Invoke();
@@ -303,7 +304,7 @@ internal sealed partial class MainShell : Window
         quick.ToolTip=WithHint("快捷操作",ShortcutAction.Palette);
         _headerProgress=C.Testing?T(ProgressText(),13,"Accent",true):null;
         var test=_headerProgress==null?null:Identify(Click(HStack(_headerProgress,Icon("stop",16,"Bad").M(left:6)),
-            C.CancelTests,height:36,padding:Pad(8),tip:"停止测速"),"test.stop","停止测速");
+            C.CancelTests,height:36,padding:Pad(8),tip:"停止测速"),"test.stop","停止本批测速");
         var controls=HStack(test,DownloadIndicator(),quick.M(right:2),cover.M(right:2),
             IBtn(Dark?"sun":"moon",Dark?"切换浅色":"切换深色",()=>ChangeTheme(Dark?Appearance.Light:Appearance.Dark),iconSize:20),
             Line(true).M(11,8,11,8),
