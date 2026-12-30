@@ -28,7 +28,9 @@ public final class TileConnect extends Activity {
             if(app.ticket()!=ticket){finish();return;}
             if(app.failed||app.state.active()==null){startActivity(new Intent(this,MainActivity.class));finish();return;}
             if(app.service==null){
-                if(!prompt)ticket=app.beginStart();
+                // A cold process may still have been loading when tapped.
+                // Otherwise the tile already captured the measured revision.
+                if(!prompt&&!app.pendingStart())ticket=app.beginStart();
                 if(!app.validStart(ticket)){finish();return;}
                 Intent request=VpnService.prepare(this);
                 if(request!=null){

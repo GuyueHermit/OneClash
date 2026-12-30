@@ -8,7 +8,7 @@ import java.util.concurrent.TimeUnit;
 // The permission window is represented by the same connection ticket the
 // activity uses. Only the test app already has Android's actual VPN grant.
 final class PendingStartChecks implements OneClash.Events {
-    enum Grant { EARLY, CALLBACK, LATE, QUEUED }
+    enum Grant { EARLY, CALLBACK, LATE, QUEUED, TILE }
     private final MobileOverlap suite;
     private final MobileRegression lab;
     private final OneClash app;
@@ -52,7 +52,8 @@ final class PendingStartChecks implements OneClash.Events {
             while(lab.call("audit/matrix/read").startsWith("0,")){
                 suite.require(SystemClock.elapsedRealtime()<until,"pending fixture");Thread.sleep(25);
             }
-            long t=ask();
+            long t=when==Grant.TILE?app.beginStart():ask();
+            suite.require(app.validStart(t),"tap captured before consent activity");
             if(when==Grant.CALLBACK){callback=t;app.screen=this;}
             if(when==Grant.QUEUED){
                 app.serial.execute(()->{
@@ -67,6 +68,10 @@ final class PendingStartChecks implements OneClash.Events {
             lab.call("audit/matrix/release");
             suite.until(()->!app.testing,"test done");
             if(when==Grant.LATE)grant(t);
+            // System UI may deliver the private consent activity only after
+            // the probe is gone. It must resume this tap, not create a new one.
+            if(when==Grant.TILE)lab.screen.runOnUiThread(()->lab.screen.startActivity(
+                new android.content.Intent(lab.screen,TileConnect.class).putExtra("ticket",t)));
             release.countDown();
             suite.until(app::online,"grant "+when);
             String got=lab.call("vpn/staged-"+when);

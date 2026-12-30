@@ -89,18 +89,17 @@ public final class QuickTile extends TileService {
         if(app.loading){open(TileConnect.class,ticket);return;}
         if(app.failed||app.state.active()==null){open(MainActivity.class,ticket);return;}
         if(!app.working.isEmpty()){open(MainActivity.class,ticket);return;}
-        long issued=0;
+        // The system panel can take time to open the consent activity. The
+        // original request must survive that handoff and any foreground retry.
+        long issued=app.beginStart();if(issued==0)return;
         try{
-            if(VpnService.prepare(this)!=null){open(TileConnect.class,ticket);return;}
-            issued=app.beginStart();if(issued==0)return;
-            startForegroundService(Tunnel.connect(this,issued));
-        }catch(RuntimeException unavailable){
-            if(issued!=0){
-                if(!app.validStart(issued))return;
-                app.cancelStart(issued);ticket=app.ticket();
+            if(VpnService.prepare(this)==null){
+                startForegroundService(Tunnel.connect(this,issued));return;
             }
-            open(TileConnect.class,ticket);
+        }catch(RuntimeException unavailable){
+            if(!app.validStart(issued))return;
         }
+        open(TileConnect.class,issued);
     }
     private void open(Class<?> type,long ticket){
         Intent intent=new Intent(this,type);
@@ -108,12 +107,15 @@ public final class QuickTile extends TileService {
         open(intent,ticket);
     }
     private void open(Intent intent,long ticket){
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        boolean consent=intent.getComponent()!=null&&TileConnect.class.getName().equals(intent.getComponent().getClassName());
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if(!consent)intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         try{
             if(Build.VERSION.SDK_INT>=34)startActivityAndCollapse(PendingIntent.getActivity(this,(int)ticket,intent,
                 PendingIntent.FLAG_IMMUTABLE));
             else startActivityAndCollapse(intent);
         }catch(RuntimeException e){
+            if(consent)((OneClash)getApplication()).cancelStart(ticket);
             Toast.makeText(this,"请打开 OneClash 完成 VPN 授权",Toast.LENGTH_SHORT).show();
         }
     }
