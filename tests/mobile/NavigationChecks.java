@@ -127,8 +127,12 @@ final class NavigationChecks {
             !a.pages.nodes.filtered.get(2).equals(key),"A06 original favorite toggled, new order after release, zero selection changes");
         a.pages.nodes.search.setText("线路 09");
         check(a.pages.nodes.targets.size()==100&&a.pages.nodes.rows.size()<100,"A06 filtering includes every page of eligible targets");
-        try{app.onControl(()->app.store.save(sample.initial));}
-        catch(Exception failure){throw new AssertionError(failure);}
+        try{
+            Store.State stored=app.store.load();
+            check(stored.activeId.equals(app.state.activeId)&&stored.active().favorites.equals(app.state.active().favorites)&&
+                app.store!=sample.original&&sample.initialId.equals(sample.original.load().activeId),
+                "A06 favorite persisted only in the UI scene, service fixture untouched");
+        }catch(Exception failure){throw new AssertionError(failure);}
         log("READY check-navigation");
     }
 }

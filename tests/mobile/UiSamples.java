@@ -15,7 +15,8 @@ import org.json.*;
 public final class UiSamples extends Activity {
     static final String TAG="OneClashUI";
     OneClash app;
-    Store.State initial;
+    Store original;
+    String initialId;
     String scene;
     JSONObject data;
     long end;
@@ -43,8 +44,14 @@ public final class UiSamples extends Activity {
         try(InputStream in=getAssets().open("UiScenario.json")){
             ByteArrayOutputStream dst=new ByteArrayOutputStream();byte[] buf=new byte[4096];
             for(int n;(n=in.read(buf))>0;)dst.write(buf,0,n);
-            initial=app.state;data=new JSONObject(dst.toString("UTF-8"));app.state=model();
-            if(!live)app.usage=sampleUsage(app,app.state.active()==null?null:data);
+            original=app.store;initialId=app.state.activeId;
+            data=new JSONObject(dst.toString("UTF-8"));app.state=model();
+            app.store=sampleStore(app);
+            app.usage=new Usage(app.store);
+            if(!live&&app.state.active()!=null){
+                JSONObject row=Util.object("Node",data.getString("selected"),"Down",data.getLong("down"),"Up",data.getLong("up"));
+                app.usage.observe(new Object(),"sample",Util.object("Usage",new JSONArray().put(row)),java.time.LocalDate.now());
+            }
         }catch(Exception e){throw new AssertionError(e);}
         if(live){
             if(android.net.VpnService.prepare(this)!=null)throw new AssertionError("run sandbox VPN checks first");
@@ -52,18 +59,13 @@ public final class UiSamples extends Activity {
         }
         show();
     }
-    // A preceding service check can leave arbitrary traffic in the sandbox.
-    // Isolate offline screenshots without clearing the ledger or changing the live tests.
-    static Usage sampleUsage(OneClash app,JSONObject data)throws Exception{
-        File space=new File(app.getCacheDir(),"ui-ledger-"+UUID.randomUUID());
-        Usage ledger=new Usage(new Store(new android.content.ContextWrapper(app){
+    // A screenshot may save a favorite, change modes or start a real loopback
+    // session. Never overwrite the service suite's profiles, watermarks or files.
+    static Store sampleStore(OneClash app){
+        File space=new File(app.getCacheDir(),"ui-scene-"+UUID.randomUUID());
+        return new Store(new android.content.ContextWrapper(app){
             @Override public File getNoBackupFilesDir(){return space;}
-        }));
-        if(data!=null){
-            JSONObject row=Util.object("Node",data.getString("selected"),"Down",data.getLong("down"),"Up",data.getLong("up"));
-            ledger.observe(new Object(),"sample",Util.object("Usage",new JSONArray().put(row)),java.time.LocalDate.now());
-        }
-        return ledger;
+        });
     }
     Store.State model()throws Exception{
         Store.State s=new Store.State();s.illustration=!scene.equals("plain");s.theme=scene.contains("dark")?"dark":"light";
