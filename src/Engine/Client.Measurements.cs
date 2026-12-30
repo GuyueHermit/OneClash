@@ -37,6 +37,7 @@ internal readonly record struct SampleScope(string? Owner,long Revision,Catalog 
 internal sealed partial class Client
 {
     readonly object _samples=new();
+    internal int Unavailable {get;private set;}
     internal long MeasurementRevision {get; private set;}
     internal SampleScope Samples=>new(Active?.Id,MeasurementRevision,Catalog);
     internal LastMeasurement? LastMeasurement {get;private set;}

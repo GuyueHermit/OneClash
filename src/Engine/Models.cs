@@ -140,6 +140,8 @@ internal sealed record ClientState
     public Preferences Settings { get; init; } = new();
     // Desktop-only bindings must never enter the privileged tunnel protocol.
     // An absent entry follows the default, while Key.None explicitly disables it.
+    public bool NodeCards { get; init; }
+    public bool ShowIllustration { get; init; }=true;
     public Dictionary<string,ShortcutKey> Shortcuts { get; init; }=[];
     public string? ActiveId { get; init; }
     public List<Profile> Profiles { get; init; } = [];

@@ -178,15 +178,6 @@ internal sealed partial class MainShell
         var route=Route();
         JumpToGroup(route.Group,route.Member);
     }
-    void JumpToGroup(string? group,string? member)
-    {
-        _group=group;
-        _filter="";_onlyStars=false;_nodesPage=0;
-        if(group!=null&&member!=null&&C.Catalog.Nodes.TryGetValue(group,out var g))
-            _nodesPage=Math.Max(0,Array.IndexOf(g.Members,member))/36;
-        Go(Section.Nodes);
-    }
-
     FrameworkElement Empty(string icon,string title,string subtitle,string? action=null,Action? execute=null)
     {
         var image=Tile(icon,"Accent","Selected",58,27).M(bottom:16);

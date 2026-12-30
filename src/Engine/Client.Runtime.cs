@@ -2,6 +2,10 @@ namespace OneClash.Engine;
 
 internal sealed partial class Client
 {
+    public Task Display(bool? cards=null,bool? illustration=null)=>Exclusive(_=>Save(State with
+    {
+        NodeCards=cards??State.NodeCards,ShowIllustration=illustration??State.ShowIllustration
+    }));
     public Task SetShortcuts(IReadOnlyDictionary<string,ShortcutKey> changes,CancellationToken ct=default)
         =>Exclusive(_=>Save(State with{Shortcuts=new Dictionary<string,ShortcutKey>(changes)}),ct);
 
@@ -113,7 +117,18 @@ internal sealed partial class Client
         _choiceAlert=held;
     }
 
-    public Task Star(string node)=>Exclusive(async _=>
+    Task ForMember(string name,Func<CancellationToken,Task> change,CancellationToken ct=default)
+    {
+        var owner=Samples;
+        int stop=StopVersion;
+        return Exclusive(token=>
+        {
+            if(stop!=StopVersion||!owner.Matches(this)||name.Length>0&&!owner.Matches(this,name))
+                throw new UserError("订阅、来源或连接已变化，请重新选择。");
+            return change(token);
+        },ct);
+    }
+    public Task Star(string node)=>ForMember(node,async _=>
     {
         if(Active is not {} p)return;
         node=Catalog.StoreKey(node);
@@ -124,7 +139,7 @@ internal sealed partial class Client
     // Controller health samples may be from a different URL or a selector's
     // periodic check. The comparison table only shows an explicit measurement.
     public int? Delay(string name){lock(_samples)return Latencies.TryGetValue(name,out var delay)?delay:null;}
-    public Task Choose(string group,string name,CancellationToken ct=default,bool confirmAlias=false)=>Exclusive(async token=>
+    public Task Choose(string group,string name,CancellationToken ct=default,bool confirmAlias=false)=>ForMember(name,async token=>
     {
         if(Active is not {} p || !Catalog.Nodes.TryGetValue(group,out var g) || !g.Accepts(name))
             throw new UserError("此组不支持选择该节点。");
@@ -220,7 +235,7 @@ internal sealed partial class Client
         if(Testing)throw new UserError("已有测速任务正在进行。");
         using var test=CancellationTokenSource.CreateLinkedTokenSource(ct,_close.Token);
         _test=test;
-        Tested=TestCount=0;
+        Tested=TestCount=Unavailable=0;
         var subject=Samples;
         CoreSession? isolated=null;
         string? temp=null;
@@ -249,7 +264,8 @@ internal sealed partial class Client
             if(!subject.Matches(this))throw new OperationCanceledException();
             var scope=Samples;
             var preferences=Prefs;
-            TestCount=list.Length;
+            // A source can disappear during startup. Keep the captured denominator.
+            Unavailable=requested.Count-list.Length;
             var queue=new Queue<Node>(list);
             object sync=new();
             async Task Worker()

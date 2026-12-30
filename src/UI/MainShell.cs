@@ -30,7 +30,12 @@ internal sealed partial class MainShell : Window
     internal bool TrayReady=>_tray is {Visible:true,Icon:not null};
     string _settingsTab="常规";
     int _interval=60;
-    Action? _tick;
+    Action? _tick,_remember;
+    bool _redrawAfterInput,_composing;
+    Func<bool>? _refreshNodes;
+    TextBlock? _headerProgress;
+    bool HoldingInput=>IsMouseCaptureWithin||IsStylusCaptureWithin||
+        (IsKeyboardFocusWithin&&Keyboard.FocusedElement is ButtonBase {IsPressed:true});
     Action? _dialogDefault;
     Action? _onDismiss;
     TextBlock? _kernelState;
@@ -69,6 +74,13 @@ internal sealed partial class MainShell : Window
         Root.Children.Add(_shell);Root.Children.Add(_dialog);Root.Children.Add(_busy);Root.Children.Add(_message);
         RenderFrame();
         _toastTimer.Tick+=(_,_)=>{ _toastTimer.Stop();_message.Visibility=Visibility.Collapsed; };
+        C.TestProgress+=TestChanged;
+        AddHandler(Mouse.LostMouseCaptureEvent,new MouseEventHandler((_,_)=>AfterRelease()),true);
+        AddHandler(Keyboard.KeyUpEvent,new KeyEventHandler((_,_)=>AfterRelease()),true);
+        AddHandler(Stylus.LostStylusCaptureEvent,new StylusEventHandler((_,_)=>AfterRelease()),true);
+        TextCompositionManager.AddPreviewTextInputStartHandler(this,(_,_)=>_composing=true);
+        TextCompositionManager.AddPreviewTextInputHandler(this,(_,_)=>_composing=false);
+        LostKeyboardFocus+=(_,_)=>_composing=false;
         if(preview){_ready=true;return;}
         SourceInitialized+=(_,_)=>{UpdateNativeTitle();};
         StateChanged+=(_,_)=>{AdjustBounds();Header();};
@@ -83,8 +95,7 @@ internal sealed partial class MainShell : Window
         };
         C.Changed+=RequestRedraw;
         C.Alert+=Notify;
-        C.Tick+=()=>_tick?.Invoke();
-        C.TestProgress+=TestChanged;
+        C.Tick+=ReadTick;
         _timer.Tick+=async (_,_)=>
         {
             if(_exiting||!_ready)return;
@@ -154,6 +165,13 @@ internal sealed partial class MainShell : Window
         _=C.Maintenance();
     }
 
+    void ReadTick()=>_tick?.Invoke();
+    void AfterRelease()
+    {
+        if(!_redrawAfterInput)return;
+        _redrawAfterInput=false;
+        RequestRedraw();
+    }
     void RequestRedraw()
     {
         if(_exiting||_renderPending)return;
@@ -161,11 +179,19 @@ internal sealed partial class MainShell : Window
         Dispatcher.BeginInvoke(DispatcherPriority.Background,()=>
         {
             _renderPending=false;
-            if(!_exiting){Sidebar();Page(false);_trayReadout?.Invoke();}
+            if(_exiting)return;
+            if(HoldingInput){_redrawAfterInput=true;return;}
+            if(!C.Testing)_delayOrder=null;
+            foreach(var id in _visits.Keys.Where(id=>!C.State.Profiles.Any(p=>p.Id==id)).ToList())_visits.Remove(id);
+            Sidebar();
+            if((_headerProgress!=null)!=C.Testing)Header();
+            if(_refreshNodes?.Invoke()!=true)Page(false);
+            _trayReadout?.Invoke();
         });
     }
     void RenderFrame()
     {
+        RememberPage();
         Background=B("Canvas");Root.Background=Background;
         _shell.Children.Clear();
         _side=new Border{Background=B("Side"),BorderThickness=new(0,0,1,0),BorderBrush=B("Line"),Width=186};
@@ -239,7 +265,10 @@ internal sealed partial class MainShell : Window
         var title=Box(HStack(Painted(h,"marker"),Sticker("spark",17).M(8,0,0,5)),"Clear",0); DragArea(title);
         var quick=IBtn("search","快捷操作",CommandPalette,iconSize:20);
         quick.ToolTip=WithHint("快捷操作",ShortcutAction.Palette);
-        var controls=HStack(DownloadIndicator(),quick.M(right:2),
+        _headerProgress=C.Testing?T(ProgressText(),13,"Accent",true):null;
+        var test=_headerProgress==null?null:Identify(Click(HStack(_headerProgress,Icon("stop",16,"Bad").M(left:6)),
+            C.CancelTests,height:36,padding:Pad(8),tip:"停止测速"),"test.stop","停止测速");
+        var controls=HStack(test,DownloadIndicator(),quick.M(right:2),
             IBtn(Dark?"sun":"moon",Dark?"切换浅色":"切换深色",()=>ChangeTheme(Dark?Appearance.Light:Appearance.Dark),iconSize:20),
             Line(true).M(11,8,11,8),
             IBtn("min","最小化",()=>WindowState=WindowState.Minimized,iconSize:16),
@@ -255,24 +284,33 @@ internal sealed partial class MainShell : Window
     internal void Go(Section destination)
     {
         _message.Visibility=Visibility.Collapsed;
-        if(destination!=Section.Rules) _ruleOwner=null;
         if(_dialog.Visibility==Visibility.Visible)Dismiss();
-        if(_current!=destination) _offsets.Remove(destination);
+        RememberPage();
+        if(destination!=Section.Nodes)_temporary=null;
         _current=destination;
         Sidebar();Header();Page(true);
     }
+    void RememberPage()
+    {
+        var save=_remember;
+        _remember=null;save?.Invoke();
+    }
     void Page(bool animate)
     {
-        if(_body.Child is ScrollViewer sv && !animate) _offsets[_current]=sv.VerticalOffset;
-        _tick=null;_nodeProgress=null;
+        RememberPage();
+        _tick=null;_nodeProgress=null;_nodeSearch=null;_refreshNodes=null;
         FrameworkElement panel=_current switch
         {
             Section.Home=>HomeView(),Section.Nodes=>NodesView(),Section.Profiles=>ProfilesView(),Section.Rules=>RulesView(),
             Section.Flows=>FlowsView(),Section.Logs=>LogsView(), _=>SettingsView()
         };
         _body.Child=panel;
-        if(!animate&&panel is ScrollViewer viewer&&_offsets.TryGetValue(_current,out double offset))
-            viewer.ScrollToVerticalOffset(offset);
+        if(panel is ScrollViewer viewer)
+        {
+            var page=_current;
+            if(_offsets.TryGetValue(page,out double offset))viewer.ScrollToVerticalOffset(offset);
+            _remember+=()=>_offsets[page]=viewer.VerticalOffset;
+        }
         if(animate&&!_preview&&SystemParameters.ClientAreaAnimation)
         {
             panel.BeginAnimation(OpacityProperty,new DoubleAnimation(.67,1,TimeSpan.FromMilliseconds(140)){FillBehavior=FillBehavior.Stop});
@@ -289,6 +327,7 @@ internal sealed partial class MainShell : Window
     void Keys(object sender,KeyEventArgs e)
     {
         var key=e.Key==Key.System?e.SystemKey:e.Key;
+        if(key is Key.ImeProcessed or Key.DeadCharProcessed||_composing&&key is Key.Enter or Key.Escape)return;
         if(HandleKey(new(key,Keyboard.Modifiers),e.IsRepeat,Keyboard.FocusedElement is TextBoxBase or PasswordBox))
             e.Handled=true;
     }
@@ -316,6 +355,8 @@ internal sealed partial class MainShell : Window
         if(_watchingPower){SystemEvents.PowerModeChanged-=PowerChanged;_watchingPower=false;}
         _globalKeys?.Dispose();_globalKeys=null;
         if(_watchingTheme){SystemEvents.UserPreferenceChanged-=ThemeChanged;_watchingTheme=false;}
+        C.Changed-=SyncStatus;C.Changed-=RequestRedraw;C.TestProgress-=TestChanged;
+        C.Tick-=ReadTick;C.Alert-=Notify;
         _timer.Stop();_maintenance.Stop();_toastTimer.Stop();
     }
     async void Quit()

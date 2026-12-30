@@ -75,10 +75,13 @@ internal sealed partial class MainShell
         }
     }
     static DropShadowEffect Shadow()=>new(){Color=Dark?Colors.Black:Color.FromRgb(46,68,105),Opacity=.15,BlurRadius=30,ShadowDepth=7};
+    WeakReference<UIElement>? _dialogOrigin;
     void Modal(string title,FrameworkElement contents,Action? submit=null,string accept="确定",double width=480,
         string? subtitle=null,bool danger=false,Action? closing=null,UIElement? leftFooter=null,FrameworkElement? focus=null,string cancel="取消")
     {
-        if(_dialog.Visibility==Visibility.Visible)Dismiss();
+        if(_dialog.Visibility==Visibility.Visible)Dismiss(replacing:true);
+        if(Keyboard.FocusedElement is UIElement element&&_shell.IsAncestorOf(element))
+            _dialogOrigin=new(element);
         _message.Visibility=Visibility.Collapsed;
         _dialog.Children.Clear();
         _dialog.Background=B("Shade");
@@ -105,6 +108,7 @@ internal sealed partial class MainShell
         frame.Effect=Shadow();
         _dialog.Children.Add(frame);
         KeyboardNavigation.SetTabNavigation(frame,KeyboardNavigationMode.Cycle);
+        KeyboardNavigation.SetControlTabNavigation(frame,KeyboardNavigationMode.Cycle);
         _shell.IsHitTestVisible=false;
         if(!_preview)Dispatcher.BeginInvoke(DispatcherPriority.Input,()=>
         {
@@ -115,11 +119,20 @@ internal sealed partial class MainShell
             }
         });
     }
-    void Dismiss()
+    void Dismiss()=>Dismiss(false);
+    void Dismiss(bool replacing)
     {
         _dialogDefault=null;_dialog.Visibility=Visibility.Collapsed;
         _dialog.Children.Clear();_shell.IsHitTestVisible=true;
         var close=_onDismiss;_onDismiss=null;close?.Invoke();
+        if(replacing)return;
+        var origin=_dialogOrigin;
+        _dialogOrigin=null;
+        if(origin!=null)Dispatcher.BeginInvoke(DispatcherPriority.Input,()=>
+        {
+            if(_dialog.Visibility!=Visibility.Visible&&origin.TryGetTarget(out var element)&&element.IsVisible&&element.IsEnabled)
+                element.Focus();
+        });
     }
     void Ask(string title,string body,string accept,Action execute,bool danger=false)
         =>Modal(title,P(body,14,"Sub"),()=>{Dismiss();execute();},accept,430,danger:danger);

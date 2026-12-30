@@ -127,7 +127,9 @@ internal sealed partial class MainShell
             }
             return false;
         }
-        if(!_ready||_exiting||(editing&&ShortcutMap.EditingKey(input)))return false;
+        if(!_ready||_exiting)return false;
+        if(CancelKey(input)&&(repeat||BackInNodes(editing)))return true;
+        if(editing&&ShortcutMap.EditingKey(input))return false;
         var command=ShortcutMap.Resolve(C.State.Shortcuts,input,_current);
         if(command==null||command==ShortcutAction.Cancel)return false;
         return repeat||DispatchAction(command.Value);

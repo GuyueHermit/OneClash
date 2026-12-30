@@ -56,7 +56,7 @@ internal sealed partial class Client
         long used=0;int skipped=0;
         using var test=CancellationTokenSource.CreateLinkedTokenSource(ct,_close.Token);
         _test=test;
-        Tested=0;TestCount=plan.Names.Length;
+        Tested=Unavailable=0;TestCount=plan.Names.Length;
         BeginDownload(plan);
         try
         {

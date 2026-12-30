@@ -4,22 +4,22 @@ namespace OneClash.UI;
 
 internal sealed partial class MainShell
 {
-    string? _group;
-    string _filter="";
-    string _sort="默认排序";
-    bool _onlyStars;
-    int _nodesPage;
+    const int NodePageSize=36;
+    TextBox? _nodeSearch;
     Action? _nodeProgress;
-    DateTime _lastPaint;
+    long _lastPaint;
     List<Node> _visibleNodes=[];
-    const string AllNodes="\u0001";
     static readonly (string,string)[] SortOptions=[("默认排序","默认排序"),("延迟优先","延迟优先"),("名称排序","名称排序")];
+    string ProgressText()=>$"测速 {C.Tested+ C.Unavailable} / {C.TestCount}";
     void TestChanged()
     {
-        if(_current==Section.Nodes && (DateTime.UtcNow-_lastPaint).TotalMilliseconds>155)
-        {
-            _lastPaint=DateTime.UtcNow;_nodeProgress?.Invoke();
-        }
+        if(!Dispatcher.CheckAccess()){Dispatcher.BeginInvoke(TestChanged);return;}
+        if(_exiting||(!_preview&&(!IsVisible||WindowState==WindowState.Minimized)))return;
+        long now=Environment.TickCount64;
+        if(now-_lastPaint<100&&C.Tested!=C.TestCount)return;
+        _lastPaint=now;
+        if(_headerProgress!=null)_headerProgress.Text=ProgressText();
+        _nodeProgress?.Invoke();
     }
     static string NodeType(Node n)=>n.Type.ToLowerInvariant() switch
     {
@@ -28,151 +28,367 @@ internal sealed partial class MainShell
         "vmess"=>"VMess","vless"=>"VLESS","trojan"=>"Trojan","socks5"=>"SOCKS5","http"=>"HTTP",
         "direct"=>"直连","reject"=>"拒绝","hysteria2"=>"Hysteria 2",_=>n.Type
     };
+
+    static bool CanMeasure(Node n)=>n.Name is not ("REJECT" or "REJECT-DROP" or "PASS" or "PASS-RULE" or "COMPATIBLE")&&n.Type!="Provider";
+    static bool Independent(Node n)=>!n.Group&&!n.BuiltIn&&CanMeasure(n);
+    static bool SameDirectory(Catalog before,Catalog after)
+    {
+        if(ReferenceEquals(before,after))return true;
+        if(before.Nodes.Count!=after.Nodes.Count||!before.Providers.SequenceEqual(after.Providers))return false;
+        foreach(var (key,node) in before.Nodes)
+            if(!after.Nodes.TryGetValue(key,out var other)||node.Now!=other.Now||node.Type!=other.Type||
+                node.Provider!=other.Provider||node.Hidden!=other.Hidden||!node.Members.SequenceEqual(other.Members))return false;
+        return true;
+    }
+
+    sealed record NodeLine(Node Node,FrameworkElement Row,Dictionary<string,Button> Actions,Action Update);
     FrameworkElement NodesView()
     {
+        _visibleNodes=[];
         if(C.Active is not {} p)return NoProfile();
         var catalog=C.Catalog;
-        var groups=catalog.Nodes.Values.Where(n=>n.Group&&!n.Hidden).OrderBy(n=>n.Name=="GLOBAL"?1:0).ToList();
-        if(_group!=AllNodes && !groups.Any(g=>g.Name==_group)) _group=catalog.PreferredGroup(C.Prefs.Mode);
-        var group=_group!=null?groups.FirstOrDefault(g=>g.Name==_group):null;
-        var opts=groups.Select(n=>(n.Name,n.Name)).Append(("全部节点",AllNodes)).ToList();
-        var picker=Choice(opts,_group??AllNodes,id=>{_group=id;_nodesPage=0;_filter="";Page(false);});
-        var search=EditBox(_filter,false,37);
-        var find=InputWithHint(search,"搜索名称或协议",true);
-        var sort=Choice(SortOptions,_sort,s=>{_sort=s;_nodesPage=0;Page(false);},118);
-        var stars=IBtn("star",_onlyStars?"显示所有节点":"只看收藏",()=>{_onlyStars=!_onlyStars;_nodesPage=0;Page(false);},
-            _onlyStars?"Warn":"Muted",37,18,_onlyStars);
-        stars.Background=B(_onlyStars?"Peach":"Card");stars.BorderBrush=B("Edge");stars.BorderThickness=new(1);
-        var button=C.Testing?Btn("停止测速",C.CancelTests,"stop","danger"):Btn("批量测速",TestGroup,"speed","primary");
-        button.ToolTip=WithHint(C.Testing?"停止测速":"只更新延迟，不更改所选节点",ShortcutAction.Test);
-        var top=Columns("1.03* 10 1.13* auto auto auto",picker,null,find,sort.M(left:10),stars.M(left:10),button.M(left:10));
-        var count=T("",12.6,"Muted");var progress=T("",12.5,"Accent");
-        var description=HStack(count,progress.M(left:12));
-        var tools=HStack();
-        if(!C.Testing)tools.Children.Add(Btn("综合测速",()=>BenchmarkDialog(_visibleNodes,false),"speed","link",32,9));
-        if(group is {Automatic:true}&&p.Selection.ContainsKey(group.Name))
-            tools.Children.Add(Btn("恢复自动",()=>Run(t=>C.Choose(group.Name,"",t),"正在恢复自动选择","已恢复自动选择"),"refresh","link",32,9));
-        if(catalog.Providers.Count>0&&!C.Connected&&!C.Probing)
-            tools.Children.Add(Btn("加载节点",LoadNodes,"down","link",32,9));
-        if(catalog.Providers.Count>0)
-            tools.Children.Add(Btn("代理集合",()=>ProviderDialog(false),"subscriptions","ghost",32,9));
-        var status=Columns("* auto",description,tools).M(1,10,0,11);
-        var holder=new Border();
-        var footer=new Grid();
-        var root=Rows("auto auto * auto",top,status,holder,footer);
-        var grid=new UniformGrid();
-        var list=Scroll(grid);
-        const int pageSize=36;
-        void Paint()
+        var mode=C.Prefs.Mode;
+        bool cards=C.State.NodeCards;
+        var visit=Visit(p);
+        visit.Resolve(catalog,mode);
+        var spot=visit.Here;
+        if(C.Testing)FreezeDelays();
+        var group=catalog.Nodes.GetValueOrDefault(visit.Group);
+        var options=catalog.Nodes.Values.Where(n=>n.Group&&!n.Hidden).OrderBy(n=>n.Name=="GLOBAL")
+            .Select(n=>(n.Name,n.Name)).Append(("全部节点",NodeVisit.All));
+        var picker=Identify(Choice(options,visit.Group,id=>OpenGroup(id,false)),"nodes.group","策略组 · "+(group?.Name??"全部节点"));
+        var back=visit.CanReturn?Identify(IBtn("back","返回上一级",()=>BackInNodes(),size:36),"nodes.back"):null;
+        var search=_nodeSearch=Identify(EditBox(spot.Filter,false,37),"nodes.search","搜索节点名称、来源或协议");
+        var find=InputWithHint(search,"搜索名称、来源或协议",true);
+        var sort=Identify(Choice(SortOptions,spot.Sort,s=>{RememberPage();spot.Sort=s;spot.Top();Page(false);},112),
+            "nodes.sort","节点排序 · "+spot.Sort);
+        var stars=Identify(IBtn("star",spot.Stars?"显示所有节点":"只看收藏",()=>
         {
-            grid.Children.Clear();footer.Children.Clear();
-            IEnumerable<Node> items;
-            if(group==null) items=catalog.Nodes.Values.Where(n=>!n.BuiltIn&&!n.Group);
-            else items=group.Members.Distinct().Select(name=>catalog.Nodes.GetValueOrDefault(name)??new Node(name,"Provider",[],""));
-            if(_onlyStars)items=items.Where(n=>p.Stars.Contains(catalog.StoreKey(n.Name)));
-            if(_filter.Trim().Length>0)items=items.Where(n=>n.Name.Contains(_filter.Trim(),StringComparison.OrdinalIgnoreCase)||
-                NodeType(n).Contains(_filter.Trim(),StringComparison.OrdinalIgnoreCase));
-            items=_sort switch
+            RememberPage();spot.Stars=!spot.Stars;spot.Top();Page(false);
+        },spot.Stars?"Warn":"Sub",37,18,spot.Stars),"nodes.stars");
+        stars.Background=B(spot.Stars?"Peach":"Card");stars.BorderBrush=B("Edge");stars.BorderThickness=new(1);
+        var start=Identify(Btn("测延迟",TestGroup,"speed","primary",37,12),"nodes.delay");
+        var more=Identify(Btn("更多测速",MeasurementMenu,null,"outline",37,10),"nodes.measure");
+        var stop=Identify(Btn("停止测速",C.CancelTests,"stop","danger",37,12),"nodes.stop");
+        var test=new Grid();test.Children.Add(start);test.Children.Add(stop);
+        var top=Columns("auto 1* 1.24* auto auto auto auto",back?.M(right:6),picker,find.M(left:8),sort.M(left:8),
+            stars.M(left:8),test.M(left:8),more.M(left:8));
+        var count=T("",13,"Sub");
+        var progress=T("",13,"Accent",true);
+        var tools=HStack();
+        if(group is {Automatic:true}&&p.Selection.ContainsKey(group.Name))
+            tools.Children.Add(Btn("恢复自动",()=>Run(t=>C.Choose(group.Name,"",t),"正在恢复自动选择","已恢复自动选择"),"refresh","link",34,8));
+        if(catalog.Providers.Count>0&&!C.Connected&&!C.Probing)
+            tools.Children.Add(Btn("加载节点",LoadNodes,"down","link",34,8));
+        if(catalog.Providers.Count>0)
+            tools.Children.Add(Btn("代理集合",()=>ProviderDialog(false),"subscriptions","ghost",34,8));
+        tools.Children.Add(Identify(Btn(cards?"列表视图":"卡片视图",()=>Run(_=>C.Display(cards:!cards)),null,"link",34,8),"nodes.layout"));
+        var status=Columns("* auto auto",count,progress.M(8,0,8),tools).M(0,6,0,6);
+        var holder=new Border();
+        var footer=new Border();
+        var grid=new UniformGrid {Columns=1,VerticalAlignment=Vertical.Top};
+        var list=Identify(Scroll(grid),"nodes.list","节点比较");
+        bool compact=false;
+        var lines=new List<NodeLine>();
+        var slots=new List<(Border Frame,Node Item,int Index)>();
+        double step=cards?104:57;
+        void Materialize(bool fromTop=false)
+        {
+            int cols=grid.Columns;
+            double offset=fromTop?0:list.VerticalOffset;
+            int first=Math.Max(0,(int)(offset/step)-1)*cols;
+            int end=Math.Min(slots.Count,((int)Math.Ceiling((offset+(list.ViewportHeight>0?list.ViewportHeight:555))/step)+2)*cols);
+            for(int i=first;i<end;i++)
             {
-                "名称排序"=>items.OrderBy(n=>n.Name,StringComparer.CurrentCultureIgnoreCase),
-                "延迟优先"=>items.OrderBy(n=>C.Delay(n.Name) is int d && d>0?d:int.MaxValue),
-                _=>items
-            };
-            _visibleNodes=items.ToList();
-            string mode=group==null?"全部节点":NodeType(group);
-            if(group is {Automatic:true}&&p.Selection.TryGetValue(group.Name,out var saved))
-                mode+=catalog.RestoreKey(saved,group)!=null&&!catalog.IsHeld(group,p)?"  ·  已手选":"  ·  手选节点不可用";
-            count.Text=$"{mode}  ·  {_visibleNodes.Count} 项";
-            if(C.Prefs.Mode==Routing.Direct) count.Text+="  ·  直连模式中";
-            else if(C.Prefs.Mode==Routing.Global&&group?.Name!="GLOBAL") count.Text+="  ·  全局模式使用 GLOBAL 组";
-            progress.Text=C.Testing?$"测速中  {C.Tested} / {C.TestCount}":"";
-            if(_visibleNodes.Count==0)
-            {
-                bool materialize=catalog.Providers.Count>0&&!C.Connected&&!C.Probing&&!_onlyStars&&_filter.Length==0;
-                holder.Child=materialize
-                    ?Empty("nodes","需要加载代理集合","启动临时测速内核以读取节点，不会接管系统流量。","加载节点",LoadNodes)
-                    :Empty("search",_onlyStars?"没有匹配的收藏":"没有匹配的节点","调整搜索内容，或切换到其他策略组。");
-                return;
-            }
-            holder.Child=list;
-            grid.VerticalAlignment=Vertical.Top;
-            int pages=(_visibleNodes.Count+pageSize-1)/pageSize;
-            _nodesPage=Math.Clamp(_nodesPage,0,pages-1);
-            foreach(var node in _visibleNodes.Skip(_nodesPage*pageSize).Take(pageSize))
-                grid.Children.Add(NodeCard(node,group,p).M(5,5,5,5));
-            if(pages>1)
-            {
-                footer.Children.Add(Pager(_nodesPage,pages,x=>{_nodesPage=x;Paint();list.ScrollToTop();}).M(top:9));
+                var slot=slots[i];
+                if(slot.Frame.Tag is NodeLine cached){cached.Update();continue;}
+                var line=NodeItem(slot.Item,group,p,cards,slot.Index);
+                if(!cards)ShowDownload((Grid)line.Row,!compact);
+                slot.Frame.Tag=line;
+                slot.Frame.Child=line.Row;
+                lines.Add(line);
+                line.Update();
             }
         }
-        list.Margin=new Thickness(-5,-5,-5,0);
-        grid.Columns=3;
-        list.SizeChanged+=(_,_)=>{grid.Columns=Math.Clamp((int)(list.ActualWidth/249),2,6);};
-        search.TextChanged+=(_,_)=>{_filter=search.Text;_nodesPage=0;Paint();list.ScrollToTop();};
+        var title=cards?null:NodeHeading();
+        var root=Rows("auto auto auto * auto",top,status,title,holder,footer);
+        void Resize()
+        {
+            int columns=cards?Math.Clamp((int)(list.ActualWidth/304),1,6):1;
+            if(columns!=grid.Columns)grid.Columns=columns;
+            bool narrow=list.ActualWidth<753;
+            if(!cards&&narrow!=compact)
+            {
+                compact=narrow;
+                ShowDownload(title!,!compact);
+                foreach(var line in lines)ShowDownload((Grid)line.Row,!compact);
+            }
+        }
+        list.SizeChanged+=(_,_)=>{Resize();Materialize();};
+        list.ScrollChanged+=(_,args)=>
+        {
+            if(args.OriginalSource!=list)return;
+            if(title!=null)title.Margin=new(0,0,Math.Max(0,list.ActualWidth-list.ViewportWidth),0);
+            Materialize();
+        };
+        var scope=C.Samples;
+        bool testing=C.Testing;
+        bool loaded=C.Probing||C.Connected;
+        void Progress()
+        {
+            testing=C.Testing;
+            start.Visibility=testing?Visibility.Collapsed:Visibility.Visible;
+            stop.Visibility=testing?Visibility.Visible:Visibility.Collapsed;
+            progress.Text=testing?ProgressText():"";
+            foreach(var line in lines)
+            {
+                if(list.IsArrangeValid&&list.IsAncestorOf(line.Row))
+                {
+                    double edge=line.Row.TranslatePoint(new(),list).Y;
+                    if(edge+step<0||edge>list.ViewportHeight)continue;
+                }
+                line.Update();
+            }
+        }
+        void Remember()
+        {
+            if(search.IsKeyboardFocusWithin)
+            {
+                spot.TextStart=search.SelectionStart;spot.TextLength=search.SelectionLength;
+                spot.Action="search";spot.Focus=null;
+            }
+            else
+            {
+                foreach(var line in lines)
+                foreach(var pair in line.Actions)
+                    if(pair.Value.IsKeyboardFocusWithin){spot.Focus=line.Node.Name;spot.Action=pair.Key;}
+            }
+            if(holder.Child!=list||!list.IsArrangeValid)return;
+            foreach(var slot in slots)
+            {
+                double edge=slot.Frame.TranslatePoint(new(),list).Y;
+                if(edge+step>1)
+                {
+                    spot.First=slot.Item.Name;spot.Inset=edge;
+                    return;
+                }
+            }
+        }
+        void Restore()
+        {
+            if(spot.First==null&&spot.Focus==null&&spot.Action==null){list.ScrollToTop();return;}
+            var anchor=slots.FirstOrDefault(row=>row.Item.Name==spot.First).Frame;
+            string? action=spot.Action;
+            double inset=spot.Inset;
+            void Apply()
+            {
+                if(_body.Child!=root)return;
+                if(anchor!=null&&list.IsAncestorOf(anchor))
+                {
+                    list.ScrollToVerticalOffset(Math.Max(0,anchor.TranslatePoint(new(),grid).Y-inset));
+                    list.UpdateLayout();
+                    Materialize();
+                }
+                var focus=lines.FirstOrDefault(row=>row.Node.Name==spot.Focus);
+                if(_dialog.Visibility==Visibility.Visible)return;
+                if(action=="search")
+                {
+                    search.Select(Math.Min(spot.TextStart,search.Text.Length),spot.TextLength);
+                    if(search.IsVisible)search.Focus();
+                }
+                else if(action!=null&&focus!=null&&focus.Actions.TryGetValue(action,out var button)&&button.IsVisible)
+                    button.Focus();
+            }
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded,Apply);
+        }
+        void Paint()
+        {
+            slots.Clear();lines.Clear();grid.Children.Clear();footer.Child=null;
+            IEnumerable<Node> items=group==null?catalog.Nodes.Values.Where(Independent):
+                group.Members.Distinct().Select(name=>catalog.Nodes.GetValueOrDefault(name)??new Node(name,"Provider",[],""));
+            if(spot.Stars)items=items.Where(n=>p.Stars.Contains(catalog.StoreKey(n.Name)));
+            string term=spot.Filter.Trim();
+            if(term.Length>0)items=items.Where(n=>n.Name.Contains(term,StringComparison.OrdinalIgnoreCase)||
+                NodeType(n).Contains(term,StringComparison.OrdinalIgnoreCase));
+            _visibleNodes=spot.Sort switch
+            {
+                "名称排序"=>items.OrderBy(n=>n.Name,StringComparer.CurrentCultureIgnoreCase).ToList(),
+                "延迟优先"=>items.OrderBy(n=>DelayRank(n.Name)).ToList(),
+                _=>items.ToList()
+            };
+            string kind=group==null?"全部节点":NodeType(group);
+            if(group is {Automatic:true}&&p.Selection.TryGetValue(group.Name,out var saved))
+                kind+=catalog.RestoreKey(saved,group)!=null&&!catalog.IsHeld(group,p)?" · 已手选":" · 手选节点不可用";
+            if(group is {Selectable:false})kind+=" · 仅查看";
+            int targets=LatencyTargets().Count;
+            count.Text=$"{kind}  ·  {_visibleNodes.Count} 项，{targets} 项可测";
+            if(mode==Routing.Direct)count.Text+="  ·  直连模式中";
+            else if(mode==Routing.Global&&group?.Name!="GLOBAL")count.Text+="  ·  全局模式使用 GLOBAL 组";
+            count.ToolTip=count.Text;
+            start.IsEnabled=targets>0;
+            start.ToolTip=WithHint(targets==0?"此范围没有可测节点":$"测量全部匹配的 {targets} 项，不更改选择",ShortcutAction.Test);
+            ToolTipService.SetShowOnDisabled(start,true);
+            if(title!=null)title.Visibility=_visibleNodes.Count>0?Visibility.Visible:Visibility.Collapsed;
+            if(_visibleNodes.Count==0)
+            {
+                bool materialize=catalog.Providers.Count>0&&!C.Connected&&!C.Probing&&!spot.Stars&&term.Length==0;
+                holder.Child=materialize?Empty("nodes","需要加载代理集合","只读取节点，不会接管系统流量。","加载节点",LoadNodes)
+                    :Empty("search",spot.Stars&&term.Length==0?"本组还没有收藏":"没有匹配的节点",
+                        "调整搜索内容，或切换到其他策略组。","显示全部",()=>
+                        {RememberPage();spot.Filter="";spot.Stars=false;spot.Top();Page(false);});
+                Progress();return;
+            }
+            holder.Child=list;
+            int pages=(_visibleNodes.Count+NodePageSize-1)/NodePageSize;
+            int page=spot.Locate(_visibleNodes,NodePageSize);
+            foreach(var node in _visibleNodes.Skip(page*NodePageSize).Take(NodePageSize))
+            {
+                var frame=new Border{Height=step};
+                slots.Add((frame,node,page*NodePageSize+slots.Count));
+                grid.Children.Add(frame);
+            }
+            Materialize(fromTop:true);
+            if(pages>1)
+                footer.Child=Pager(page,pages,x=>{spot.Top(x);Paint();list.ScrollToTop();}).M(top:8);
+            Progress();Restore();
+        }
+        search.TextChanged+=(_,_)=>{spot.Filter=search.Text;spot.Top();Paint();list.ScrollToTop();};
         Paint();
-        _nodeProgress=Paint;
+        _remember=Remember;
+        _nodeProgress=Progress;
+        _refreshNodes=()=>
+        {
+            if(C.Active!=p||C.Prefs.Mode!=mode||C.State.NodeCards!=cards||!scope.Matches(C))return false;
+            if(!C.Testing&&(loaded!=(C.Probing||C.Connected)||!SameDirectory(catalog,C.Catalog)))return false;
+            if(testing&&!C.Testing&&spot.Sort=="延迟优先")
+            {
+                Remember();Paint();
+            }
+            else Progress();
+            return true;
+        };
         _tick=()=>
         {
-            if(C.Connected&&!C.Testing&&!ReferenceEquals(catalog,C.Catalog) && !search.IsKeyboardFocusWithin && !IsMouseCaptureWithin)
-                Page(false);
+            if(C.Testing||!C.Connected||ReferenceEquals(catalog,C.Catalog))return;
+            if(SameDirectory(catalog,C.Catalog)){catalog=C.Catalog;Progress();return;}
+            if(HoldingInput){_redrawAfterInput=true;return;}
+            Page(false);
         };
         return root;
     }
-
     FrameworkElement Pager(int index,int pages,Action<int> change)
     {
         var prev=IBtn("back","上一页",()=>change(index-1));prev.IsEnabled=index>0;
         var next=IBtn("arrow","下一页",()=>change(index+1));next.IsEnabled=index+1<pages;
         return HStack(prev,T($"{index+1} / {pages}",12.5,"Sub",true).M(10,0,10),next).At(Horizontal.Right);
     }
-    FrameworkElement NodeCard(Node n,Node? group,Profile profile)
+
+    const string NodeColumns="* 98 128 116";
+    static void ShowDownload(Grid row,bool show)
     {
-        bool chosen=group?.Now==n.Name;
-        bool star=profile.Stars.Contains(C.Catalog.StoreKey(n.Name));
-        bool canSelect=group?.Selectable==true;
-        int? ping=C.Delay(n.Name);
-        var mark=chosen?Tile("check","White","Solid",19,13):(FrameworkElement)new Border {
-            Width=17,Height=17,CornerRadius=new(10),BorderBrush=B("Switch"),BorderThickness=new(1.4),VerticalAlignment=Vertical.Center };
-        if(!canSelect)mark=Icon(n.Group?"rules":"nodes",18,"Muted");
-        var title=T(n.Name,14.2,chosen?"Accent":"Ink",true);
-        var subtext=NodeType(n)+(n.Group && n.Now.Length>0?"  ·  "+n.Now:"");
-        if(C.Rate(n.Name) is {} rate)subtext+="  ·  "+Size(rate.BytesPerSecond,true);
-        var kind=T(subtext,12,"Muted").M(top:8).Tip(subtext);
-        var label=VStack(title,kind).At(Horizontal.Stretch);
-        void ChooseNode()
+        row.ColumnDefinitions[2].Width=new(show?128:0);
+        row.Children[2].Visibility=show?Visibility.Visible:Visibility.Collapsed;
+    }
+    static Grid NodeHeading()
+    {
+        var head=Columns(NodeColumns,T("节点名称  /  协议与来源",13,"Sub").M(left:14),
+            T("延迟",13,"Sub").At(Horizontal.Right).M(right:10),T("最近下载",13,"Sub").At(Horizontal.Right).M(right:12),
+            T("操作",13,"Sub").At(Horizontal.Center));
+        head.Height=32;head.Margin=new(0,0,SystemParameters.VerticalScrollBarWidth,0);
+        return head;
+    }
+    NodeLine NodeItem(Node n,Node? group,Profile profile,bool cards,int index)
+    {
+        bool chosen=group?.Now==n.Name&&group.Selectable;
+        bool starred=profile.Stars.Contains(C.Catalog.StoreKey(n.Name));
+        bool canSelect=group?.Selectable==true&&n.Type!="Provider";
+        string source=NodeType(n)+(n.Provider!=null?" · "+n.Provider:n.Group&&n.Now.Length>0?" · "+n.Now:"");
+        string detail=n.Name+"\n"+source;
+        var actions=new Dictionary<string,Button>();
+        Button ActionFor(string key,Button button,string description)
         {
+            actions.Add(key,button);
+            return Identify(button,$"node.{key}.{index}",description+" · "+n.Name);
+        }
+        var mark=chosen?Tile("check","White","Solid",19,13):canSelect?new Border {
+            Width=18,Height=18,CornerRadius=new(10),BorderBrush=B("Switch"),BorderThickness=new(1.5),VerticalAlignment=Vertical.Center
+        }:(FrameworkElement)Icon(n.Group?"list":"nodes",18,"Sub");
+        var title=T(n.RawName,14,chosen?"Accent":"Ink",true);
+        var labels=Columns("* auto",title,chosen?T("已选",13,"Accent",true).M(left:8):null);
+        var subtitle=T(source,13,"Sub").M(top:3);
+        var identity=Columns("28 *",mark.At(Horizontal.Left),VStack(labels,subtitle).At(Horizontal.Stretch));
+        void Choose()
+        {
+            if(C.Active?.Id!=profile.Id||C.Active.Body!=profile.Body){Notify("订阅已变化，请重新选择。",true);return;}
             if(canSelect)SelectNode(group!.Name,n.Name);
-            else if(n.Group){_group=n.Name;_filter="";_nodesPage=0;Page(false);}
-            else if(n.BuiltIn){Notify("内置策略需要在可选策略组中使用。");}
-            else QuickSelect(n);
+            else if(group==null)QuickSelect(n);
+            else NodeDetails(n,group);
         }
-        var controls=VStack();
-        var fav=IBtn("star",star?"取消收藏":"收藏节点",()=>Run(_=>C.Star(n.Name)),star?"Warn":"Hint",27,17,star);
-        var row=HStack();
-        if(!n.BuiltIn&&!n.Group)row.Children.Add(IBtn("down","单节点下载测速",()=>DownloadDialog(n),size:27,iconSize:15));
-        if(n.Group)row.Children.Add(IBtn("chevron","进入策略组",()=>{_group=n.Name;_filter="";_nodesPage=0;Page(false);},size:27,iconSize:14));
-        row.Children.Add(fav);row.At(Horizontal.Right);
-        controls.Children.Add(row);
-        if(n.Name is not ("REJECT" or "REJECT-DROP" or "PASS" or "PASS-RULE" or "COMPATIBLE"))
+        string select=canSelect?n.Group?"选用这个组":"选用节点":group==null?"选择目标策略组":"查看详情";
+        var body=ActionFor("choose",Click(identity,Choose,padding:Pad(12,6),tip:select+" · "+detail),
+            (chosen?"已选中 · ":"")+select+" · "+source);
+        var fav=ActionFor("star",IBtn("star",starred?"取消收藏":"收藏节点",()=>
         {
-            var latency=Click(HStack(ping==null?Icon("speed",13.5,"Muted").M(right:4):null,
-                T(ping==null?"测速":Ping(ping),12.1,PingColor(ping),true)),()=>StartTest([n.Name]),height:25,padding:Pad(6),tip:"测试此节点的延迟");
-            controls.Children.Add(latency.At(Horizontal.Right).M(top:3));
+            if(C.Active?.Id==profile.Id)Run(_=>C.Star(n.Name));
+        },starred?"Warn":"Sub",36,18,starred),starred?"已收藏，取消收藏":"收藏节点");
+        var tools=HStack();
+        if(n.Group&&!n.Hidden)tools.Children.Add(ActionFor("open",IBtn("chevron","查看组内成员",()=>OpenGroup(n.Name,true),size:36),"查看组内成员"));
+        else if(Independent(n))tools.Children.Add(ActionFor("download",IBtn("down","单节点下载测速",()=>DownloadDialog(n),size:36),"单节点下载测速"));
+        tools.Children.Add(fav);
+        tools.Children.Add(ActionFor("more",IBtn("more","节点详情和更多操作",()=>NodeDetails(n,group),size:36),"节点详情和更多操作"));
+        tools.At(Horizontal.Right);
+        var time=T("",13,"Accent",true).At(Horizontal.Right);
+        var latency=ActionFor("delay",Click(time,()=>StartTest([n.Name]),padding:Pad(10),height:36,tip:"测试此节点的延迟"),"测延迟");
+        latency.VerticalAlignment=Vertical.Center;
+        if(!CanMeasure(n))latency.Visibility=Visibility.Hidden;
+        var rate=T("",13,"Sub").At(Horizontal.Right).M(right:12);
+        void Update()
+        {
+            var delay=C.Delay(n.Name);
+            string display=Ping(delay);
+            if(time.Text!=display)
+            {
+                time.Text=display;time.Foreground=B(PingColor(delay));
+                System.Windows.Automation.AutomationProperties.SetName(latency,$"测延迟 · {n.Name} · {display}");
+            }
+            var latest=C.Rate(n.Name);
+            string value=latest==null?"—":Size(latest.BytesPerSecond,true);
+            if(rate.Text!=value)rate.Text=value;
+            latency.IsEnabled=!C.Testing;
+            if(actions.TryGetValue("download",out var download))download.IsEnabled=!C.Testing;
         }
-        var card=new Grid {Height=88};
-        var layout=Columns("auto *",mark.At(Horizontal.Center,Vertical.Center).M(right:10),label);
-        var body=Click(layout,ChooseNode,chosen?"Selected":"Card",chosen?"Accent":"Edge",14,
-            padding:new Thickness(15,0,n.Group?69:64,0),tip:n.Name+"\n"+NodeType(n)+(n.Provider!=null?" · "+n.Provider:""));
-        card.Children.Add(body);card.Children.Add(controls.At(Horizontal.Right).M(right:10));
-        return card;
+        if(cards)
+        {
+            var foot=Columns("80 * auto",latency,rate,tools);
+            return new(n,Box(Rows("* auto",body,foot),chosen?"Selected":"Card",14).M(4,4,4,4),actions,Update);
+        }
+        var row=Columns(NodeColumns,body,latency,rate,tools);
+        row.Height=56;row.Background=B(chosen?"Selected":"Card");row.Margin=new(0,0,0,1);
+        return new(n,row,actions,Update);
+    }
+    void NodeDetails(Node n,Node? group)
+    {
+        var name=P(n.Name,16,"Ink");
+        string rate=C.Rate(n.Name) is {} result?Size(result.BytesPerSecond,true):"未测";
+        var panel=VStack(name,P(NodeType(n)+" · "+(n.Provider??"订阅配置"),13,"Sub").M(top:8),
+            P($"延迟 {Ping(C.Delay(n.Name))}    最近下载 {rate}",14,"Sub").M(top:14));
+        if(n.Group&&!n.Hidden)panel.Children.Add(Btn("查看组内成员",()=>{Dismiss();OpenGroup(n.Name,true);},"chevron").M(top:16));
+        if(group?.Selectable==true&&n.Group)
+            panel.Children.Add(Btn("选用这个组",()=>{Dismiss();SelectNode(group.Name,n.Name);},"check").M(top:10));
+        if(!C.Testing&&CanMeasure(n))
+            panel.Children.Add(Btn("测延迟",()=>{Dismiss();StartTest([n.Name]);},"speed").M(top:10));
+        if(!C.Testing&&Independent(n))
+            panel.Children.Add(Btn("单节点下载测速",()=>DownloadDialog(n),"speed").M(top:10));
+        Modal("节点详情",panel,width:455);
     }
     void SelectNode(string group,string name,bool dismiss=false)
     {
         var subject=C.Active;
+        var scope=C.Samples;
         var version=C.StopVersion;
         void Apply(bool consent)
         {
-            if(subject==null||C.Active?.Id!=subject.Id||C.Active.Body!=subject.Body||C.StopVersion!=version)
+            if(subject==null||!scope.Matches(C,name)||C.StopVersion!=version)
             {Notify("订阅或连接已变化，请重新选择节点。",true);return;}
             Run(t=>ApplySwitch(ct=>C.Choose(group,name,ct,consent),t),"正在切换节点",dismiss?"选择已保存":null,dismiss);
         }
@@ -182,7 +398,7 @@ internal sealed partial class MainShell
     }
     void QuickSelect(Node n)
     {
-        var groups=C.Catalog.Nodes.Values.Where(g=>g.Selectable&&g.Members.Contains(n.Name)).ToList();
+        var groups=C.Catalog.Nodes.Values.Where(g=>g.Selectable&&!g.Hidden&&g.Members.Contains(n.Name)).ToList();
         if(groups.Count==0) {Notify("此节点未被可选策略组引用。");return;}
         var list=VStack();
         foreach(var g in groups)
@@ -194,29 +410,34 @@ internal sealed partial class MainShell
     }
     void DownloadDialog(Node node)=>BenchmarkDialog([node],true);
     void LoadNodes()=>Run(C.LoadLiveNodes,"正在读取代理集合");
+    List<string> LatencyTargets()=>_visibleNodes.Where(n=>CanMeasure(n)&&!n.BuiltIn)
+        .Select(n=>n.Name).Distinct().ToList();
     void TestGroup()
     {
         if(C.Testing){C.CancelTests();return;}
         if(C.Active==null){ProfileDialog();return;}
         if(_visibleNodes.Count==0&&C.Catalog.Providers.Count>0&&!C.Probing&&!C.Connected){LoadNodes();return;}
-        var nodes=_visibleNodes.Where(n=>!n.BuiltIn&&!n.Group).Select(n=>n.Name).ToList();
-        if(nodes.Count==0)nodes=_visibleNodes.Where(n=>!n.BuiltIn).Select(n=>n.Name).ToList();
-        StartTest(nodes);
+        StartTest(LatencyTargets());
     }
     async void StartTest(List<string> names)
     {
         if(C.Testing){Notify("已有测速任务正在进行。");return;}
-        if(names.Count==0){ Notify("没有可测速的节点。");return;}
+        if(names.Count==0){Notify("没有可测速的节点。");return;}
+        var scope=C.Samples;
+        FreezeDelays();
         try
         {
             var task=C.TestNodes(names);
-            if(_current==Section.Nodes)Page(false);
+            _nodeProgress?.Invoke();Header();
             await task;
+            if(!scope.Matches(C))return;
             int count=names.Count(n=>C.Delay(n)>0);
-            Notify($"测速完成 · {count} / {names.Count} 可用，未切换节点",count==0);
+            string missing=C.Unavailable>0?$"，{C.Unavailable} 项来源不可用":"";
+            Notify($"延迟测试完成 · {count} / {names.Count} 项收到响应{missing}，未切换节点",count==0);
         }
-        catch(OperationCanceledException){Notify("测速已停止");}
+        catch(OperationCanceledException){Notify("测速已停止，已保留完成的结果");}
         catch(Exception ex){Report(ex);}
+        finally{RequestRedraw();}
     }
     void ProviderDialog(bool rules,Profile? owner=null)
     {

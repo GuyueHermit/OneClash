@@ -56,6 +56,7 @@ internal static partial class Program
         await client.Initialize();
         var s=new MainShell(client,true);
         CheckDisplayState();
+        await CheckNodeNavigation(vault);
         CheckTaskbar(s);
         var testTray=s.SetupTray(); // no real shell notification while testing
         var sleeping=testTray.Icon;
@@ -93,6 +94,12 @@ internal static partial class Program
             if(btn==null)throw new Exception("No button: "+name+". Visible: "+string.Join(" / ",Texts().Select(t=>t.Text)));
             btn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         }
+        Button ById(string id)
+        {
+            Layout();
+            return Buttons().Single(b=>AutomationProperties.GetAutomationId(b)==id);
+        }
+        void Activate(string id)=>ById(id).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         async Task Until(Func<bool> ready)
         {
             var elapsed=Stopwatch.StartNew();
@@ -245,7 +252,7 @@ internal static partial class Program
         Expect(client.Catalog.CurrentNode(Routing.Rule)=="回环测试 B","node card saves selection");
         Layout();
         Expect(!Has("选最快")&&!Has("恢复自动"),"node view exposes measurements and manual selection only");
-        Press("单节点下载测速");Layout();
+        Activate("node.download.0");Layout();
         var compare=Children<CheckBox>(visual).Single(x=>Visible(x)&&AutomationProperties.GetName(x)=="对比下载时的响应");
         Expect(compare.IsChecked==false,"loaded responsiveness measurement is opt-in");
         compare.IsChecked=true;compare.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
@@ -261,7 +268,7 @@ internal static partial class Program
             client.Catalog.CurrentNode(Routing.Rule)=="回环测试 B","loaded test shows samples without changing selected node");
         Capture("38-compared");
         s.HandleKey(new(Key.Escape));Layout();
-        Press("综合测速");Layout();
+        Activate("nodes.measure");Press("综合测速");Layout();
         Expect(Has("单节点上限")&&Has("全批共享上限")&&Texts().Any(t=>t.Text.Contains("2 个节点")&&t.Text.Contains("10 MiB")),
             "the benchmark requires explicit confirmation after showing quantity and both payload limits");
         Children<TextBox>(visual).Single(x=>Visible(x)&&x.Text==DownloadTest.DefaultAddress).Text="http://measurement.invalid/paced-payload";
@@ -270,7 +277,10 @@ internal static partial class Program
         Expect(Texts().Count(t=>t.Text.Contains("Mbps")&&t.Text.Contains("MiB/s"))==2&&Texts().Any(t=>t.Text.Contains("HTTP 成功 6/6"))&&
             client.Catalog.CurrentNode(Routing.Rule)=="回环测试 B","batch benchmark reports both rates and sample counts without switching");
         Capture("40-results");s.HandleKey(new(Key.Escape));Layout();
-        Press("批量测速");await Until(()=>!client.Testing&&client.Tested==2);
+        Activate("nodes.measure");Press("上次结果");Layout();
+        Expect(Has("综合测速结果"),"A07 last report remains accessible after dismissing");
+        s.HandleKey(new(Key.Escape));Layout();
+        Activate("nodes.delay");await Until(()=>!client.Testing&&client.Tested==2);
         Expect(client.Latencies.Count==2&&client.Latencies.Values.All(v=>v>0),"batch test action contacts both local upstreams");
         Expect(client.Probing&&!linking&&s.Status==LinkState.Idle&&NativeWindowPixels(s,0).SequenceEqual(idleSmall),
             "offline latency tests keep the idle Windows icon");
