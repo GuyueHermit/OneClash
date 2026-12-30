@@ -107,9 +107,6 @@ final class Dialogs {
                 });
             }),7);
         }
-        TextView remove=d.button("移除这份订阅",false,()->confirm("移除订阅","本机保存的规则、节点选择与收藏也会一起移除。","确认移除",
-            ()->app.task("正在移除订阅",()->app.remove(p.id),"已移除")));
-        remove.setTextColor(d.bad);remove.setBackground(d.shape(d.well,11,0));d.put(panel,remove,16);
         LinearLayout replace=d.col();d.put(panel,replace,8);
         dialog("管理订阅",panel,"保存",()->{
             String title=name.getText().toString(),url=link.getText().toString();
@@ -117,6 +114,7 @@ final class Dialogs {
                 if(!url.contentEquals(link.getText())||!title.contentEquals(name.getText())){
                     replace.removeAllViews();a.notice("内容有变化，请重新确认");return;
                 }
+                if(!p.sameSource(app.state.profile(p.id))){a.notice("配置已更新，请重新打开编辑器");return;}
                 if(app.remote("正在保存订阅",()->app.edit(p.id,title,url,selection[0]),"已保存"))dismiss();
             };
             if(p.remote()&&!url.trim().equals(p.url)){

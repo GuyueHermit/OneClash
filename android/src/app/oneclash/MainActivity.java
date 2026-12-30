@@ -450,6 +450,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
             if(page!=1)ui.add(tools,ui.button("停止测速",false,app::cancelMeasurements),WRAP,48);
             ui.put(content,tools,0);
         }
+        if(page==2)ProfileScreen.pin(this,content);
         scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);scroll.setClipToPadding(false);scroll.setFillViewport(true);
         ui.add(content,scroll,MATCH,0,1,0);
         scroll.setOnScrollChangeListener((v,x,yNow,oldX,oldY)->{

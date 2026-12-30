@@ -84,6 +84,12 @@ public final class UiSamples extends Activity {
         p.body=yaml.append("proxy-groups:\n  - {name: ").append(main).append(", type: select, proxies: ").append(names)
             .append("}\n  - {name: ").append(other).append(", type: select, proxies: ").append(direct)
             .append("}\nrules:\n  - MATCH,REJECT\n").toString();
+        if(scene.startsWith("profiles")){
+            Profile second=new Profile();second.title="本地备用 · 配置 02";second.body=p.body;
+            second.index=Config.index(second);second.refreshed=p.refreshed;s.put(second,false);
+            p.staged=true;p.alternate=p.body+"\n";p.hours=6;
+            p.refreshed=System.currentTimeMillis()-60000;
+        }
         s.put(p,true);return s;
     }
     void show(){
@@ -122,7 +128,12 @@ public final class UiSamples extends Activity {
             bench(a,1);return;
         }
         if(scene.contains("nodes")||scene.equals("large"))a.go(1);
-        else if(scene.equals("profiles"))a.go(2);
+        else if(scene.startsWith("profiles")){
+            a.go(2);
+            if(a.root.findViewWithTag("home.route")!=null||all(a.root,TextView.class).stream().noneMatch(v->"立即应用".contentEquals(v.getText())))
+                throw new AssertionError("A09 staged update not visible");
+            if(scene.equals("profiles-more"))tap(a.root,"更多");
+        }
         else if(scene.equals("rules"))a.go(3);
         else if(scene.equals("settings"))a.go(4);
         else if(scene.equals("import-error")){

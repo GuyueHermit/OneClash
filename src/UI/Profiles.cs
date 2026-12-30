@@ -37,67 +37,129 @@ internal sealed partial class MainShell
                 HStack(Icon("lock",15,"Muted").M(right:7),T("请妥善保管订阅地址和节点凭据",12.8,"Muted")).At(Horizontal.Center).M(top:20)));
         }
         var list=VStack();
-        foreach(var p in C.State.Profiles.OrderByDescending(p=>p.Id==C.Active?.Id))
-            list.Children.Add(ProfileCard(p).M(bottom:13));
-        list.Children.Add(Columns("auto *",Icon("lock",15,"Muted").M(2,0,7),P("订阅与本地配置使用当前 Windows 账户加密保存。",12.5,"Muted")));
-        return Rows("auto *",top,Scroll(list));
+        var rows=new Dictionary<string,FrameworkElement>();
+        var viewer=Identify(Scroll(list),"profiles.list","其他订阅与配置");
+        foreach(var p in C.State.Profiles.Where(p=>p.Id!=C.Active?.Id))
+        {
+            var card=ProfileCard(p).M(bottom:12);
+            rows[p.Id]=card;list.Children.Add(card);
+        }
+        list.Children.Add(Columns("auto *",Icon("lock",16,"Sub").M(2,0,8),
+            P("订阅与本地配置使用当前 Windows 账户加密保存。",13,"Sub")));
+        KeepPlace(_profileReading,viewer,rows);
+        var current=C.Active is {} active?ProfileCard(active).M(bottom:12):null;
+        return Rows("auto auto *",top,current,viewer);
     }
 
+    readonly ReadingPosition _profileReading=new();
     Border ProfileCard(Profile p)
     {
         bool active=C.Active?.Id==p.Id;
-        var mark=Tile(p.Remote?"link":"logs",active?"Accent":"Sub",active?"Selected":"Well",42,20).M(right:14);
+        bool refreshing=C.Refreshing(p.Id);
+        bool failed=p.Error.Length>0;
+        string key="profile."+p.Id+".";
+        var mark=Tile(p.Remote?"link":"logs",active?"Accent":"Sub",active?"Selected":"Well",40,20);
         var label=T(p.Title,16,"Ink",true).Tip(p.Title);
-        label.HorizontalAlignment=Horizontal.Left;
-        var line=Columns("auto *",active?Badge("使用中","Good","Mint").M(right:8):null,label);
-        string kind=p.Remote?new Uri(p.Url).IdnHost:"本地配置";
-        string proxyText=C.Counts.TryGetValue(p.Id,out int n)&&n>0?$"  ·  {n} 个节点":"";
-        var subtitle=T(kind+proxyText+"  ·  "+TimeAgo(p.Updated)+(p.Remote?"更新":"保存"),12.6,"Muted").M(top:5);
+        var line=Columns("auto * auto",active?Badge("使用中","Accent","Selected").M(right:8):null,label,
+            failed?Badge("更新失败","Bad","Rose").M(left:8):null);
+        string kind=p.Remote?"远程订阅":"本地配置";
+        string nodes=C.Counts.TryGetValue(p.Id,out int n)&&n>0?$"   ·   {n} 个节点":"";
+        var subtitle=T(kind+nodes+"   ·   最近成功  "+TimeAgo(p.Updated),13,"Sub").M(top:4);
         var mini=VStack(line,subtitle);
-        var actions=HStack(active?null:Btn("使用",()=>Run(t=>ApplySwitch(ct=>C.Use(p.Id,ct),t),"正在校验并切换配置","已切换配置"),style:"soft",height:33,inset:14).M(right:7),
-            IBtn("rules","管理规则 · "+p.Title,()=>OpenRules(p.Id)),
-            p.Remote?Btn(C.Refreshing(p.Id)?"更新中":"更新",()=>RefreshSingle(p.Id),"refresh","link",34,8):null,
-            IBtn("edit","编辑配置",()=>ProfileDialog(p)));
+        var actions=HStack();
+        if(!active)
+        {
+            var use=Identify(Btn("使用",()=>UseProfile(p),style:"soft",height:36,inset:12),key+"use","使用 · "+p.Title);
+            actions.Children.Add(use.M(right:6));
+        }
+        if(p.Remote)
+        {
+            string action=refreshing?"更新中":failed?"重试":"更新";
+            var sync=Identify(Btn(action,()=>RefreshSingle(p.Id),"refresh","link",36,8),key+"refresh",action+"订阅 · "+p.Title);
+            sync.IsEnabled=!refreshing;
+            sync.ToolTip=refreshing?"正在更新订阅":active&&C.Connected?"更新订阅，配置有变化时会立即重载":"更新这份订阅";
+            ToolTipService.SetShowOnDisabled(sync,true);
+            actions.Children.Add(sync.M(right:4));
+        }
+        actions.Children.Add(Identify(IBtn("rules","管理规则 · "+p.Title,()=>OpenRules(p.Id)),key+"rules"));
         Button more=null!;
-        more=IBtn("more","更多操作",()=>
+        more=Identify(IBtn("more","更多操作 · "+p.Title,()=>
         {
             var options=new List<(string,bool,Action)>{
+                ("编辑配置",false,()=>ProfileDialog(p)),
                 ("管理此配置的规则",false,()=>OpenRules(p.Id)),
                 ("编辑配置内容",false,()=>EditContent(p,false)),
                 ("另存为本地副本",false,()=>EditContent(p,true)),
                 ("导出原始配置…",false,()=>ExportProfile(p))
             };
-            if(p.Remote)options.Add(("复制订阅链接",false,()=>Copy(p.Url,"订阅链接已复制，请妥善保管")));
-            if(p.Previous.Length>0)options.Add(("恢复上一版",false,()=>Ask("恢复上一次的配置","将重新校验上一版内容。远程订阅下次更新时仍会同步服务器内容。","恢复",
-                ()=>Run(t=>C.RestoreProfile(p,t),"正在恢复配置","已恢复上一版"))));
-            options.Add(("删除配置",false,()=>Ask("删除配置？","将从本机删除「"+p.Title+"」及相关选择、收藏和自定义规则。","删除",()=>Run(_=>C.Delete(p.Id),"正在删除","配置已删除"),true)));
+            if(p.Remote)options.Add(("复制订阅链接",false,()=>Ask("复制订阅链接？","链接可能含访问凭据。复制后，能读取剪贴板的应用可能获取订阅。","复制链接",
+                ()=>Copy(p.Url,"订阅链接已复制，请妥善保管"))));
+            if(p.Previous.Length>0)options.Add(("恢复上一版",false,()=>Ask("恢复上一版配置？",
+                "重新校验上一版内容，保留个人规则和手选设置。"+(active&&C.Connected?"当前连接将重新加载配置。":"")+
+                (p.Remote?"下次更新仍会同步服务商的内容。":""),
+                "恢复",()=>Run(t=>ApplySwitch(ct=>C.RestoreProfile(p,ct),t),"正在恢复配置","已恢复上一版"))));
+            options.Add(("删除配置",false,()=>DeleteProfile(p)));
             Popup(more,options);
-        });
-        actions.Children.Add(more);
-        var block=VStack(Columns("auto * auto",mark,mini,actions.M(left:8)));
+        }),key+"more");
+        actions.Children.Add(more.M(left:4));
+        var block=VStack(Columns("auto * auto",mark.M(right:12),mini,actions.M(left:10)));
         if(p.Remote)
         {
             var q=p.Quota;
-            string when=C.Refreshing(p.Id)?"正在更新…":p.NextUpdate==null?"手动更新":(p.Error.Length>0?"下次重试  ":"下次更新  ")+p.NextUpdate.Value.ToLocalTime().ToString("MM-dd HH:mm");
-            var dates=HStack(Icon("timer",14,"Muted").M(right:6),T(when,12.3,"Muted"));
-            var quota=q.Total>0?T($"已用 {Size(q.Used)} / {Size(q.Total)}",12.5,q.Used>=q.Total?"Bad":"Sub"):null;
-            string expiry=q.Expires>0?DateTimeOffset.FromUnixTimeSeconds(q.Expires).ToLocalTime().ToString("yyyy-MM-dd")+" 到期":"";
-            var expire=expiry.Length==0?null:T(expiry,12.4,q.Expired?"Bad":"Muted").M(left:16);
-            block.Children.Add(Columns("* auto",HStack(quota,expire),dates).M(top:17));
+            string when=refreshing?"正在更新订阅":p.NextUpdate==null?"仅手动更新":
+                (failed?"下次重试  ":"下次更新  ")+p.NextUpdate.Value.ToLocalTime().ToString("MM-dd HH:mm");
+            var dates=HStack(Icon("timer",16,"Sub").M(right:6),T(when,13,"Sub"));
+            string quantity=q.Total>0?$"服务商额度   {Size(q.Used)} / {Size(q.Total)}":"额度   服务商未提供";
+            var quota=T(quantity,13,q.Total>0&&q.Used>=q.Total?"Bad":"Sub");
+            var expire=q.Expires<=0?null:T(DateTimeOffset.FromUnixTimeSeconds(q.Expires).ToLocalTime().ToString("yyyy-MM-dd")+
+                (q.Expired?" 已过期":" 到期"),13,q.Expired?"Bad":"Sub").M(left:12);
+            block.Children.Add(Columns("* auto",HStack(quota,expire),dates).M(top:16));
             if(q.Total>0)
             {
-                var track=new Grid{Height=5};
-                double fraction=Math.Clamp((double)q.Used/q.Total,0,1);
-                var bar=Box(new Grid(),fraction>.93?"Warn":"Accent",3).At(Horizontal.Left,Vertical.Stretch);
-                track.Children.Add(Box(new Grid(),"Well",3));track.Children.Add(bar);
-                track.SizeChanged+=(_,_)=>bar.Width=fraction*track.ActualWidth;
-                block.Children.Add(track.M(top:9));
+                var bar=new ProgressBar{Value=Math.Clamp(100d*q.Used/q.Total,0,100),Maximum=100,Height=5,
+                    Foreground=B(q.Used>=.93*q.Total?"Warn":"Accent"),Background=B("Well"),BorderThickness=new(0)};
+                block.Children.Add(Identify(bar,key+"quota",quantity).M(top:8));
             }
         }
-        if(p.Error.Length>0)block.Children.Add(P("上次更新失败 · "+p.Error,12.5,"Bad").M(top:12));
-        var card=Card(block,new Thickness(21,19,18,19));
-        if(active)card.BorderBrush=Tint("Accent",.49);
+        if(failed)
+        {
+            string reason=Journal.Clean(p.Error);
+            var note=T("保留上次可用配置 · "+reason,13,"Bad").Tip(reason);
+            block.Children.Add(Columns("auto *",Icon("info",17,"Bad").M(right:6),note).M(top:12));
+        }
+        if(active&&p.Remote&&C.Connected)
+            block.Children.Add(P("更新后如有内容变化，将立即重新载入当前连接。",13,"Sub").M(top:10));
+        var card=Identify(Card(block,new(18,16,16,16)),key+"card");
+        if(active)card.BorderBrush=B("Accent");
         return card;
+    }
+
+    void UseProfile(Profile target)
+    {
+        var current=C.Active?.Id;
+        var session=C.Runtime;
+        var ticket=C.StopVersion;
+        Run(t=>ApplySwitch(ct=>
+        {
+            if(ticket!=C.StopVersion||current!=C.Active?.Id||session!=C.Runtime||
+                !C.State.Profiles.Any(p=>p.Id==target.Id&&p.Url==target.Url&&p.Body==target.Body))
+                throw new UserError("订阅或会话已变化，请重新选择。");
+            return C.Use(target.Id,ct);
+        },t),"正在校验并切换配置","已切换配置");
+    }
+    void DeleteProfile(Profile p)
+    {
+        bool active=p.Id==C.Active?.Id;
+        if(active&&(C.Connected||C.Connecting||C.Recovering))
+        {
+            Modal("正在使用这份配置",P("请先切换到其他配置或断开连接，再删除这份配置。"));return;
+        }
+        string effect=active?(C.State.Profiles.Count>1?"将选中剩余列表的第一份配置，不会自动连接。":"删除后需要重新添加配置。"):"不影响当前连接。";
+        Ask("删除配置？","将从本机删除「"+p.Title+"」及相关选择、收藏和个人规则。"+effect,"删除",()=>
+        {
+            if(!C.State.Profiles.Contains(p)||active!=(p.Id==C.Active?.Id)){Notify("配置已变化，请重新确认。",true);return;}
+            Run(_=>C.Delete(p.Id),"正在删除","配置已删除");
+        },true);
     }
 
     static OpenFileDialog LocalPicker()=>new(){
@@ -368,7 +430,7 @@ internal sealed partial class MainShell
     }
     CancellationTokenSource? _batchRefresh;
     int _batchDone,_batchTotal;
-    string BatchAction=>_batchRefresh==null?"全部更新":_batchRefresh.IsCancellationRequested?"正在停止":$"停止更新  {_batchDone}/{_batchTotal}";
+    string BatchAction=>_batchRefresh==null?"更新全部订阅":_batchRefresh.IsCancellationRequested?"正在停止":$"停止更新  {_batchDone}/{_batchTotal}";
 
     static string RefreshLabel(RefreshOutcome state)=>state switch
     {

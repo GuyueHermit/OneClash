@@ -18,6 +18,7 @@ final class Pages {
     private final LinearLayout root;
     private final Dialogs dialogs;
     private Home home;
+    private ProfileScreen subscriptions;
     NodeScreen nodes;
     private LinearLayout cards;
     private EditText ruleSearch;
@@ -31,7 +32,7 @@ final class Pages {
         if(a.page==4){settings();return;}
         if(app.state.active()==null){empty();return;}
         if(a.page==1){nodes=new NodeScreen(a,root);nodes.show();}
-        else if(a.page==2)profiles();
+        else if(a.page==2){subscriptions=new ProfileScreen(a);subscriptions.show(root);}
         else if(a.page==3)rules();
     }
     void tick(){
@@ -40,10 +41,12 @@ final class Pages {
     }
     void capture(){
         if(nodes!=null)nodes.capture();
+        if(subscriptions!=null)capture(subscriptions.position,subscriptions.rows,null);
         if(rules!=null)capture(rules,ruleRows,ruleSearch);
     }
     boolean restore(){
         if(nodes!=null)return nodes.restore();
+        if(subscriptions!=null){restore(subscriptions.position,subscriptions.rows,null);return true;}
         if(rules!=null){restore(rules,ruleRows,ruleSearch);return true;}
         return false;
     }
@@ -83,7 +86,8 @@ final class Pages {
         d.space(box,9);TextView tips=d.body("支持 Clash / Mihomo 订阅、YAML 文件和常见节点链接。",d.sub);tips.setGravity(Gravity.CENTER);
         d.add(box,tips,MATCH,WRAP);d.space(box,20);
         d.add(box,d.button("添加订阅",true,"add",()->dialogs.addProfile(0)),187,46);
-        d.space(box,10);d.add(box,d.button("导入文件",false,"folder",a::pick),187,46);d.put(root,box,0);
+        d.space(box,10);d.add(box,d.button("导入文件",false,"folder",a::pick),187,46);
+        d.space(box,10);d.add(box,d.button("粘贴配置",false,()->dialogs.addProfile(1)),187,WRAP);d.put(root,box,0);
     }
     private void filter(LinearLayout parent,String hint,String text,Consumer<String> handler){
         EditText search=ruleSearch=d.input(hint,text,false);d.round(search,d.card,12,d.line);
@@ -101,57 +105,6 @@ final class Pages {
         d.gap(controls,12);d.add(controls,d.label((start/step+1)+" / "+((length+step-1)/step),13,d.sub,false),WRAP,WRAP);d.gap(controls,12);
         if(start+step<length)d.add(controls,d.button("下一页",false,()->click.accept(start+step)),91,42);
         d.put(parent,controls,14);
-    }
-    private void profiles(){
-        List<Profile> profiles=new ArrayList<>(app.state.profiles);
-        String current=app.state.activeId;
-        profiles.sort((x,y)->Boolean.compare(y.id.equals(current),x.id.equals(current)));
-        for(Profile p:profiles){
-            boolean active=p.id.equals(app.state.activeId);
-            LinearLayout item=d.panel(),head=d.row();
-            d.stretch(head,d.caption(p.title,p.remote()?"bow":"journal"),WRAP);d.gap(head,6);
-            if(active)d.add(head,d.chip("使用中",d.accent,d.mint),WRAP,WRAP);
-            else d.add(head,d.button("使用",false,()->app.task("正在切换订阅",()->app.use(p.id),"已切换订阅")),WRAP,38);
-            d.put(item,head,0);
-            Config.Index catalog=active?app.index():p.index;
-            String info=(p.remote()?"远程订阅":"本地配置")+(catalog==null?" · 需修复":"   ·   "+catalog.count+" 个节点   ·   "+catalog.sets.size()+" 个规则集");
-            d.put(item,d.body(info,d.sub),10);
-            d.put(item,d.body("最近成功  "+since(p.refreshed)+(p.remote()?(p.hours==0?"   ·   仅手动":"   ·   每 "+p.hours+" 小时"):""),d.muted),4);
-            if(p.total>0||p.expires>0){
-                String usage=p.total>0?"已用 "+size(p.used)+" / "+size(p.total):"";
-                if(p.expires>0){
-                    String date=new java.text.SimpleDateFormat("yyyy-MM-dd",Locale.CHINA).format(new Date(p.expires*1000));
-                    usage+=(usage.isEmpty()?"":"   ·   ")+date+(p.expired()?" 已过期":" 到期");
-                }
-                d.put(item,d.body(usage,p.expired()||p.exhausted()?d.bad:d.sub),6);
-                if(p.total>0){
-                    float fraction=Math.min(1f,Math.max(0f,(float)p.used/p.total));
-                    LinearLayout track=d.round(d.row(),d.well,3,0);
-                    if(fraction>0)d.add(track,d.round(new View(a),fraction>.93f?d.pink:d.solid,3,0),0,MATCH,fraction,0);
-                    if(fraction<1)d.add(track,new Space(a),0,MATCH,1-fraction,0);
-                    d.add(item,track,MATCH,5,0,8);
-                }
-            }
-            if(!p.issue.isEmpty())d.put(item,d.body(p.issue+(p.next()>0?" · "+since(p.next())+" 后重试":""),d.bad),6);
-            if(p.staged)d.put(item,d.body("有新配置 · 下次连接生效。自动重连仍使用当前版本。",d.accent),7);
-            LinearLayout controls=d.row();
-            if(p.remote()){
-                d.stretch(controls,d.button(app.subscriptions.busy(p.id)?"更新中":"更新",false,()->app.subscriptions.refresh(p.id)),42);d.gap(controls,9);
-            }
-            d.stretch(controls,d.button("规则",false,()->a.rulesFor(p.id)),42);d.gap(controls,9);
-            d.stretch(controls,d.button("管理",false,()->dialogs.edit(p)),42);
-            d.put(item,controls,16);
-            if(!p.alternate.isEmpty()){
-                String act=p.staged?"立即应用":"恢复上一版";
-                d.add(item,d.button(act,p.staged,()->dialogs.confirm(act,
-                    (p.staged?"使用已下载的新配置。":"恢复上次可用的订阅内容。下次更新时仍会与服务器同步。")+
-                    (active&&app.service!=null?"当前连接会短暂中断。":"")+"保留自定义规则与节点偏好。",
-                    act,()->app.remote("正在校验配置",()->app.subscriptions.swap(p),"配置已生效"))),MATCH,42,0,9);
-            }
-            d.put(root,item,0);d.space(root,13);
-        }
-        d.add(root,d.button("从文件导入",false,"folder",a::pick),MATCH,46);
-        d.put(root,d.body("每份订阅独立保存节点选择、收藏和规则。连接中的订阅会先校验并暂存更新，当前连接不受影响。",d.muted),13);
     }
     Profile ruleOwner(){
         Profile chosen=app.state.profile(a.nav.profile.ruleId);

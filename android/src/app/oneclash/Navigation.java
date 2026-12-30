@@ -50,6 +50,7 @@ final class Navigation {
     }
     static final class ProfileView {
         final Visit ordinary=new Visit();
+        final Position subscriptions=new Position();
         final int[] scroll=new int[5];
         String ruleId="";
         int ruleSource=-1;
