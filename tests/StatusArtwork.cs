@@ -55,6 +55,19 @@ internal static partial class Program
                 !Dark(115,191)||!Dark(128,191)||!Dark(141,191)||Dark(128,197)||
                 !Dark(110,198)||!Dark(146,198))return false;
         }
+        if(state==LinkState.Online)
+        {
+            // Keep the open smile across the transition from hinting to
+            // full artwork. A grey arc or a closed mouth used to pass.
+            int warm=0,w=image.PixelWidth;
+            for(int y=w*70/100;y<w*82/100;y++)
+            for(int x=w*43/100;x<w*57/100+1;x++)
+            {
+                image.CopyPixels(new Int32Rect(x,y,1,1),color,4,0);
+                if(color[3]>245&&color[2]>color[1]+38&&color[2]>color[0]+36)warm++;
+            }
+            if(warm==0)return false;
+        }
         image.CopyPixels(new Int32Rect(image.PixelWidth/2,image.PixelHeight/3,1,1),color,4,0);
         return color[3]>=245&&state switch
         {

@@ -37,11 +37,18 @@ internal static class SmallMark
         };
         string shadow=state switch{"Idle"=>"#777FC7","Linking"=>"#EF9347",_=>"#10B4B7"};
         string chalk=state switch{"Idle"=>"#CDD1F5","Linking"=>"#FFE490",_=>"#92F7E3"};
-        bool small=size<=32,tiny=size<=20;
+        bool small=size<=32,tiny=size<=20,bright=state=="OneClash";
         // Align the eyes to pixel centers so a glance is still legible at 16 DIP.
         float pixel=400f/size;
         float Snap(float pos,float origin)=>(MathF.Floor((pos-origin)/pixel)+.5f)*pixel+origin;
         float eyeX=Snap(239,93.5f),eyeY=Snap(285,22.75f);
+        if(bright&&small)
+        {
+            // With open eyes, snapping x independently can add an entire
+            // pixel between the pupils. Keep their separation proportional.
+            eyeX=tiny?Snap(239,93.5f):240;
+            eyeY=tiny?Snap(275,22.75f):284;
+        }
         int pixels=small?800:1254;
         var bitmap=new Bitmap(pixels,pixels,PixelFormat.Format32bppArgb);
         using var g=Graphics.FromImage(bitmap);
@@ -92,6 +99,9 @@ internal static class SmallMark
                 using var pencil=Line(shadow,5.4f);
                 g.DrawBezier(pencil,160,239,149,270,156,324,180,347);
             }
+            else if(bright)
+                Fill(new Shape(132,306).C(147,350,193,386,220,367)
+                    .C(221,417,151,419,132,306),shadow);
             Fill(new Shape(177,280)
                 .C(174,295,180,316,188,325)
                 .C(194,333,208,327,224,323)
@@ -138,7 +148,11 @@ internal static class SmallMark
             .C(415,216,419,265,411.5f,286.5f);
         if(small)bangs.C(396,238,346,254,308,220);
         else bangs.C(394,250,354,273,309.5f,235);
-        if(small)
+        if(small&&bright&&!tiny)
+            bangs.C(315,237,319,252,318,267)
+                .C(306,262,295,251,285,247)
+                .C(262,244,237,234,222,211);
+        else if(small)
             bangs.C(314,230,317,242,316,253)
                 .C(303,248,291,241,283,236)
                 .C(256,234,236,227,222,208);
@@ -186,6 +200,17 @@ internal static class SmallMark
                 .C(347,221,317,197,299,171),ink);
         }
 
+        else if(bright)
+        {
+            // Two locks, not a straight fringe, frame the eyes even at 16 px.
+            Fill(new Shape(246,182).C(243,214,260,246,286,259)
+                .L(295,254).C(270,235,253,211,246,182),ink);
+            Fill(new Shape(302,164).C(312,199,354,232,404,239)
+                .L(402,231).C(353,220,321,195,302,164),shadow);
+            using var stroke=Line(chalk,9);
+            g.DrawBezier(stroke,234,155,250,136,281,129,312,132);
+        }
+
         // The left headset microphone is fixed while the expression changes.
         using(var boom=Line(ink,small?11:7))
             g.DrawBezier(boom,203,316,205,333,217,338,232,339);
@@ -193,7 +218,8 @@ internal static class SmallMark
         if(!small)Dot(232,338,15,10,rose);
         foreach(int x in new[]{224,346})
         {
-            if(small)Dot(x+10,320,tiny?27:24,tiny?13:11,rose);
+            if(bright&&tiny)Dot(x+10,314,31,14,rose);
+            else if(small)Dot(x+10,320,tiny?27:24,tiny?13:11,rose);
             else
             {
                 using var blush=Line(rose,3.7f);
@@ -277,9 +303,22 @@ internal static class SmallMark
             {
                 if(small)
                 {
-                    Dot(x,eyeY,tiny?47:44,tiny?54:51,ink);
-                    if(!tiny)Dot(x,eyeY+13,26,12,"#15E5D1");
-                    Dot(x-6,eyeY-9,tiny?15:16,tiny?15:16,"#FFFFFF");
+                    float side=x<293.5f?-1:1;
+                    if(tiny)
+                    {
+                        // Reserve one whole unblended ink dot for each pupil.
+                        Dot(x,eyeY,1.85f*pixel,2.45f*pixel,ink);
+                        Dot(x,eyeY+pixel*.79f,1.2f*pixel,.64f*pixel,"#35DED4");
+                        Dot(x-pixel*.27f,eyeY-pixel*.68f,pixel*.62f,pixel*.62f,"#FFFFFF");
+                        continue;
+                    }
+                    Dot(x,eyeY-14,49,51,cream);
+                    Dot(x,eyeY,45,54,ink);
+                    Fill(new Shape(x,eyeY-25)
+                        .C(x+side*11,eyeY-28,x+side*26,eyeY-16,x+side*32,eyeY-23)
+                        .C(x+side*30,eyeY-9,x+side*25,eyeY-7,x+side*13,eyeY-5),ink);
+                    Dot(x,eyeY+13,28,15,"#16DDD0");
+                    Dot(x-5,eyeY-11,16,16,"#FFFFFF");
                 }
                 else
                 {
@@ -293,10 +332,17 @@ internal static class SmallMark
                     Dot(x+9.6f,294,4.3f,4.3f,"#A8FFF3");
                 }
             }
-            if(small)
+            if(tiny)
             {
-                using var smile=Line(ink,tiny?16:11);
-                g.DrawBezier(smile,276,320.7f,287,332,304,332,315,320.7f);
+                float y=Snap(317,22.75f)+pixel*.12f;
+                Fill(new Shape(293.5f-pixel*1.17f,y-pixel*.56f)
+                    .L(293.5f+pixel*1.17f,y-pixel*.61f)
+                    .C(310,y+pixel*1.22f,277,y+pixel*1.22f,293.5f-pixel*1.17f,y-pixel*.56f),"#F46260",6);
+            }
+            else if(small)
+            {
+                Fill(new Shape(271,312).C(280,310,305,310,317,311)
+                    .C(316,349,279,351,271,312),"#FF756F",6.3f);
             }
             else
             {
