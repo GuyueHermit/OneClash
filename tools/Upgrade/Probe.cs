@@ -89,7 +89,7 @@ static class ProfileUpgrade
             Require(catalog.CurrentNode(Routing.Global)=="A","Host member change");
             await ReadPayload(options.Port,target,"pipe-"+version+"-a");
             var stats=await session.Stats(false,ct);
-            Require(stats.Down>=2097152&&(stats.Usage!=null)==(version=="1.4.0"||version=="1.5.0"),"Host statistics");
+            Require(stats.Down>=2097152&&(stats.Usage!=null)==(version is "1.4.0" or "1.5.0" or "1.6.0"),"Host statistics");
             Console.WriteLine($"broker {version} B to A, usage={stats.Usage!=null}, download={stats.Down}");
         }
         finally{await worker.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(40));}
@@ -110,13 +110,34 @@ static class ProfileUpgrade
         var stage=new DirectoryInfo(Directory.GetCurrentDirectory());
         Require(stage.Parent?.Name==".cache"&&stage.Name.StartsWith("stage-")&&
             Guid.TryParseExact(stage.Name[6..],"N",out _)&&File.ReadAllText("probe.id")==stage.Name,"Not a test directory");
+#if FROM_150
+        if(args is [_, "feed", var path])
+        {
+            Require(version=="1.5.0","Check the signed feed with the old version");
+            var envelope=File.ReadAllBytes(path);
+            foreach(string variant in new[]{"win-x64-setup","win-arm64-setup"})
+            {
+                var update=ClientUpdate.Parse(envelope,variant:variant);
+                Require(update.Newer&&update.Version=="1.6.0"&&update.Asset.Name=="OneClash-1.6.0-"+variant+".exe","Upgrade selection");
+                using var input=File.OpenRead(Path.Combine(Path.GetDirectoryName(path)!,update.Asset.Name));
+                await ClientUpdate.Verify(input,update.Asset,CancellationToken.None);
+                Console.WriteLine($"PASS {version} signed update to {update.Asset.Name}");
+            }
+            return;
+        }
+#endif
         if(args.Length==2){await Serve(version,args[1]);return;}
         string id=stage.Name[6..];
         int a=int.Parse(args[1]),b=int.Parse(args[2]),target=int.Parse(args[3]);
 #if FINAL
         if(args.Length==5&&args[4]=="pipes")
         {
-            foreach(string v in new[]{"1.3.6","1.3.7","1.4.0","1.5.0"})await TestBroker(v,stage.Name,a,b,target);
+#if FROM_150
+            string[] hosts=["1.5.0","1.6.0"];
+#else
+            string[] hosts=["1.3.6","1.3.7","1.4.0","1.5.0"];
+#endif
+            foreach(string v in hosts)await TestBroker(v,stage.Name,a,b,target);
             return;
         }
 #endif
@@ -131,7 +152,11 @@ static class ProfileUpgrade
               - {name: Main, type: select, proxies: [DIRECT, A], use: [Feed]}
             rules: ['MATCH,Main']
             """;
+#if FROM_150
+        bool first=version=="1.5.0";
+#else
         bool first=version=="1.3.6";
+#endif
         if(first)
         {
             Require(!File.Exists(vault.Data),"Test data must be fresh");
@@ -160,7 +185,7 @@ static class ProfileUpgrade
             app.Active.Stars.SequenceEqual([saved]),"Lost the saved exit on cold start");
 #if HAS_USAGE || FINAL
         var before=app.Usage.Read(DateTimeOffset.Now,true);
-        if(version=="1.4.0"||from136)
+        if(first||version=="1.4.0"||from136)
         {
             Require(before.Total.Sum==0&&app.Usage.LimitMiB==0,"Usage migration must start empty");
             await app.ConfigureUsage(32,false);
@@ -168,14 +193,14 @@ static class ProfileUpgrade
         else Require(app.Usage.LimitMiB==32&&File.ReadAllText("totals")==$"{before.Total.Down}/{before.Total.Up}"&&
             before.Nodes.Count==1,"Usage persistence");
 #endif
+        string expected=version=="1.3.6"?"B":named;
         await app.Connect();
         if(first)
         {
-            await app.Choose("Main","B");
+            await app.Choose("Main",expected);
             await app.Choose("GLOBAL","Main");
-            await app.Star("B");
+            await app.Star(expected);
         }
-        string expected=first?"B":named;
         Require(app.Catalog.CurrentNode(Routing.Global)==expected&&app.Active!.Selection["Main"]==expected&&
             app.Active.Stars.SequenceEqual([expected]),"Catalog and persisted identity must agree");
         await ReadPayload(app.Prefs.Port,target,directUpgrade?"upgrade-"+version:version);
@@ -191,7 +216,7 @@ static class ProfileUpgrade
         Require(after.Total.Down-before.Total.Down is >=1048576 and <1052672&&after.Nodes.Count==1,
             "Usage must accumulate once on the same source");
         Console.WriteLine($"ledger {before.Total.Down}/{before.Total.Up} -> {after.Total.Down}/{after.Total.Up}, one source");
-        if(version=="1.4.0")File.WriteAllText("totals",$"{after.Total.Down}/{after.Total.Up}");
+        if(first||version=="1.4.0")File.WriteAllText("totals",$"{after.Total.Down}/{after.Total.Up}");
 #endif
     }
 }
