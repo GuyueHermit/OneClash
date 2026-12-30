@@ -22,6 +22,14 @@ final class ImportChecks {
         app.main.postDelayed(()->waitFor(predicate,task),65);
     }
     void start(MainActivity a){
+        a.dialogs.addProfile(2);
+        ImportEditor file=a.dialogs.editor;
+        file.body.setText("stale");file.draft.working=true;
+        ImportEditor.finishRead(app,file.draft,file.draft.reading,FILE,"");
+        file.capture();
+        check(FILE.equals(file.draft.values[2])&&FILE.contentEquals(file.body.getText()),
+            "A02 immediate capture after document completion cannot replace the new file with stale text");
+        file.dispose();
         a.dialogs.addProfile(0);
         ImportEditor e=a.dialogs.editor;
         e.name.setText("Demo");e.body.setText("invalid");e.body.requestFocus();e.body.setSelection(2,5);

@@ -59,6 +59,9 @@ final class ImportEditor {
     void capture(){
         if(draft.web||draft.closed||body==null||draft.working)return;
         int i=draft.tab;
+        // A provider may finish in the same main-loop turn as a tap or rotation.
+        // Never overwrite a newly received file with the previous editor text.
+        if(i==2&&draft.receivedFile)receiveFile();
         draft.values[i]=body.getText().toString();draft.names[i]=name.getText().toString();
         draft.cursors[i]=Math.max(0,body.getSelectionStart());draft.ends[i]=Math.max(0,body.getSelectionEnd());
         draft.titleCursors[i]=Math.max(0,name.getSelectionStart());draft.titleEnds[i]=Math.max(0,name.getSelectionEnd());
@@ -143,14 +146,15 @@ final class ImportEditor {
             }else a.notice(result+(active?" · 已切换":" · 保留当前订阅"));
             return;
         }
-        if(body!=null&&draft.receivedFile&&draft.tab==2){
-            draft.receivedFile=false;body.setText(draft.values[2]);body.setSelection(0);
-        }
+        if(body!=null&&draft.receivedFile&&draft.tab==2)receiveFile();
         if(body!=null){body.setEnabled(!draft.working);name.setEnabled(!draft.working);}
         confirm.setVisibility(duplicate.isEmpty()?View.GONE:View.VISIBLE);
         feedback.setText(draft.working?"正在校验，请稍候":draft.error);
         feedback.setTextColor(draft.working?d.sub:d.bad);
         feedback.setVisibility(feedback.length()==0?View.GONE:View.VISIBLE);
+    }
+    private void receiveFile(){
+        draft.receivedFile=false;body.setText(draft.values[2]);body.setSelection(0);
     }
     void error(String message){
         draft.error=message;refresh();
@@ -235,6 +239,10 @@ final class ImportEditor {
         if(draft.closed||draft.reading!=version)return;
         draft.working=false;draft.reading++;draft.error=problem;
         if(value!=null){draft.values[2]=value;draft.cursors[2]=draft.ends[2]=0;draft.receivedFile=true;}
+        if(app.screen instanceof MainActivity){
+            ImportEditor editor=((MainActivity)app.screen).dialogs.editor;
+            if(editor!=null&&editor.draft==draft)editor.refresh();
+        }
         app.change();
     }
 }
