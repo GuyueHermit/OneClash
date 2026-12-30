@@ -91,20 +91,37 @@ public final class OneClash extends Application {
     private final java.util.concurrent.atomic.AtomicLong connectionTicket=
         new java.util.concurrent.atomic.AtomicLong(SystemClock.elapsedRealtimeNanos());
     long ticket(){return connectionTicket.get();}
-    private volatile String startOwner;
+    // Keep the chosen revision through both Android permission and the
+    // foreground-service queue. Hold references in process only, never in
+    // an Intent, Bundle or log. A later staged download is not this request.
+    static final class StartPlan {
+        final String id,url,body,update;
+        final List<String> rules;
+        StartPlan(Profile p,boolean measuring){
+            id=p==null?null:p.id;url=p==null?null:p.url;body=p==null?null:p.body;
+            update=p!=null&&p.staged&&!measuring?p.alternate:null;
+            rules=p==null?Collections.emptyList():new ArrayList<>(p.rules);
+        }
+        boolean matches(Profile p){
+            return p!=null&&p.id.equals(id)&&p.url.equals(url)&&p.body.equals(body)&&p.rules.equals(rules)&&
+                (update==null||p.staged&&update.equals(p.alternate));
+        }
+        static final String CHANGED="连接配置已变化，请重新确认并连接";
+    }
+    private volatile StartPlan requestedStart;
     volatile boolean awaitingPermission;
-    boolean pendingStart(){return startOwner!=null;}
+    boolean pendingStart(){return requestedStart!=null;}
     synchronized void invalidateStarts(){
-        connectionTicket.incrementAndGet();startOwner=null;awaitingPermission=false;
+        connectionTicket.incrementAndGet();requestedStart=null;awaitingPermission=false;
     }
     synchronized long beginStart(){
         if(service!=null||pendingStart()||loading||failed||state.active()==null||!working.isEmpty())return 0;
-        startOwner=state.activeId;
+        requestedStart=new StartPlan(state.active(),measuring());
         long token=connectionTicket.incrementAndGet();
         change();return token;
     }
     synchronized boolean validStart(long token){
-        return token!=0&&ticket()==token&&service==null&&state.activeId.equals(startOwner);
+        return token!=0&&ticket()==token&&service==null&&requestedStart!=null&&requestedStart.matches(state.active());
     }
     synchronized void cancelStart(long token){
         if(token!=ticket()||!pendingStart())return;
@@ -113,13 +130,14 @@ public final class OneClash extends Application {
     synchronized void authorize(long token,boolean waiting){
         if(validStart(token)){awaitingPermission=waiting;change();}
     }
-    synchronized boolean acceptStart(long token,Tunnel owner){
-        if(token!=ticket()||service!=null||pendingStart()&&!validStart(token))return false;
+    synchronized StartPlan acceptStart(long token,Tunnel owner){
+        if(token!=ticket()||service!=null||pendingStart()&&!validStart(token))return null;
+        StartPlan plan=requestedStart!=null?requestedStart:new StartPlan(state.active(),measuring());
         invalidateStarts();service=owner;phase=Phase.STARTING;
         // A preview owns no samples. Only the main engine may publish the
         // live directory. Isolated samples bypass this app's VPN by UID.
         if(loadingNodes())cancelMeasurements("正在连接，已停止读取离线集合");
-        return true;
+        return plan;
     }
     void recovery(boolean enabled)throws Exception{
         Store.State next=new Store.State(state);next.reconnect=enabled;save(next);
@@ -363,7 +381,8 @@ public final class OneClash extends Application {
         RefreshJob.schedule(this);
     }
     synchronized void adopt(Store.State next){
-        if(!next.activeId.equals(state.activeId))invalidateStarts();
+        boolean stale=requestedStart!=null&&!requestedStart.matches(next.active());
+        if(stale||!next.activeId.equals(state.activeId))invalidateStarts();
         Profile prior=state.active(),fresh=next.active();
         boolean changed=!next.activeId.equals(state.activeId)||prior!=null&&fresh!=null&&
             (!prior.body.equals(fresh.body)||!prior.url.equals(fresh.url)||!prior.rules.equals(fresh.rules));
@@ -376,6 +395,7 @@ public final class OneClash extends Application {
         if(state.illustration&&!next.illustration)main.post(artwork::clear);
         state=next;
         if(changed){results=batches.lastAttempt();lastLatency=null;}
+        if(stale)attention.show(Attention.Source.VPN,StartPlan.CHANGED);
     }
     synchronized boolean acceptDelay(MeasurementScope scope,String key,int value){
         if(!scope.matches(this,key))return false;

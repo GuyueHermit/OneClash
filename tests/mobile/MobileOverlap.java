@@ -26,6 +26,7 @@ final class MobileOverlap {
         require(app.screen==null&&!app.testing&&app.service==null,"fresh test sandbox");
         Store.State original=app.state;
         try{
+            new PendingStartChecks(this).run();
             Profile p=lab.profile("VPN interleave",
                 "proxies:\n  - {name: Manual, type: http, server: 127.0.0.1, port: 18901}\n"+
                 "  - {name: Sample, type: http, server: 127.0.0.1, port: 18902}\n"+

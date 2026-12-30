@@ -101,7 +101,8 @@ public final class Tunnel extends VpnService {
             requestStop();return START_NOT_STICKY;
         }
         if(app.service==this){syncNotice();return closing?START_NOT_STICKY:restartPolicy();}
-        if(START.equals(action)&&!app.acceptStart(intent.getLongExtra("ticket",0),this)){
+        OneClash.StartPlan request=START.equals(action)?app.acceptStart(intent.getLongExtra("ticket",0),this):null;
+        if(START.equals(action)&&request==null){
             // A queued startForegroundService must still be acknowledged
             // before stopping. Never acquire a VPN device for a stale start.
             try{startForeground(ID,build("已取消连接"));}
@@ -114,7 +115,7 @@ public final class Tunnel extends VpnService {
         if(recovery&&!alwaysOn()&&!getSharedPreferences("session",MODE_PRIVATE).getBoolean("requested",false)){
             stopSelf(id);return START_NOT_STICKY;
         }
-        if(!START.equals(action)&&!app.acceptStart(app.ticket(),this)){stopSelfResult(id);return START_NOT_STICKY;}
+        if(!START.equals(action)&&app.acceptStart(app.ticket(),this)==null){stopSelfResult(id);return START_NOT_STICKY;}
         closing=false;holding=false;wanted(true);
         if(recovery||systemStarted)app.record("系统正在恢复 VPN 服务");
         try{startForeground(ID,build("正在连接…"));}
@@ -127,6 +128,7 @@ public final class Tunnel extends VpnService {
             try{
                 Store.State s=app.state;
                 if(recovery&&!auto()){stopEngine();return;}
+                if(request!=null&&!request.matches(s.active()))throw new Problem(OneClash.StartPlan.CHANGED);
                 if(s.active()==null)throw new Problem("请先导入订阅");
                 if(prepare(this)!=null)throw new Problem("请先允许 OneClash 使用系统 VPN");
                 if(closing){stopEngine();return;}
@@ -140,7 +142,7 @@ public final class Tunnel extends VpnService {
                 device=b.establish();
                 if(device==null)throw new Problem("未获得系统 VPN 授权");
                 app.resetTraffic();
-                initialStart(s,!recovery&&!systemStarted);
+                initialStart(s,request);
                 if(closing){stopEngine();return;}
                 app.phase=Phase.ONLINE;app.attention.resolve(Attention.Source.VPN);app.record("系统 VPN 已连接");updateNotice();app.change();
             }catch(Exception e){
@@ -150,12 +152,10 @@ public final class Tunnel extends VpnService {
         });
         return restartPolicy();
     }
-    private void initialStart(Store.State current,boolean explicit)throws Exception{
+    private void initialStart(Store.State current,OneClash.StartPlan request)throws Exception{
         Profile active=current.active();
-        // A click during a measurement keeps the measured revision. A staged
-        // update may be explicitly applied afterwards, never mid-download.
-        if(explicit&&active.staged&&app.measuring())app.record("已沿用测速中的配置，新订阅仍待生效");
-        else if(explicit&&active.staged){
+        if(request!=null&&active.staged&&request.update==null)app.record("已沿用连接时的配置，新订阅仍待生效");
+        if(request!=null&&request.update!=null){
             try{
                 Profile fresh=new Profile(active);fresh.swap();
                 // Preflight already checked this payload before staging. Rebuild

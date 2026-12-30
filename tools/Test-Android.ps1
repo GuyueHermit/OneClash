@@ -134,8 +134,9 @@ try{
         if($Overlap -and $lines -cmatch 'OneClashQA\s*:\s*OVERLAP DONE'){
             $lines
             if($listener.Ids.Count -or $lines -cmatch 'REGRESSION MISS' -or
+                @($lines -cmatch 'OneClashQA\s*:\s*PASS A01 ').Count -ne 7 -or
                 @($lines -cmatch 'OneClashQA\s*:\s*PASS C01 overlap ').Count -ne 18){throw 'Overlap check failed.'}
-            'PASS 18 Android VPN overlap cases'
+            'PASS 18 Android VPN overlap cases and 7 pending-start checks'
             return
         }
         if($Regression -and $lines -cmatch 'OneClashQA\s*:\s*REGRESSION DONE'){
