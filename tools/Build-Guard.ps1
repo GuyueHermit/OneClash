@@ -9,7 +9,7 @@ function Add-OneClashRouteOverlay([hashtable]$Mapping,[string]$Module,[string]$S
     }
     function Write-OverlayTarget([string]$name,[string]$text) {
         $path=Join-Path $Module $name
-        $dest=Join-Path $Stage ('oc-'+[IO.Path]::GetFileName($path))
+        $dest=Join-Path $Stage ('oc-'+$name.Replace('\','-'))
         [IO.File]::WriteAllText($dest,$text)
         $Mapping[$path]=$dest
     }
@@ -30,6 +30,15 @@ function Add-OneClashRouteOverlay([hashtable]$Mapping,[string]$Module,[string]$S
     $Mapping[(Join-Path $Module 'hub\route\oneclash_measure.go')]=Join-Path $PSScriptRoot 'mihomo\measure.go'
     $Mapping[(Join-Path $Module 'tunnel\statistic\oneclash.go')]=Join-Path $PSScriptRoot 'mihomo\usage.go'
     $nl=[char]10
+    # Add the private field to the concrete adapter, not to Mihomo's public
+    # JSON representation. OneClash asks for a proof only on a full read.
+    $Mapping[(Join-Path $Module 'adapter\oneclash_identity.go')]=Join-Path $PSScriptRoot 'mihomo\identity.go'
+    $s=Read-OverlayTarget 'adapter\adapter.go'
+    $s=Replace-GuardText $s 'type Proxy struct {' ('type Proxy struct {'+$nl+'    ocMember [32]byte')
+    Write-OverlayTarget 'adapter\adapter.go' $s
+    $s=Read-OverlayTarget 'adapter\parser.go'
+    $s=Replace-GuardText $s 'return NewProxy(proxy), nil' 'return ocIdentified(NewProxy(proxy), mapping), nil'
+    Write-OverlayTarget 'adapter\parser.go' $s
     $s=Read-OverlayTarget 'tunnel\tunnel.go'
     $s=Replace-GuardText $s 'proxies = newProxies' ("ocEpoch++"+$nl+'    statistic.OCEpoch.Store(ocEpoch)'+$nl+'    proxies = newProxies')
     $s=Replace-GuardText $s 'proxy = proxies["GLOBAL"]' 'proxy = ocGlobal()'

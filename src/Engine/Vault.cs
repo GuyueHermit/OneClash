@@ -72,7 +72,12 @@ internal sealed class Vault
     {
         var state=Read<ClientState>(path);
         CheckStructure(state);
-        return state with {Settings=state.Settings with {Ipv6=true}};
+        // Pre-1.6.1 accepted URL fragments in the latency field. Fragments
+        // were never sent. Ignore just the invalid setting, not the vault.
+        var target=state.Settings.TestUrl.Split('#')[0];
+        try { Preferences.ValidateTarget(target,"测速地址"); }
+        catch(UserError){target=ProductInfo.DefaultTestUrl;}
+        return state with {Settings=state.Settings with {Ipv6=true,TestUrl=target}};
     }
 
     // Keep compatibility with earlier schemas. Missing members receive the record

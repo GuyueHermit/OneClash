@@ -5,13 +5,13 @@ namespace OneClash.Engine;
 
 internal sealed partial class CoreSession
 {
-    internal async Task<BenchmarkReport> Measure(BenchmarkPlan plan,Action<BenchmarkProgress>? progress,CancellationToken ct)
+    internal async Task<BenchmarkReport> Measure(BenchmarkPlan plan,Action<BenchmarkProgress>? progress,CancellationToken ct,IReadOnlyDictionary<string,string>? proofs=null)
     {
         if(!_guard||!Probe)throw new UserError("综合测速仅在独立的随附内核中运行。");
         plan.Validate();
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token,ct);
         using var request=new HttpRequestMessage(HttpMethod.Post,"oneclash/measure");
-        request.Content=JsonContent.Create(new{epoch=_epoch,plan.Names,plan.Address,plan.Target,plan.Cap,plan.Budget,
+        request.Content=JsonContent.Create(new{epoch=_epoch,proofs,plan.Names,plan.Address,plan.Target,plan.Cap,plan.Budget,
             plan.Timeout,plan.DownloadOnly});
         using var response=await _client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,limit.Token);
         if(!response.IsSuccessStatusCode)throw new UserError("无法启动测速，请检查目标与预算。");

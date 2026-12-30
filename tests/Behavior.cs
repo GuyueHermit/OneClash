@@ -41,7 +41,7 @@ internal static partial class Program
             await app.Star("标准 B");
             Expect(app.Active!.Selection[group]=="标准 B"&&app.Active.Stars.Contains("标准 B"),"offline group selection and favorite");
             await app.TestNodes(["标准 A","标准 B"]);
-            Expect(app.Tested==2&&app.Latencies.Values.All(d=>d>0)&&app.Probing&&internet.Read()==original,"batch latency tests leave network untouched");
+            Expect(app.Tested==2&&app.Latencies.Values.All(d=>d>0)&&app.Runtime==null&&internet.Read()==original,"batch latency tests leave network untouched");
             await Reject(()=>app.ConnectAutomatically(),"silent start does not replace another application’s proxy or PAC");
             Expect(internet.Read()==original&&!app.Connected,"deferred auto-connect leaves the system backend unchanged");
             await app.Connect();

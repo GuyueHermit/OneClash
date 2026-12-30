@@ -16,20 +16,28 @@ internal sealed partial class Client
         return Task.CompletedTask;
     });
 
-    public Task Customize(Preferences settings,CancellationToken ct=default)=>Exclusive(async token=>
+    public Task Customize(Preferences draft,CancellationToken ct=default,Preferences? original=null)
+        =>CustomizeCore(original??Prefs,draft,ct);
+
+    Task CustomizeCore(Preferences original,Preferences draft,CancellationToken ct)=>Exclusive(async token=>
     {
-        settings.Validate();
         var old=Prefs;
+        if(!original.AllowLan&&!draft.AllowLan)
+            draft=draft with{LanPassword=original.LanPassword,LanUser=original.LanUser};
+        var settings=old.Merge(original,draft);
+        settings.Validate();
         if(old==settings)return;
         bool startup=settings.Autostart!=old.Autostart || (settings.Silent!=old.Silent && settings.Autostart);
         bool restart=old.Transport!=settings.Transport || old.AllowLan!=settings.AllowLan || old.Port!=settings.Port ||
-            (old.Transport==Transport.SystemProxy && old.Bypass!=settings.Bypass) || old.LanUser!=settings.LanUser ||
-            old.LanPassword!=settings.LanPassword;
-        bool reload=restart || settings.DnsServers!=old.DnsServers ||
-            settings.TcpConcurrent!=old.TcpConcurrent || settings.IdentifyProcesses!=old.IdentifyProcesses ||
-            settings.Sniff!=old.Sniff || settings.StrictRoute!=old.StrictRoute ||
-            settings.TunStack!=old.TunStack || settings.UnifiedDelay!=old.UnifiedDelay || settings.Mtu!=old.Mtu ||
-            settings.TestUrl!=old.TestUrl || settings.Level!=old.Level || settings.AutoGeo!=old.AutoGeo;
+            (old.Transport==Transport.SystemProxy && old.Bypass!=settings.Bypass) ||
+            settings.AllowLan&&(old.LanUser!=settings.LanUser||old.LanPassword!=settings.LanPassword);
+        bool tun=old.Transport==Transport.Tun&&
+            (settings.StrictRoute!=old.StrictRoute||settings.TunStack!=old.TunStack||settings.Mtu!=old.Mtu);
+        bool path=tun||settings.DnsServers!=old.DnsServers||settings.TcpConcurrent!=old.TcpConcurrent||
+            settings.Sniff!=old.Sniff||settings.UnifiedDelay!=old.UnifiedDelay||
+            old.Transport!=settings.Transport&&(old.Transport==Transport.Tun||settings.Transport==Transport.Tun);
+        bool reload=restart||path||settings.IdentifyProcesses!=old.IdentifyProcesses||settings.AutoGeo!=old.AutoGeo;
+        bool target=settings.TestUrl!=old.TestUrl||settings.Timeout!=old.Timeout;
         if(reload&&StopRequested)throw new OperationCanceledException();
         bool wasConnected=Connected, attempted=false;
         var priorProxy=wasConnected && old.Transport==Transport.SystemProxy ? Proxy.Previous : null;
@@ -42,7 +50,8 @@ internal sealed partial class Client
         if(reload && Active!=null) await CoreSession.Validate(Package,Vault,Active,settings,token);
         try
         {
-            if(reload && Probing)await StopInternal();
+            if(reload&&Probing)await StopInternal(path);
+            if(path)CancelTests(TestHandle,"网络设置已变化");
             if(wasConnected && Active!=null)
             {
                 if(restart)
@@ -50,12 +59,12 @@ internal sealed partial class Client
                     if(priorProxy!=null && settings.Transport==Transport.SystemProxy && !Proxy.OwnsCurrent())
                         throw new UserError("其他应用已更改系统代理。请先断开，再确认新的接入设置。");
                     attempted=true;
-                    await StopInternal();
+                    await StopInternal(path);
                     await StartInternal(Active,settings,false,token,expectedProxy);
                 }
                 else if(reload)
                 {
-                    CancelTests(); attempted=true;
+                    attempted=true;
                     await Runtime!.Reload(Active,settings,token);
                     Catalog=Runtime.Catalog;
                 }
@@ -70,13 +79,24 @@ internal sealed partial class Client
                     await Runtime!.ChangeMode(settings.Mode,token);
                 }
             }
+            if(!reload&&wasConnected&&settings.Level!=old.Level&&Runtime is CoreSession local)
+                await local.SetLogLevel(settings.Level,token);
             if(startup&&!_sandbox) WindowsIntegration.SetStartup(settings.Autostart,settings.Silent);
             await Save(State with { Settings=settings });
-            if(reload||settings.Timeout!=old.Timeout)ResetMeasurements();
+            if(path)ResetMeasurements(keepReport:true);
+            else if(target)
+            {
+                // The accepted batch keeps its own address and timeout.
+                // Only future tests should inherit the newly saved values.
+                if(!Testing)ResetMeasurements(keepReport:true);
+                else _newParameters=true;
+            }
             if(old.Mode!=settings.Mode) Log.Add("策略模式已更改 · "+settings.Mode.ToString().ToLowerInvariant());
         }
         catch
         {
+            if(!reload&&wasConnected&&settings.Level!=old.Level&&Runtime is CoreSession prior)
+                try {await prior.SetLogLevel(old.Level,_close.Token);}catch{Log.Add("日志级别将在重连后恢复。","warning");}
             if(startup&&!_sandbox)
                 try { WindowsIntegration.SetStartup(old.Autostart,old.Silent); } catch { Log.Add("无法恢复开机启动设置。","error"); }
             if(wasConnected && attempted && Active!=null)
@@ -150,6 +170,11 @@ internal sealed partial class Client
         if(direct!=confirmAlias)throw new UserError("该节点的直连类型已变化，请重新选择并确认。");
         if(name.Length==0)selection.Remove(group);
         else selection[group]=direct?Catalog.AllowAlias(Catalog.StoreKey(name)):Catalog.StoreKey(name);
+        // An automatic winner is not a pin. Only suppress an exact repeat
+        // of a persisted choice that is still active (and has the same grant).
+        if(name.Length!=0&&g.Now==name&&p.Selection.TryGetValue(group,out var saved)&&
+            Catalog.RestoreKey(saved,g)==name&&Catalog.Granted(saved)==direct)return;
+        if(name.Length==0&&!p.Selection.ContainsKey(group))return;
         var after=p with {Selection=selection};
         if(Runtime is {Alive:true} session)
         {
@@ -201,110 +226,81 @@ internal sealed partial class Client
         Log.Add(name.Length==0?"已恢复策略组自动选择。":"已更改策略组选择。");
     },ct);
 
-    async Task<IEngineSession> ReadyForTests(CancellationToken token)
-    {
-        var p=Active??throw new UserError("请先导入一份配置。");
-        if(Runtime is not {Alive:true})
-        {
-            if(Runtime!=null)await StopInternal();
-            await StartInternal(p,Prefs,true,token);
-        }
-        _probeUsed=DateTimeOffset.Now;
-        return Runtime!;
-    }
-    public Task LoadLiveNodes(CancellationToken ct=default)=>Exclusive(async token=>
-    {
-        var session=await ReadyForTests(token);
-        Catalog=await session.Nodes(token);
-        if(Active!=null)Counts[Active.Id]=Catalog.Count;
-        CheckMissingChoice();
-    },ct);
+    CancellationTokenSource? _previewLoad;
+    TaskCompletionSource? _previewDone;
+    string? _previewRoot;
+    internal bool ProviderLoading=>_previewLoad!=null;
+    public Task LoadLiveNodes(CancellationToken ct=default)=>ReadDirectory(null,false,null,ct);
+    public Task RefreshProvider(string name,bool rules,CancellationToken ct=default,string? profileId=null)
+        =>ReadDirectory(name,rules,profileId,ct);
 
-    public Task RefreshProvider(string name,bool rules,CancellationToken ct=default,string? profileId=null)=>Exclusive(async token=>
+    async Task ReadDirectory(string? feed,bool rules,string? owner,CancellationToken ct)
     {
-        if(profileId!=null&&Active?.Id!=profileId)throw new UserError("当前订阅已变化，请重新打开集合列表。");
-        var session=await ReadyForTests(token);
-        await session.RefreshProvider(name,rules,token);
-        Catalog=await session.Nodes(token);
-        if(Active!=null)Counts[Active.Id]=Catalog.Count;
-        CheckMissingChoice();
-        Log.Add(rules?"规则集合已更新。":"代理集合已更新。");
-    },ct);
-    public void CancelTests()=>_test?.Cancel();
-
-    public async Task TestNodes(IEnumerable<string> names,CancellationToken ct=default)
-    {
-        if(Testing)throw new UserError("已有测速任务正在进行。");
-        using var test=CancellationTokenSource.CreateLinkedTokenSource(ct,_close.Token);
-        _test=test;
-        Tested=TestCount=Unavailable=0;
-        var subject=Samples;
-        CoreSession? isolated=null;
-        string? temp=null;
+        var profile=Active??throw new UserError("请先导入一份配置。");
+        if(owner!=null&&profile.Id!=owner)throw new UserError("当前订阅已变化，请重新打开集合列表。");
+        var snapshot=Samples;
+        var settings=Prefs;
+        var prior=Runtime;
+        int intent=StopVersion;
+        using var load=CancellationTokenSource.CreateLinkedTokenSource(_close.Token,ct);
+        if(Interlocked.CompareExchange(ref _previewLoad,load,null)!=null)throw new UserError("正在读取集合。");
+        _previewDone=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        string? folder=null;
+        CoreSession? child=null;
         try
         {
-            var requested=names.Distinct(StringComparer.Ordinal).ToList();
-            TestCount=requested.Count;
-            CoreSession? session=null;
-            IEngineSession? owner=null;
+            Changed?.Invoke();
+            IEngineSession session;
+            if(prior is {Alive:true})session=prior;
+            else
+            {
+                if(_sandbox&&BeforePreview!=null)await BeforePreview(load.Token);
+                load.Token.ThrowIfCancellationRequested();
+                folder=Bootstrap.CheckDirectory();
+                session=child=await CoreSession.Start(Package,new Vault(folder),Log,profile,settings,true,load.Token);
+            }
+            if(feed!=null)await session.RefreshProvider(feed,rules,load.Token);
+            var catalog=await session.Nodes(load.Token);
             await Exclusive(async token=>
             {
-                if(!subject.Matches(this))throw new OperationCanceledException();
-                if(!Connected) session=(CoreSession)await ReadyForTests(token);
-                else
+                token.ThrowIfCancellationRequested();
+                if(intent!=StopVersion||prior!=Runtime||!snapshot.Matches(this)||!session.Alive||
+                    settings.Mode!=Prefs.Mode||Active?.Selection!=profile.Selection)throw new OperationCanceledException();
+                if(child!=null)
                 {
-                    // Never write health samples into the live core's URLTest or fallback groups.
-                    temp=Bootstrap.CheckDirectory();
-                    session=isolated=await CoreSession.Start(Package,new Vault(temp),new Journal(),Active!,Prefs,true,token,measurement:true);
+                    if(prior!=null)await StopInternal(false);
+                    if(Active is not {} current)throw new OperationCanceledException();
+                    var bound=catalog.BindSources(current);
+                    if(!ReferenceEquals(current,bound))await Save(State.Put(bound));
+                    token.ThrowIfCancellationRequested();
+                    if(!session.Alive)throw new UserError("读取集合时内核已退出。");
+                    Runtime=child;child.Exited+=UnexpectedExit;
+                    _previewRoot=folder;child=null;folder=null;
                 }
-                owner=Runtime;
-            },test.Token);
-            test.Token.ThrowIfCancellationRequested();
-            var list=requested.Select(n=>session!.Catalog.Nodes.GetValueOrDefault(n))
-                .OfType<Node>().Where(n=>n.Name is not ("REJECT" or "REJECT-DROP" or "PASS" or "PASS-RULE" or "COMPATIBLE")).ToArray();
-            if(list.Length==0) throw new UserError("当前没有可测速的节点。");
-            if(!subject.Matches(this))throw new OperationCanceledException();
-            var scope=Samples;
-            var preferences=Prefs;
-            // A source can disappear during startup. Keep the captured denominator.
-            Unavailable=requested.Count-list.Length;
-            var queue=new Queue<Node>(list);
-            object sync=new();
-            async Task Worker()
-            {
-                while(!test.IsCancellationRequested)
-                {
-                    Node? n;
-                    lock(sync){if(!queue.TryDequeue(out n))return;}
-                    var value=await session!.Test(n,preferences,test.Token);
-                    if(test.IsCancellationRequested||owner!=Runtime)return;
-                    lock(_samples)
-                    {
-                        if(test.IsCancellationRequested||owner!=Runtime||_test!=test||!scope.Matches(this))return;
-                        if(scope.Matches(this,n.Name)&&Catalog.Nodes.TryGetValue(n.Name,out var live)&&live.Provider==n.Provider)
-                            Latencies[n.Name]=value;
-                        Tested++;
-                    }
-                    TestProgress?.Invoke();
-                }
-            }
-            await Task.WhenAll(Enumerable.Range(0,Math.Min(preferences.Parallelism,list.Length)).Select(_=>Worker()));
-            test.Token.ThrowIfCancellationRequested();
-            Log.Add($"已完成 {Tested} 个节点的延迟测试。");
+                _probeUsed=DateTimeOffset.Now;
+                Catalog=catalog;
+                Counts[profile.Id]=catalog.Count;
+                CheckMissingChoice();
+                if(feed!=null)Log.Add(rules?"规则集合已更新。":"代理集合已更新。");
+            },load.Token);
         }
         finally
         {
             try
             {
-                if(isolated!=null)await isolated.DisposeAsync();
-                if(temp!=null)await Task.Run(()=>Bootstrap.CleanupTemp(temp));
+                if(child!=null)await child.DisposeAsync();
+                if(folder!=null)await Task.Run(()=>Bootstrap.CleanupTemp(folder));
             }
-            catch(Exception ex){Log.Add("临时测速目录清理失败 · "+Journal.Friendly(ex),"warning");}
-            _test=null;
-            _probeUsed=DateTimeOffset.Now;
-            if(!_stopping)Changed?.Invoke();
+            finally
+            {
+                var finished=_previewDone;_previewDone=null;
+                Interlocked.CompareExchange(ref _previewLoad,null,load);
+                finished.TrySetResult();
+                if(!_stopping)Changed?.Invoke();
+            }
         }
     }
+    internal Func<CancellationToken,Task>? BeforePreview {get;set;}
 
     public async Task Poll(bool details)
     {

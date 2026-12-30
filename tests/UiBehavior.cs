@@ -311,7 +311,7 @@ internal static partial class Program
         s.HandleKey(new(Key.Escape));Layout();
         Activate("nodes.delay");await Until(()=>!client.Testing&&client.Tested==2);
         Expect(client.Latencies.Count==2&&client.Latencies.Values.All(v=>v>0),"batch test action contacts both local upstreams");
-        Expect(client.Probing&&!linking&&s.Status==LinkState.Idle&&NativeWindowPixels(s,0).SequenceEqual(idleSmall),
+        Expect(client.Runtime==null&&!linking&&s.Status==LinkState.Idle&&NativeWindowPixels(s,0).SequenceEqual(idleSmall),
             "offline latency tests keep the idle Windows icon");
         Expect(client.Catalog.CurrentNode(Routing.Rule)=="回环测试 B"&&client.Active.Selection["手动选择"]=="回环测试 B","batch test never selects its own result");
         var offlineTarget=client.NewTarget();
@@ -543,12 +543,14 @@ internal static partial class Program
         var hold=new TaskCompletionSource<ClientRelease>(TaskCreationOptions.RunContinuationsAsynchronously);
         var checking=s.BeginUpdateCheck(token=>hold.Task.WaitAsync(token));
         Layout();
-        Expect(Has("检查中  ×")&&!checking.IsCompleted,"checking for updates does not take the foreground task lock");
+        Expect(Has("检查中")&&!checking.IsCompleted,"checking for updates does not take the foreground task lock");
         Expect(s.BeginUpdateCheck(_=>throw new Exception("duplicate request"))==checking,"duplicate update clicks reuse a running check");
         await CheckGlobalShortcuts(s,client,Until);
         var oldCheck=ById("update.cancel");
-        Press("检查中  ×");await checking.WaitAsync(TimeSpan.FromSeconds(2));Layout();
-        Expect(!Has("检查中  ×")&&Has("已取消检查更新"),"cancel a stalled check after global connect and disconnect");
+        Activate("update.progress");
+        Expect(!checking.IsCompleted,"S08 clicking progress leaves the request active");
+        Activate("update.cancel");await checking.WaitAsync(TimeSpan.FromSeconds(2));Layout();
+        Expect(!Has("检查中")&&Has("已取消检查更新"),"cancel a stalled check after global connect and disconnect");
         var later=new TaskCompletionSource<ClientRelease>(TaskCreationOptions.RunContinuationsAsynchronously);
         var deferred=s.BeginUpdateCheck(token=>later.Task.WaitAsync(token));
         oldCheck.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

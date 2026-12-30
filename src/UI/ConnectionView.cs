@@ -29,8 +29,7 @@ internal sealed record AccessView(string Title,string Scope,string Action,PowerA
         }
         if(canStop)return new("正在切换","正在更新接入方式","取消并断开",PowerAction.Cancel,LinkState.Linking,"正在切换");
         if(!configured)return new("添加第一份订阅","也可以导入本地配置","添加订阅",PowerAction.Add,LinkState.Idle);
-        return new(idle,"下次使用"+Client.Describe(transport),testing?"离线测速中":"开始连接",
-            testing?PowerAction.Wait:PowerAction.Start,LinkState.Idle,testing?"请先停止离线测速":"");
+        return new(idle,"下次使用"+Client.Describe(transport),"开始连接",PowerAction.Start,LinkState.Idle);
     }
 }
 

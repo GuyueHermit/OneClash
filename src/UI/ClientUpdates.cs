@@ -39,16 +39,27 @@ internal sealed partial class MainShell
         if(_download is { } download)
         {
             bool checking=_downloadPercent<0;
-            _downloadStatus=T(download.IsCancellationRequested?"正在取消":checking?"检查中  ×":$"下载中 {_downloadPercent}%  ×",13,"Accent",true);
+            _downloadStatus=T(download.IsCancellationRequested?"正在取消":checking?"检查中":$"下载中 {_downloadPercent}%",13,"Accent",true);
             var label=HStack(Icon("download",17,"Accent"),_downloadStatus.M(left:7)).At(Horizontal.Center);
-            var stop=Identify(Click(Painted(label,"soft",Pad(10)),()=>
+            var summary=Identify(Click(label,()=>
+            {
+                if(download==_download)Notify(checking?"正在检查软件更新":$"已下载 {_downloadPercent}% · 可在后台继续");
+            },height:34,tip:"查看更新进度"),"update.progress","查看更新进度");
+            var stop=Identify(IBtn("close",checking?"取消检查更新":"取消下载更新",()=>
             {
                 if(download==_download&&!download.IsCancellationRequested){download.Cancel();Header();}
-            },height:34,tip:checking?"取消检查更新":"取消下载更新"),"update.cancel");
-            stop.Width=checking?112:148;
+            },size:34),"update.cancel",checking?"取消检查更新":"取消下载更新");
             Available(stop,!download.IsCancellationRequested,"正在取消");
-            return stop.M(right:7);
+            return HStack(summary,stop).M(right:7);
         }
+        if(_offer is {} newer&&_readyPackage is {} prior&&File.Exists(prior.File))
+            return Btn("软件更新",()=>
+            {
+                if(_operation!=null||_exiting||_dialog.Visibility==Visibility.Visible)return;
+                Modal("软件更新",VStack(
+                    Btn("查看 "+newer.Version,()=>{Dismiss();ShowUpdate(newer);},"download"),
+                    Btn("安装已下载的 "+prior.Release.Version,()=>{Dismiss();ConfirmUpdate(prior.Release,prior.File);},"check").M(top:10)),width:420);
+            },"download","soft",31,11).M(right:7);
         if(_offer is {} release)
             return Btn("发现新版",()=>ShowUpdate(release),"download","soft",31,11).M(right:7);
         if(_readyPackage is {} package)
@@ -115,7 +126,7 @@ internal sealed partial class MainShell
     internal void ShowUpdate(ClientRelease release)
     {
         if(_operation!=null||_exiting||_dialog.Visibility==Visibility.Visible)return;
-        _offer=null;Header();
+        _offer=release;Header();
         var info=VStack(
             HStack(Badge("签名已验证","Good","Mint"),T($"Windows {ProductInfo.Platform}  ·  "+ClientUpdate.Label+"  ·  "+Size(release.Asset.Size),13,"Sub").M(left:12)),
             Scroll(P(release.Notes,14,"Ink")).M(top:17),
@@ -138,19 +149,19 @@ internal sealed partial class MainShell
                 if(_download!=cancel||_exiting)return;
                 _downloadPercent=(int)p;
                 if(!cancel.IsCancellationRequested&&_downloadStatus!=null)
-                    _downloadStatus.Text=$"下载中 {_downloadPercent}%  ×";
+                    _downloadStatus.Text=$"下载中 {_downloadPercent}%";
             });
             var file=await ClientUpdate.Download(release,C.Vault,progress,cancel.Token);
             if(_exiting)return;
             Resolve(IssueSource.Download);
-            _readyPackage=(release,file);
+            _readyPackage=(release,file);_offer=null;
             // Never replace an editor or interrupt a connection action when
             // the download completes. The title bar keeps the installer handy.
             if(CanPromptUpdate)
                 ConfirmUpdate(release,file);
             else Notify("新版已就绪，点击标题栏可安装。");
         }
-        catch(OperationCanceledException) when(cancel.IsCancellationRequested){Notify("更新下载已取消");}
+        catch(OperationCanceledException) when(cancel.IsCancellationRequested){Notify("下载已停止，再次下载时会检查能否续传");}
         catch(OperationCanceledException){KeepIssue("更新下载超时，请检查网络后重试。",IssueSource.Download);}
         catch(Exception e){UpdateError(e,IssueSource.Download);}
         finally
@@ -165,11 +176,22 @@ internal sealed partial class MainShell
     void ConfirmUpdate(ClientRelease release,string file)
     {
         if(_operation!=null||_exiting||_dialog.Visibility==Visibility.Visible)return;
-        var message=C.Connected?"重启时会短暂断开，随后尝试重新连接。":"重启后将继续保持断开。";
+        var shown=C.Access;
+        var message=shown.Online?"重启时会短暂断开，随后尝试重新连接。":"重启后将继续保持断开。";
         Modal("新版已就绪",P("OneClash "+release.Version+" 已通过签名和文件校验。订阅、规则和设置将保留。"+message,14,"Sub"),
             ()=>Run(async token=>
             {
-                try { await ClientUpdate.Prepare(file,release,C.Connected,token); }
+                try
+                {
+                    await C.PrepareClientUpdate(shown,token,(resume,valid,ct)=>ClientUpdate.Prepare(file,release,resume,ct,valid));
+                }
+                catch(OperationCanceledException) when(!shown.Current(C))
+                {
+                    Dismiss();
+                    Notify("连接状态已变化，请再次确认安装。");
+                    _=Dispatcher.BeginInvoke(DispatcherPriority.Background,()=>ConfirmUpdate(release,file));
+                    return;
+                }
                 catch(Exception e) when(e is FileNotFoundException or DirectoryNotFoundException)
                 {
                     _readyPackage=null;Header();Dismiss();

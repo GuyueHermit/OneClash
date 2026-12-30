@@ -32,13 +32,16 @@ internal sealed partial class MainShell
         Add(C.LastMeasurement==null?"上次结果 · 暂无":"上次结果",()=>
         {
             if(C.LastMeasurement is {} last)
-                BenchmarkResults(last.Report,last.Plan,last.Plan.DownloadOnly||last.Plan.Names.Length==1);
+                BenchmarkResults(last.Report,last.Plan,last.Plan.DownloadOnly||last.Plan.CompareDownload);
             else Notify("配置或来源已变化，请重新测速。",true);
         },C.LastMeasurement!=null,"此订阅还没有可用报告");
+        if(C.LastAttempt is {} attempt&&attempt.Report!=C.LastMeasurement?.Report)
+            Add("最近尝试 · "+(attempt.Reason.Length==0?"无有效结果":attempt.Reason),
+                ()=>BenchmarkResults(attempt.Report,attempt.Plan,attempt.Plan.DownloadOnly||attempt.Plan.CompareDownload),true,"");
         if(!can)list.Children.Add(P(reason,13,"Warn").M(top:10));
         Modal("更多测速",list,width:448);
     }
-    void BenchmarkDialog(IEnumerable<Node> source,bool download)
+    void BenchmarkDialog(IEnumerable<Node> source,bool download,BenchmarkPlan? repeat=null)
     {
         if(C.Active is not {} owner)return;
         if(C.Testing){Notify("已有测速任务正在进行。");return;}
@@ -48,15 +51,16 @@ internal sealed partial class MainShell
         bool single=download&&names.Length==1;
         if(names.Length==0){Notify("请先加载集合或选择包含独立节点的分组。");return;}
         if(names.Length>256){Notify("每批最多 256 项，请先按名称或收藏筛选。");return;}
-        var address=Identify(EditBox(DownloadTest.DefaultAddress),"benchmark.address","下载测试文件地址");
-        var target=Identify(EditBox(C.Prefs.TestUrl),"benchmark.response","响应测试地址");
+        var address=Identify(EditBox(repeat?.Address??DownloadTest.DefaultAddress),"benchmark.address","下载测试文件地址");
+        var target=Identify(EditBox(repeat?.Target??C.Prefs.TestUrl),"benchmark.response","响应测试地址");
         var summary=P("",13.5,"Accent");
-        bool compare=!download;
-        int cap=5,budget=single?5:20;
+        bool compare=!download||repeat?.CompareDownload==true;
+        int cap=repeat==null?5:(int)(repeat.Cap/BenchmarkPlan.MiB);
+        int budget=repeat==null?(single?5:20):(int)(repeat.Budget/BenchmarkPlan.MiB);
         void Estimate()
         {
             int parallel=Math.Min(2,names.Length);
-            string range=rows.Count==names.Length?"":$"筛选 {rows.Count} 项 · ";
+            string range=rows.Count==names.Length?"":$"跳过策略组及内置项 {rows.Count-names.Length} 个 · ";
             summary.Text=range+$"{names.Length} 个节点可测 · 预计最多 {Math.Min(names.Length*cap,budget)} MiB 正文"+
                 (names.Length*cap>budget?"，超出预算将跳过":"")+
                 $"\n停止时最多有 {Math.Min(parallel*cap,budget)} MiB 正文尚未结算，计入全批上限。";
@@ -67,12 +71,12 @@ internal sealed partial class MainShell
         var layout=VStack(summary,Columns("* 14 *",VStack(Label("单节点上限"),caps),null,
             VStack(Label("全批共享上限"),total)).M(top:16),Label("下载测试文件").M(top:16,bottom:6),address);
         var responses=VStack(Label("响应目标 · 空闲与负载共用").M(bottom:6),target,
-            P("每阶段最多 3 次 HEAD 请求。下载过快可能无负载样本。",12.5,"Muted").M(top:7));
-        if(download)responses.Visibility=Visibility.Collapsed;
+            P($"响应超时 {Math.Min(C.Prefs.Timeout,15000)} 毫秒 · 每阶段最多 3 次 HEAD 请求",12.5,"Muted").M(top:7));
+        if(!compare)responses.Visibility=Visibility.Collapsed;
         if(single)
         {
             layout.Children.Add(Setting("对比下载时的响应","额外记录下载前和下载中收到响应头的时间。",
-                Switch(false,v=>{compare=v;responses.Visibility=v?Visibility.Visible:Visibility.Collapsed;},"对比下载时的响应")));
+                Switch(compare,v=>{compare=v;responses.Visibility=v?Visibility.Visible:Visibility.Collapsed;},"对比下载时的响应")));
         }
         layout.Children.Add(responses.M(top:12));
         layout.Children.Add(P("消耗订阅和移动数据。协议、加密和在途开销另计。",12.5,"Warn").M(top:14));
@@ -83,7 +87,7 @@ internal sealed partial class MainShell
             if(C.Testing||names.Any(n=>!scope.Matches(C,n)))
             {Notify("订阅、节点或测速状态已变化，请重新选择。",true);return;}
             var plan=new BenchmarkPlan(names,address.Text.Trim(),target.Text.Trim(),cap*BenchmarkPlan.MiB,
-                budget*BenchmarkPlan.MiB,Math.Min(C.Prefs.Timeout,15000),!compare);
+                budget*BenchmarkPlan.MiB,Math.Min(C.Prefs.Timeout,15000),!compare,download&&compare);
             long used=0;int finished=0;
             try
             {
@@ -112,14 +116,19 @@ internal sealed partial class MainShell
     static string Milliseconds(double? value)=>value is {} v?$"{v:0.#} ms":"数据不足";
     void BenchmarkResults(BenchmarkReport report,BenchmarkPlan plan,bool single,int page=0)
     {
-        if(C.LastMeasurement is not {} last||last.Report!=report){Dismiss();Notify("报告已过期，请重新测速。",true);return;}
+        var last=C.LastAttempt?.Report==report?C.LastAttempt:C.LastMeasurement;
+        if(last==null||last.Report!=report){Dismiss();Notify("报告已过期，请重新测速。",true);return;}
         int remaining=Math.Max(0,plan.Names.Length-report.Rows.Count-report.Skipped);
         var list=VStack(T($"{BinaryBytes(report.Used)} / {BinaryBytes(plan.Budget)}",23,"Accent",true),
-            P((last.Cancelled?"已取消 · ":"")+$"已测 {report.Rows.Count} 项，预算跳过 {report.Skipped} 项，未测试 {remaining} 项。",13,"Sub").M(top:6));
+            P((last.Reason.Length>0?last.Reason+" · ":"")+$"已测 {report.Rows.Count} 项，预算跳过 {report.Skipped} 项，未完成 {remaining} 项。",13,"Sub").M(top:6),
+            P($"{last.Started.LocalDateTime:MM-dd HH:mm} · {last.Path} · 随附 {ProductInfo.CoreBuild} · 超时 {plan.Timeout} 毫秒",12.5,"Muted").M(top:5));
+        if(last.Historical)list.Children.Add(P("历史报告 · 来源或测试条件已变化",13,"Warn").M(top:6));
+        if(last.Unsettled>0)list.Children.Add(P($"未结算正文最多 {BinaryBytes(last.Unsettled)}，包含在全批上限内。",13,"Warn").M(top:6));
         if(!plan.DownloadOnly)
             list.Children.Add(P("响应取成功样本中位数。波动为连续成功样本的相邻绝对差中位数。两阶段各至少 2 次成功才计算差值。",12.5,"Muted").M(top:7));
         const int pageSize=8;
-        int pages=(report.Rows.Count+pageSize-1)/pageSize;
+        var byName=report.Rows.ToDictionary(row=>row.Name);
+        int pages=(plan.Names.Length+pageSize-1)/pageSize;
         if(pages>1)
         {
             var prior=Btn("上一页",()=>BenchmarkResults(report,plan,single,page-1),style:"ghost",height:30);
@@ -127,8 +136,13 @@ internal sealed partial class MainShell
             Available(prior,page>0,"已在第一页");Available(next,page+1<pages,"已在最后一页");
             list.Children.Add(HStack(prior,T($"{page+1} / {pages}",12,"Muted"),next).At(Horizontal.Center));
         }
-        foreach(var row in report.Rows.Skip(page*pageSize).Take(pageSize))
+        foreach(var name in plan.Names.Skip(page*pageSize).Take(pageSize))
         {
+            if(!byName.TryGetValue(name,out var row))
+            {
+                list.Children.Add(P(name+(report.Skipped>0?" · 预算不足":" · 未完成"),13,"Sub").M(top:9));
+                continue;
+            }
             string speed=row.Mbps is {} value?$"{value:0.00} Mbps   ·   {row.MiBs:0.00} MiB/s":row.Message;
             var item=VStack(P(row.Name,14,"Ink"),T(speed,18,row.Mbps.HasValue?"Accent":"Warn",true).M(top:5),
                 P($"已接收 {BinaryBytes(row.Bytes)}   ·   正文耗时 {row.Elapsed/1000:0.000} 秒   ·   本次额度 {BinaryBytes(row.Limit)}",12.5,"Muted").M(top:4));
@@ -146,6 +160,15 @@ internal sealed partial class MainShell
             list.Children.Add(Card(item,new Thickness(15),12).M(top:12));
         }
         list.Children.Add(P("Mbps 按十进制换算。不足 128 KiB 或 250 毫秒不估算吞吐量。此处统计下载正文，实际线路另有协议开销与在途数据。",12,"Muted").M(top:12));
-        Modal(single?"下载测速结果":"综合测速结果",list,width:550);
+        var retry=last.RetryNames().ToArray();
+        var scope=C.Samples;
+        var again=retry.Length==0||last.Historical?null:Btn($"仅重测未完成项 · {retry.Length}",()=>
+        {
+            if(C.Testing||retry.Any(n=>!scope.Matches(C,n)||!C.Catalog.Nodes.ContainsKey(n)))
+            {Notify("来源已变化，请重新选择。",true);return;}
+            BenchmarkDialog(retry.Select(n=>C.Catalog.Nodes[n]),single,plan);
+        },"refresh","soft");
+        Modal((plan.DownloadOnly||plan.CompareDownload?"下载测速":"综合测速")+"结果",list,width:550,
+            subtitle:plan.CompareDownload?"含响应对比":null,leftFooter:again);
     }
 }

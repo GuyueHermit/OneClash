@@ -21,15 +21,17 @@ internal sealed partial class MainShell
         _settingsTab=tab;_settingsFocus=anchor;
         if(_current==Section.Settings)Page(true);else Go(Section.Settings);
     }
-    void ApplySettings(Preferences settings,bool dismiss=false)
-        =>Run(t=>C.Customize(settings,t),"正在应用设置",dismiss?"设置已保存":null,dismiss);
+    void ApplySettings(Preferences settings,bool dismiss=false,Preferences? original=null)
+        =>Run(t=>C.Customize(settings,t,original),"正在应用设置",dismiss?"设置已保存":null,dismiss);
     static FrameworkElement Setting(string title,string description,FrameworkElement control)
     {
         var desc=VStack(T(title,14.2,"Ink",true),description.Length==0?null:P(description,13,"Sub").M(top:3));
         return Columns("* auto",desc.At(Horizontal.Stretch).M(right:20),control.At(Horizontal.Right)).M(0,15,0,15);
     }
     FrameworkElement ToggleSetting(string title,string detail,bool value,Func<bool,Preferences> change)
-        =>Setting(title,detail,Switch(value,v=>ApplySettings(change(v)),title));
+        {
+        return Setting(title,detail,Switch(value,v=>ApplySettings(change(v)),title));
+    }
     static Border PanelCard(params FrameworkElement[] options)
     {
         var stack=VStack();
@@ -76,18 +78,18 @@ internal sealed partial class MainShell
                     Btn("开启遮罩",Cover,"privacy","soft"))));
                 if(C.StartupMoved)Add(Setting("更新开机启动项","启动项仍指向其他版本或旧的启动参数。",Btn("使用当前版本",
                     ()=>Run(_=>C.RepairStartup(),success:"开机启动项已更新"),"refresh","soft")));
-                Add(Row("startup",ToggleSetting("开机自启","",prefs.Autostart,v=>prefs with {Autostart=v})),
-                    ToggleSetting("静默启动","",prefs.Silent,v=>prefs with{Silent=v}),
-                    ToggleSetting("启动后自动连接",prefs.Transport==Transport.Tun?"需先安装虚拟网卡服务":"",prefs.AutoConnect,v=>prefs with{AutoConnect=v}),
-                    ToggleSetting("关闭时最小化到托盘","",prefs.KeepInTray,v=>prefs with{KeepInTray=v}));
-                Add(ToggleSetting("桌面通知","",prefs.ShowNotifications,v=>prefs with{ShowNotifications=v}),
+                Add(Row("startup",ToggleSetting("开机自启","",prefs.Autostart,v=>C.Prefs with {Autostart=v})),
+                    ToggleSetting("静默启动","",prefs.Silent,v=>C.Prefs with{Silent=v}),
+                    ToggleSetting("启动后自动连接",prefs.Transport==Transport.Tun?"需先安装虚拟网卡服务":"",prefs.AutoConnect,v=>C.Prefs with{AutoConnect=v}),
+                    ToggleSetting("关闭时最小化到托盘","",prefs.KeepInTray,v=>C.Prefs with{KeepInTray=v}));
+                Add(ToggleSetting("桌面通知","",prefs.ShowNotifications,v=>C.Prefs with{ShowNotifications=v}),
                     Row("links",Setting("网页一键导入","",Switch(!_preview&&ImportLink.Registered,
                         enabled=>{if(!_preview)ImportLink.Register(enabled);Page(true);},"网页一键导入"))));
                 break;
             case SettingsGroup.Network:
                 var access=AccessSwitch(38);access.Width=252;
                 var recovery=Segment(new (string,bool)[]{("普通恢复",false),("自动重连",true)},prefs.Reconnect,
-                    enabled=>ApplySettings(prefs with {Reconnect=enabled}),38);
+                    enabled=>ApplySettings(C.Prefs with {Reconnect=enabled}),38);
                 recovery.Width=215;
                 Add(Row("access",Setting("接入方式",C.Connected?"切换时将重连":"",access)),
                     Row("port",Setting("HTTP / SOCKS5 混合端口","127.0.0.1:"+prefs.Port+"  ·  "+restart,HStack(
@@ -103,14 +105,14 @@ internal sealed partial class MainShell
                         Transport.Tun=>"网卡退出后原路由可能恢复。严格路由仅在网卡运行时生效。",
                         _=>"本地端口关闭后，应用可以自行改为直连。"
                     },Btn("保护范围",ProtectionDialog,"shield")),
-                    ToggleSetting("切换节点后断开旧连接","可能中断传输",prefs.DisconnectOnSwitch,v=>prefs with{DisconnectOnSwitch=v}));
+                    ToggleSetting("切换节点后断开旧连接","切换时关闭全部活动连接",prefs.DisconnectOnSwitch,v=>C.Prefs with{DisconnectOnSwitch=v}));
                 Add(Row("service",ServiceRow()),
-                    Row("tun",Setting("TUN 虚拟网卡",$"{prefs.TunStack}  ·  MTU {prefs.Mtu}  ·  严格路由{(prefs.StrictRoute?"已开启":"已关闭")}。"+reload,Btn("网卡选项",TunDialog,"shield"))),
-                    ToggleSetting("通过系统代理更新订阅","",prefs.UpdateViaProxy,v=>prefs with{UpdateViaProxy=v}));
+                    Row("tun",Setting("TUN 虚拟网卡",$"{prefs.TunStack}  ·  MTU {prefs.Mtu}  ·  严格路由{(prefs.StrictRoute?"已开启":"已关闭")}。"+(C.Connected&&prefs.Transport==Transport.Tun?reload:""),Btn("网卡选项",TunDialog,"shield"))),
+                    ToggleSetting("通过系统代理更新订阅","",prefs.UpdateViaProxy,v=>C.Prefs with{UpdateViaProxy=v}));
                 Add(Setting("网络协议","",T("IPv4 / IPv6 自动",14,"Accent",true)),
-                    ToggleSetting("TCP 并发","同时尝试目标域名的多个 IP 地址。"+reload,prefs.TcpConcurrent,v=>prefs with{TcpConcurrent=v}),
-                    ToggleSetting("识别连接进程","关闭后仅在规则需要时查询。"+reload,prefs.IdentifyProcesses,v=>prefs with{IdentifyProcesses=v}),
-                    ToggleSetting("强制域名嗅探","识别 HTTP、TLS 和 QUIC，关闭时沿用订阅。"+reload,prefs.Sniff,v=>prefs with{Sniff=v}));
+                    ToggleSetting("TCP 并发","同时尝试目标域名的多个 IP 地址。"+reload,prefs.TcpConcurrent,v=>C.Prefs with{TcpConcurrent=v}),
+                    ToggleSetting("识别连接进程","关闭后仅在规则需要时查询。"+reload,prefs.IdentifyProcesses,v=>C.Prefs with{IdentifyProcesses=v}),
+                    ToggleSetting("强制域名嗅探","识别 HTTP、TLS 和 QUIC，关闭时沿用订阅。"+reload,prefs.Sniff,v=>C.Prefs with{Sniff=v}));
                 Add(Row("dns",Setting("DNS 服务器",(string.IsNullOrWhiteSpace(prefs.DnsServers)?"使用订阅或内核默认值。":"自定义 DNS 覆盖订阅解析策略。")+reload,Btn("设置 DNS",DnsDialog,"nodes"))),
                     Setting("DNS 查询","",Btn("查询",ResolveDialog,"search")),
                     Setting("清理缓存","",HStack(
@@ -118,8 +120,8 @@ internal sealed partial class MainShell
                         Btn("Fake IP",()=>RuntimeWork((s,t)=>s.Flush(true,t),"清理 Fake IP 缓存")).M(left:8))));
                 break;
             case SettingsGroup.Measure:
-                Add(Row("test",Setting("节点测速",$"单次超时 {prefs.Timeout/1000d:0.#} 秒，并发 {prefs.Parallelism} 项。修改地址会重置旧结果。",Btn("测速选项",TestDialog,"speed"))),
-                    ToggleSetting("统一延迟","使用第二次请求估算实际使用延迟。"+reload,prefs.UnifiedDelay,v=>prefs with{UnifiedDelay=v}));
+                Add(Row("test",Setting("节点测速",$"延迟 {prefs.Timeout/1000d:0.#} 秒 · 并发 {prefs.Parallelism} 项{(C.Testing?" · 下批生效":"")}",Btn("测速选项",TestDialog,"speed"))),
+                    ToggleSetting("统一延迟","使用第二次请求估算实际使用延迟。"+reload,prefs.UnifiedDelay,v=>C.Prefs with{UnifiedDelay=v}));
                 string limit=C.Usage.Unreadable?"历史读取失败，保留原文件":C.Usage.LimitMiB==0?"每月提醒已关闭":$"每月提醒 {C.Usage.LimitMiB:N0} MiB";
                 Add(Row("usage",Setting("流量统计",limit,Btn("查看统计",()=>UsageDialog(),"wave","soft"))),
                     Setting("活动连接","",Btn("查看连接",()=>Go(Section.Flows),"connections")));
@@ -146,8 +148,8 @@ internal sealed partial class MainShell
                         Btn("查看服务",()=>SettingsTab(SettingsGroup.Network,"service"),"shield")));
                 Add(Row("diagnostics",Setting("运行诊断","",Btn("运行检查",Diagnostics,"diagnostics"))),
                     Setting("重启内核",C.Connected?"将断开当前连接":"",Btn("重启",()=>{if(!C.Connected){Notify("当前尚未连接");return;}Run(C.Restart,"正在重启内核","内核已重新启动");},"power")),
-                    Setting("内核日志级别","调试日志可能包含访问记录。"+reload,Choice(LogOptions,prefs.Level,value=>ApplySettings(prefs with{Level=value}),145)));
-                Add(ToggleSetting("自动更新 GEO 数据","连接时启用内核的 GeoIP 与 GeoSite 定期更新。"+reload,prefs.AutoGeo,v=>prefs with{AutoGeo=v}),
+                    Setting("内核日志级别","调试日志可能包含访问记录。"+(C.Runtime is TunSession?"服务下次连接时生效。":""),Choice(LogOptions,prefs.Level,value=>ApplySettings(C.Prefs with{Level=value}),145)));
+                Add(ToggleSetting("自动更新 GEO 数据","连接时启用内核的 GeoIP 与 GeoSite 定期更新。"+reload,prefs.AutoGeo,v=>C.Prefs with{AutoGeo=v}),
                     Setting("手动更新 GEO","内置 IP、域名与 ASN 离线库。连接后可从内核默认源更新。",Btn("立即更新",()=>RuntimeWork((s,t)=>s.UpdateGeo(t),"更新 GEO 数据"),"refresh")));
                 Add(Row("backup",Setting("订阅与配置备份","包含收藏、节点选择和规则，仅本机同一 Windows 账户可恢复。",HStack(
                         Btn("备份",SaveBackup,"download"),Btn("恢复",RestoreBackup,"refresh").M(left:8)))),
@@ -207,6 +209,7 @@ internal sealed partial class MainShell
     static int Number(TextBox input)=>int.TryParse(input.Text.Trim(),out int value)?value:-1;
     void PortDialog()
     {
+        var opened=C.Prefs;
         var input=Identify(EditBox(C.Prefs.Port.ToString()),"settings.field.port","混合端口，1024 至 65535");
         var random=Btn("查找可用端口",()=>input.Text=WindowsIntegration.FreePort().ToString(),"refresh","soft",39);
         var row=Columns("* auto",input,random.M(left:10));
@@ -215,16 +218,17 @@ internal sealed partial class MainShell
             int port=Number(input);
             if(port is <1024 or >65535){Notify("端口应在 1024–65535 之间。",true);return;}
             if(port!=C.Prefs.Port&&!WindowsIntegration.PortAvailable(port,C.Prefs.AllowLan)){Notify("端口已被占用",true);return;}
-            ApplySettings(C.Prefs with {Port=port},true);
+            ApplySettings(opened with {Port=port},true,opened);
         },"保存",450,subtitle:"更改端口后，活动连接会重新建立。",focus:input);
     }
     void BypassDialog()
     {
+        var opened=C.Prefs;
         var entries=Identify(EditBox(C.Prefs.Bypass.Replace(";",Environment.NewLine),true,215),"settings.field.bypass","系统代理绕过列表，每行一项");
         Modal("系统代理绕过列表",entries,()=>
         {
             string bypass=string.Join(';',entries.Text.Split(['\r','\n',';'],StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries).Distinct());
-            ApplySettings(C.Prefs with {Bypass=bypass},true);
+            ApplySettings(opened with {Bypass=bypass},true,opened);
         },"保存",480,"每行一项，支持通配符和 <local>。仅对系统代理生效。",
         leftFooter:Btn("恢复默认",()=>entries.Text=ProductInfo.DefaultBypass.Replace(";",Environment.NewLine),style:"ghost"));
     }
@@ -233,14 +237,18 @@ internal sealed partial class MainShell
         var prefs=C.Prefs;
         bool enabled=prefs.AllowLan;
         var name=Identify(EditBox(prefs.LanUser),"settings.field.user","局域网用户名");
-        var password=new PasswordBox{Password=prefs.LanPassword.Length>0?prefs.LanPassword:Convert.ToHexString(RandomNumberGenerator.GetBytes(10))};
+        var password=new PasswordBox{Password=prefs.LanPassword};
         Identify(password,"settings.field.password","局域网密码（至少 12 位）");
-        var toggle=Switch(enabled,v=>enabled=v,"允许局域网访问");
+        var toggle=Switch(enabled,v=>
+        {
+            enabled=v;
+            if(v&&password.Password.Length==0)password.Password=Convert.ToHexString(RandomNumberGenerator.GetBytes(10));
+        },"允许局域网访问");
         var fields=VStack(Columns("* auto",T("允许私有网段的设备连接",14,"Ink",true),toggle).M(bottom:17),Label("用户名"),name,
             Label("密码（至少 12 位）").M(top:14,bottom:7),Columns("* auto auto",password,IBtn("refresh","生成随机密码",()=>password.Password=Convert.ToHexString(RandomNumberGenerator.GetBytes(10))).M(left:7),
             IBtn("copy","复制密码",()=>Copy(password.Password,"密码已复制，请妥善保管"))),
             P("其他设备需使用本机局域网 IP 和端口 "+prefs.Port+"，并提供以上账号密码。请仅在可信网络启用。",12.5,"Muted").M(top:14));
-        Modal("局域网共享",fields,()=>ApplySettings(prefs with{ AllowLan=enabled,LanUser=name.Text.Trim(),LanPassword=password.Password},true),"保存",470);
+        Modal("局域网共享",fields,()=>ApplySettings(prefs with{ AllowLan=enabled,LanUser=name.Text.Trim(),LanPassword=password.Password},true,prefs),"保存",470);
     }
     FrameworkElement ServiceRow()
     {
@@ -260,11 +268,11 @@ internal sealed partial class MainShell
     void UpdateServiceDialog()
     {
         if(!TunService.InspectHost().UpdateAvailable){Page(false);return;}
-        var session=C.Runtime;
+        var session=C.Runtime;var stamp=C.Access;
         bool resume=C.Connected&&C.Prefs.Transport==Transport.Tun;
         Ask("更新虚拟网卡服务","更新后，全局模式会先恢复节点选择，避免启动时短暂直连。"+
             "Windows 将请求一次管理员授权。"+(resume?"虚拟网卡会短暂断开，完成后将用当前节点重新连接。":"保留订阅、节点选择和设置。"),
-            resume?"更新并重连":"更新服务",()=>Run(ct=>C.UpdateTunnel(session,ct),"正在更新虚拟网卡服务","虚拟网卡服务已更新"));
+            resume?"更新并重连":"更新服务",()=>Run(ct=>C.UpdateTunnel(session,ct,shown:stamp),"正在更新虚拟网卡服务","虚拟网卡服务已更新"));
     }
     internal static (string Title,string Text,string Accept) ServicePrompt(bool installed,bool remove,bool connect)
     {
@@ -281,12 +289,15 @@ internal sealed partial class MainShell
     {
         if(C.Runtime is TunSession || C.Connected&&C.Prefs.Transport==Transport.Tun){Notify("请先断开当前虚拟网卡连接。");return;}
         if(TunService.Conflict){Notify("同名服务归属不符或无法读取。",true);return;}
-        var prompt=ServicePrompt(TunService.Installed,remove,after!=null);
+        var shown=C.Access;
+        var installed=TunService.Installed;
+        var prompt=ServicePrompt(installed,remove,after!=null);
         Ask(prompt.Title,prompt.Text,prompt.Accept,()=>
         {
             Run(async ct=>
             {
-                await TunService.Manage(remove);
+                if(installed!=TunService.Installed||!shown.Current(C))throw new UserError("服务或连接状态已变化，请重新确认。");
+                await C.ManageTunnel(shown,remove,ct);
                 if(_current==Section.Settings)Page(false);
                 ct.ThrowIfCancellationRequested();
                 if(after!=null)await after(ct);
@@ -301,21 +312,22 @@ internal sealed partial class MainShell
         var row=Columns("* 12 *",VStack(Label("协议栈"),Choice(StackOptions,stack,v=>stack=v,selfUpdate:true)),null,VStack(Label("MTU"),mtu));
         Modal("虚拟网卡选项",VStack(row,Setting("严格路由","可减少绕过 TUN 的 DNS 请求，可能影响局域网解析。",Switch(strict,v=>strict=v,"严格路由")),
             P("设备名称为 OneClash，自动设置路由、识别出口并接管 53 端口的 DNS 查询。",12.5,"Muted")),
-            ()=>ApplySettings(prefs with{TunStack=stack,Mtu=Number(mtu),StrictRoute=strict},true),"保存",480);
+            ()=>ApplySettings(prefs with{TunStack=stack,Mtu=Number(mtu),StrictRoute=strict},true,prefs),"保存",480);
     }
     void TestDialog()
     {
         var prefs=C.Prefs;
         var url=Identify(EditBox(prefs.TestUrl),"settings.field.test","HTTP 测速地址");var timeout=Identify(EditBox(prefs.Timeout.ToString()),"settings.field.timeout","超时（毫秒）");var workers=Identify(EditBox(prefs.Parallelism.ToString()),"settings.field.workers","并发数，1 至 24");
-        var fields=VStack(Label("HTTP(S) 测速地址"),url,Columns("* 14 *",VStack(Label("超时（毫秒）"),timeout),null,VStack(Label("并发数 · 1–24"),workers)).M(top:16));
-        Modal("测速选项",fields,()=>ApplySettings(prefs with{TestUrl=url.Text.Trim(),Timeout=Number(timeout),Parallelism=Number(workers)},true),"保存",515,
+        var fields=VStack(Label("HTTP(S) 测速地址"),url,Columns("* 14 *",VStack(Label("延迟超时（毫秒）"),timeout),null,VStack(Label("延迟并发 · 1–24"),workers)).M(top:16));
+        Modal("测速选项",fields,()=>ApplySettings(prefs with{TestUrl=url.Text.Trim(),Timeout=Number(timeout),Parallelism=Number(workers)},true,prefs),"保存",515,
             leftFooter:Btn("恢复默认",()=>{url.Text=ProductInfo.DefaultTestUrl;timeout.Text="5000";workers.Text="6";},style:"ghost"));
     }
     void DnsDialog()
     {
+        var opened=C.Prefs;
         var dns=Identify(EditBox(C.Prefs.DnsServers,true,144),"settings.field.dns","DNS 服务器，每行一项");
         var body=InputWithHint(dns,"例如 https://dns.alidns.com/dns-query");
-        Modal("自定义 DNS",body,()=>ApplySettings(C.Prefs with {DnsServers=dns.Text.Trim()},true),"保存",510,
+        Modal("自定义 DNS",body,()=>ApplySettings(opened with {DnsServers=dns.Text.Trim()},true,opened),"保存",510,
             "每行一个解析服务器。留空使用订阅或内核默认值，填写后覆盖订阅的 DNS 分流策略。",leftFooter:Btn("清空",dns.Clear,style:"ghost"),focus:dns);
     }
     void ResolveDialog()

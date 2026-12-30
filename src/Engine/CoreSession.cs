@@ -138,6 +138,7 @@ internal sealed partial class CoreSession : IEngineSession
         await OfflineGeo.Ensure(vault.EngineFolder,config.Yaml,ct);
         var session=new CoreSession(pkg.PathToExe,vault.EngineFolder,log,port,secret,probe,config.Catalog);
         session._guard=pkg.Bundled;
+        if(pkg.Bundled)session._client.DefaultRequestHeaders.Add("X-OneClash-Scope",profile.MeasurementScope??ProofScope);
         try
         {
             session._tun=!probe&&prefs.Transport==Transport.Tun;
@@ -276,6 +277,8 @@ internal sealed partial class CoreSession : IEngineSession
         if(name is "" or "." or ".." || name.Any(char.IsControl)) throw new UserError("无效的内核对象名称。");
         return Uri.EscapeDataString(name);
     }
+    internal Task SetLogLevel(string level,CancellationToken ct)=>
+        Send(HttpMethod.Patch,"configs",new Dictionary<string,string>{{"log-level",level}},ct);
     public Task ChangeMode(Routing mode,CancellationToken ct)
     {
         if(!_guard&&mode==Routing.Global)Configuration.CheckLegacyGlobal(Catalog,false);
@@ -416,6 +419,7 @@ internal sealed partial class CoreSession : IEngineSession
         if(profile.Selection.TryGetValue("GLOBAL",out var previous)&&previous!=target)
             log.Add("原全局节点已失效，已改用当前配置中的可用线路。","warning");
     }
+    internal static readonly string ProofScope=Guid.NewGuid().ToString("N");
     readonly string _directoryId=Guid.NewGuid().ToString("N");
     public async Task<Catalog> Nodes(CancellationToken ct)
     {
@@ -424,9 +428,12 @@ internal sealed partial class CoreSession : IEngineSession
         var data=_guard?await DirectorySnapshot(true,ct):await Get("proxies",ct);
         var received=data.Get(_guard?"nodes":"proxies");
         var parsed=new Dictionary<string,Node>(StringComparer.Ordinal);
+        Dictionary<string,string>? proofs=null;
         foreach(var item in received.Fields())
         {
             var source=item.Value.Str("source");
+            if(_guard&&source.Length>0&&item.Value.Str("proof") is {Length:43} proof)
+                (proofs??=new(StringComparer.Ordinal))[item.Name]=proof;
             var n=ReadNode(item.Value,source.Length==0?null:source);
             int delay=(int)item.Value.Num("delay");
             parsed[item.Name]=n with {Name=item.Name,Delay=delay>0?delay:n.Delay};
@@ -440,7 +447,7 @@ internal sealed partial class CoreSession : IEngineSession
         foreach(var kv in parsed)ordered.TryAdd(kv.Key,kv.Value);
         var versions=_guard?data.Get("versions").Fields().ToDictionary(item=>item.Name,
             item=>_directoryId+"/"+data.Num("epoch")+"/"+item.Value.GetRawText(),StringComparer.Ordinal):new Dictionary<string,string>();
-        var result=prior with {Nodes=ordered,ProviderRevisions=versions};
+        var result=prior with {Nodes=ordered,ProviderRevisions=versions,MemberProofs=proofs};
         if(query==Volatile.Read(ref _nodeQuery))
         {
             if(_guard)_versions=data.Get("versions").GetRawText();

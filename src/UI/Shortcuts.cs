@@ -73,7 +73,7 @@ internal sealed partial class MainShell
             // Keep unsaved edits intact if connecting requires a setup dialog.
             if(!C.Connected&&!C.Recovering)
             {
-                if(C.Active==null||C.Prefs.Transport==Transport.Tun&&C.NeedsTunnelSetup||
+                if(C.Active==null||C.ChangingTestPath||C.Prefs.Transport==Transport.Tun&&C.NeedsTunnelSetup||
                     C.Prefs.Transport==Transport.SystemProxy&&C.Proxy.HasExternalProxy)
                 {
                     BringBack();Notify("请先完成当前操作，再确认连接。");return;

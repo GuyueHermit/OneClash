@@ -13,7 +13,7 @@ internal static class DownloadTest
     // A probe has only an authenticated controller. It retains the source,
     // DNS dependencies, dialer groups and pins without opening a mixed port.
     public static async Task<BenchmarkReport> Execute(CorePackage package,Preferences settings,Profile profile,
-        BenchmarkPlan plan,Action<BenchmarkProgress>? progress,CancellationToken token)
+        BenchmarkPlan plan,Action<BenchmarkProgress>? progress,CancellationToken token,IReadOnlyDictionary<string,string>? proofs=null)
     {
         plan.Validate();
         var dir=Bootstrap.CheckDirectory();
@@ -22,7 +22,7 @@ internal static class DownloadTest
             var scratch=new Vault(dir);
             var engine=package.Bundled?package:new CorePackage(scratch);
             await using var probe=await CoreSession.Start(engine,scratch,new Journal(),profile,settings,true,token,measurement:true);
-            return await probe.Measure(plan,progress,token);
+            return await probe.Measure(plan,progress,token,proofs);
         }
         finally {await Task.Run(()=>Bootstrap.CleanupTemp(dir));}
     }

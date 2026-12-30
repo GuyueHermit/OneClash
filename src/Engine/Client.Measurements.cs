@@ -1,6 +1,12 @@
 namespace OneClash.Engine;
 
-internal sealed record LastMeasurement(BenchmarkPlan Plan,BenchmarkReport Report,bool Cancelled);
+internal sealed record LastMeasurement(BenchmarkPlan Plan,BenchmarkReport Report,bool Cancelled,
+    DateTimeOffset Started,string Path,string Reason,long Unsettled,bool Historical=false)
+{
+    internal IEnumerable<string> RetryNames()=>Plan.Names.Except(Report.Rows
+        .Where(r=>r.Status is "ok" or "short").Select(r=>r.Name),StringComparer.Ordinal);
+    internal string Kind=>Plan.DownloadOnly?"下载测速":Plan.CompareDownload?"下载测速 · 响应对比":"综合测速";
+}
 
 // A batch owns an immutable directory reference and a client-local revision.
 // The legacy service protocol carries no provider revisions, so on those
@@ -14,11 +20,29 @@ internal readonly record struct SampleScope(string? Owner,long Revision,Catalog 
         {
             if(!a.Nodes.TryGetValue(name,out var x)||!b.Nodes.TryGetValue(name,out var y)||
                 x.Provider!=y.Provider||!Equivalent(x.Type,y.Type)||x.Group!=y.Group)return false;
-            if(x.Provider is {} source&&(!a.ProviderRevisions.TryGetValue(source,out var version)||
-                !b.ProviderRevisions.TryGetValue(source,out var next)||next!=version))return false;
+            if(x.Provider is {} source)
+            {
+                if(a.Proof(name)!=null||b.Proof(name)!=null)
+                {
+                    if(a.Proof(name)==null||a.Proof(name)!=b.Proof(name))return false;
+                }
+                else if(!a.ProviderRevisions.TryGetValue(source,out var version)||
+                    !b.ProviderRevisions.TryGetValue(source,out var next)||next!=version)return false;
+            }
             if(!x.Group)return true;
             if(x.Now!=y.Now||!x.Members.SequenceEqual(y.Members)||x.Now.Length==0)return false;
             name=x.Now;
+        }
+        return false;
+    }
+    internal static bool SameGeneration(Catalog a,Catalog b,string name)
+    {
+        for(int i=0;i<16;i++)
+        {
+            if(!a.Nodes.TryGetValue(name,out var n))return false;
+            if(n.Provider is {} p&&(!a.ProviderRevisions.TryGetValue(p,out var rev)||b.ProviderRevisions.GetValueOrDefault(p)!=rev))return false;
+            if(!n.Group)return true;
+            name=n.Now;
         }
         return false;
     }
@@ -41,9 +65,15 @@ internal sealed partial class Client
     internal long MeasurementRevision {get; private set;}
     internal SampleScope Samples=>new(Active?.Id,MeasurementRevision,Catalog);
     internal LastMeasurement? LastMeasurement {get;private set;}
+    internal LastMeasurement? LastAttempt {get;private set;}
+    void MarkReportsHistorical()
+    {
+        if(LastMeasurement is {} report)LastMeasurement=report with{Historical=true};
+        if(LastAttempt is {} attempt)LastAttempt=attempt with{Historical=true};
+    }
     readonly Dictionary<string,Transfer> _rates=new(StringComparer.Ordinal);
     internal Transfer? Rate(string name){lock(_samples)return _rates.GetValueOrDefault(name);}
-    (string Address,string Target,int Timeout,long Cap,long Budget,bool Single)? _rateContext;
+    (string Address,string Target,int Timeout,long Cap,long Budget,bool Single,string Path)? _rateContext;
     Catalog _catalog=Catalog.Empty;
     public Catalog Catalog
     {
@@ -55,29 +85,31 @@ internal sealed partial class Client
                 var prior=_catalog;
                 if(ReferenceEquals(prior,value))return;
                 bool Invalid(string name)=>!SampleScope.SameMember(prior,value,name);
-                foreach(string name in Latencies.Keys.Where(Invalid).ToArray())Latencies.Remove(name);
+                foreach(string name in Latencies.Keys.Where(Invalid).ToArray()){Latencies.Remove(name);_delayTimes.Remove(name);}
                 foreach(string name in _rates.Keys.Where(Invalid).ToArray())_rates.Remove(name);
-                if(LastMeasurement?.Plan.Names.Any(Invalid)==true)LastMeasurement=null;
+                if(LastMeasurement?.Plan.Names.Any(Invalid)==true)MarkReportsHistorical();
                 _catalog=value;
             }
         }
     }
-    void ResetMeasurements()
+    void ResetMeasurements(bool keepReport=false)
     {
         CancelTests();
         lock(_samples)
         {
             MeasurementRevision++;
-            Latencies.Clear();_rates.Clear();_rateContext=null;LastMeasurement=null;
+            Latencies.Clear();_delayTimes.Clear();_rates.Clear();_rateContext=null;LastLatency=null;
+            if(keepReport)MarkReportsHistorical();
+            else LastMeasurement=LastAttempt=null;
         }
     }
     void BeginDownload(BenchmarkPlan plan)
     {
         lock(_samples)
         {
-            var context=(plan.Address,plan.Target,plan.Timeout,plan.Cap,plan.Budget,plan.DownloadOnly);
+            var context=(plan.Address,plan.Target,plan.Timeout,plan.Cap,plan.Budget,plan.DownloadOnly,SamplePath);
             if(_rateContext!=context)_rates.Clear();
-            _rateContext=context;LastMeasurement=null;
+            _rateContext=context;
         }
     }
     internal bool RecordDownload(SampleScope scope,BenchmarkRow row)
@@ -90,13 +122,16 @@ internal sealed partial class Client
             return true;
         }
     }
-    bool CompleteDownload(SampleScope scope,BenchmarkPlan plan,BenchmarkReport report,bool cancelled)
+    void CompleteDownload(SampleScope scope,LastMeasurement run)
     {
         lock(_samples)
         {
-            if(!scope.Matches(this)||plan.Names.Any(name=>!scope.Matches(this,name)))return false;
-            LastMeasurement=new(plan,report,cancelled);
-            return true;
+            if(scope.Owner!=Active?.Id)return;
+            bool changed=!scope.Matches(this)||run.Plan.Names.Any(name=>!scope.Matches(this,name)||
+                scope.Directory.Nodes.GetValueOrDefault(name)?.Provider!=null&&scope.Directory.Proof(name)==null);
+            if(changed||run.Report.Rows.Any(row=>row.Status=="missing"))run=run with{Historical=true};
+            LastAttempt=run;
+            if(run.Report.Rows.Any(r=>r.Status is "ok" or "short"||r.Valid>0))LastMeasurement=run;
         }
     }
 }

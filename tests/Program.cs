@@ -62,6 +62,11 @@ internal static partial class Program
                 CheckUsage(vault).GetAwaiter().GetResult();
                 return 0;
             }
+            if(args is ["--audit"])
+            {
+                CheckAudit(vault).GetAwaiter().GetResult();
+                Console.WriteLine($"PASS {passed} audit checks");return 0;
+            }
             if(args is ["--benchmark"])
             {
                 CheckBenchmarks(vault).GetAwaiter().GetResult();
@@ -178,6 +183,7 @@ internal static partial class Program
             CheckTunnel(vault).GetAwaiter().GetResult();
             CheckMeasurements(vault).GetAwaiter().GetResult();
             CheckBenchmarks(vault).GetAwaiter().GetResult();
+            CheckAudit(vault).GetAwaiter().GetResult();
             CheckUsage(vault).GetAwaiter().GetResult();
             CheckRecovery(vault).GetAwaiter().GetResult();
             CheckUpdates(vault).GetAwaiter().GetResult();

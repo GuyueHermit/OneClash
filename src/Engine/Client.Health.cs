@@ -63,17 +63,25 @@ internal sealed partial class Client
     readonly LinkChanges _links=new();
     internal int LinkReloads {get;private set;}
     internal bool SkippedLinkReload {get;private set;}
+    bool _recheckLink;
 
     async Task CheckLinks(IEngineSession session,int revision,Func<bool> stale)
     {
-        if(Testing||!_links.Due(Environment.TickCount64))return;
+        if(!_links.Due(Environment.TickCount64))return;
         var observed=await Task.Run(AddressPolicy.Inspect,_close.Token);
-        if(stale()||Testing||!_links.Observe(Environment.TickCount64,session.Catalog.Addresses,observed))return;
+        if(stale()||!_links.Observe(Environment.TickCount64,session.Catalog.Addresses,observed))return;
         if(Active is not {} active)return;
         var current=session.Catalog.Addresses;
         bool tun=Prefs.Transport==Transport.Tun;
         bool reload=await Task.Run(()=>_links.NeedsReload(active.Body,tun,current,observed),_close.Token);
-        if(stale()||Testing)return;
+        if(stale())return;
+        if(Testing&&reload)
+        {
+            _recheckLink=true;
+            Log.Add("网络已变化，将在本次测速结束后重新检查地址策略。","warning");
+            CancelTests(TestHandle,"网络路径已变化");
+            return;
+        }
         if(!reload){SkippedLinkReload=true;return;}
         int stop=Volatile.Read(ref _stopIntent);
         await Exclusive(async token=>
@@ -104,6 +112,7 @@ internal sealed partial class Client
     {
         if(_stopping||!Connected)return;
         Interlocked.Increment(ref _resumeGeneration);
+        CancelTests(TestHandle,"系统已唤醒，网络路径需重新确认");
         _links.Reset(Environment.TickCount64);
         _checks.Restart(Environment.TickCount64,true);
         _lastProxyCheck=default;
@@ -114,14 +123,14 @@ internal sealed partial class Client
 
     async Task<bool> CheckSession(IEngineSession session,int revision,Func<bool> stale)
     {
-        if(Testing||!_checks.Due(Environment.TickCount64))return true;
+        if(!_checks.Due(Environment.TickCount64))return true;
         bool healthy=false;
         using var gate=CancellationTokenSource.CreateLinkedTokenSource(_close.Token);
         gate.CancelAfter(TimeSpan.FromSeconds(4));
         try{healthy=await session.Healthy(Prefs.Port,gate.Token);}
         catch(Exception error) when(error is OperationCanceledException or ObjectDisposedException or
             HttpRequestException or UserError or IOException or JsonException or System.ComponentModel.Win32Exception){}
-        if(stale()||Testing)return false;
+        if(stale())return false;
         if(_checks.Observe(Environment.TickCount64,healthy))
         {
             await HandleExit(session,revision);

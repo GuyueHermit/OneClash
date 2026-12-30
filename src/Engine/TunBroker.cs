@@ -38,6 +38,8 @@ internal static class TunBroker
         var ct=lifetime.Token;
         CoreSession? active=null;
         int activePort=0;
+        string? scope=null;
+        Catalog Directory(Catalog c)=>scope==null?c with{MemberProofs=null}:c;
         var log=new Journal();
         Task<TunRequest>? next=null;
         void Lost(IEngineSession _)
@@ -57,12 +59,16 @@ internal static class TunBroker
             var input=command.Input;
             if(command.Action=="start" && input!=null && active==null)
             {
-                var profile=input.AsProfile();
+                // Older clients reject unknown fields. Send proofs only to a client
+                // that opted in with an ephemeral scope for its own isolated probes.
+                if(command.Value is {Length:41} key&&key.StartsWith("scope-v1/",StringComparison.Ordinal)&&
+                    Guid.TryParseExact(key[9..],"N",out _))scope=key[9..];
+                var profile=input.AsProfile() with{MeasurementScope=scope};
                 active=await launch(log,profile,input.Settings,ct);
                 activePort=input.Settings.Port;
                 active.Exited+=Lost;
                 if(!active.Alive)throw new UserError("虚拟网卡内核未能启动。");
-                return new(active.ProcessId,active.Catalog,Answers:["health-v1"]);
+                return new(active.ProcessId,Directory(active.Catalog),Answers:["health-v1"]);
             }
             var engine=active??throw new UserError("请先建立虚拟网卡连接。");
             switch(command.Action)
@@ -71,13 +77,13 @@ internal static class TunBroker
                     var profile=input.AsProfile();
                     await engine.Reload(profile,input.Settings,ct);
                     activePort=input.Settings.Port;
-                    return new(engine.ProcessId,engine.Catalog);
+                    return new(engine.ProcessId,Directory(engine.Catalog));
                 case "nodes":
-                    return new(Nodes:await engine.Nodes(ct));
+                    return new(Nodes:Directory(await engine.Nodes(ct)));
                 case "observe":
                     var prior=engine.Catalog;
                     var current=await engine.Observe(ct);
-                    return new(Nodes:ReferenceEquals(prior,current)?null:current);
+                    return new(Nodes:ReferenceEquals(prior,current)?null:Directory(current));
                 case "health":
                     using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct))
                     {

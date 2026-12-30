@@ -116,7 +116,7 @@ internal sealed class TunSession : IEngineSession
         {
             session._readsAddressPolicy=readsAddressPolicy;
             var input=prepared??TunnelInput.From(p,settings,readsAddressPolicy);
-            var ready=await session.Call(new("start",input),ct);
+            var ready=await session.Call(new("start",input,Value:"scope-v1/"+CoreSession.ProofScope),ct);
             if(ready.Pid<=0||ready.Nodes==null)throw new UserError("虚拟网卡服务没有返回内核状态。");
             session.ProcessId=ready.Pid;
             session._checkHealth=ready.Answers is ["health-v1"];

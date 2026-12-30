@@ -37,7 +37,7 @@ internal sealed partial class Client : IAsyncDisposable
     }
     public Traffic Traffic {get;private set;}=Traffic.Zero;
     public List<Sample> History {get;}=[];
-    public bool Testing=>_test!=null;
+    public bool Testing=>TestHandle!=null;
     public int Tested {get;private set;}
     public int TestCount {get;private set;}
     public event Action? TestProgress;
@@ -207,9 +207,9 @@ internal sealed partial class Client : IAsyncDisposable
     public static string Describe(Transport transport)=>transport switch {
         Transport.SystemProxy=>"系统代理",Transport.Tun=>"虚拟网卡",_=>"仅本地端口"
     };
-    async Task StopInternal()
+    async Task StopInternal(bool cancelMeasurement=true)
     {
-        CancelTests();
+        if(cancelMeasurement)CancelTests(TestHandle,"连接已断开");
         var old=Runtime;
         // Keep a working listener if Windows temporarily refuses to release
         // our endpoint. Closing it first would leave a dead system proxy.
@@ -231,7 +231,12 @@ internal sealed partial class Client : IAsyncDisposable
             old.Exited-=UnexpectedExit;
             await old.DisposeAsync();
             if(!old.Probe) { IdleState="已断开";ResetStats();Log.Add("已断开连接。"); }
-            else Log.Add("测速内核已释放。");
+            else
+            {
+                var folder=_previewRoot;_previewRoot=null;
+                if(folder!=null)await Task.Run(()=>Bootstrap.CleanupTemp(folder));
+                Log.Add("集合预览已释放。");
+            }
         }
     }
     public Task Connect(CancellationToken ct=default)=>ConnectWithPolicy(false,ct);
@@ -248,7 +253,9 @@ internal sealed partial class Client : IAsyncDisposable
             var expected=Prefs.Transport==Transport.SystemProxy?Proxy.Current():null;
             if(silent&&expected!=null&&(expected.Flags&6)!=0)
                 throw new UserError("检测到已有系统代理，已暂缓自动连接。请打开 OneClash 确认后连接。");
-            if(Runtime!=null)await StopInternal();
+            if(ProviderLoading)Interrupt(_previewLoad);
+            if(ChangingTestPath)throw new UserError("开启虚拟网卡将改变测速路径，请先确认停止本轮测速。");
+            if(Runtime!=null)await StopInternal(cancelMeasurement:!Runtime.Probe);
             _failures=0;
             await StartInternal(p,Prefs,false,token,expected);
         },ct);
@@ -259,6 +266,8 @@ internal sealed partial class Client : IAsyncDisposable
         Interlocked.Increment(ref _stopIntent);
         try
         {
+            CancelTests(TestHandle,"已断开连接");
+            Interrupt(_previewLoad);
             Interrupt(_recovery);
             Interrupt(_starting);
             await Exclusive(async _=>{await StopInternal();});
@@ -271,13 +280,13 @@ internal sealed partial class Client : IAsyncDisposable
     }
     // Only the explicit service-update confirmation can request a brief
     // interruption. A stale dialog must never take down a newer connection.
-    internal Task UpdateTunnel(IEngineSession? expected,CancellationToken ct,Func<Task>? simulate=null)
+    internal Task UpdateTunnel(IEngineSession? expected,CancellationToken ct,Func<Task>? simulate=null,AccessIntent? shown=null)
     {
         int intent=Volatile.Read(ref _stopIntent);
         return Exclusive(async token=>
         {
             if(_sandbox!=(simulate!=null))throw new InvalidOperationException();
-            if(Testing||Recovering||Runtime!=expected||intent!=Volatile.Read(ref _stopIntent))
+            if(shown is {} stamp&&!stamp.Current(this)||Testing||Recovering||Runtime!=expected||intent!=Volatile.Read(ref _stopIntent))
                 throw new UserError("连接状态已变化或正在测速，请稍后重试。");
             var resume=Connected&&Prefs.Transport==Transport.Tun?Active:null;
             if(resume!=null)await StopInternal();
@@ -328,7 +337,7 @@ internal sealed partial class Client : IAsyncDisposable
             await Exclusive(async ct=>
             {
                 if(Runtime!=session||_stopping)return;
-                if(stalledRevision is {} saved&&(_revision!=unchecked(saved+1)||Testing))return;
+                if(stalledRevision is {} saved&&_revision!=unchecked(saved+1))return;
                 var reconnect=!session.Probe && Prefs.Reconnect && Active!=null;
                 var expectedProxy=Proxy.Previous;
                 if(Proxy.Active)
@@ -336,7 +345,7 @@ internal sealed partial class Client : IAsyncDisposable
                     try { reconnect&=Proxy.OwnsCurrent(); } catch { reconnect=false; }
                 }
                 if(StartedAt!=null && DateTimeOffset.Now-StartedAt>TimeSpan.FromMinutes(3))_failures=0;
-                await StopInternal();
+                await StopInternal(!session.Probe);
                 if(session.Probe)return;
                 string reason=stalledRevision.HasValue?"本机内核或网络接入连续三次检查异常":"Mihomo 意外退出";
                 LastConnectionIssue=reason;
@@ -505,7 +514,7 @@ internal sealed partial class Client : IAsyncDisposable
         {
             Catalog=parsed!;
             CheckMissingChoice();
-            ResetMeasurements();
+            ResetMeasurements(keepReport:before?.Id==p.Id&&!replaced);
         }
         else if(current&&replaced)ResetMeasurements();
         if(parsed is {Skipped:>0}) Alert?.Invoke($"有 {parsed.Skipped} 个不支持的分享链接已跳过。",true);
@@ -561,7 +570,7 @@ internal sealed partial class Client : IAsyncDisposable
         try
         {
             if(Probing && !Testing && DateTimeOffset.Now-_probeUsed>TimeSpan.FromSeconds(75))
-                await Exclusive(async _=>{ if(Probing&&!Testing)await StopInternal(); });
+                await Exclusive(async _=>{ if(Probing&&!Testing&&!ProviderLoading)await StopInternal(false); });
             var due=State.Profiles.Where(p=>p.NextUpdate<=DateTimeOffset.Now&&RetryAllowed(p.Id)).Select(p=>p.Id).ToArray();
             if(due.Length>0)await RefreshMany(due,false,null,_close.Token);
         }
@@ -575,6 +584,7 @@ internal sealed partial class Client : IAsyncDisposable
         _stopping=true;
         CancelTests();
         _close.Cancel();
+        await Task.WhenAll(PendingTest??Task.CompletedTask,_previewDone?.Task??Task.CompletedTask);
         await _gate.WaitAsync();
         try { await StopInternal(); }
         finally { _gate.Release(); }

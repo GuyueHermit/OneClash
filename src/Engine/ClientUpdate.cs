@@ -139,7 +139,7 @@ internal static partial class ClientUpdate
             throw new UserError("更新包大小或 SHA-256 校验不符，已停止更新。");
     }
     internal const string Prefix=@"Local\OneClash.Update.";
-    internal static async Task Prepare(string file,ClientRelease release,bool resume,CancellationToken ct)
+    internal static async Task Prepare(string file,ClientRelease release,bool resume,CancellationToken ct,Func<bool>? current=null)
     {
         var verified=Parse(release.Envelope);
         if(!verified.Newer||verified.Version!=release.Version||Path.GetFileName(file)!=verified.Asset.Name)
@@ -157,6 +157,7 @@ internal static partial class ClientUpdate
         var start=new ProcessStartInfo(file){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(file)!,
             ArgumentList={"--apply-update",Environment.ProcessId.ToString(),nonce,resume?"resume":"show"}};
         ct.ThrowIfCancellationRequested();
+        if(current?.Invoke()==false)throw new OperationCanceledException();
         using var process=Process.Start(start)??throw new UserError("无法启动更新程序。");
         var watch=Stopwatch.StartNew();
         while(!ready.WaitOne(0))
@@ -166,6 +167,7 @@ internal static partial class ClientUpdate
             await Task.Delay(120,ct).ConfigureAwait(false);
         }
         ct.ThrowIfCancellationRequested();
+        if(current?.Invoke()==false)throw new OperationCanceledException();
         approval.Set();
     }
 }

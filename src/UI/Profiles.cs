@@ -13,7 +13,7 @@ internal sealed partial class MainShell
     {
         int count=C.State.Profiles.Count;
         var title=T($"共 {count} 份配置",14,"Sub",true);
-        var actions=HStack(C.State.Profiles.Any(p=>p.Remote)?Btn(BatchAction,RefreshAll,_batchRefresh==null?"refresh":"close").M(right:10):null,
+        var actions=HStack(C.State.Profiles.Any(p=>p.Remote)?Btn(BatchAction,BindRefreshAll(),_batchRefresh==null?"refresh":"close").M(right:10):null,
             Btn("导入文件",PickLocal,"folder").M(right:10),Btn("添加订阅",()=>ProfileDialog(),"add","primary"));
         var top=Columns("* auto",title,actions).M(bottom:17);
         if(count==0)
@@ -449,9 +449,20 @@ internal sealed partial class MainShell
         }
         catch(Exception e){if(!_exiting)Notify(Journal.Friendly(e),true);}
     }
+    internal Action BindRefreshAll()
+    {
+        var batch=_batchRefresh;
+        return ()=>
+        {
+            if(batch==null){RefreshAll();return;}
+            if(batch!=_batchRefresh){Notify("本轮已完成");return;}
+            if(!batch.IsCancellationRequested)batch.Cancel();
+            RequestRedraw();
+        };
+    }
     async void RefreshAll()
     {
-        if(_batchRefresh!=null){_batchRefresh.Cancel();RequestRedraw();return;}
+        if(_batchRefresh!=null){Notify("正在更新订阅");return;}
         var ids=C.State.Profiles.Where(p=>p.Remote).Select(p=>p.Id).ToArray();
         if(ids.Length==0){ Notify("还没有远程订阅");return; }
         using var cancel=new CancellationTokenSource();

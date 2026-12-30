@@ -197,11 +197,33 @@ internal sealed partial class MainShell
         var owner=C.Active.Id;
         var transport=C.Prefs.Transport;
         var version=C.StopVersion;
-        Task Start(CancellationToken token)
+        var source=C.Samples;
+        var conflict=C.ChangingTestPath?C.TestHandle:null;
+        void Check()
         {
-            if(C.StopVersion!=version||C.Active?.Id!=owner||transport!=C.Prefs.Transport||C.CanStop)
+            if(C.StopVersion!=version||C.Active?.Id!=owner||transport!=C.Prefs.Transport||C.CanStop||!source.Matches(C))
                 throw new UserError("连接状态已变化，请重新确认。");
-            return interactive?C.Connect(token):C.ConnectAutomatically(token);
+        }
+        async Task Start(CancellationToken token)
+        {
+            Check();
+            if(conflict!=null)await C.StopForConnection(conflict,token);
+            Check();
+            if(interactive)await C.Connect(token);else await C.ConnectAutomatically(token);
+        }
+        if(conflict!=null)
+        {
+            if(!interactive){Notify("测速进行中，已暂缓开启虚拟网卡。");return;}
+            BringBack();
+            var amount=C.TestBytes>0||C.TestAllowance>0?$" 已结算 {BinaryBytes(C.TestBytes)}，在途上限 {BinaryBytes(C.TestAllowance)}。":"";
+            Modal("虚拟网卡会改变测速路径",P($"已完成 {C.Tested+C.Unavailable}/{C.TestCount} 项，结果将保留。"+amount,14,"Sub"),()=>
+            {
+                Dismiss();
+                if(C.Testing&&C.TestHandle!=conflict){Notify("测速批次已变化，请重新确认。");return;}
+                if(C.NeedsTunnelSetup)ServiceDialog(false,Start);
+                else Run(Start,"正在准备连接");
+            },"停止测速并连接",446,leftFooter:Btn("继续测速",Dismiss,style:"ghost"));
+            return;
         }
         if(C.Prefs.Transport==Transport.Tun&&C.NeedsTunnelSetup)
         {
@@ -286,11 +308,12 @@ internal sealed partial class MainShell
             {Notify("会话已变更，请重新打开快捷操作。",true);return;}
             apply();
         }
+        bool allowTest=!C.Testing;
         var commands=new List<(string Name,string Icon,string Hint,Action Action)>{
             (AccessView.Read(C).Action,"power",Hint(ShortcutAction.Toggle),BindPower(AccessView.Read(C))),
             ("添加订阅","add",Hint(ShortcutAction.Add),()=>ProfileDialog()),("导入文件","folder",Hint(ShortcutAction.Import),PickLocal),
-            (_batchRefresh==null?"更新全部订阅":BatchAction,"refresh",PageHint(ShortcutAction.Refresh),RefreshAll),
-            ("测试当前组延迟","speed",PageHint(ShortcutAction.Test),()=>{Go(Section.Nodes);TestGroup();}),
+            (_batchRefresh==null?"更新全部订阅":BatchAction,"refresh",PageHint(ShortcutAction.Refresh),BindRefreshAll()),
+            ("测试当前组延迟","speed",allowTest?PageHint(ShortcutAction.Test):"测速进行中",()=>{if(!allowTest||C.Testing)return;Go(Section.Nodes);TestGroup();}),
             ("复制 HTTP 代理地址","copy",Hint(ShortcutAction.CopyAddress),()=>Copy("http://127.0.0.1:"+C.Prefs.Port)),
             ("复制终端代理命令","terminal","",CopyTerminal),
             ("切换明暗主题",Dark?"sun":"moon",Hint(ShortcutAction.Theme),()=>ChangeTheme(Dark?Appearance.Light:Appearance.Dark)),
@@ -328,7 +351,8 @@ internal sealed partial class MainShell
             }
             foreach(var option in options)
             {
-                var active=first==null;
+                bool enabled=allowTest||option.Name!="测试当前组延迟";
+                var active=enabled&&first==null;
                 var btn=Click(Columns("auto * auto",Icon(option.Icon,17,active?"Accent":"Muted").M(right:10),
                     T(option.Name,13.5,active?"Accent":"Ink"),T(option.Hint,12,"Muted")),
                     ()=>{Dismiss();option.Action();},active?"Selected":"Clear",height:38,padding:Pad(10));
@@ -339,9 +363,10 @@ internal sealed partial class MainShell
                     if(args.Key is Key.Up or Key.Down)
                         args.Handled=btn.MoveFocus(new TraversalRequest(args.Key==Key.Up?FocusNavigationDirection.Previous:FocusNavigationDirection.Next));
                 };
-                results.Children.Add(btn);first??=btn;
+                if(!enabled)Available(btn,false,"已有测速任务正在进行");
+                results.Children.Add(btn);if(enabled)first??=btn;
             }
-            if(first==null)results.Children.Add(T("没有匹配的操作或节点",13,"Muted").M(10,14,0,14));
+            if(options.Count==0)results.Children.Add(T("没有匹配的操作或节点",13,"Muted").M(10,14,0,14));
         }
         filter.TextChanged+=(_,_)=>Draw();
         filter.PreviewKeyDown+=(_,e)=>

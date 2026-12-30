@@ -10,7 +10,15 @@ import (
 	"github.com/metacubex/mihomo/tunnel"
 )
 
+func ocProof(p C.Proxy, scope string) string {
+	if m, ok := p.(interface{ OCProof(string) string }); ok {
+		return m.OCProof(scope)
+	}
+	return ""
+}
+
 type ocNode struct {
+	Proof  string   `json:"proof,omitempty"`
 	Type   string   `json:"type,omitempty"`
 	Source string   `json:"source,omitempty"`
 	Now    string   `json:"now,omitempty"`
@@ -73,6 +81,9 @@ func ocController(w http.ResponseWriter, r *http.Request) {
 		if full {
 			node.Type = p.Type().String()
 			node.Source = p.ProxyInfo().ProviderName
+			if node.Source != "" {
+				node.Proof = ocProof(p, r.Header.Get("X-OneClash-Scope"))
+			}
 			if history := p.DelayHistory(); len(history) != 0 {
 				node.Delay = history[len(history)-1].Delay
 			}
@@ -97,7 +108,7 @@ func ocController(w http.ResponseWriter, r *http.Request) {
 		} else if !full {
 			return true
 		}
-		weight += len(key) + len(node.Source) + len(node.Now) + len(node.Fixed) + 80
+		weight += len(key) + len(node.Proof) + len(node.Source) + len(node.Now) + len(node.Fixed) + 80
 		if weight > 16<<20 || len(nodes) >= 50000 {
 			return false
 		}

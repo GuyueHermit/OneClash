@@ -8,14 +8,14 @@ internal static class ProductInfo
     public const string CoreVersion = "v1.19.36";
     // The packaged build and an official upstream binary may have the
     // same base version. Never overwrite one with the other during updates.
-    public const string CoreFolder = CoreVersion+"-oneclash-route3";
-    public const string CoreBuild = CoreVersion+" · OneClash Route3";
+    public const string CoreFolder = CoreVersion+"-oneclash-route4";
+    public const string CoreBuild = CoreVersion+" · OneClash Route4";
 #if ONECLASH_ARM64
     public const string Platform="ARM64", Rid="win-arm64", CoreArch="arm64", CoreAsset="arm64";
-    public const string CoreSha256="3893A11434ABA17E41483164CC34345C1B3EFBB27AD74E116A2F439E05FCB41A";
+    public const string CoreSha256="94BC6F24101D15F4FB94BC56A2185C2756A0F5D64E0D2FA2B761F021EEDF4AC7";
 #else
     public const string Platform="x64", Rid="win-x64", CoreArch="amd64", CoreAsset="amd64-v1";
-    public const string CoreSha256 = "34C0F94D17E4FD54A030BC0EC8396E1612B6D2C77BE9D42F9AF708D6351685BD";
+    public const string CoreSha256 = "D57F3DB13D685E5998C75D48AB2EB9A0CEE66247610E2A759D46C5B0DCAEEC50";
 #endif
     public const string ReleaseApi = "https://api.github.com/repos/MetaCubeX/mihomo/releases/latest";
     public const string DefaultTestUrl = "https://www.gstatic.com/generate_204";
@@ -60,6 +60,58 @@ internal sealed record Preferences
     public string Level { get; init; } = "info";
     public bool AutoGeo { get; init; }
 
+    // Three-way merge at commit, never overwrite a newer tray/hotkey change
+    // just because a settings panel was open. A conflict leaves the draft open.
+    internal Preferences Merge(Preferences original,Preferences draft)
+    {
+        T Pick<T>(T before,T edit,T now)
+        {
+            var same=EqualityComparer<T>.Default;
+            if(same.Equals(edit,before))return now;
+            if(same.Equals(now,before)||same.Equals(now,edit))return edit;
+            throw new UserError("此项已在其他位置修改。已保留当前值，请重新打开后选择。");
+        }
+        return this with
+        {
+            Transport=Pick(original.Transport,draft.Transport,Transport),
+            Mode=Pick(original.Mode,draft.Mode,Mode),
+            Theme=Pick(original.Theme,draft.Theme,Theme),
+            Port=Pick(original.Port,draft.Port,Port),
+            Autostart=Pick(original.Autostart,draft.Autostart,Autostart),
+            Silent=Pick(original.Silent,draft.Silent,Silent),
+            AutoConnect=Pick(original.AutoConnect,draft.AutoConnect,AutoConnect),
+            KeepInTray=Pick(original.KeepInTray,draft.KeepInTray,KeepInTray),
+            ShowNotifications=Pick(original.ShowNotifications,draft.ShowNotifications,ShowNotifications),
+            Reconnect=Pick(original.Reconnect,draft.Reconnect,Reconnect),
+            DisconnectOnSwitch=Pick(original.DisconnectOnSwitch,draft.DisconnectOnSwitch,DisconnectOnSwitch),
+            UpdateViaProxy=Pick(original.UpdateViaProxy,draft.UpdateViaProxy,UpdateViaProxy),
+            Bypass=Pick(original.Bypass,draft.Bypass,Bypass),
+            AllowLan=Pick(original.AllowLan,draft.AllowLan,AllowLan),
+            LanUser=Pick(original.LanUser,draft.LanUser,LanUser),
+            LanPassword=Pick(original.LanPassword,draft.LanPassword,LanPassword),
+            Ipv6=Pick(original.Ipv6,draft.Ipv6,Ipv6),
+            TcpConcurrent=Pick(original.TcpConcurrent,draft.TcpConcurrent,TcpConcurrent),
+            IdentifyProcesses=Pick(original.IdentifyProcesses,draft.IdentifyProcesses,IdentifyProcesses),
+            UnifiedDelay=Pick(original.UnifiedDelay,draft.UnifiedDelay,UnifiedDelay),
+            Sniff=Pick(original.Sniff,draft.Sniff,Sniff),
+            DnsServers=Pick(original.DnsServers,draft.DnsServers,DnsServers),
+            TunStack=Pick(original.TunStack,draft.TunStack,TunStack),
+            StrictRoute=Pick(original.StrictRoute,draft.StrictRoute,StrictRoute),
+            Mtu=Pick(original.Mtu,draft.Mtu,Mtu),
+            TestUrl=Pick(original.TestUrl,draft.TestUrl,TestUrl),
+            Timeout=Pick(original.Timeout,draft.Timeout,Timeout),
+            Parallelism=Pick(original.Parallelism,draft.Parallelism,Parallelism),
+            Level=Pick(original.Level,draft.Level,Level),
+            AutoGeo=Pick(original.AutoGeo,draft.AutoGeo,AutoGeo)
+        };
+    }
+
+    internal static void ValidateTarget(string value,string label)
+    {
+        var url=SubscriptionSource.CheckUrl(value,label);
+        if(Encoding.UTF8.GetByteCount(value)>4096||value.Contains('#')||url.Fragment.Length!=0)
+            throw new UserError(label+"最长 4096 字节，不能包含 # 片段。");
+    }
     public void Validate()
     {
         if (Port is < 1024 or > 65535) throw new UserError("混合端口应在 1024 到 65535 之间。");
@@ -72,7 +124,7 @@ internal sealed record Preferences
             LanPassword.Length is < 12 or > 128 || LanPassword.Any(c => c is < '!' or > '~' or ':')))
             throw new UserError("局域网账号只能使用字母、数字、点、横杠或下划线。密码需为 12–128 位可见英文字符，不能含冒号或空格。");
         if (Bypass.Length>4096 || Bypass.Any(char.IsControl)) throw new UserError("绕过列表过长或含有无效字符。");
-        SubscriptionSource.CheckUrl(TestUrl, "测速地址");
+        ValidateTarget(TestUrl,"测速地址");
         if (DnsServers.Length>2048 || DnsServers.Split(['\r','\n'],StringSplitOptions.RemoveEmptyEntries).Length>12)
             throw new UserError("DNS 服务器列表过长。");
     }
@@ -98,6 +150,8 @@ internal sealed record OverrideRule(string Type, string Match, string Target, bo
 }
 internal sealed record Profile
 {
+    // In-memory only, set by a client that negotiated provider proofs on the service pipe.
+    [JsonIgnore] internal string? MeasurementScope {get;init;}
     public string Id { get; init; } = Guid.NewGuid().ToString("N");
     public string Title { get; init; } = "";
     public string Url { get; init; } = "";

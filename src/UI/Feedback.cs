@@ -88,7 +88,7 @@ internal sealed partial class MainShell
         var panel=Rows("64 *",bar,Scroll(content)).M(24,0,24,20);
         Root.Children.Add(panel);
         AccessView? previous=null;IEngineSession? priorSession=null;string? owner=null;
-        var stopVersion=-1;bool wasTesting=false;
+        var stopVersion=-1;CancellationTokenSource? shownTest=null;
         CancellationTokenSource? transfer=null;
         var lastLog=-1;
         string log="";
@@ -99,14 +99,14 @@ internal sealed partial class MainShell
             AutomationProperties.SetHelpText(status,view.Scope);
             scope.Text=view.Mark==LinkState.Linking?view.Scope:"";
             scope.Visibility=scope.Text.Length>0?Visibility.Visible:Visibility.Collapsed;
-            if(transfer!=_download||previous!=view||priorSession!=C.Runtime||owner!=C.Active?.Id||stopVersion!=C.StopVersion||wasTesting!=C.Testing)
+            if(transfer!=_download||previous!=view||priorSession!=C.Runtime||owner!=C.Active?.Id||stopVersion!=C.StopVersion||shownTest!=C.TestHandle)
             {
-                previous=view;priorSession=C.Runtime;owner=C.Active?.Id;stopVersion=C.StopVersion;wasTesting=C.Testing;
+                previous=view;priorSession=C.Runtime;owner=C.Active?.Id;stopVersion=C.StopVersion;shownTest=C.TestHandle;
                 var download=transfer=_download;
                 controls.Child=HStack(download==null?null:Btn(_downloadPercent<0?"取消检查更新":"取消下载更新",()=>
                 {
                     if(download==_download&&!download.IsCancellationRequested)download.Cancel();
-                },"download").M(right:10),C.Testing?Btn("停止测速",C.CancelTests,"stop","outline").M(right:10):null,
+                },"download").M(right:10),C.Testing?Btn("停止测速",C.BindStopTest(),"stop","outline").M(right:10):null,
                     view.Power is PowerAction.Stop or PowerAction.Cancel?Btn(view.Action,BindPower(view),"power","outline"):null);
             }
             bool sampled=C.Connected&&C.History.Count>0;

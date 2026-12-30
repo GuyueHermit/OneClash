@@ -48,7 +48,7 @@ final class DirectorySnapshot {
     }
     private void node(String name,JsonReader in)throws IOException{
         if(current.size()>=50000||name.length()>4096)throw new Problem("内核节点目录过大，请精简集合");
-        String type="",now="",source=null;
+        String type="",now="",source=null,proof=null;
         boolean hidden=false;
         JSONArray members=null;
         in.beginObject();
@@ -56,6 +56,7 @@ final class DirectorySnapshot {
             switch(in.nextName()){
                 case "type": type=in.nextString();break;
                 case "source": source=in.nextString();break;
+                case "proof": proof=in.nextString();break;
                 case "now": now=in.nextString();break;
                 case "hidden": hidden=in.nextBoolean();break;
                 case "all":
@@ -74,6 +75,7 @@ final class DirectorySnapshot {
             Config.Node n=new Config.Node(name,type,members,now,hidden,source);
             // A missing member may be held on REJECT even when REJECT is
             // not a choice offered by the subscription.
+            if(source!=null&&proof!=null&&proof.length()==43)n.proof=proof;
             n.now=now;items.put(name,n);
         }
     }

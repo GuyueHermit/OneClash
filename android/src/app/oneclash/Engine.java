@@ -127,6 +127,7 @@ final class Engine implements AutoCloseable {
         void stop(){stopped=true;Engine e=child;if(e!=null)e.reap(9);}
         boolean stopped(){return stopped;}
     }
+    private static final String PROOF_SCOPE=java.util.UUID.randomUUID().toString().replace("-","");
     private volatile long epoch;
     private volatile Map<String,Long> versions=Collections.emptyMap();
     private long revision;
@@ -205,6 +206,7 @@ final class Engine implements AutoCloseable {
         try{
             c.setConnectTimeout(900);c.setReadTimeout(full?10000:2500);c.setUseCaches(false);c.setInstanceFollowRedirects(false);
             c.setRequestProperty("Authorization","Bearer "+secret);
+            c.setRequestProperty("X-OneClash-Scope",PROOF_SCOPE);
             int status=c.getResponseCode();
             if(status==409)throw new IOException("provider changed");
             if(status==422)throw new Problem("节点目录过大或同一集合存在重名，请精简订阅或调整名称");
@@ -242,6 +244,7 @@ final class Engine implements AutoCloseable {
         try{
             c.setConnectTimeout(1400);c.setReadTimeout(timeout);c.setUseCaches(false);c.setInstanceFollowRedirects(false);
             c.setRequestMethod(method);c.setRequestProperty("Authorization","Bearer "+secret);
+            c.setRequestProperty("X-OneClash-Scope",PROOF_SCOPE);
             if(body!=null){
                 byte[] payload=bytes(body.toString());c.setRequestProperty("Content-Type","application/json");
                 c.setDoOutput(true);c.setFixedLengthStreamingMode(payload.length);
@@ -308,6 +311,7 @@ final class Engine implements AutoCloseable {
             c.setConnectTimeout(1500);c.setReadTimeout(plan.timeout*3+32000);
             c.setUseCaches(false);c.setInstanceFollowRedirects(false);
             c.setRequestMethod("POST");c.setRequestProperty("Authorization","Bearer "+secret);
+            c.setRequestProperty("X-OneClash-Scope",PROOF_SCOPE);
             byte[] body=bytes(plan.request(epoch).toString());
             c.setRequestProperty("Content-Type","application/json");c.setDoOutput(true);c.setFixedLengthStreamingMode(body.length);
             try(OutputStream stream=c.getOutputStream()){stream.write(body);}

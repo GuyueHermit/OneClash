@@ -83,14 +83,27 @@ internal sealed partial class Client
         try
         {
             var latest=await SubscriptionSource.Download(initial,Prefs.UpdateViaProxy,manual,ct);
-            await Exclusive(async token=>
+            // Keep one downloaded candidate in this flight. Never hold the
+            // client gate waiting for a test, and revalidate on each wakeup.
+            while(true)
             {
-                if(Current() is not { } current)return;
-                latest=latest with {Overrides=current.Overrides,Selection=current.Selection,Stars=current.Stars,Title=current.Title,UpdateMinutes=current.UpdateMinutes};
-                await CommitProfile(latest,false,token);
-                result=new(latest.Body==current.Body?RefreshOutcome.Unchanged:RefreshOutcome.Updated);
-                Log.Add(result.Outcome==RefreshOutcome.Unchanged?"已检查订阅，内容无变化。":manual?"订阅更新完成。":"订阅已自动更新。");
-            },ct);
+                Task? wait=null;
+                await Exclusive(async token=>
+                {
+                    if(Current() is not { } current)return;
+                    if(!manual&&Active?.Id==id&&latest.Body!=current.Body&&PendingTest is {} pending)
+                    {
+                        wait=pending;
+                        return;
+                    }
+                    var merged=latest with {Overrides=current.Overrides,Selection=current.Selection,Stars=current.Stars,Title=current.Title,UpdateMinutes=current.UpdateMinutes};
+                    await CommitProfile(merged,false,token);
+                    result=new(latest.Body==current.Body?RefreshOutcome.Unchanged:RefreshOutcome.Updated);
+                    Log.Add(result.Outcome==RefreshOutcome.Unchanged?"已检查订阅，内容无变化。":manual?"订阅更新完成。":"订阅已自动更新。");
+                },ct);
+                if(wait==null)break;
+                await wait.WaitAsync(ct);
+            }
         }
         catch(Exception e) when(!ct.IsCancellationRequested)
         {

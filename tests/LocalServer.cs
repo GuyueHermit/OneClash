@@ -12,7 +12,7 @@ internal sealed class LocalServer : IDisposable
     public string Url=>$"http://127.0.0.1:{Port}";
     public volatile string Body="";
     public readonly System.Collections.Concurrent.ConcurrentQueue<string> Seen=new();
-    public int ProxyRequests,SubscriptionRequests,HeadRequests;
+    public int ProxyRequests,SubscriptionRequests,HeadRequests,PayloadRequests;
     public string? LastRange;
     public long RoutedWireBytes;
     public volatile int FeedPause;
@@ -64,6 +64,7 @@ internal sealed class LocalServer : IDisposable
             if(line.StartsWith("HEAD "))Interlocked.Increment(ref HeadRequests);
             if(line.Contains("/route/")) Seen.Enqueue(line.Split("/route/")[1].Split(' ')[0]);
             if(line.Contains(" http://")) Interlocked.Increment(ref ProxyRequests);
+            if(line.Contains("/paced-payload"))Interlocked.Increment(ref PayloadRequests);
             string status = "200 OK";
             string content="verified via OneClash";
             string extra="";

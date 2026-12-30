@@ -7,7 +7,10 @@ namespace OneClash.Engine;
 
 internal sealed partial record Catalog(Dictionary<string,Node> Nodes, List<Policy> Rules, List<string> Providers, List<string> RuleSets, int Skipped)
 {
-    // Runtime metadata only. Do not change the on-wire service catalog.
+    // Null on the legacy service wire. New services opt in per connection.
+    public Dictionary<string,string>? MemberProofs {get;init;}
+    internal string? Proof(string name)=>MemberProofs?.GetValueOrDefault(name);
+    // Per-process counters must never be compared between cores.
     internal IReadOnlyDictionary<string,string> ProviderRevisions { get; init; }=new Dictionary<string,string>();
     internal AddressPolicy Addresses { get; init; }
     internal string AddressSummary { get; init; }="";

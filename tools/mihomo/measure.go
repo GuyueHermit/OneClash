@@ -28,6 +28,7 @@ import (
 type ocPlan struct {
 	Epoch        uint64
 	Names        []string
+	Proofs       map[string]string
 	Address      string
 	Target       string
 	Cap, Budget  int64
@@ -310,6 +311,9 @@ func ocMeasure(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		seen[key] = true
+		if expected, ok := plan.Proofs[key]; ok && (expected == "" || expected != ocProof(p, r.Header.Get("X-OneClash-Scope"))) {
+			return
+		}
 		if _, group := p.Adapter().(G.ProxyGroup); group {
 			return
 		}

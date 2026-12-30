@@ -185,7 +185,10 @@ internal sealed partial class MainShell
                 else rows.Children.Add(Entry("添加订阅","add",()=>Finish(()=>{BringBack();ProfileDialog();}),next:true));
                 rows.Children.Add(Line().M(10,6,10,6));
                 if(C.State.Profiles.Any(x=>x.Remote))
-                    rows.Children.Add(Entry(_batchRefresh==null?"更新全部订阅":BatchAction,"refresh",()=>Finish(RefreshAll)));
+                {
+                    var refreshAction=BindRefreshAll();
+                    rows.Children.Add(Entry(_batchRefresh==null?"更新全部订阅":BatchAction,"refresh",()=>Finish(refreshAction)));
+                }
                 rows.Children.Add(Entry("复制代理地址","copy",()=>Apply(()=>Copy("http://127.0.0.1:"+owner.Settings.Port)),"127.0.0.1:"+owner.Settings.Port));
                 rows.Children.Add(Entry("运行诊断","diagnostics",()=>Finish(()=>{BringBack();Diagnostics();})));
             }
@@ -212,6 +215,8 @@ internal sealed partial class MainShell
                         bool held=C.Catalog.IsHeld(g,prof);
                         bool Star(string name)=>prof.Stars.Contains(C.Catalog.StoreKey(name));
                         int i=0;
+                        int total=g.Members.Distinct().Count();
+                        if(total>24)rows.Children.Add(T($"显示 24 / {total} · 当前与收藏优先",12,"Muted").M(10,2,10,6));
                         foreach(var n in g.Members.Distinct().OrderByDescending(name=>!held&&name==g.Now).ThenByDescending(Star).Take(24))
                             rows.Children.Add(Entry(n,Star(n)?"star":"nodes",()=>Apply(()=>SelectNode(group,n),n),
                                 C.Delay(n) is {} latency?Ping(latency):null,selected:!held&&g.Now==n,hint:n,id:"member."+i++));
@@ -222,6 +227,7 @@ internal sealed partial class MainShell
                 if(page==3)
                 {
                     int i=0;
+                    if(C.State.Profiles.Count>30)rows.Children.Add(T($"显示 30 / {C.State.Profiles.Count} 份配置",12,"Muted").M(10,2,10,6));
                     foreach(var p in C.State.Profiles.OrderByDescending(x=>x.Id==C.Active?.Id).Take(30))
                         rows.Children.Add(Entry(p.Title,p.Remote?"link":"folder",()=>Apply(()=>
                         {

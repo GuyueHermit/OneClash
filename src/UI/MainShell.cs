@@ -201,7 +201,7 @@ internal sealed partial class MainShell : Window
             if(!C.Testing)_delayOrder=null;
             foreach(var id in _visits.Keys.Where(id=>!C.State.Profiles.Any(p=>p.Id==id)).ToList())_visits.Remove(id);
             Sidebar();
-            if((_headerProgress!=null)!=C.Testing)Header();
+            if(_headerRun!=C.TestHandle)Header();
             if(_refreshNodes?.Invoke()!=true)Page(false);
             _trayReadout?.Invoke();
         });
@@ -289,17 +289,19 @@ internal sealed partial class MainShell : Window
         {
             items.Children.Add(Nav(item));
         }
-        _kernelState=T("Mihomo "+(C.Connected?"运行中":C.Probing?"测速中":"待机"),13.1,"Muted");
+        _kernelState=T("Mihomo "+(C.Connected?"运行中":C.Testing?"测速中":C.ProviderLoading?"读取中":"待机"),13.1,"Muted");
         var footer=Click(rail?Icon("info",20,"Sub").At(Horizontal.Center):
-            HStack(Dot(C.Connected?"Track":C.Probing?"Accent":"Switch",7).M(right:8),_kernelState),
+            HStack(Dot(C.Connected?"Track":C.Testing?"Accent":"Switch",7).M(right:8),_kernelState),
             ()=>SettingsTab(SettingsGroup.Maintenance,"software"),height:40,padding:Pad(compact?4:10),tip:(C.Runtime is TunSession?ProductInfo.CoreVersion:C.Package.Version)+" · 版本与更新");
         var lower=VStack(Nav(Areas[^1]),Line().M(0,1,0,9),footer).M(0,0,0,13);
         double edge=rail?8:compact?8:12;
         _side.Child=Rows(rail?"64 * auto":"80 * auto",heading,Scroll(items.M(top:4)),lower).M(edge,0,edge);
     }
 
+    CancellationTokenSource? _headerRun;
     void Header()
     {
+        _headerRun=C.TestHandle;
         var h=T(Areas[(int)_current].Label,22,"Ink",true);
         h.FontWeight=FontWeights.Bold;
         var title=Box(HStack(Painted(h,"marker"),Sticker("spark",17).M(8,0,0,5)),"Clear",0); DragArea(title);
@@ -308,7 +310,7 @@ internal sealed partial class MainShell : Window
         quick.ToolTip=WithHint("快捷操作",ShortcutAction.Palette);
         _headerProgress=C.Testing?T(ProgressText(),13,"Accent",true):null;
         var test=_headerProgress==null?null:Identify(Click(HStack(_headerProgress,Icon("stop",16,"Bad").M(left:6)),
-            C.CancelTests,height:36,padding:Pad(8),tip:"停止测速"),"test.stop","停止本批测速");
+            C.BindStopTest(),height:36,padding:Pad(8),tip:"停止测速"),"test.stop","停止本批测速");
         var controls=HStack(test,DownloadIndicator(),quick.M(right:2),cover.M(right:2),
             IBtn(Dark?"sun":"moon",Dark?"切换浅色":"切换深色",()=>ChangeTheme(Dark?Appearance.Light:Appearance.Dark),iconSize:20),
             Line(true).M(11,8,11,8),

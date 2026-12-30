@@ -12,6 +12,7 @@ final class Config {
         final List<String> members;
         final boolean group,manual,automatic,hidden;
         volatile String now;
+        String proof; // transient, only from the authenticated local directory
         Node(String n,String t,JSONArray list,String choice,boolean hide) {
             this(n,t,list,choice,hide,null);
         }

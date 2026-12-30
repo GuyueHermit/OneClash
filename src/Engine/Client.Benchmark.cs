@@ -17,7 +17,7 @@ internal sealed record BenchmarkRow(string Name,ResponseSamples Idle,ResponseSam
 }
 
 internal sealed record BenchmarkPlan(string[] Names,string Address,string Target,long Cap,long Budget,int Timeout,
-    bool DownloadOnly=false)
+    bool DownloadOnly=false,bool CompareDownload=false)
 {
     public const long MiB=1024*1024;
     public long Estimate=>Math.Min(Names.LongLength*Cap,Budget);
@@ -27,14 +27,8 @@ internal sealed record BenchmarkPlan(string[] Names,string Address,string Target
             throw new UserError("请选择 1 至 256 个独立节点，可先用搜索缩小范围。");
         if(Cap is <131072 or >32*MiB||Budget is <131072 or >128*MiB||Timeout is <200 or >15000)
             throw new UserError("测速预算或超时超出范围。");
-        static void Check(string value,string label)
-        {
-            var url=SubscriptionSource.CheckUrl(value,label);
-            if(Encoding.UTF8.GetByteCount(value)>4096||url.Fragment.Length!=0)
-                throw new UserError(label+"最长 4096 字节，不能包含 # 片段。");
-        }
-        Check(Address,"下载地址");
-        if(!DownloadOnly)Check(Target,"响应地址");
+        Preferences.ValidateTarget(Address,"下载地址");
+        if(!DownloadOnly)Preferences.ValidateTarget(Target,"响应地址");
     }
 }
 internal sealed record BenchmarkProgress(BenchmarkRow? Item,long Used,long Reserved,int Finished,int Skipped,bool End);
@@ -54,39 +48,46 @@ internal sealed partial class Client
         var scope=Samples;
         var rows=new List<BenchmarkRow>();
         long used=0;int skipped=0;
-        using var test=CancellationTokenSource.CreateLinkedTokenSource(ct,_close.Token);
-        _test=test;
-        Tested=Unavailable=0;TestCount=plan.Names.Length;
+        var started=DateTimeOffset.Now;
+        var path=SamplePath;
+        using var test=BeginTest(plan.Names.Length,ct);
         BeginDownload(plan);
+        long Allowance()=>Math.Min(plan.Budget-used,Math.Min(2,plan.Names.Length-rows.Count)*plan.Cap);
+        TestAllowance=Allowance();
+        var proofs=targets.Where(n=>n?.Provider!=null&&scope.Directory.Proof(n.Name)!=null)
+            .ToDictionary(n=>n!.Name,n=>scope.Directory.Proof(n!.Name)!,StringComparer.Ordinal);
         try
         {
             Changed?.Invoke();
+            if(_sandbox&&BeforeProbe!=null)await BeforeProbe(test.Token);
+            test.Token.ThrowIfCancellationRequested();
             var result=await DownloadTest.Execute(Package,prefs,profile,plan,step=>
             {
-                test.Token.ThrowIfCancellationRequested();
-                if(_test!=test||!scope.Matches(this))throw new OperationCanceledException();
+                if(_test!=test)throw new OperationCanceledException();
                 if(step.Item is {} row)
                 {
-                    if(!RecordDownload(scope,row))throw new OperationCanceledException();
                     rows.Add(row);
+                    if(!test.IsCancellationRequested&&row.Status!="missing"&&
+                        (scope.Directory.Nodes[row.Name].Provider==null||proofs.ContainsKey(row.Name)))
+                        RecordDownload(scope,row);
                 }
-                used=step.Used;skipped=step.Skipped;
+                used=TestBytes=step.Used;skipped=step.Skipped;
+                TestAllowance=step.End?0:Allowance();
                 Tested=step.Finished;
                 progress?.Invoke(step);
                 TestProgress?.Invoke();
-            },test.Token);
-            if(!CompleteDownload(scope,plan,result,false))throw new OperationCanceledException();
+            },test.Token,proofs);
+            CompleteDownload(scope,new(plan,result,false,started,path,"",0));
             return result;
         }
-        catch(OperationCanceledException)
+        catch(Exception ex) when(ex is not OutOfMemoryException)
         {
-            CompleteDownload(scope,plan,new(rows.ToArray(),used,skipped),true);
+            var cancelled=test.IsCancellationRequested||ex is OperationCanceledException;
+            var reason=TestEndReason??(cancelled?"已取消":"意外中断");
+            var report=new BenchmarkReport(rows.OrderBy(row=>Array.IndexOf(plan.Names,row.Name)).ToArray(),used,skipped);
+            CompleteDownload(scope,new(plan,report,cancelled,started,path,reason,TestAllowance));
             throw;
         }
-        finally
-        {
-            _test=null;
-            if(!_stopping)Changed?.Invoke();
-        }
+        finally {EndTest(test);}
     }
 }
