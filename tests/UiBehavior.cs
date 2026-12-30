@@ -603,6 +603,13 @@ internal static partial class Program
         Expect(Has("检查软件更新")&&Has("检查内核更新"),"client and engine release checks have separate buttons");
         client.Log.Add("diagnostic-canary.example process-secret.exe");
         Press("运行检查");await Until(()=>Has("复制诊断摘要"));Layout();
+        var disclosure=ById("diagnostics.expand");
+        Activate("diagnostics.expand");Layout();
+        Expect(ById("diagnostics.expand")==disclosure&&AutomationProperties.GetItemStatus(disclosure)=="已展开",
+            "A11 diagnostic disclosure retains the original focus target and reports expansion");
+        Activate("diagnostics.expand");Layout();
+        Expect(ById("diagnostics.expand")==disclosure&&AutomationProperties.GetItemStatus(disclosure)=="已收起",
+            "A11 repeated toggle keeps its action and immediate collapsed state");
         Activate("diagnostics.expand");Layout();
         Expect(Has("全局快捷键")&&Has("Mihomo")&&Has("混合端口"),"diagnostics show state and a shareable local summary");
         Capture("36-diagnostics");Press("复制诊断摘要");Layout();

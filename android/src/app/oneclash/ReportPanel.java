@@ -18,7 +18,8 @@ final class ReportPanel {
         for(LocalReport.Finding row:report.results){
             if(row.impact!=null){
                 LinearLayout tip=d.round(d.col(),d.well,12,0);d.pad(tip,13,12,13,12);
-                d.put(tip,d.label(row.name+" · "+row.value,14,d.ink,true),0);
+                TextView problem=d.label(row.name+" · "+row.value,14,d.ink,true);
+                problem.setMaxLines(Integer.MAX_VALUE);d.put(tip,problem,0);
                 d.put(tip,d.body("影响 · "+row.impact,d.sub),5);
                 d.put(tip,d.body("下一步 · "+row.next,d.accent),3);
                 d.put(content,tip,10);
@@ -27,16 +28,28 @@ final class ReportPanel {
             d.put(details,d.body(row.value,d.ink),2);
         }
         d.put(content,d.action("断线排查","检查系统 VPN 和后台限制",null,owner::background,"info"),5);
-        TextView fold=d.button("",false,()->{});
+        LinearLayout fold=d.round(d.row(),d.mint,10,0);d.pad(fold,12,6,12,6);
+        ImageView arrow=d.symbol("chevron",d.accent);
+        TextView label=d.label("",15,d.accent,true);
+        d.add(fold,arrow,18,18);d.gap(fold,6);d.stretch(fold,label,Design.WRAP);
+        class Details {
+            void set(boolean open,boolean animate){
+                details.setVisibility(open?View.VISIBLE:View.GONE);
+                label.setText(open?"收起详情":"展开详情");fold.setContentDescription(label.getText());fold.setSelected(open);
+                if(android.os.Build.VERSION.SDK_INT>=30)fold.setStateDescription(open?"已展开":"已收起");
+                arrow.animate().cancel();
+                float angle=open?90f:0f;
+                if(animate&&arrow.isShown()&&android.animation.ValueAnimator.areAnimatorsEnabled())
+                    arrow.animate().rotation(angle).setDuration(180).start();
+                else arrow.setRotation(angle);
+                owner.reopen=next->show(next,report,open);
+            }
+        }
+        Details state=new Details();
+        d.click(fold,()->state.set(!fold.isSelected(),true),"展开详情");fold.setTag("diagnostics.expand");
         d.put(content,fold,3);d.put(content,details,0);
         owner.dialog("运行诊断",content,"复制诊断摘要",()->preview(owner,report,details.getVisibility()==View.VISIBLE));
-        expand(owner,report,fold,details,expanded);
-    }
-    static void expand(Dialogs owner,LocalReport report,TextView text,LinearLayout rows,boolean expanded){
-        rows.setVisibility(expanded?View.VISIBLE:View.GONE);
-        text.setText(expanded?"收起详情":"展开详情");text.setContentDescription(text.getText());text.setSelected(expanded);
-        text.setOnClickListener(v->expand(owner,report,text,rows,!expanded));
-        owner.reopen=next->show(next,report,expanded);
+        state.set(expanded,false);
     }
     static void preview(Dialogs owner,LocalReport report,boolean expanded){
         Design d=owner.a.ui;LinearLayout panel=d.col();

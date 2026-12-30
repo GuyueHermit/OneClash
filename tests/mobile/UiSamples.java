@@ -165,7 +165,12 @@ public final class UiSamples extends Activity {
             a.dialogs.logs();EditText query=dialog(a).findViewWithTag("logs.search");query.setText("canary");
             UiChecks.check(all(dialog(a),TextView.class).stream().anyMatch(t->t.getText().toString().contains("canary.example")),
                 "local logs remain searchable and separate");
-            tap(dialog(a),"运行诊断");tap(dialog(a),"展开详情");tap(dialog(a),"复制诊断摘要");
+            tap(dialog(a),"运行诊断");
+            View fold=dialog(a).findViewWithTag("diagnostics.expand");
+            tap(dialog(a),"展开详情");
+            UiChecks.check(fold==dialog(a).findViewWithTag("diagnostics.expand")&&fold.isSelected()&&
+                "收起详情".contentEquals(fold.getContentDescription()),"A11 report toggle keeps its accessible target");
+            tap(dialog(a),"复制诊断摘要");
             TextView summary=dialog(a).findViewWithTag("diagnostics.summary");
             String copy=summary.getText().toString();
             UiChecks.check(copy.contains("Mihomo")&&!copy.contains(app.state.active().title)&&!copy.contains("source.invalid")&&

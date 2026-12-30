@@ -58,13 +58,25 @@ internal sealed partial class MainShell
             details.Children.Add(Columns("auto 110 *",mark.M(right:10),T(row.Test,13,"Ink",true),
                 P(row.Detail,13,"Sub")).M(0,5,0,5));
         }
-        var fold=new Border();
-        void Expand(bool open,bool focus)
+        var turn=new RotateTransform();
+        var arrow=Icon("chevron",17,"Accent");
+        arrow.RenderTransformOrigin=new Point(.5,.5);arrow.RenderTransform=turn;
+        var label=T("",14,"Accent",true);
+        Button fold=null!;
+        fold=Identify(Click(HStack(arrow.M(right:6),label).At(Horizontal.Center),
+            ()=>Expand(!expanded,true),height:38,padding:Pad(6)).At(),"diagnostics.expand");
+        void Expand(bool open,bool animate)
         {
             expanded=open;details.Visibility=open?Visibility.Visible:Visibility.Collapsed;
-            var btn=Identify(Btn(open?"收起详情":"展开详情",()=>Expand(!open,true),style:"link",inset:2).At(),"diagnostics.expand");
-            fold.Child=btn;
-            if(focus)Dispatcher.BeginInvoke(DispatcherPriority.Loaded,()=>{if(btn.IsVisible)btn.Focus();});
+            label.Text=open?"收起详情":"展开详情";
+            System.Windows.Automation.AutomationProperties.SetName(fold,label.Text);
+            System.Windows.Automation.AutomationProperties.SetItemStatus(fold,open?"已展开":"已收起");
+            double from=turn.Angle;
+            turn.BeginAnimation(RotateTransform.AngleProperty,null);
+            turn.Angle=open?90:0;
+            if(animate&&!_preview&&IsVisible&&WindowState!=WindowState.Minimized&&SystemParameters.ClientAreaAnimation)
+                turn.BeginAnimation(RotateTransform.AngleProperty,new System.Windows.Media.Animation.DoubleAnimation(
+                    from,turn.Angle,TimeSpan.FromMilliseconds(180)){FillBehavior=System.Windows.Media.Animation.FillBehavior.Stop});
         }
         data.Children.Add(fold.M(top:8));data.Children.Add(details);Expand(expanded,false);
         var host=TunService.InspectHost();
