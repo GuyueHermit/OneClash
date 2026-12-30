@@ -6,6 +6,7 @@ namespace OneClash.UI;
 internal sealed class Breeze : FrameworkElement
 {
     public bool Mini { get; init; }
+    public bool Compact { get; init; }
     public bool Illustration {get;init;}=true;
     public static double ArtWidth(double width,double height)=>Math.Min(width*.5,height*2.1);
     public double Radius { get; init; }=18;
@@ -44,8 +45,9 @@ internal sealed class Breeze : FrameworkElement
         var art=Bitmap(Mini?"mascot.png":"breeze.png");
         if(Mini)
         {
-            double size=Math.Min(h*1.22,w*.47);
-            d.DrawImage(art,new(w-size*.96,h*.03,size,size*art.PixelHeight/art.PixelWidth));
+            double size=Compact?Math.Min(w*.31,h*.94):Math.Min(h*1.22,w*.47);
+            d.PushOpacity(Dark?.83:1);
+            d.DrawImage(art,new(w-size*.96,h*.07,size,size*art.PixelHeight/art.PixelWidth));d.Pop();
         }
         else
         {

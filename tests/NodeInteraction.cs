@@ -25,7 +25,9 @@ internal static partial class Program
         catalog.Nodes["Pool"]=new("Pool","LoadBalance",names,"");
         catalog.Nodes["GLOBAL"]=new("GLOBAL","Selector",["Group","Pool"],"Group");
         var p=Single(Fixture()) with {Selection=new(){{"Group",selected}}};
-        vault.Save(new ClientState().Put(p));
+        var state=new ClientState();
+        for(int i=0;i<31;i++)state=state.Put(p with{Id=Guid.NewGuid().ToString("N"),Title="测试订阅 "+(i+1)});
+        vault.Save(state.Put(p,true));
         await using var c=new Client(vault,new FakeInternet());
         typeof(Client).GetProperty(nameof(Client.Catalog))!.SetValue(c,catalog);
         for(int i=0;i<names.Length;i++)c.Latencies[names[i]]=i+1;
@@ -57,6 +59,7 @@ internal static partial class Program
         try
         {
             shell.Show();shell.Go(Section.Nodes);Layout();
+            InspectTray(shell,c,selected,Layout);
             var visit=order[p.Id];
             Search().Text="线路 0";Layout();
             List().ScrollToVerticalOffset(570);Layout();

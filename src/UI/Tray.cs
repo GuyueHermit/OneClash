@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Windows.Interop;
+using System.Windows.Automation;
 using static OneClash.UI.Ui;
 
 namespace OneClash.UI;
@@ -10,6 +11,7 @@ internal sealed partial class MainShell
     System.Drawing.Icon? _appIcon;
     Window? _flyout;
     Action? _trayReadout;
+    Func<bool>? _trayBack;
 
     internal Forms.NotifyIcon SetupTray()
     {
@@ -51,15 +53,22 @@ internal sealed partial class MainShell
         };
         var ui=TrayPanel(()=>popup.Close());
         popup.Content=ui;
-        popup.Closed+=(_,_)=>{if(_flyout==popup){_flyout=null;_trayReadout=null;}};
-        popup.PreviewKeyDown+=(_,e)=>{if(CancelKey(new(e.Key==Key.System?e.SystemKey:e.Key,Keyboard.Modifiers))){e.Handled=true;popup.Close();}};
+        popup.Closed+=(_,_)=>{if(_flyout==popup){_flyout=null;_trayReadout=null;_trayBack=null;}};
+        popup.PreviewKeyDown+=(_,e)=>
+        {
+            if(!CancelKey(new(e.Key==Key.System?e.SystemKey:e.Key,Keyboard.Modifiers)))return;
+            e.Handled=true;
+            if(!e.IsRepeat&&_trayBack?.Invoke()!=true)popup.Close();
+        };
         popup.Deactivated+=(_,_)=>{if(popup.IsVisible)popup.Close();};
         popup.MouseDown+=(_,e)=>{if(e.OriginalSource==popup)popup.Close();};
         void Position()
         {
             if(!popup.IsVisible)return;
             var dpi=VisualTreeHelper.GetDpi(popup);
+            area=Forms.Screen.FromPoint(cursor).WorkingArea;
             ui.MaxHeight=Math.Max(230,area.Height/dpi.DpiScaleY-4);
+            ui.MaxWidth=Math.Max(260,area.Width/dpi.DpiScaleX-4);
             var corner=TrayAnchor(area,cursor,(int)Math.Ceiling(popup.ActualWidth*dpi.DpiScaleX),(int)Math.Ceiling(popup.ActualHeight*dpi.DpiScaleY),(int)(15*dpi.DpiScaleX));
             SetWindowPos(new WindowInteropHelper(popup).Handle,IntPtr.Zero,corner.X,corner.Y,0,0,0x0015);
         }
@@ -78,106 +87,190 @@ internal sealed partial class MainShell
 
     internal FrameworkElement TrayPanel(Action close,int start=0)
     {
+        var outer=new Grid{Width=349};
+        FocusManager.SetIsFocusScope(outer,true);
         var holder=new Border();
-        var body=new Grid{Width=317};
-        var hero=new Grid{Height=102};
-        hero.Children.Add(new Breeze{Mini=true,Radius=13});
-        var view=AccessView.Read(C);
-        var action=BindPower(view);
-        string title=view.Action;
-        var subtitle=T("",12.3,"HeroSub");
+        var pane=Scroll(holder);
+        pane.MaxHeight=396;
+        var hero=new Grid{Height=98};
+        hero.Children.Add(new Breeze{Mini=true,Radius=13,Compact=true});
+        var powerSlot=new Border{Width=50,Height=50};
+        var status=T("",16,"Title",true);
+        var subtitle=T("",13,"HeroSub");
         void Finish(Action act){close();act();}
-        var power=PowerCircle(()=>Finish(()=>{if(C.Active==null)BringBack();action();}),title,C.Connected,55);
-        var status=T("",18,"Ink",true);
-        _trayReadout=()=>
+        var info=Click(VStack(status,subtitle.M(top:4)).At(Horizontal.Stretch),()=>Finish(BringBack),tip:"打开 OneClash");
+        hero.Children.Add(Columns("50 *",powerSlot,info.M(left:10)).M(12,0,98));
+        int page=-1;
+        bool closed=false;
+        var version=C.StopVersion;
+        var state=C.State;
+        var current=C.Catalog;
+        var operation=C.Runtime;
+        AccessView? previous=null;
+        Button Entry(string text,string glyph,Action act,string? value=null,bool next=false,bool selected=false,
+            string? hint=null,string? id=null,string? detail=null)
         {
-            var latest=AccessView.Read(C);
-            status.Text=latest.Title;
-            power.IsEnabled=latest.Power==view.Power&&latest.Power!=PowerAction.Wait;
-            subtitle.Text=C.Connected&&C.StartedAt is {} t?Duration(DateTimeOffset.Now-t):Client.Describe(C.Prefs.Transport);
-        };
-        _trayReadout();
-        var details=Click(VStack(status,subtitle.M(top:4)).At(),()=>Finish(BringBack),tip:"打开 OneClash");
-        hero.Children.Add(HStack(power,details.M(left:10)).M(left:13));
-        Button Entry(string text,string glyph,Action act,string? value=null,bool next=false,bool selected=false,string? hint=null)
-        {
-            string ink=selected?"Accent":"Ink";
-            var item=Columns("auto * auto auto",Icon(glyph,21,selected?"Accent":"Sub",fill:glyph=="star").M(right:12),T(text,13.7,ink,selected),
-                value==null?null:T(value,12.6,"Muted").M(left:9),
-                selected?Icon("check",16,"Accent").M(left:8):next?Icon("chevron",14,"Muted").M(left:8):null);
-            if(value!=null&&item.Children[2] is TextBlock val)val.MaxWidth=129;
-            var button=Click(item,act,selected?"Selected":"Clear",height:39,padding:Pad(11),tip:hint);
-            System.Windows.Automation.AutomationProperties.SetName(button,text);
+            bool issue=glyph=="info"&&detail!=null;
+            string ink=issue?"Warn":selected?"Accent":"Ink";
+            var title=T(text,14,ink,selected);
+            var description=detail==null?null:(issue?P(detail,13,"Warn"):T(detail,13,"Sub")).M(top:2);
+            FrameworkElement label=description==null?title:VStack(title,description).At(Horizontal.Stretch);
+            var field=value==null?null:T(value,13,"Sub").M(left:8);
+            if(field!=null)field.MaxWidth=124;
+            var item=Columns("auto * auto auto",Icon(glyph,19,selected?"Accent":"Sub",fill:glyph=="star").M(right:10),
+                label,field,selected?Icon("check",16,"Accent").M(left:8):next?Icon("chevron",15,"Sub").M(left:8):null);
+            var button=Click(item,act,issue?"Peach":selected?"Selected":"Clear",height:issue?double.NaN:detail==null?40:52,
+                padding:Pad(10,issue?8:0),tip:hint);
+            Identify(button,"tray."+(id??glyph),text);
+            AutomationProperties.SetItemStatus(button,selected?"已选中":value??"");
+            AutomationProperties.SetHelpText(button,hint??detail??"");
             return button;
         }
-        void PageInto(int page)
+        void FocusEntry(Button? target)
         {
+            if(target==null)return;
+            FocusManager.SetFocusedElement(outer,target);
+            Dispatcher.BeginInvoke(DispatcherPriority.Input,()=>
+            {
+                if(outer.IsVisible&&outer.IsAncestorOf(target)&&target.IsEnabled)
+                {
+                    target.Focus();target.BringIntoView();
+                }
+            });
+        }
+        void PageInto(int next,bool refresh=false)
+        {
+            int origin=page;
+            page=next;
+            var offset=pane.VerticalOffset;
+            string? focus=refresh&&FocusManager.GetFocusedElement(outer) is Button old?AutomationProperties.GetAutomationId(old):null;
+            var rows=VStack();
+            Button? fallback=null;
+            var owner=C.State;
+            var runtime=C.Runtime;
+            var ticket=C.StopVersion;
+            var scope=C.Samples;
+            void Apply(Action action,string? node=null)
+            {
+                if(closed)return;
+                if(owner!=C.State||ticket!=C.StopVersion||runtime!=C.Runtime||!scope.Matches(C)||
+                    node!=null&&!scope.Matches(C,node))
+                {
+                    Finish(()=>{BringBack();Notify("订阅、节点或连接已变化，请重新选择。",true);});return;
+                }
+                Finish(action);
+            }
             if(page==0)
             {
-                var rows=VStack(Segment(Modes,C.Prefs.Mode,m=>Finish(()=>SelectMode(m)),37).M(2,0,2,9),
-                    Entry("接入方式","device",()=>PageInto(1),Client.Describe(C.Prefs.Transport),true));
+                rows.Children.Add(Segment(Modes,C.Prefs.Mode,m=>Apply(()=>SelectMode(m)),40).M(2,0,2,6));
+                Button Branch(int to,string name,string icon,string value,string? detail=null)
+                {
+                    var entry=Entry(name,icon,()=>PageInto(to),value,true,
+                        hint:(detail==null?"":detail+" · ")+value,id:"open."+to,detail:detail);
+                    rows.Children.Add(entry);
+                    if(origin==to)fallback=entry;
+                    return entry;
+                }
+                Branch(1,"接入方式","device",Client.Describe(C.Prefs.Transport));
                 if(C.Active is {} p)
                 {
                     var route=Route();
-                    var current=route.Choice;
                     if(route.Affected.Count>0)
-                        rows.Children.Add(Entry("重选节点","info",()=>Finish(()=>{BringBack();RepairChoice();}),route.Warning(C.Connected),true));
-                    rows.Children.Add(Entry("代理节点","nodes",()=>PageInto(2),current,true,hint:current));
-                    rows.Children.Add(Entry(p.Remote?"当前订阅":"当前配置","link",()=>PageInto(3),p.Title,true,hint:p.Title));
+                        rows.Children.Add(Entry("重选节点","info",()=>Apply(()=>{BringBack();RepairChoice();}),null,true,
+                            hint:route.Warning(C.Connected),detail:route.Warning(C.Connected)));
+                    Branch(2,"代理节点","nodes",route.Choice,route.Label);
+                    Branch(3,p.Remote?"当前订阅":"当前配置","link",p.Title);
                 }
-                else rows.Children.Add(Entry("添加订阅","link",()=>Finish(()=>{BringBack();ProfileDialog();}),"导入配置",true));
+                else rows.Children.Add(Entry("添加订阅","add",()=>Finish(()=>{BringBack();ProfileDialog();}),"导入配置",true));
                 rows.Children.Add(Line().M(10,6,10,6));
                 if(C.State.Profiles.Any(x=>x.Remote))
                     rows.Children.Add(Entry(_batchRefresh==null?"更新全部订阅":BatchAction,"refresh",()=>Finish(RefreshAll)));
-                rows.Children.Add(Entry("复制代理地址","copy",()=>Finish(()=>Copy("http://127.0.0.1:"+C.Prefs.Port)),"127.0.0.1:"+C.Prefs.Port));
+                rows.Children.Add(Entry("复制代理地址","copy",()=>Apply(()=>Copy("http://127.0.0.1:"+owner.Settings.Port)),"127.0.0.1:"+owner.Settings.Port));
                 rows.Children.Add(Entry("运行诊断","diagnostics",()=>Finish(()=>{BringBack();Diagnostics();})));
-                holder.Child=rows;
-                return;
             }
-            var all=VStack();
-            var back=Entry(page switch{1=>"接入方式",2=>"切换节点",_=>"切换配置"},"back",()=>PageInto(0),"返回");
-            all.Children.Add(back);all.Children.Add(Line().M(9,2,9,6));
-            if(page==1)
+            else
             {
-                foreach(var mode in Transports)
-                    all.Children.Add(Entry(mode.Label,mode.Key==Transport.Tun?"shield":mode.Key==Transport.SystemProxy?"nodes":"terminal",
-                        ()=>Finish(()=>{if(C.Connected)BringBack();SelectTransport(mode.Key);}),selected:mode.Key==C.Prefs.Transport));
-            }
-            if(page==2)
-            {
-                if(C.Active is {} prof && C.Catalog.PreferredGroup(C.Prefs.Mode) is {} group &&
-                   C.Catalog.Nodes.TryGetValue(group,out var g)&&g.Selectable)
+                fallback=Entry(page switch{1=>"接入方式",2=>"切换节点",_=>"切换配置"},"back",()=>PageInto(0),"返回",hint:"返回快捷面板");
+                AutomationProperties.SetName(fallback,"返回快捷面板");
+                rows.Children.Add(fallback);rows.Children.Add(Line().M(9,2,9,6));
+                if(page==1)
                 {
-                    if(g.Automatic&&prof.Selection.ContainsKey(group))
-                        all.Children.Add(Entry("恢复自动","refresh",()=>Finish(()=>Run(t=>C.Choose(group,"",t)))));
-                    foreach(var n in g.Members.OrderByDescending(name=>name==g.Now).ThenByDescending(name=>prof.Stars.Contains(C.Catalog.StoreKey(name))).Take(24))
-                        all.Children.Add(Entry(n,prof.Stars.Contains(C.Catalog.StoreKey(n))?"star":"nodes",()=>Finish(()=>SelectNode(group,n)),
-                            C.Delay(n) is {} latency?Ping(latency):null,selected:g.Now==n,hint:n));
+                    foreach(var mode in Transports)
+                        rows.Children.Add(Entry(mode.Label,mode.Key==Transport.Tun?"shield":mode.Key==Transport.SystemProxy?"nodes":"terminal",
+                            ()=>Apply(()=>{if(C.Connected)BringBack();SelectTransport(mode.Key);}),selected:mode.Key==C.Prefs.Transport));
                 }
-                all.Children.Add(Entry("查看所有节点","list",()=>Finish(()=>{BringBack();GoNodes();}),next:true));
+                if(page==2)
+                {
+                    var route=Route();
+                    if(C.Active is {} prof&&C.Prefs.Mode!=Routing.Direct&&
+                        C.Catalog.PreferredGroup(C.Prefs.Mode) is {} group&&C.Catalog.Nodes.TryGetValue(group,out var g)&&!g.Hidden&&g.Selectable)
+                    {
+                        rows.Children.Add(T(route.Label,13,"Sub").Tip(route.Label).M(10,2,10,6));
+                        if(g.Automatic&&prof.Selection.ContainsKey(group))
+                            rows.Children.Add(Entry("恢复自动","refresh",()=>Apply(()=>Run(t=>C.Choose(group,"",t)))));
+                        bool Star(string name)=>prof.Stars.Contains(C.Catalog.StoreKey(name));
+                        int i=0;
+                        foreach(var n in g.Members.Distinct().OrderByDescending(name=>name==g.Now).ThenByDescending(Star).Take(24))
+                            rows.Children.Add(Entry(n,Star(n)?"star":"nodes",()=>Apply(()=>SelectNode(group,n),n),
+                                C.Delay(n) is {} latency?Ping(latency):null,selected:g.Now==n,hint:n,id:"member."+i++));
+                    }
+                    else rows.Children.Add(P(C.Prefs.Mode==Routing.Direct?"直连模式 · 流量不经代理":"此组无法在托盘中手选。",13,"Sub").M(10,6,10,10));
+                    rows.Children.Add(Entry("查看所有节点","list",()=>Finish(()=>{BringBack();GoNodes();}),next:true));
+                }
+                if(page==3)
+                {
+                    int i=0;
+                    foreach(var p in C.State.Profiles.OrderByDescending(x=>x.Id==C.Active?.Id).Take(30))
+                        rows.Children.Add(Entry(p.Title,p.Remote?"link":"folder",()=>Apply(()=>
+                        {
+                            if(C.Active?.Id!=p.Id)Run(t=>ApplySwitch(ct=>C.Use(p.Id,ct),t),"正在切换配置");
+                        }),selected:p.Id==C.Active?.Id,hint:p.Title,id:"profile."+i++));
+                    rows.Children.Add(Entry("订阅管理","list",()=>Finish(()=>{BringBack();Go(Section.Profiles);}),next:true));
+                }
             }
-            if(page==3)
-            {
-                foreach(var p in C.State.Profiles.OrderByDescending(x=>x.Id==C.Active?.Id).Take(30))
-                    all.Children.Add(Entry(p.Title,p.Remote?"link":"folder",()=>Finish(()=>Run(t=>ApplySwitch(ct=>C.Use(p.Id,ct),t),"正在切换配置")),selected:p.Id==C.Active?.Id,hint:p.Title));
-                all.Children.Add(Entry("订阅管理","list",()=>Finish(()=>{BringBack();Go(Section.Profiles);}),next:true));
-            }
-            holder.Child=all;
-            if(!_preview)Dispatcher.BeginInvoke(DispatcherPriority.Input,()=>back.Focus());
+            holder.Child=rows;
+            pane.ScrollToVerticalOffset(refresh?offset:0);
+            var prior=focus==null?null:rows.Children.OfType<Button>().FirstOrDefault(b=>AutomationProperties.GetAutomationId(b)==focus);
+            FocusEntry(prior??fallback);
         }
-        PageInto(start);
-        var emblem=ConnectionMark(22);
-        var bottom=Columns("auto * auto auto",
-            Click(HStack(emblem.M(right:8),T("OneClash",14.5,"Ink",true)),
-                ()=>Finish(BringBack),height:34,padding:Pad(7),tip:"打开 OneClash"),
-            null,IBtn("adjust","设置",()=>Finish(()=>{BringBack();Go(Section.Settings);}),iconSize:21),
-            IBtn("exit","退出 OneClash",()=>Finish(Quit),"Bad",iconSize:18).M(left:4));
-        var pane=Scroll(holder);pane.MaxHeight=308;
-        var panel=Card(Rows("auto * auto auto",hero.M(bottom:12),pane,Line().M(8,6,8,6),bottom),new Thickness(11),19);
+        _trayBack=()=>{
+            if(page==0)return false;
+            PageInto(0);return true;
+        };
+        _trayReadout=()=>
+        {
+            if(closed)return;
+            var view=AccessView.Read(C);
+            status.Text=view.Title;
+            subtitle.Text=C.Connected&&C.StartedAt is {} t?Duration(DateTimeOffset.Now-t):view.Action;
+            info.Tip(view.Title+" · "+view.Scope+" · 打开 OneClash");
+            if(outer.IsMouseCaptureWithin||outer.IsStylusCaptureWithin||
+                outer.IsKeyboardFocusWithin&&Keyboard.FocusedElement is ButtonBase {IsPressed:true})return;
+            bool identity=state!=C.State||operation!=C.Runtime||version!=C.StopVersion;
+            if(previous!=view||identity)
+            {
+                var action=BindPower(view);
+                var power=PowerCircle(()=>Finish(()=>{if(C.Active==null)BringBack();action();}),view.Action,C.Connected,50);
+                power.IsEnabled=view.Power!=PowerAction.Wait;
+                bool focused=powerSlot.IsKeyboardFocusWithin;
+                powerSlot.Child=power;
+                if(focused&&power is Viewbox {Child:Button button})FocusEntry(button);
+            }
+            bool redraw=identity||!SameDirectory(current,C.Catalog)||previous!=view;
+            current=C.Catalog;state=C.State;operation=C.Runtime;version=C.StopVersion;previous=view;
+            if(page<0)PageInto(start);
+            else if(redraw)PageInto(page,true);
+        };
+        _trayReadout();
+        var bottom=Columns("auto * auto auto auto",
+            Click(HStack(ConnectionMark(22).M(right:8),T("OneClash",14,"Ink",true)),
+                ()=>Finish(BringBack),height:36,padding:Pad(6),tip:"打开 OneClash"),
+            null,IBtn("adjust","设置",()=>Finish(()=>{BringBack();Go(Section.Settings);}),iconSize:20),
+            Line(true).M(12,6,10,6),Btn("退出",()=>Finish(Quit),"exit","danger",36,9).Tip("退出 OneClash"));
+        var panel=Card(Rows("auto * auto auto",hero.M(bottom:12),pane,Line().M(8,8,8,8),bottom),new Thickness(12),18);
         panel.Effect=Shadow();
-        body.Children.Add(panel);
-        var outer=new Grid{Width=349};
-        outer.Children.Add(body.M(16,16,16,16));
+        outer.Children.Add(panel.M(16,16,16,16));
+        outer.Unloaded+=(_,_)=>closed=true;
         return outer;
     }
 
@@ -189,7 +282,7 @@ internal sealed partial class MainShell
     internal void DisposeTray()
     {
         C.Changed-=SyncStatus;
-        _flyout?.Close();
+        _flyout?.Close();_trayReadout=null;_trayBack=null;
         if(_tray!=null)
         {
             _tray.Visible=false;_tray.Dispose();_tray=null;
