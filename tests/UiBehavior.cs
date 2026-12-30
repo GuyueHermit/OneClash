@@ -55,6 +55,7 @@ internal static partial class Program
         await using var client=new Client(vault,fake);
         await client.Initialize();
         var s=new MainShell(client,true);
+        CheckDisplayState();
         CheckTaskbar(s);
         var testTray=s.SetupTray(); // no real shell notification while testing
         var sleeping=testTray.Icon;

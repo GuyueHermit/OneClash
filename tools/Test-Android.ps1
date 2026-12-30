@@ -132,7 +132,7 @@ try{
             $lines
             "Direct endpoint reached by $($listener.Ids -join ',')"
             if(($listener.Ids -join ',') -cne '/vpn/explicit'){throw 'Unexpected VPN direct endpoint log.'}
-            if($lines -cmatch 'REGRESSION MISS' -or @($lines -cmatch 'OneClashQA\s*:\s*PASS ').Count -lt 83){throw 'Regression check failed.'}
+            if($lines -cmatch 'REGRESSION MISS' -or @($lines -cmatch 'OneClashQA\s*:\s*PASS ').Count -lt 84){throw 'Regression check failed.'}
             return
         }
         if(!$Regression -and $lines -cmatch 'OneClashQA\s*:\s*SUCCESS [1-9]\d* Android checks\s*$'){

@@ -62,7 +62,7 @@ internal static class StatusArt
 
 internal sealed partial class MainShell
 {
-    internal LinkState Status=>StatusArt.Resolve(C.Connected,C.Connecting,C.Recovering);
+    internal LinkState Status=>AccessView.Read(C).Mark;
     LinkState? _trayState;
     int _trayPixels;
 
@@ -106,11 +106,9 @@ internal sealed partial class MainShell
     }
     void UpdateNotification(LinkState state)
     {
-        string label=state switch {
-            LinkState.Online=>Client.Describe(C.Prefs.Transport)+" · "+Ui.RouteName(C.Prefs.Mode),
-            LinkState.Linking=>C.Recovering?"正在恢复":"连接中",
-            _=>C.Testing?C.IdleState+" · 测速中":C.IdleState
-        };
+        var view=AccessView.Read(C);
+        string label=state==LinkState.Online?(C.Prefs.Transport==Transport.Local?"仅本地端口已开启":view.Title)+" · "+Ui.RouteName(C.Prefs.Mode):
+            C.Active==null?C.IdleState+" · "+view.Title:C.Testing?view.Title+" · 测速中":view.Title;
         string title="OneClash · "+label;
         if(!_artUnavailable&&TaskbarItemInfo!=null&&TaskbarItemInfo.Description!=title)TaskbarItemInfo.Description=title;
         if(_artUnavailable&&Title!=title)Title=title;

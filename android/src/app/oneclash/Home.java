@@ -37,10 +37,12 @@ final class Home {
         int sz=d.dp(diameter*.44f);
         halo.addView(d.symbol("power",d.white),new FrameLayout.LayoutParams(sz,sz,Gravity.CENTER));
         Tunnel service=app.service;
-        d.add(info,d.click(halo,a::connect,service!=null&&(service.alwaysOn()||service.blocked())?"管理常开 VPN":service!=null?"断开连接":"开始连接"),diameter,diameter);
+        ConnectionView access=ConnectionView.read(app);
+        ConnectionView.Route route=a.route();
+        d.add(info,d.click(halo,a.power(access),access.button),diameter,diameter);
         d.gap(info,large?17:10);
         LinearLayout state=d.col();
-        d.put(state,d.label(app.phase,large?31:a.width<355?20:22,d.ink,true),0);
+        d.put(state,d.label(access.title,large?27:a.width<355?18:20,d.ink,true),0);
         time=d.label("",large?14:11.5f,d.sub,false);d.put(state,time,large?4:2);
         // Make the whole two-line prompt a touch target. A delayed tap
         // cannot start a new VPN or cancel a connection that just recovered.
@@ -62,21 +64,20 @@ final class Home {
             d.add(content,buttons,large?300:Math.min(a.bodyWidth-2*horizontal,239),WRAP);
         }else{
             LinearLayout node=d.round(d.row(),d.dark?0xef172c32:0xeeffffff,14,0);d.pad(node,13,0,10,0);
-            String current=index==null?"":index.selected(app.state.mode);
-            Config.Node n=index==null?null:index.nodes.get(current);
+            String current=route.leaf;
             d.add(node,d.symbol("globe",d.accent),23,23);d.gap(node,10);
             LinearLayout left=d.stretch(node,d.col(),WRAP);
-            boolean held="REJECT".equals(current)&&index.needsChoice(profile);
-            d.put(left,d.label(held?"节点失效 · 点此重选":current.isEmpty()?"选择节点":current,large?16:14,d.ink,true),0);
-            String kind=n==null?"":n.type.toUpperCase(java.util.Locale.ROOT)+"  ·  ";
-            d.put(left,d.label(kind+profile.title,12,d.muted,false),2);
+            d.put(left,d.label(route.choice,large?16:14,d.ink,true),0);
+            d.put(left,d.label(route.label,13,d.muted,false),2);
             Integer latency=app.latency.get(current);
             if(latency!=null){d.gap(node,6);d.add(node,d.label(latency>0?latency+" ms":"超时",12,latency>0?d.accent:d.bad,true),WRAP,WRAP);}
             d.gap(node,5);d.add(node,d.symbol("next",d.sub),16,16);
-            d.add(content,d.click(node,()->a.go(1),"当前节点 · "+current),
+            d.add(content,d.click(node,()->a.jump(route.group,route.member),route.label+" · "+route.choice),
                 large?Math.min(372,(int)(a.bodyWidth*.48)):Math.min(310,a.bodyWidth-2*horizontal),large?65:58);
         }
         d.add(root,hero,MATCH,height);
+        if(!route.affected.isEmpty())
+            d.put(root,d.button(route.warning(access.online)+" · 重选节点",false,()->a.repair(null)),8);
         int margin=a.split?18:14;
         if(a.split){
             LinearLayout row=d.row();row.setGravity(Gravity.TOP);
@@ -147,7 +148,7 @@ final class Home {
         Tunnel owner=app.service;
         time.setText(owner!=null&&owner.blocked()?"点此重试或退出保护":owner!=null&&!app.online()?
             (owner.alwaysOn()?"由系统管理":"点此断开"):app.online()?(large?"连接时长   ":"")+clock((SystemClock.elapsedRealtime()-app.since)/1000):
-            profile==null?"先添加订阅":"点击电源连接");
+            ConnectionView.read(app).scope);
         value(download,app.rx,true);value(upload,app.tx,true);value(total,app.down+app.up,false);
         connections.setText(String.valueOf(app.flows.length()));plot.invalidate();
     }

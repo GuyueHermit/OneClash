@@ -95,6 +95,9 @@ public final class UiSamples extends Activity {
         MainActivity a=(MainActivity)app.screen;
         if(!a.root.isLaidOut()){retry(this::ready);return;}
         if(live)app.since=SystemClock.elapsedRealtime()-data.optInt("seconds")*1000L;
+        if(scene.equals("check-state")){
+            try{UiChecks.state(a);}catch(Exception e){throw new AssertionError(e);}
+        }
         if(scene.equals("perf")){
             for(int i=0;i<800;i++)app.record("event-"+i+".example");
             bench(a,1);return;

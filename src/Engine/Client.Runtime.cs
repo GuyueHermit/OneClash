@@ -158,6 +158,7 @@ internal sealed partial class Client
                     if(Catalog.IsHeld(g,p))await session.Reload(p,Prefs,undo.Token);
                     else await session.Select(group,Catalog.Command(p.Selection.GetValueOrDefault(group),prior),undo.Token);
                     Catalog=await session.Nodes(undo.Token);
+                    RestoredChanges++;
                 }
                 catch
                 {

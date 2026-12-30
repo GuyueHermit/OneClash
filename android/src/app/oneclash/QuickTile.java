@@ -56,13 +56,14 @@ public final class QuickTile extends TileService {
         OneClash app=(OneClash)getApplication();
         Tile tile=getQsTile();if(tile==null)return;
         Tunnel service=app.service;
-        String text=service!=null?app.phase:app.failed?"请打开应用":app.loading?"读取配置中":app.state.active()==null?"请添加订阅":app.phase;
+        ConnectionView view=ConnectionView.read(app);
+        String text=view.title;
         tile.setLabel("OneClash");
-        tile.setContentDescription("OneClash，"+text);
+        tile.setContentDescription("OneClash，"+text+"，"+view.button);
         if(Build.VERSION.SDK_INT>=29)tile.setSubtitle(text);
         if(Build.VERSION.SDK_INT>=30)tile.setStateDescription(text);
         tile.setState(service!=null&&service.stopping()?Tile.STATE_UNAVAILABLE:
-            service==null?Tile.STATE_INACTIVE:Tile.STATE_ACTIVE);
+            view.online?Tile.STATE_ACTIVE:Tile.STATE_INACTIVE);
         try{tile.updateTile();}catch(RuntimeException ignored){release();}
     }
     @Override public void onClick(){
@@ -75,17 +76,21 @@ public final class QuickTile extends TileService {
         OneClash app=(OneClash)getApplication();
         if(app.ticket()!=ticket)return;
         Tunnel service=app.service;
+        if(app.pendingStart()){app.cancelStart(ticket);return;}
         if(service!=null){
-            if(service.alwaysOn()){open(MainActivity.class);return;}
+            if(service.alwaysOn()||service.blocked()){open(MainActivity.class);return;}
             if(!service.stopping())service.requestStop();
             return;
         }
         if(app.loading){open(TileConnect.class);return;}
         if(app.failed||app.state.active()==null){open(MainActivity.class);return;}
+        if(!app.working.isEmpty()||app.testing){open(MainActivity.class);return;}
+        long issued=0;
         try{
             if(VpnService.prepare(this)!=null){open(TileConnect.class);return;}
-            startForegroundService(Tunnel.connect(this,ticket));
-        }catch(RuntimeException unavailable){open(TileConnect.class);}
+            issued=app.beginStart();if(issued==0)return;
+            startForegroundService(Tunnel.connect(this,issued));
+        }catch(RuntimeException unavailable){if(issued!=0)app.cancelStart(issued);open(TileConnect.class);}
     }
     private void open(Class<?> type){
         Intent intent=new Intent(this,type).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_SINGLE_TOP);

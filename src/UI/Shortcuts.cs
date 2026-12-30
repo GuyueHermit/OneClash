@@ -59,7 +59,7 @@ internal sealed partial class MainShell
             else if(_dialog.Visibility==Visibility.Visible)Dismiss();
             return;
         }
-        if(_operation!=null){if(action==ShortcutAction.Toggle&&C.CanStop)StopDuringOperation();return;}
+        if(_operation!=null){if(action==ShortcutAction.Toggle&&C.CanStop)ToggleConnection();return;}
         if(_dialog.Visibility==Visibility.Visible)
         {
             if(action!=ShortcutAction.Toggle)return;
@@ -111,7 +111,7 @@ internal sealed partial class MainShell
         {
             if(C.CanStop&&ShortcutMap.Resolve(C.State.Shortcuts,input,_current)==ShortcutAction.Toggle)
             {
-                if(!repeat)StopDuringOperation();
+                if(!repeat)ToggleConnection();
                 return true;
             }
             if(!CancelKey(input))return false;

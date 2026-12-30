@@ -7,6 +7,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import org.json.*;
 import static app.oneclash.Util.*;
+import app.oneclash.ConnectionView.Phase;
 
 public final class OneClash extends Application {
     interface Task {void run()throws Exception;}
@@ -39,13 +40,39 @@ public final class OneClash extends Application {
     private final java.util.concurrent.atomic.AtomicLong connectionTicket=
         new java.util.concurrent.atomic.AtomicLong(SystemClock.elapsedRealtimeNanos());
     long ticket(){return connectionTicket.get();}
-    void invalidateStarts(){connectionTicket.incrementAndGet();}
+    private volatile String startOwner;
+    volatile boolean awaitingPermission;
+    boolean pendingStart(){return startOwner!=null;}
+    synchronized void invalidateStarts(){
+        connectionTicket.incrementAndGet();startOwner=null;awaitingPermission=false;
+    }
+    synchronized long beginStart(){
+        if(service!=null||pendingStart()||loading||failed||state.active()==null||testing||!working.isEmpty())return 0;
+        startOwner=state.activeId;
+        long token=connectionTicket.incrementAndGet();
+        change();return token;
+    }
+    synchronized boolean validStart(long token){
+        return token!=0&&ticket()==token&&service==null&&state.activeId.equals(startOwner);
+    }
+    synchronized void cancelStart(long token){
+        if(token!=ticket()||!pendingStart())return;
+        invalidateStarts();change();
+    }
+    synchronized void authorize(long token,boolean waiting){
+        if(validStart(token)){awaitingPermission=waiting;change();}
+    }
+    synchronized boolean acceptStart(long token,Tunnel owner){
+        if(token!=ticket()||service!=null||pendingStart()&&!validStart(token))return false;
+        invalidateStarts();service=owner;phase=Phase.STARTING;return true;
+    }
     void recovery(boolean enabled)throws Exception{
         Store.State next=new Store.State(state);next.reconnect=enabled;save(next);
         Tunnel current=service;
         if(current!=null&&connected==null&&!enabled&&!current.alwaysOn())current.requestStop();
     }
-    volatile String working="正在读取配置",phase="未连接",error="";
+    volatile String working="正在读取配置",error="";
+    volatile Phase phase=Phase.IDLE;
     volatile int tested,total;
     volatile boolean testing;
     private volatile Engine.Probe measurement;
@@ -169,14 +196,20 @@ public final class OneClash extends Application {
         });
         return true;
     }
-    boolean online(){return connected!=null&&"已连接".equals(phase);}
-    int statusMark(){
-        Tunnel current=service;
-        if(online())return R.drawable.mark;
-        return current!=null&&!current.stopping()?R.drawable.mark_linking:R.drawable.mark_idle;
+    boolean online(){
+        Tunnel t=service;
+        return t!=null&&!t.stopping()&&connected!=null&&phase==Phase.ONLINE;
     }
+    int statusMark(){return ConnectionView.read(this).mark;}
     Config.Index index(){Engine e=connected;Profile p=state.active();return e!=null?e.index:p==null?null:p.index;}
-    void save(Store.State next)throws Exception{store.save(next);state=next;RefreshJob.schedule(this);}
+    void save(Store.State next)throws Exception{
+        store.save(next);
+        synchronized(this){
+            if(!next.activeId.equals(state.activeId))invalidateStarts();
+            state=next;
+        }
+        RefreshJob.schedule(this);
+    }
     Profile copy(String id)throws Problem {
         Profile p=state.profile(id);
         if(p==null)throw new Problem("订阅已移除");
@@ -195,13 +228,23 @@ public final class OneClash extends Application {
         if(restart)resetTests();
         if(swap){
             if(next.active()==null||service==null)throw new Problem("请先断开 VPN");
-            phase="正在切换";change();
+            phase=Phase.CHANGING;change();
             try{
-                service.restart(next);save(next);phase="已连接";service.updateNotice();return;
+                Tunnel owner=service;
+                owner.restart(next);
+                if(owner.stopping()||owner!=service)throw new Problem("切换已取消");
+                save(next);
+                if(!owner.stopping()){phase=Phase.ONLINE;owner.updateNotice();}
+                return;
             }catch(Exception e){
-                try{service.restart(old);phase="已连接";}
-                catch(Exception ignored){if(service!=null)service.unavailable();}
-                throw e;
+                Tunnel owner=service;
+                if(owner!=null&&!owner.stopping())try{
+                    owner.restart(old);
+                    if(!owner.stopping()){phase=Phase.ONLINE;owner.updateNotice();}
+                }catch(Exception ignored){if(!owner.stopping())owner.unavailable();}
+                String outcome=online()&&state.activeId.equals(old.activeId)?"已恢复原设置":
+                    connected==null?"当前未连接":"请检查连接状态";
+                throw new Problem("切换失败，"+outcome+"。"+problem(e));
             }
         }
         save(next);

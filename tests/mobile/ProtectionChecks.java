@@ -67,7 +67,7 @@ final class ProtectionChecks {
                             require(lab.waitFor(()->owner.blocked()||lab.recovered(previous),14000),"child recovery");
                         }
                         require(app.service==owner&&owner.blocked()&&app.connected==null&&
-                            "已阻止流量".equals(app.phase),"protected pause");
+                            app.phase==ConnectionView.Phase.BLOCKED,"protected pause");
                         break;
                     case "prompt":checkPrompt(owner);break;
                     case "retry":

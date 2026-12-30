@@ -177,31 +177,68 @@ public final class MainActivity extends Activity implements OneClash.Events {
         page=area;render(false);
     }
     void rulesFor(String id){page=3;owner=id;rulesFilter="";ruleOffset=0;render(false);}
-    void connect(){
-        Tunnel service=app.service;
-        if(service!=null){
-            if(service.alwaysOn()||service.blocked()){dialogs.recovery();return;}
-            service.requestStop();return;
+    ConnectionView.Route route(){return ConnectionView.route(app.index(),app.state.active(),app.state.mode);}
+    void repair(ConnectionView.Affected requested){
+        List<ConnectionView.Affected> affected=route().affected;
+        if(affected.isEmpty()){notice("策略组已更新，无需重选");return;}
+        if(requested==null&&affected.size()>1){
+            List<String> labels=new ArrayList<>();
+            for(ConnectionView.Affected g:affected)labels.add(g.name+" · "+(g.destination.isEmpty()?"查看诊断":g.canReset?"选择节点或恢复自动":"重选节点"));
+            dialogs.choose("选择需要处理的组",labels,-1,i->repair(affected.get(i)));return;
         }
-        if(!app.working.isEmpty()){notice(app.working);return;}
-        if(app.state.active()==null){dialogs.addProfile(0);return;}
-        try{
-            long ticket=app.ticket();
-            Intent prompt=android.net.VpnService.prepare(this);
-            if(prompt!=null){vpnRequest=ticket;startActivityForResult(prompt,10);}
-            else launchTunnel(ticket);
-        }catch(Exception e){notice("系统未提供 VPN 授权，请检查设备兼容性或系统限制");}
+        for(ConnectionView.Affected group:affected){
+            if(requested!=null&&(!requested.owner.equals(group.owner)||!requested.name.equals(group.name)))continue;
+            if(group.destination.isEmpty())dialogs.diagnostics();else jump(group.destination,"");
+            return;
+        }
+        notice("该组已更新，请检查最新选择");
     }
+    void jump(String target,String member){
+        page=1;filter="";starred=false;group=target;offset=0;render(false);
+    }
+    Runnable power(ConnectionView access){
+        long version=app.ticket();String owner=app.state.activeId;
+        return ()->{
+            if(version!=app.ticket()||!owner.equals(app.state.activeId)||ConnectionView.read(app).action!=access.action)return;
+            connect();
+        };
+    }
+    void connect(){
+        ConnectionView view=ConnectionView.read(app);
+        Tunnel service=app.service;
+        switch(view.action){
+            case MANAGE:dialogs.recovery();return;
+            case CANCEL:
+            case STOP:
+                if(service!=null){if(service.alwaysOn()||service.blocked())dialogs.recovery();else service.requestStop();}
+                else app.cancelStart(app.ticket());
+                return;
+            case ADD:dialogs.addProfile(0);return;
+            case WAIT:if(app.failed)dialogs.diagnostics();else notice(view.scope);return;
+            default:break;
+        }
+        long ticket=app.beginStart();if(ticket==0)return;
+        try{
+            Intent prompt=android.net.VpnService.prepare(this);
+            if(prompt!=null){vpnRequest=ticket;app.authorize(ticket,true);startActivityForResult(prompt,requestCode(ticket));}
+            else launchTunnel(ticket);
+        }catch(Exception e){app.cancelStart(ticket);notice("系统未提供 VPN 授权，请检查设备兼容性或系统限制");}
+    }
+    // A denial from an older Android permission dialog may arrive after
+    // the tile has cancelled its operation and the user has tapped again.
+    static int requestCode(long token){return 1024+(int)(token&0x7fff);}
     void launchTunnel(long ticket){
-        if(ticket==0||app.ticket()!=ticket||app.service!=null)return;
+        if(!app.validStart(ticket))return;
+        app.authorize(ticket,false);
         try{
             startForegroundService(Tunnel.connect(this,ticket));
-            if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED
-                &&!getPreferences(MODE_PRIVATE).getBoolean("notification",false)){
-                getPreferences(MODE_PRIVATE).edit().putBoolean("notification",true).apply();
-                requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},11);
-            }
-        }catch(Exception e){notice("无法启动 VPN 服务，请检查系统权限");}
+        }catch(Exception e){app.cancelStart(ticket);notice("无法启动 VPN 服务，请检查系统权限");return;}
+        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED
+            &&!getPreferences(MODE_PRIVATE).getBoolean("notification",false)){
+            getPreferences(MODE_PRIVATE).edit().putBoolean("notification",true).apply();
+            try{requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},11);}
+            catch(RuntimeException unavailable){notice("请在系统设置中管理通知权限");}
+        }
     }
     void pick(){
         try{
@@ -211,10 +248,10 @@ public final class MainActivity extends Activity implements OneClash.Events {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
-        if(request==10){
+        if(vpnRequest!=0&&request==requestCode(vpnRequest)){
             long ticket=vpnRequest;vpnRequest=0;
             if(result==RESULT_OK)launchTunnel(ticket);
-            else if(ticket==app.ticket())notice("未授权 VPN，网络未变更");
+            else if(app.validStart(ticket)){app.cancelStart(ticket);notice("未授权 VPN，网络未变更");}
         }
         if(request==12&&result==RESULT_OK&&data!=null&&data.getData()!=null){
             Uri uri=data.getData();

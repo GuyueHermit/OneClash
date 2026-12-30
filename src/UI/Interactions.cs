@@ -131,11 +131,25 @@ internal sealed partial class MainShell
         }
         catch(Exception error){Report(error);}
     }
+    Action BindPower(AccessView view)
+    {
+        var session=C.Runtime;
+        var owner=C.Active?.Id;
+        var version=C.StopVersion;
+        return ()=>
+        {
+            if(version!=C.StopVersion||owner!=C.Active?.Id||AccessView.Read(C).Power!=view.Power||
+                view.Power==PowerAction.Stop&&session!=C.Runtime)return;
+            ToggleConnection();
+        };
+    }
     void ToggleConnection()
     {
-        if(!_ready||_exiting)return;
+        if(!_ready||_exiting||C.Disconnecting)return;
+        var view=AccessView.Read(C);
+        if(view.Power==PowerAction.Wait){Notify(view.Busy);return;}
         if(_operation!=null){if(C.CanStop)StopDuringOperation();return;}
-        if(C.CanStop) Run(_=>C.Disconnect(),"正在断开连接");
+        if(view.Power is PowerAction.Stop or PowerAction.Cancel)Run(_=>C.Disconnect(),"正在断开连接");
         else _=ConnectFlow(true);
     }
     async Task ConnectFlow(bool interactive)
@@ -145,11 +159,20 @@ internal sealed partial class MainShell
             if(interactive){BringBack();ProfileDialog();}
             return;
         }
+        var owner=C.Active.Id;
+        var transport=C.Prefs.Transport;
+        var version=C.StopVersion;
+        Task Start(CancellationToken token)
+        {
+            if(C.StopVersion!=version||C.Active?.Id!=owner||transport!=C.Prefs.Transport||C.CanStop)
+                throw new UserError("连接状态已变化，请重新确认。");
+            return interactive?C.Connect(token):C.ConnectAutomatically(token);
+        }
         if(C.Prefs.Transport==Transport.Tun&&C.NeedsTunnelSetup)
         {
             if(!interactive){ Notify("首次使用虚拟网卡请先安装服务，已暂缓自动连接。",true);return; }
             BringBack();
-            ServiceDialog(false,C.Connect);
+            ServiceDialog(false,Start);
             return;
         }
         if(interactive&&C.Prefs.Transport==Transport.SystemProxy)
@@ -160,18 +183,36 @@ internal sealed partial class MainShell
                 {
                     BringBack();
                     Ask("切换系统代理","系统当前已有代理或自动配置脚本。连接时将临时切换到 OneClash，断开时会尝试恢复原设置。","继续连接",
-                        ()=>Run(C.Connect,"正在启动 Mihomo"));
+                        ()=>Run(Start,"正在启动 Mihomo"));
                     return;
                 }
             }
             catch(Exception e){Report(e);return;}
         }
-        await RunAsync(interactive?C.Connect:C.ConnectAutomatically,"正在启动 Mihomo");
+        await RunAsync(Start,"正在启动 Mihomo");
+    }
+    async Task ApplySwitch(Func<CancellationToken,Task> change,CancellationToken token)
+    {
+        bool wasOnline=C.Connected;
+        var version=C.StopVersion;
+        var restored=C.RestoredChanges;
+        try { await change(token); }
+        catch(Exception e) when(e is not OperationCanceledException&&wasOnline)
+        {
+            string result=!C.Connected?"当前未连接":C.RestoredChanges!=restored&&version==C.StopVersion
+                ?"已恢复原设置":"请检查当前设置";
+            throw new UserError("切换失败，"+result+"。"+Journal.Friendly(e),e);
+        }
     }
     void SelectTransport(Transport transport)
     {
         if(C.Prefs.Transport==transport||_operation!=null)return;
-        Task Change(CancellationToken t)=>C.Customize(C.Prefs with{Transport=transport},t);
+        var owner=C.Active?.Id;var session=C.Runtime;var version=C.StopVersion;
+        Task Change(CancellationToken t)
+        {
+            if(owner!=C.Active?.Id||session!=C.Runtime||version!=C.StopVersion)throw new UserError("连接已变化，请重新选择接入方式。");
+            return ApplySwitch(ct=>C.Customize(C.Prefs with{Transport=transport},ct),t);
+        }
         void Apply()=>Run(Change,"正在切换接入方式");
         if(C.Connected&&transport==Transport.Tun&&C.NeedsTunnelSetup)
         {
@@ -197,14 +238,14 @@ internal sealed partial class MainShell
     void SelectMode(Routing mode)
     {
         if(C.Prefs.Mode==mode)return;
-        Run(t=>C.Customize(C.Prefs with {Mode=mode},t),"切换代理模式");
+        Run(t=>ApplySwitch(ct=>C.Customize(C.Prefs with {Mode=mode},ct),t),"切换代理模式");
     }
     void CommandPalette()
     {
         var filter=EditBox();
         var results=VStack();Button? first=null;
         var commands=new List<(string Name,string Icon,string Hint,Action Action)>{
-            (C.Connected?"断开连接":"开始连接","power",Hint(ShortcutAction.Toggle),ToggleConnection),
+            (AccessView.Read(C).Action,"power",Hint(ShortcutAction.Toggle),BindPower(AccessView.Read(C))),
             ("添加订阅","add",Hint(ShortcutAction.Add),()=>ProfileDialog()),("导入文件","folder",Hint(ShortcutAction.Import),PickLocal),
             (_batchRefresh==null?"更新全部订阅":BatchAction,"refresh",PageHint(ShortcutAction.Refresh),RefreshAll),
             ("测试当前组延迟","speed",PageHint(ShortcutAction.Test),()=>{Go(Section.Nodes);TestGroup();}),

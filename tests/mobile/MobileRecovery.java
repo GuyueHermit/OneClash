@@ -32,13 +32,18 @@ final class MobileRecovery {
         long ticket=app.ticket();
         Engine old=app.connected;
         kill(old);
-        if(!lab.waitFor(()->"正在恢复".equals(app.phase),6000))throw new AssertionError("retry not scheduled");
+        if(!lab.waitFor(()->app.phase==ConnectionView.Phase.RETRY&&ConnectionView.read(app).action==ConnectionView.Action.CANCEL,6000))throw new AssertionError("retry not scheduled");
         lab.stop();Thread.sleep(1350);
         lab.check(app.connected==null&&app.service==null&&!old.alive(),"stop wins over scheduled Android retry");
         ui(()->lab.screen.startActivity(new Intent(lab.screen,MainActivity.class)));
         if(!lab.waitFor(()->app.screen instanceof MainActivity,5000))throw new AssertionError("foreground");
         MainActivity screen=(MainActivity)app.screen;
-        ui(()->screen.onActivityResult(10,Activity.RESULT_OK,new Intent()));
+        java.lang.reflect.Field request=MainActivity.class.getDeclaredField("vpnRequest");
+        request.setAccessible(true);
+        ui(()->{
+            try{request.setLong(screen,ticket);}catch(IllegalAccessException e){throw new AssertionError(e);}
+            screen.onActivityResult(MainActivity.requestCode(ticket),Activity.RESULT_OK,new Intent());
+        });
         boolean started=lab.waitFor(()->app.service!=null,1200);
         lab.check(!started,"stale VPN consent cannot take over after stop");
         lab.stop();
@@ -60,7 +65,7 @@ final class MobileRecovery {
         lab.start();
         Engine ordinary=app.connected;
         kill(ordinary);
-        lab.check(lab.waitFor(()->app.service==null,6000)&&!ordinary.alive()&&"已断开".equals(app.phase),
+        lab.check(lab.waitFor(()->app.service==null,6000)&&!ordinary.alive()&&app.phase==ConnectionView.Phase.STOPPED,
             "ordinary mode shuts down on child failure");
         lab.serial(()->app.recovery(true));
         lab.start();

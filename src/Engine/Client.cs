@@ -16,6 +16,8 @@ internal sealed partial class Client : IAsyncDisposable
     bool _changingConnection;
     public bool CanStop=>Connecting||Recovering||Runtime is {Probe:false}||_changingConnection;
     public string IdleState {get;private set;}="未连接";
+    internal long RestoredChanges {get;private set;}
+    internal string? LastConnectionIssue {get;private set;}
     internal string? LastTunnelIssue {get;private set;}
     public bool Probing=>Runtime is {Probe:true,Alive:true};
     public DateTimeOffset? StartedAt {get;private set;}
@@ -59,6 +61,10 @@ internal sealed partial class Client : IAsyncDisposable
         try{task?.Cancel();}catch(ObjectDisposedException){/* already finished */}
     }
     public bool Recovering=>_recovery!=null;
+    internal int RecoveryAttempt=>Recovering?_failures:0;
+    internal int StopVersion=>Volatile.Read(ref _stopIntent);
+    int _disconnects;
+    internal bool Disconnecting=>Volatile.Read(ref _disconnects)!=0;
     bool _stopping, _polling, _maintaining;
     public Client(Vault vault,IProxyBackend? backend=null,TunnelLauncher? tunnel=null)
     {
@@ -146,11 +152,16 @@ internal sealed partial class Client : IAsyncDisposable
             start.Token.ThrowIfCancellationRequested();
             await OpenCore(p,settings,false,start.Token,expectedProxy);
             if(settings.Transport==Transport.Tun)LastTunnelIssue=null;
+            LastConnectionIssue=null;
         }
         catch(UserError e) when(settings.Transport==Transport.Tun)
         {
-            LastTunnelIssue=TunHealth.Summary(e.Message);
+            LastConnectionIssue=LastTunnelIssue=TunHealth.Summary(e.Message);
             throw;
+        }
+        catch(Exception e) when(e is not OperationCanceledException)
+        {
+            LastConnectionIssue=Journal.Friendly(e);throw;
         }
         finally {_starting=null;Connecting=false;}
     }
@@ -225,24 +236,38 @@ internal sealed partial class Client : IAsyncDisposable
     }
     public Task Connect(CancellationToken ct=default)=>ConnectWithPolicy(false,ct);
     public Task ConnectAutomatically(CancellationToken ct=default)=>ConnectWithPolicy(true,ct);
-    Task ConnectWithPolicy(bool silent,CancellationToken ct)=>Exclusive(async token=>
+    Task ConnectWithPolicy(bool silent,CancellationToken ct)
     {
-        if(StopRequested)throw new OperationCanceledException();
-        if(Connected)return;
-        var p=Active??throw new UserError("请先添加订阅或导入配置。");
-        var expected=Prefs.Transport==Transport.SystemProxy?Proxy.Current():null;
-        if(silent&&expected!=null&&(expected.Flags&6)!=0)
-            throw new UserError("检测到已有系统代理，已暂缓自动连接。请打开 OneClash 确认后连接。");
-        if(Runtime!=null)await StopInternal();
-        _failures=0;
-        await StartInternal(p,Prefs,false,token,expected);
-    },ct);
-    public Task Disconnect()
+        var owner=Active?.Id;
+        var transport=Prefs.Transport;
+        return Exclusive(async token=>
+        {
+            if(StopRequested||owner!=Active?.Id||transport!=Prefs.Transport)throw new OperationCanceledException();
+            if(Connected)return;
+            var p=Active??throw new UserError("请先添加订阅或导入配置。");
+            var expected=Prefs.Transport==Transport.SystemProxy?Proxy.Current():null;
+            if(silent&&expected!=null&&(expected.Flags&6)!=0)
+                throw new UserError("检测到已有系统代理，已暂缓自动连接。请打开 OneClash 确认后连接。");
+            if(Runtime!=null)await StopInternal();
+            _failures=0;
+            await StartInternal(p,Prefs,false,token,expected);
+        },ct);
+    }
+    public async Task Disconnect()
     {
+        Interlocked.Increment(ref _disconnects);
         Interlocked.Increment(ref _stopIntent);
-        Interrupt(_recovery);
-        Interrupt(_starting);
-        return Exclusive(async _=>{await StopInternal();});
+        try
+        {
+            Interrupt(_recovery);
+            Interrupt(_starting);
+            await Exclusive(async _=>{await StopInternal();});
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _disconnects);
+            if(!_stopping)Changed?.Invoke();
+        }
     }
     // Only the explicit service-update confirmation can request a brief
     // interruption. A stale dialog must never take down a newer connection.
@@ -314,6 +339,7 @@ internal sealed partial class Client : IAsyncDisposable
                 await StopInternal();
                 if(session.Probe)return;
                 string reason=stalledRevision.HasValue?"本机内核或网络接入连续三次检查异常":"Mihomo 意外退出";
+                LastConnectionIssue=reason;
                 Log.Add(reason+"。","error");
                 if(intent!=Volatile.Read(ref _stopIntent)||_stopping)return;
                 if(reconnect && _failures<3)
@@ -327,6 +353,7 @@ internal sealed partial class Client : IAsyncDisposable
                         while(_failures<3)
                         {
                             int attempt=++_failures;
+                            Changed?.Invoke();
                             Log.Add($"将在 {attempt} 秒后重试连接（{attempt}/3）。","warning");
                             await Task.Delay(1000*attempt,retry.Token);
                             try
@@ -338,6 +365,7 @@ internal sealed partial class Client : IAsyncDisposable
                             }
                             catch(ProxyChangedException e)
                             {
+                                LastConnectionIssue=e.Message;
                                 Log.Add(e.Message,"warning");
                                 Alert?.Invoke(e.Message,true);
                                 return;
@@ -483,6 +511,7 @@ internal sealed partial class Client : IAsyncDisposable
                 await StopInternal();
                 await StartInternal(prior,prefs,false,timeout.Token,expectedProxy);
             }
+            RestoredChanges++;
             Log.Add("已恢复原有运行配置。","warning");
         }
         catch

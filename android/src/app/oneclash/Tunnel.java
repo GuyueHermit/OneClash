@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.net.VpnService;
 import android.os.*;
 import static app.oneclash.Util.*;
+import app.oneclash.ConnectionView.Phase;
 
 public final class Tunnel extends VpnService {
     static final String START="app.oneclash.CONNECT",STOP="app.oneclash.DISCONNECT";
@@ -16,6 +17,9 @@ public final class Tunnel extends VpnService {
     static Intent connect(android.content.Context context,long ticket){
         return new Intent(context,Tunnel.class).setAction(START).putExtra("ticket",ticket);
     }
+    static Intent disconnect(android.content.Context context,long token){
+        return new Intent(context,Tunnel.class).setAction(STOP).putExtra("ticket",token);
+    }
     boolean lockdown(){
         if(Build.VERSION.SDK_INT>=29)try{return isAlwaysOn()&&isLockdownEnabled();}catch(RuntimeException ignored){}
         return false;
@@ -23,7 +27,8 @@ public final class Tunnel extends VpnService {
     boolean blocked(){return holding&&!closing;}
     boolean auto(){return app.state.reconnect||alwaysOn();}
     int restartPolicy(){return auto()?START_STICKY:START_NOT_STICKY;}
-    private int recoveryAttempts;
+    private volatile int recoveryAttempts;
+    int attempt(){return recoveryAttempts;}
     private long lastFailure;
     private int generation;
     boolean stopping(){return closing;}
@@ -42,16 +47,21 @@ public final class Tunnel extends VpnService {
     private Notification build(String text){
         NotificationManager manager=getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(CHANNEL,"VPN 连接",NotificationManager.IMPORTANCE_LOW));
-        PendingIntent stop=PendingIntent.getService(this,2,new Intent(this,Tunnel.class).setAction(STOP),
-            PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+        long token=app.ticket();
+        Intent stopIntent=disconnect(this,token);
+        PendingIntent stop=PendingIntent.getService(this,(int)token,stopIntent,PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder builder=new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.status).setContentTitle("OneClash")
             .setLargeIcon(android.graphics.drawable.Icon.createWithResource(this,app.statusMark()))
             .setContentText(text).setContentIntent(mainIntent()).setOngoing(true).setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_SERVICE).setColor(0xff00a69c);
-        if(!alwaysOn())builder.addAction(new Notification.Action.Builder(null,"断开",stop).build());
+        if(!alwaysOn()&&!closing&&app.service==this)
+            builder.addAction(new Notification.Action.Builder(null,ConnectionView.read(app).button,stop).build());
         return builder.build();
     }
-    void updateNotice(){updateNotice("VPN 已连接 · 轻触管理连接");}
+    void updateNotice(){
+        ConnectionView view=ConnectionView.read(app);
+        updateNotice(view.title+" · "+view.scope);
+    }
     void updateNotice(String text){
         // A vendor notification failure must not roll back a saved profile
         // or interrupt a healthy foreground VPN.
@@ -61,11 +71,13 @@ public final class Tunnel extends VpnService {
     @Override public int onStartCommand(Intent intent,int flags,int id){
         String action=intent==null?null:intent.getAction();
         if(STOP.equals(action)){
+            if(app.service!=this){stopSelfResult(id);return START_NOT_STICKY;}
+            if(intent.getLongExtra("ticket",0)!=app.ticket())return restartPolicy();
             if(alwaysOn())return START_STICKY;
             requestStop();return START_NOT_STICKY;
         }
         if(app.service==this)return closing?START_NOT_STICKY:restartPolicy();
-        if(START.equals(action)&&intent.getLongExtra("ticket",0)!=app.ticket()){
+        if(START.equals(action)&&!app.acceptStart(intent.getLongExtra("ticket",0),this)){
             // A queued startForegroundService must still be acknowledged
             // before stopping. Never acquire a VPN device for a stale start.
             try{startForeground(ID,build("已取消连接"));}
@@ -78,14 +90,15 @@ public final class Tunnel extends VpnService {
         if(recovery&&!alwaysOn()&&!getSharedPreferences("session",MODE_PRIVATE).getBoolean("requested",false)){
             stopSelf(id);return START_NOT_STICKY;
         }
-        closing=false;holding=false;app.service=this;wanted(true);
+        if(!START.equals(action)&&!app.acceptStart(app.ticket(),this)){stopSelfResult(id);return START_NOT_STICKY;}
+        closing=false;holding=false;wanted(true);
         if(recovery||systemStarted)app.record("系统正在恢复 VPN 服务");
         try{startForeground(ID,build("正在连接…"));}
         catch(RuntimeException denied){
             app.error="系统未允许启动 VPN 前台服务，请从 OneClash 主界面重新连接";
             app.notice(app.error);stopEngine();return START_NOT_STICKY;
         }
-        app.phase="正在连接";app.change();
+        app.change();
         app.serial.execute(()->{
             try{
                 Store.State s=app.state;
@@ -105,7 +118,7 @@ public final class Tunnel extends VpnService {
                 app.resetTraffic();
                 initialStart(s,!recovery&&!systemStarted);
                 if(closing){stopEngine();return;}
-                app.phase="已连接";app.error="";app.record("系统 VPN 已连接");updateNotice();app.change();
+                app.phase=Phase.ONLINE;app.error="";app.record("系统 VPN 已连接");updateNotice();app.change();
             }catch(Exception e){
                 if(!closing){app.error=problem(e);app.notice(app.error);}
                 unavailable();
@@ -155,7 +168,7 @@ public final class Tunnel extends VpnService {
     void unavailable(){
         if(!closing&&app.service==this&&device!=null&&lockdown()&&prepare(this)==null){
             generation++;holding=true;
-            app.phase="已阻止流量";app.rx=app.tx=0;
+            app.phase=Phase.BLOCKED;app.rx=app.tx=0;
             updateNotice("已阻止流量 · 轻触重试或退出系统保护");app.change();
         }else stopEngine();
     }
@@ -171,7 +184,7 @@ public final class Tunnel extends VpnService {
         if(closing||generation!=request||app.service!=this)return;
         if(!auto()||recoveryAttempts>=3){giveUp();return;}
         int delay=1<<recoveryAttempts++;
-        app.phase="正在恢复";app.record("内核中断，正在重试 "+recoveryAttempts+" / 3");app.change();
+        app.phase=Phase.RETRY;app.record("内核中断，正在重试 "+recoveryAttempts+" / 3");app.change();
         updateNotice("正在恢复 VPN · "+recoveryAttempts+" / 3");
         app.watch.schedule(()->app.serial.execute(()->{
             if(closing||generation!=request||app.service!=this)return;
@@ -179,7 +192,7 @@ public final class Tunnel extends VpnService {
             try{
                 restart(app.state);
                 if(closing||app.service!=this)return;
-                app.phase="已连接";app.error="";app.record("VPN 已恢复");updateNotice();app.change();
+                app.phase=Phase.ONLINE;app.error="";app.record("VPN 已恢复");updateNotice();app.change();
             }catch(Exception e){
                 if(closing)return;
                 if(recoveryAttempts<3)scheduleRecovery(request);else giveUp();
@@ -224,7 +237,7 @@ public final class Tunnel extends VpnService {
         if(app.service==this||app.service==null){
             app.invalidateStarts();wanted(false);app.cancelMeasurements();
         }
-        if(app.service==this){app.phase="正在断开";app.change();}
+        if(app.service==this){app.phase=Phase.ENDING;app.change();}
         app.serial.execute(this::stopEngine);
     }
     void stopEngine(){
@@ -234,7 +247,7 @@ public final class Tunnel extends VpnService {
             Engine e=app.connected;
             if(e!=null)app.settle(e);
             app.connected=null;if(e!=null)e.close();
-            app.phase="已断开";app.resetTraffic();app.record("VPN 已断开");
+            app.invalidateStarts();app.phase=Phase.STOPPED;app.resetTraffic();app.record("VPN 已断开");
         }
         if(device!=null){try{device.close();}catch(Exception ignored){}device=null;}
         if(app.service==this||app.service==null){

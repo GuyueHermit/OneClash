@@ -157,13 +157,17 @@ final class MobileRegression {
             serial(()->{app.choose("GLOBAL","Main");app.choose("Main","DIRECT");});
             check("DIRECT".equals(call("vpn/explicit")),"P0 deliberate DIRECT reaches host loopback");
             new MobileMetrics(this).controls(main);
+            long stopToken=app.ticket();
+            screen.runOnUiThread(()->screen.startService(Tunnel.disconnect(app,stopToken-1)));
+            Thread.sleep(300);
+            check(app.online()&&app.ticket()==stopToken,"A05 stale notification cannot stop this session");
             screen.runOnUiThread(()->main.onActivityResult(12,Activity.RESULT_OK,new Intent().setData(
                 android.net.Uri.parse("content://app.oneclash.sandbox.document/hold"))));
             if(!waitFor(()->SlowDocument.reading,3000))throw new AssertionError("document never opened");
             long stopAt=SystemClock.elapsedRealtime();
             Engine old=app.connected;
             Tunnel priorService=app.service;
-            screen.runOnUiThread(()->screen.startService(new Intent(app,Tunnel.class).setAction(Tunnel.STOP)));
+            screen.runOnUiThread(()->screen.startService(Tunnel.disconnect(app,stopToken)));
             boolean released=waitFor(()->app.connected==null&&app.service==null&&!old.alive(),6000);
             long elapsed=SystemClock.elapsedRealtime()-stopAt;
             java.lang.reflect.Field descriptor=Tunnel.class.getDeclaredField("device");

@@ -169,7 +169,14 @@ internal sealed partial class MainShell
     }
     void SelectNode(string group,string name,bool dismiss=false)
     {
-        void Apply(bool consent)=>Run(t=>C.Choose(group,name,t,consent),"正在切换节点",dismiss?"选择已保存":null,dismiss);
+        var subject=C.Active;
+        var version=C.StopVersion;
+        void Apply(bool consent)
+        {
+            if(subject==null||C.Active?.Id!=subject.Id||C.Active.Body!=subject.Body||C.StopVersion!=version)
+            {Notify("订阅或连接已变化，请重新选择节点。",true);return;}
+            Run(t=>ApplySwitch(ct=>C.Choose(group,name,ct,consent),t),"正在切换节点",dismiss?"选择已保存":null,dismiss);
+        }
         if(!C.Catalog.DirectAlias(name)){Apply(false);return;}
         BringBack();
         Ask("确认使用直连别名？",$"「{name}」会绕过代理直接连接。确认后将为此组保存直连选择。","允许直连",()=>Apply(true),true);

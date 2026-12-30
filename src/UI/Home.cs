@@ -14,12 +14,8 @@ internal sealed partial class MainShell
 
     static FrameworkElement NodeSymbol(string? name)
     {
-        // Use only a region explicitly indicated by the node's name, never an IP lookup.
-        var shell=Box(new Grid(),"Card",16,border:"Line");
+        var shell=Box(Icon(name=="DIRECT"?"arrow":"nodes",18,"Accent").At(Horizontal.Center),"Card",16,border:"Line");
         shell.Width=shell.Height=31;
-        if(name!=null&&Regex.IsMatch(name,@"日本|东京|東京|大阪|🇯🇵|(?i)\b(JP|japan|tokyo|osaka)\b"))
-            shell.Child=Dot("#EB5270",13).At(Horizontal.Center);
-        else shell.Child=Icon(name=="DIRECT"?"arrow":"nodes",18,"Accent").At(Horizontal.Center);
         return shell;
     }
 
@@ -33,19 +29,22 @@ internal sealed partial class MainShell
     FrameworkElement HomeView()
     {
         var prefs=C.Prefs;
-        bool connected=C.Connected,configured=C.Active!=null;
-        string state=C.Recovering?"正在恢复":C.Connecting?"正在连接":connected?(prefs.Transport==Transport.Local?"本地代理已启动":"已连接"):C.IdleState;
-        var status=T(state,state.Length>4?25:32,"Title",true);
+        var accessView=AccessView.Read(C);
+        bool connected=accessView.Mark==LinkState.Online,configured=C.Active!=null;
+        var status=T(accessView.Title,24,"Title",true);
         status.FontWeight=FontWeights.Bold;
-        var elapsed=T("",13.8,"HeroSub");
-        var power=PowerCircle(ToggleConnection,C.Recovering?"取消重连":!configured?"添加订阅":connected?"断开连接":"开始连接",connected,86);
+        var elapsed=T("",13,"HeroSub");
+        var power=PowerCircle(BindPower(accessView),accessView.Action,connected,78);
+        power.IsEnabled=accessView.Power!=PowerAction.Wait;
+        var scope=T(configured?accessView.Scope:C.IdleState,13,"HeroSub");
+        scope.ToolTip=accessView.Scope;
         bool troubleshoot=configured&&!connected&&!C.Connecting&&!C.Recovering&&
             prefs.Transport==Transport.Tun&&C.LastTunnelIssue!=null;
         var detail=troubleshoot
             ? (FrameworkElement)Btn("网卡未就绪 · 诊断",Diagnostics,"info","link",26,0).At(Horizontal.Left)
             : elapsed.M(top:4);
         if(troubleshoot)detail.ToolTip=C.LastTunnelIssue;
-        var text=VStack(status,detail).At(Horizontal.Stretch);
+        var text=VStack(status,scope.M(top:3),detail).At(Horizontal.Stretch);
         var heroHeading=Columns("auto *",power.M(right:18),text).M(left:0);
         var picked=T("",14.8,"Ink",true);
         var nodeDetail=T("",12.6,"Muted").M(top:6);
@@ -61,6 +60,9 @@ internal sealed partial class MainShell
         var actions=Columns("* 10 *",add,null,file);
         var left=VStack(heroHeading,configured?choose.M(top:25):actions.M(top:22));
         left.At(Horizontal.Left);
+        var repair=Btn("",()=>RepairChoice(),"info","link",32,0).At(Horizontal.Left);
+        var warning=T("",13,"Bad",true);
+        repair.Content=warning;
         var hero=new Grid();
         hero.Children.Add(new Breeze());
         hero.Children.Add(left);
@@ -106,6 +108,7 @@ internal sealed partial class MainShell
         var time=T("",12.8,"Muted");
         var footer=Columns("* auto auto",openProfile,Click(summary,()=>Go(Section.Flows),padding:Pad(7),tip:"查看活动连接"),time.M(left:12));
         var area=Rows("* 18 * 47",hero,null,lower,footer.M(3,10,3,0));
+        hero.Children.Add(repair.M(left:24));repair.VerticalAlignment=Vertical.Bottom;
         var scroller=Scroll(area);
         void Fit()
         {
@@ -137,20 +140,20 @@ internal sealed partial class MainShell
         string? lastNode=null;
         _tick=()=>
         {
-            elapsed.Text=C.Recovering?"点击电源键停止重试":C.Connecting?"正在准备"+Client.Describe(prefs.Transport):connected && C.StartedAt is {} t?"连接时长    "+Duration(DateTimeOffset.Now-t):
-                configured?"点击电源键连接  ·  "+Client.Describe(prefs.Transport):"添加订阅或导入本地配置";
-            var name=C.Catalog.CurrentNode(C.Prefs.Mode);
+            elapsed.Text=connected&&C.StartedAt is {} t?"连接时长    "+Duration(DateTimeOffset.Now-t):
+                !configured?accessView.Scope:C.Testing?"离线测速中":accessView.Action;
+            var route=Route();
+            var name=route.Leaf;
             if(lastNode!=name||nodePlace.Child==null)
             {
-                nodePlace.Child=NodeSymbol(name);
-                lastNode=name;
+                nodePlace.Child=NodeSymbol(name);lastNode=name;
             }
-            bool held=name=="REJECT"&&C.Active is {} owner&&C.Catalog.NeedsChoice(owner);
-            picked.Text=held?"节点失效 · 请重选":name=="DIRECT"?"直连 DIRECT":name??"选择节点";
+            picked.Text=route.Choice;
             picked.ToolTip=picked.Text;
-            var node=C.Catalog.Nodes.GetValueOrDefault(name??"");
-            var group=C.Catalog.PreferredGroup(C.Prefs.Mode);
-            nodeDetail.Text=held?"已阻止流量 · 仅此组新连接":name=="DIRECT"?"不经代理":node==null?"前往节点列表":NodeType(node)+(group==null?"":"   ·   "+group);
+            nodeDetail.Text=route.Label;
+            warning.Text=route.Warning(connected)+"  ·  重选节点";
+            repair.Visibility=route.Affected.Count>0?Visibility.Visible:Visibility.Collapsed;
+            System.Windows.Automation.AutomationProperties.SetName(repair,warning.Text);
             var delay=name==null?null:C.Delay(name);
             rate.Text=delay.HasValue?Ping(delay):"";
             rate.Foreground=B(PingColor(delay));
@@ -172,8 +175,16 @@ internal sealed partial class MainShell
     void GoNodes()
     {
         if(C.Active==null){ProfileDialog();return;}
-        _group=C.Catalog.PreferredGroup(C.Prefs.Mode);
-        _filter="";_onlyStars=false;Go(Section.Nodes);
+        var route=Route();
+        JumpToGroup(route.Group,route.Member);
+    }
+    void JumpToGroup(string? group,string? member)
+    {
+        _group=group;
+        _filter="";_onlyStars=false;_nodesPage=0;
+        if(group!=null&&member!=null&&C.Catalog.Nodes.TryGetValue(group,out var g))
+            _nodesPage=Math.Max(0,Array.IndexOf(g.Members,member))/36;
+        Go(Section.Nodes);
     }
 
     FrameworkElement Empty(string icon,string title,string subtitle,string? action=null,Action? execute=null)

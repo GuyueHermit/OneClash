@@ -1,0 +1,69 @@
+package app.oneclash;
+
+import java.util.*;
+import org.json.JSONArray;
+import static app.oneclash.ConnectionView.*;
+
+final class UiChecks {
+    static void check(boolean pass,String message){
+        if(!pass)throw new AssertionError(message);
+        UiSamples.log("PASS "+message);
+    }
+    static void state(MainActivity a)throws Exception{
+        OneClash app=a.app;
+        long t=app.beginStart();
+        app.authorize(t,true);
+        check(t!=0&&app.validStart(t)&&app.beginStart()==0&&read(app).scope.contains("授权"),"A05 one outstanding request");
+        a.connect();
+        check(!app.validStart(t)&&!app.pendingStart()&&app.ticket()!=t,"A05 cancel invalidates delayed permission");
+        long next=app.beginStart();
+        a.launchTunnel(t);app.cancelStart(t);
+        check(next!=t&&app.service==null&&app.validStart(next),"A05 stale grant and stale denial are ignored");
+        app.cancelStart(next);
+        check(read(app).mark==R.drawable.mark_idle,"A05 cancellation restores offline mark");
+        check(map(true,Phase.RETRY,"rule",true,false,false,false,false,2,false,false,false,false,"",false)
+            .scope.contains("第 2 次"),"A05 retry number comes from the service");
+        check(!map(true,Phase.ONLINE,"rule",true,true,true,false,false,0,false,false,false,false,"",false)
+            .online,"A05 late ready cannot supersede stopping");
+        check(map(true,Phase.BLOCKED,"rule",true,false,false,true,true,3,false,false,false,false,"",false)
+            .action==Action.MANAGE,"A05 always-on management replaces manual disconnect");
+        Config.Index index=new Config.Index();
+        Profile p=new Profile();
+        JSONArray list=new JSONArray().put("REJECT").put("DIRECT").put("Video").put("Series").put("Alt")
+            .put("⟦One⟧ HK").put("⟦Two⟧ HK");
+        Config.Node main=new Config.Node("Main","select",list,"REJECT",false);
+        Config.Node video=new Config.Node("Video","select",list,"REJECT",false);
+        index.put(main);index.put(video);p.selected.put("Main","REJECT");p.selected.put("Video","missing");
+        Route route=route(index,p,"rule");
+        check(route.choice.contains("拒绝")&&route.affected.size()==1&&"Video".equals(route.affected.get(0).destination)&&
+            !route.affected.get(0).onPath&&!route.warning(false).contains("受阻"),"A03 unrelated rejection is not a fault in Main");
+        main.now="Video";p.selected.put("Main","Video");
+        Config.Node auto=new Config.Node("Series","fallback",list,"REJECT",false);
+        index.put(auto);p.selected.put("Series","missing");
+        route=route(index,p,"rule");
+        check(route.affected.size()==2&&route.affected.get(0).onPath&&route.affected.get(1).canReset,
+            "A03 nested and automatic groups are individually actionable");
+        index.nodes.put("Video",new Config.Node("Video","select",list,"REJECT",true));
+        check("Main".equals(route(index,p,"rule").affected.get(0).destination),"A03 hidden failure uses reachable parent");
+        index.nodes.put("Video",video);
+        video.now="Series";auto.now="Video";
+        check(route(index,p,"rule").leaf.isEmpty(),"A04 cycles stop at a safe limit");
+        main.now="DIRECT";
+        check(route(index,p,"rule").choice.contains("本组直连")&&route(index,p,"direct").group.isEmpty(),
+            "A04 DIRECT member and direct routing are distinct");
+        main.now="Alt";index.put(new Config.Node("Alt","direct",null,null,false));
+        check(route(index,p,"rule").choice.contains("直连别名"),"A04 direct alias labelled");
+        index.put(new Config.Node("GLOBAL","select",list,"DIRECT",false));p.selected.put("GLOBAL","removed");
+        check(route(index,p,"global").affected.isEmpty(),"A04 static GLOBAL fallback is not held");
+        index.providers.add("One");index.providers.add("Two");
+        p.selected.put("Main","⟦One⟧ HK");
+        // Withdraw the member from the group as well as the provider.
+        index.nodes.put("Main",new Config.Node("Main","select",new JSONArray().put("⟦Two⟧ HK"),null,false));
+        index.nodes.get("Main").now="REJECT";
+        index.put(new Config.Node("⟦Two⟧ HK","http",null,null,false,"Two"));
+        check(route(index,p,"rule").affected.size()==1,"A03 other provider cannot satisfy a pin");
+        index.put(new Config.Node("⟦One⟧ HK","http",null,null,false,"One"));main.now="⟦One⟧ HK";
+        index.nodes.put("Main",main);
+        check(route(index,p,"rule").affected.isEmpty(),"A03 original source recovery clears the warning");
+    }
+}

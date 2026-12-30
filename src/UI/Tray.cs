@@ -82,15 +82,18 @@ internal sealed partial class MainShell
         var body=new Grid{Width=317};
         var hero=new Grid{Height=102};
         hero.Children.Add(new Breeze{Mini=true,Radius=13});
-        string title=C.Recovering?"取消重连":C.CanStop?"断开连接":C.Active==null?"添加订阅":"开始连接";
+        var view=AccessView.Read(C);
+        var action=BindPower(view);
+        string title=view.Action;
         var subtitle=T("",12.3,"HeroSub");
         void Finish(Action act){close();act();}
-        var power=PowerCircle(()=>Finish(()=>{if(C.Active==null)BringBack();ToggleConnection();}),title,C.Connected,55);
+        var power=PowerCircle(()=>Finish(()=>{if(C.Active==null)BringBack();action();}),title,C.Connected,55);
         var status=T("",18,"Ink",true);
         _trayReadout=()=>
         {
-            status.Text=C.Connected?(C.Prefs.Transport==Transport.Local?"本地代理":"已连接"):
-                C.Recovering?"正在恢复":C.Connecting?"连接中":C.IdleState;
+            var latest=AccessView.Read(C);
+            status.Text=latest.Title;
+            power.IsEnabled=latest.Power==view.Power&&latest.Power!=PowerAction.Wait;
             subtitle.Text=C.Connected&&C.StartedAt is {} t?Duration(DateTimeOffset.Now-t):Client.Describe(C.Prefs.Transport);
         };
         _trayReadout();
@@ -115,7 +118,10 @@ internal sealed partial class MainShell
                     Entry("接入方式","device",()=>PageInto(1),Client.Describe(C.Prefs.Transport),true));
                 if(C.Active is {} p)
                 {
-                    var current=C.Catalog.CurrentNode(C.Prefs.Mode)??"查看节点";
+                    var route=Route();
+                    var current=route.Choice;
+                    if(route.Affected.Count>0)
+                        rows.Children.Add(Entry("重选节点","info",()=>Finish(()=>{BringBack();RepairChoice();}),route.Warning(C.Connected),true));
                     rows.Children.Add(Entry("代理节点","nodes",()=>PageInto(2),current,true,hint:current));
                     rows.Children.Add(Entry(p.Remote?"当前订阅":"当前配置","link",()=>PageInto(3),p.Title,true,hint:p.Title));
                 }
@@ -144,7 +150,7 @@ internal sealed partial class MainShell
                 {
                     if(g.Automatic&&prof.Selection.ContainsKey(group))
                         all.Children.Add(Entry("恢复自动","refresh",()=>Finish(()=>Run(t=>C.Choose(group,"",t)))));
-                    foreach(var n in g.Members.OrderByDescending(name=>prof.Stars.Contains(C.Catalog.StoreKey(name))).Take(24))
+                    foreach(var n in g.Members.OrderByDescending(name=>name==g.Now).ThenByDescending(name=>prof.Stars.Contains(C.Catalog.StoreKey(name))).Take(24))
                         all.Children.Add(Entry(n,prof.Stars.Contains(C.Catalog.StoreKey(n))?"star":"nodes",()=>Finish(()=>SelectNode(group,n)),
                             C.Delay(n) is {} latency?Ping(latency):null,selected:g.Now==n,hint:n));
                 }
@@ -152,7 +158,7 @@ internal sealed partial class MainShell
             }
             if(page==3)
             {
-                foreach(var p in C.State.Profiles.Take(30))
+                foreach(var p in C.State.Profiles.OrderByDescending(x=>x.Id==C.Active?.Id).Take(30))
                     all.Children.Add(Entry(p.Title,p.Remote?"link":"folder",()=>Finish(()=>Run(t=>C.Use(p.Id,t),"正在切换配置")),selected:p.Id==C.Active?.Id,hint:p.Title));
                 all.Children.Add(Entry("订阅管理","list",()=>Finish(()=>{BringBack();Go(Section.Profiles);}),next:true));
             }
