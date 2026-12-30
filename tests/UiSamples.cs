@@ -1,0 +1,227 @@
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using OneClash.Engine;
+using OneClash.UI;
+
+namespace OneClash.Tests;
+
+internal static partial class Program
+{
+    // Rendering fixture only. Deliberately unable to contact a controller, alter a
+    // proxy or make a choice. Real forwarding tests live in Simulate and MobileChecks.
+    sealed class DisplaySession(Catalog catalog) : IEngineSession
+    {
+        public Catalog Catalog=>catalog;
+        public int ProcessId=>0;
+        public bool Alive=>true;
+        public bool Probe=>false;
+        public event Action<IEngineSession>? Exited {add{} remove{}}
+        public ValueTask DisposeAsync()=>ValueTask.CompletedTask;
+        public Task Reload(Profile p,Preferences prefs,CancellationToken ct)=>throw new NotSupportedException();
+        public Task ChangeMode(Routing mode,CancellationToken ct)=>throw new NotSupportedException();
+        public Task Select(string group,string name,CancellationToken ct)=>throw new NotSupportedException();
+        public Task Drop(string? id,CancellationToken ct)=>throw new NotSupportedException();
+        public Task RefreshProvider(string name,bool rules,CancellationToken ct)=>throw new NotSupportedException();
+        public Task Flush(bool fake,CancellationToken ct)=>throw new NotSupportedException();
+        public Task UpdateGeo(CancellationToken ct)=>throw new NotSupportedException();
+        public Task<string[]> Resolve(string host,CancellationToken ct)=>throw new NotSupportedException();
+        public Task<Catalog> Nodes(CancellationToken ct)=>throw new NotSupportedException();
+        public Task<Traffic> Stats(bool details,CancellationToken ct)=>throw new NotSupportedException();
+        public Task<bool> Healthy(int port,CancellationToken ct)=>throw new NotSupportedException();
+    }
+
+    static void UiSamples(Vault vault,string output,bool perf)
+    {
+        var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
+        app.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("pack://application:,,,/OneClash;component/UI/Styles.xaml")});
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+        Directory.CreateDirectory(output);
+        using var doc=JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"UiScenario.json")));
+        var sample=doc.RootElement;
+        string Text(string key)=>sample.GetProperty(key).GetString()!;
+        int Number(string key)=>sample.GetProperty(key).GetInt32();
+        var members=sample.GetProperty("nodes").EnumerateArray().ToArray();
+        string main=Text("group"),side=Text("other");
+        MainShell Scene(bool held=false,int count=8,bool online=true,bool reject=false)
+        {
+            var prefs=new Preferences {Theme=Ui.Dark?Appearance.Dark:Appearance.Light,Mode=Routing.Rule,Transport=Transport.SystemProxy};
+            var catalog=Catalog.Empty;
+            var model=new ClientState{Settings=prefs};
+            if(count>0)
+            {
+                var selected=reject?"REJECT":Text("selected");
+                var profile=Single(Fixture()) with{Title=Text("title"),Url="https://source.invalid",
+                    Selection=new(){{main,selected},{side,held?Text("missing"):Text("selected")}},
+                    Stars=members.Where(x=>x[3].GetBoolean()).Select(x=>x[0].GetString()!).ToList(),
+                    Updated=new DateTimeOffset(2026,10,18,12,0,0,TimeSpan.Zero)};
+                model=model.Put(profile);
+                var nodes=catalog.Nodes;
+                foreach(var row in members)
+                {
+                    var name=row[0].GetString()!;
+                    nodes.Add(name,new(name,row[1].GetString()!,[],"",row[2].GetInt32()));
+                }
+                for(int i=9;i<=count;i++)
+                {
+                    var name=$"线路 {i:0000}";
+                    nodes.Add(name,new(name,"http",[],"",i%320+1));
+                }
+                var names=nodes.Keys.ToArray();
+                nodes.Add("REJECT",new("REJECT","Reject",[],""));
+                nodes.Add("DIRECT",new("DIRECT","Direct",[],""));
+                nodes.Add(main,new(main,"Selector",reject?[..names,"REJECT"]:names,selected));
+                nodes.Add(side,new(side,"Selector",[..names,"DIRECT"],held?"REJECT":Text("selected")));
+                nodes.Add("GLOBAL",new("GLOBAL","Selector",[main,side,"DIRECT"],main));
+                for(int i=0;i<(count>=1000?10000:6);i++)
+                    catalog.Rules.Add(new("DOMAIN-SUFFIX",$"demo{i:0000}.example",i%3==0?side:main,i));
+            }
+            vault.Save(model);
+            var c=new Client(vault,new FakeInternet());
+            void Set(string key,object value)=>typeof(Client).GetProperty(key)!.SetValue(c,value);
+            Set(nameof(Client.Catalog),catalog);
+            if(c.Active!=null)c.Counts[c.Active.Id]=count;
+            if(online)
+            {
+                var now=DateTimeOffset.Now;
+                Set(nameof(Client.Runtime),new DisplaySession(catalog));
+                Set(nameof(Client.StartedAt),now.AddSeconds(-Number("seconds")));
+                Set(nameof(Client.Traffic),new Traffic(Number("down"),Number("up"),36700160,Number("active"),[]));
+                for(int i=0;i<60;i++)
+                {
+                    double wave=1.25+.65*Math.Cos(i*.42)+.18*Math.Sin(i*1.8)+1.5*Math.Exp(-Math.Pow(i-36,2)/30);
+                    c.History.Add(new(wave*1048576,(.32+.24*Math.Cos(i*.54))*1048576,now.AddSeconds(i-59)));
+                }
+            }
+            return new MainShell(c,true);
+        }
+        static bool Visible(DependencyObject child)
+        {
+            for(DependencyObject? o=child;o!=null;o=VisualTreeHelper.GetParent(o))
+                if(o is UIElement {Visibility:not Visibility.Visible})return false;
+            return true;
+        }
+        static void Layout(MainShell shell,int w=1140,int h=744)
+        {
+            var root=shell.Root;
+            shell.AdjustSidebar(w);
+            root.Width=w;root.Height=h;
+            root.Measure(new Size(w,h));root.Arrange(new Rect(0,0,w,h));root.UpdateLayout();
+            Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.ApplicationIdle,new Action(()=>{}));
+            root.UpdateLayout();
+        }
+        static RenderTargetBitmap Bitmap(FrameworkElement el,double scale)
+        {
+            var bitmap=new RenderTargetBitmap((int)Math.Ceiling(el.ActualWidth*scale),(int)Math.Ceiling(el.ActualHeight*scale),
+                96*scale,96*scale,PixelFormats.Pbgra32);
+            bitmap.Render(el);
+            return bitmap;
+        }
+        void Save(FrameworkElement el,string name,double scale=1)
+        {
+            var bitmap=Bitmap(el,scale);
+            var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            using var stream=File.Create(Path.Combine(output,name+".png"));encoder.Save(stream);
+            Console.WriteLine($"IMAGE {name} {bitmap.PixelWidth}x{bitmap.PixelHeight} scale={scale}");
+        }
+        void Capture(MainShell shell,string name,int w=1140,int h=744,double scale=1)
+        {
+            Layout(shell,w,h); Layout(shell,w,h);Save(shell.Root,name,scale);
+        }
+        void Panel(MainShell shell,string name,int page=0)
+        {
+            var panel=shell.TrayPanel(()=>{},page);
+            panel.Measure(new Size(349,670));panel.Arrange(new Rect(new Point(),panel.DesiredSize));panel.UpdateLayout();
+            Save(panel,name,2);
+        }
+        static Button Find(MainShell s,string label)=>Children<Button>(s.Root).Last(x=>Visible(x)&&
+            (AutomationProperties.GetName(x)==label||Children<TextBlock>(x).Any(y=>y.Text==label)));
+        Ui.Palette(Appearance.Light);
+        var regular=Scene();
+        Capture(regular,"home");
+        Capture(regular,"home-compact",890,605);
+        Capture(regular,"home-wide",1440,910);
+        foreach(var (width,scale) in new[]{(981,1.25),(982,1.5),(983,2d)})Capture(regular,"home-"+width,width,690,scale);
+        Panel(regular,"tray");
+        Panel(regular,"tray-nodes",2);
+        regular.Go(Section.Nodes);Capture(regular,"nodes");
+        Capture(regular,"nodes-compact",890,605);
+        var old=Children<Button>(regular.Root).FirstOrDefault(b=>Children<TextBlock>(b).Any(x=>x.Text==Text("selected")));
+        (typeof(MainShell).GetField("_nodeProgress",BindingFlags.Instance|BindingFlags.NonPublic)?.GetValue(regular) as Action)?.Invoke();
+        Layout(regular);
+        Console.WriteLine("OBS progress retained selected control "+(old!=null&&Children<Button>(regular.Root).Contains(old)));
+        regular.Go(Section.Profiles);Capture(regular,"profiles");
+        regular.Go(Section.Rules);Capture(regular,"rules");
+        regular.Go(Section.Settings);Capture(regular,"settings");
+        var empty=Scene(count:0,online:false);
+        Capture(empty,"empty");
+        empty.ProfileDialog();Layout(empty);
+        var link=Children<TextBox>(empty.Root).First(Visible);
+        link.Text="invalid";
+        Find(empty,"导入").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Capture(empty,"import-error");
+        var partial=Scene(true);
+        Capture(partial,"held");Panel(partial,"tray-held");
+        var refused=Scene(true,reject:true);
+        Capture(refused,"reject");
+        Console.WriteLine("OBS explicit REJECT with unrelated held group "+string.Join(" / ",
+            Children<TextBlock>(refused.Root).Where(Visible).Select(t=>t.Text).Where(v=>v.Contains("失效")||v.Contains("重选")||v.Contains("拒绝"))));
+        Capture(Scene(online:false),"offline");
+        Ui.Palette(Appearance.Dark);
+        var night=Scene();
+        Capture(night,"dark");Panel(night,"tray-dark");
+        night.Go(Section.Nodes);Capture(night,"nodes-dark");
+        Ui.Palette(Appearance.Light);
+        var large=Scene(count:1000);
+        if(perf)
+        {
+            var seen=new List<WeakReference>();
+            var watch=new Stopwatch();
+            void Measure(string label,Action<int> op)
+            {
+                var times=new List<double>();
+                for(int i=0;i<34;i++)
+                {
+                    watch.Restart();op(i);Layout(large);
+                    _=Bitmap(large.Root,1);
+                    watch.Stop();
+                    if(i>=4)times.Add(watch.Elapsed.TotalMilliseconds);
+                }
+                times.Sort();
+                Console.WriteLine($"PERF {label} n={times.Count} median={times[14]:F2} p95={times[28]:F2} ms");
+            }
+            foreach(var area in new[]{Section.Nodes,Section.Rules,Section.Logs})
+            {
+                if(area==Section.Logs)for(int i=0;i<800;i++)large.C.Log.Add($"event-{i:0000}.example");
+                large.Go(area);Layout(large);
+                var input=Children<TextBox>(large.Root).First(Visible);
+                string prefix=area==Section.Nodes?"线路 ":area==Section.Rules?"demo":"event-";
+                Measure(area.ToString(),i=>{
+                    large.C.Log.Add($"event-{i:0000}.example");
+                    input.Text=prefix+(i%10).ToString("00");
+                });
+            }
+            for(int i=0;i<50;i++)
+            {
+                large.Go(i%2==0?Section.Nodes:Section.Home);Layout(large);
+                large.ProfileDialog();Layout(large);
+                seen.Add(new(Children<TextBox>(large.Root).Last(Visible)));
+                Find(large,"取消").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Layout(large);
+                if(i%10==9)
+                {
+                    GC.Collect();GC.WaitForPendingFinalizers();GC.Collect();
+                    Console.WriteLine($"LIFE {i+1} liveEditors={seen.Count(x=>x.IsAlive)} visualCount={Children<UIElement>(large.Root).Count()} managed={GC.GetTotalMemory(false)}");
+                }
+            }
+        }
+        app.Shutdown();
+    }
+}

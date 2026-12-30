@@ -10,6 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <None Update="OneVPN.example.yaml" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="mobile\UiScenario.json" TargetPath="UiScenario.json" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="..\src\OneClash.csproj" />
   </ItemGroup>
 </Project>

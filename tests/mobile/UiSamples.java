@@ -1,0 +1,187 @@
+package app.oneclash;
+
+import android.app.*;
+import android.content.Intent;
+import android.os.*;
+import android.view.*;
+import android.widget.*;
+import java.io.*;
+import java.lang.ref.WeakReference;
+import java.util.*;
+import org.json.*;
+
+// Compiled only into Android's test-only app. The sandbox launches the actual
+// MainActivity. No profile, measurement or selected group comes from the host.
+public final class UiSamples extends Activity {
+    static final String TAG="OneClashUI";
+    OneClash app;
+    String scene;
+    JSONObject data;
+    long end;
+    boolean live;
+    static void log(String text){android.util.Log.i(TAG,text);}
+    @Override public void onCreate(Bundle saved){
+        super.onCreate(saved);
+        if(!"app.oneclash.sandbox".equals(getPackageName())||!"ranchu".equals(Build.HARDWARE)||
+            !"x86_64".equals(Build.SUPPORTED_ABIS[0])||saved!=null){finish();return;}
+        scene=getIntent().getStringExtra("scene");
+        if(scene==null)scene="home";
+        live=getIntent().getBooleanExtra("live",false);
+        app=(OneClash)getApplication();end=SystemClock.uptimeMillis()+45000;
+        start();
+    }
+    void retry(Runnable action){
+        if(SystemClock.uptimeMillis()>end)throw new AssertionError("fixture timeout "+scene);
+        app.main.postDelayed(action,50);
+    }
+    void start(){
+        if(app.loading||app.restoring){retry(this::start);return;}
+        if(app.service!=null||app.failed)throw new AssertionError("expected a fresh sandbox process");
+        try(InputStream in=getAssets().open("UiScenario.json")){
+            ByteArrayOutputStream dst=new ByteArrayOutputStream();byte[] buf=new byte[4096];
+            for(int n;(n=in.read(buf))>0;)dst.write(buf,0,n);
+            data=new JSONObject(dst.toString("UTF-8"));app.state=model();
+        }catch(Exception e){throw new AssertionError(e);}
+        if(live){
+            if(android.net.VpnService.prepare(this)!=null)throw new AssertionError("run sandbox VPN checks first");
+            startForegroundService(Tunnel.connect(this,app.ticket()));
+        }
+        show();
+    }
+    Store.State model()throws Exception{
+        Store.State s=new Store.State();s.theme=scene.contains("dark")?"dark":"light";
+        if(scene.equals("empty")||scene.equals("import-error"))return s;
+        boolean reject=scene.equals("reject"),held=reject||scene.equals("held");
+        Profile p=new Profile();p.title=data.getString("title");p.hours=0;p.url="https://source.invalid";
+        p.refreshed=System.currentTimeMillis()-1800000;
+        String main=data.getString("group"),other=data.getString("other");
+        String selected=reject?"REJECT":data.getString("selected");
+        p.selected.put(main,selected);p.selected.put(other,held?data.getString("missing"):data.getString("selected"));
+        Config.Index index=new Config.Index();p.index=index;
+        JSONArray nodes=data.getJSONArray("nodes"),names=new JSONArray();
+        StringBuilder yaml=new StringBuilder("proxies:\n");
+        int count=scene.equals("perf")||scene.equals("large")?1000:nodes.length();
+        for(int i=0;i<count;i++){
+            JSONArray row=nodes.optJSONArray(i);
+            String name=row!=null?row.getString(0):String.format(Locale.ROOT,"线路 %04d",i+1);
+            if(row!=null&&row.getBoolean(3))p.favorites.add(name);
+            app.latency.put(name,row!=null?row.getInt(2):i%320+2);
+            index.put(new Config.Node(name,row!=null?row.getString(1):"http",null,null,false));names.put(name);
+            yaml.append("  - {name: '").append(name).append("', type: http, server: 127.0.0.1, port: 18083}\n");
+        }
+        index.put(new Config.Node("DIRECT","Direct",null,null,false));
+        index.put(new Config.Node("REJECT","Reject",null,null,false));
+        JSONArray direct=new JSONArray(names.toString()).put("DIRECT");
+        if(reject)names.put("REJECT");
+        index.put(new Config.Node(main,"Selector",names,selected,false));
+        Config.Node aux=new Config.Node(other,"Selector",direct,data.getString("selected"),false);
+        if(held)aux.now="REJECT";
+        index.put(aux);
+        index.put(new Config.Node("GLOBAL","Selector",new JSONArray().put(main).put(other).put("DIRECT"),main,false));
+        for(int i=0;i<(count==1000?10000:6);i++)
+            index.rules.add(String.format(Locale.ROOT,"DOMAIN-SUFFIX,demo%04d.example,%s",i,i%3==0?other:main));
+        p.body=yaml.append("proxy-groups:\n  - {name: ").append(main).append(", type: select, proxies: ").append(names)
+            .append("}\n  - {name: ").append(other).append(", type: select, proxies: ").append(direct)
+            .append("}\nrules:\n  - MATCH,REJECT\n").toString();
+        s.put(p,true);return s;
+    }
+    void show(){
+        if(live&&!app.online()){retry(this::show);return;}
+        startActivity(new Intent(this,MainActivity.class));
+        retry(this::ready);
+    }
+    void ready(){
+        if(!(app.screen instanceof MainActivity)){retry(this::ready);return;}
+        MainActivity a=(MainActivity)app.screen;
+        if(!a.root.isLaidOut()){retry(this::ready);return;}
+        if(live)app.since=SystemClock.elapsedRealtime()-data.optInt("seconds")*1000L;
+        if(scene.equals("perf")){
+            for(int i=0;i<800;i++)app.record("event-"+i+".example");
+            bench(a,1);return;
+        }
+        if(scene.contains("nodes")||scene.equals("large"))a.go(1);
+        else if(scene.equals("profiles"))a.go(2);
+        else if(scene.equals("rules"))a.go(3);
+        else if(scene.equals("settings"))a.go(4);
+        else if(scene.equals("import-error")){
+            a.dialogs.addProfile(0);
+            View root=dialog(a);
+            EditText link=all(root,EditText.class).get(1);link.requestFocus();link.setText("invalid");
+            tap(root,"导入");
+        }
+        else if(scene.equals("observe")){
+            a.dialogs.addProfile(0);
+            all(dialog(a),EditText.class).get(1).setText("invalid");
+            tap(dialog(a),"粘贴配置");tap(dialog(a),"订阅链接");
+            log("OBS retained link="+all(dialog(a),EditText.class).get(1).length());
+            a.dialogs.dismiss();a.go(1);all(a.root,EditText.class).get(0).setText("东京");
+            a.go(4);a.go(1);log("OBS retained filter="+a.filter);
+        }
+        afterFrame(a.root,()->log("READY "+scene+" width="+a.width+" body="+a.bodyWidth+" split="+a.split));
+    }
+    static View dialog(MainActivity a){return a.dialogs.visible.getWindow().getDecorView();}
+    static <T> List<T> all(View v,Class<T> type){
+        List<T> list=new ArrayList<>();
+        collect(v,type,list);return list;
+    }
+    static <T> void collect(View v,Class<T> type,List<T> list){
+        if(v.getVisibility()!=View.VISIBLE)return;
+        if(type.isInstance(v))list.add(type.cast(v));
+        if(v instanceof ViewGroup){
+            ViewGroup g=(ViewGroup)v;
+            for(int i=0;i<g.getChildCount();i++)collect(g.getChildAt(i),type,list);
+        }
+    }
+    static void tap(View root,String text){
+        for(View v:all(root,View.class)){
+            if(!text.contentEquals(String.valueOf(v.getContentDescription()))&&
+                (!(v instanceof TextView)||!text.contentEquals(((TextView)v).getText())))continue;
+            while(v!=null&&!v.isClickable())v=v.getParent() instanceof View?(View)v.getParent():null;
+            if(v!=null&&v.performClick())return;
+        }
+        throw new AssertionError("button "+text);
+    }
+    static void afterFrame(View v,Runnable action){
+        v.getViewTreeObserver().addOnDrawListener(new ViewTreeObserver.OnDrawListener(){
+            boolean posted;
+            public void onDraw(){
+                if(posted)return;posted=true;
+                v.post(()->{v.getViewTreeObserver().removeOnDrawListener(this);action.run();});
+            }
+        });
+        v.invalidate();
+    }
+    void bench(MainActivity a,int page){
+        a.go(page);
+        afterFrame(a.root,()->sample(a,page,all(a.root,EditText.class).get(0),-4,new long[30]));
+    }
+    void sample(MainActivity a,int page,EditText input,int i,long[] times){
+        app.record("event-"+i+".example");
+        String text=String.format(Locale.ROOT,page==1?"线路 %02d":"demo%02d",(i+10)%10);
+        long start=System.nanoTime();input.setText(text);
+        afterFrame(a.root,()->{
+            if(i>=0)times[i]=System.nanoTime()-start;
+            if(i<times.length-1){sample(a,page,input,i+1,times);return;}
+            Arrays.sort(times);
+            log(String.format(Locale.ROOT,"PERF %s n=30 median=%.2f p95=%.2f ms",page==1?"Nodes":"Rules",
+                times[14]/1e6,times[28]/1e6));
+            if(page==1)bench(a,3);else cycle(a,0,new ArrayList<>());
+        });
+    }
+    void cycle(MainActivity a,int i,List<WeakReference<View>> editors){
+        a.go(i%2==0?1:0);a.dialogs.addProfile(0);
+        editors.add(new WeakReference<>(all(dialog(a),EditText.class).get(0)));
+        afterFrame(dialog(a),()->{
+            a.dialogs.dismiss();
+            afterFrame(a.root,()->{
+                if((i+1)%10==0){
+                    System.gc();System.runFinalization();System.gc();
+                    int live=0;for(WeakReference<View> v:editors)if(v.get()!=null)live++;
+                    log("LIFE "+(i+1)+" liveEditors="+live+" visualCount="+all(a.root,View.class).size());
+                }
+                if(i<49)cycle(a,i+1,editors);
+                else log("READY perf");
+            });
+        });
+    }
+}

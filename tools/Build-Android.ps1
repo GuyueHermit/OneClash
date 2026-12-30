@@ -124,7 +124,9 @@ try{
     foreach($file in @('update-key.txt','LICENSE-mihomo.txt','LICENSE-gVisor.txt','LICENSE-SnakeYAML.txt','NOTICES-geodata.txt','geodata.json')){
         Copy-Item -LiteralPath "$project\vendor\$file" -Destination "$build\common"
     }
-    if($EmulatorCheck){Copy-Item -LiteralPath "$project\tests\OneVPN.example.yaml" -Destination "$build\common"}
+    if($EmulatorCheck){
+        Copy-Item -LiteralPath "$project\tests\OneVPN.example.yaml","$project\tests\mobile\UiScenario.json" -Destination "$build\common"
+    }
     Invoke-AndroidTool "$bt\aapt2.exe" @('compile','--dir',"$build\res",'-o',"$build\res.zip")
     $manifest=if($EmulatorCheck){"$project\tests\mobile\Checks.xml"}else{"$root\AndroidManifest.xml"}
     Invoke-AndroidTool "$bt\aapt2.exe" @('link','-I',$android,'--manifest',$manifest,'--custom-package','app.oneclash','--java',"$build\java",

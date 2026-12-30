@@ -9,6 +9,7 @@
         android:testOnly="true" android:allowBackup="false" android:extractNativeLibs="true"
         android:networkSecurityConfig="@xml/network_security_config">
         <provider android:name="app.oneclash.SlowDocument" android:authorities="app.oneclash.sandbox.document" android:exported="false"/>
+        <activity android:name="app.oneclash.UiSamples" android:exported="true" android:theme="@style/OneTheme"/>
         <activity android:name="app.oneclash.MobileChecks" android:exported="true" android:launchMode="singleTask"/>
         <activity android:name="app.oneclash.TileConnect" android:exported="false" android:excludeFromRecents="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"/>

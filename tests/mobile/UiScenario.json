@@ -1,0 +1,21 @@
+{
+  "title": "春日线路",
+  "group": "节点选择",
+  "other": "视频",
+  "selected": "东京 01",
+  "missing": "已移除 02",
+  "seconds": 2568,
+  "down": 1589952512,
+  "up": 112197632,
+  "active": 12,
+  "nodes": [
+    ["东京 01", "hysteria2", 32, true],
+    ["香港 02", "vless", 38, true],
+    ["香港 03", "trojan", 42, false],
+    ["大阪 01", "ss", 58, false],
+    ["新加坡 01", "hysteria2", 69, true],
+    ["新加坡 02", "vless", 74, false],
+    ["洛杉矶 01", "ss", 163, false],
+    ["伦敦 01", "trojan", -1, false]
+  ]
+}

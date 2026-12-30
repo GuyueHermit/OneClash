@@ -136,6 +136,10 @@ internal static partial class Program
                 Console.WriteLine($"PASS {passed} upstream checks");
                 return 0;
             }
+            if(args is ["--ui-samples",string output,..])
+            {
+                UiSamples(vault,output,args.Contains("--perf"));return 0;
+            }
             if(args.Length>0 && args[0]=="--render")
             {
                 RenderUi(vault,args.Length>1?args[1]:$"artifacts/{ProductInfo.Version}/screens");
