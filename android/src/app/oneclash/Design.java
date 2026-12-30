@@ -257,6 +257,12 @@ final class Design {
             // wrap-content pass AT_MOST can be the entire tablet viewport.
             setMeasuredDimension(MeasureSpec.getSize(width),resolveSize(0,height));
         }
+        RectF placement(int w,int h){
+            float aspect=CoverArt.aspect(dark);
+            float width=Math.min(artWidth-dp(10),(h-dp(5))*aspect);
+            float x=w-(artWidth+width)*.5f-dp(2);
+            return new RectF(x,h-width/aspect,x+width,h);
+        }
         protected void onDraw(Canvas canvas){
             int w=getWidth(),h=getHeight();
             int left=color(0xdff9f4,0x123c40),right=color(0xbdeeea,0x19555b);
@@ -266,21 +272,11 @@ final class Design {
             for(int i=0;i<9;i++){float r=w*(.18f+i*.11f);canvas.drawOval(w*.75f-r,h*.84f-r*.56f,w*.75f+r,h*.84f+r*.56f,paint);}
             paint.setStyle(Paint.Style.FILL);paint.setAlpha(255);
             if(artWidth<=0||c.app.loading||!c.app.state.illustration||!isAttachedToWindow())return;
-            // Shoulder crop for phones. Keep eyes and raised hand entirely
-            // inside the opaque part of the image, even at the narrow limit.
-            float height=Math.min(h*(c.split?1.08f:1.28f),artWidth*1.03f);
-            Bitmap art=c.app.artwork.request(this,dark,Math.round(height));
+            // Fit the full drawing. No edge fade or layer that could erase a ponytail.
+            RectF bounds=placement(w,h);
+            Bitmap art=c.app.artwork.request(this,dark,Math.round(bounds.height()));
             if(art==null)return;
-            float width=height*art.getWidth()/art.getHeight();
-            float x=w-artWidth*.53f-width*.54f,y=Math.max(dp(3),h-height);
-            int clip=canvas.saveLayer(w-artWidth,0,w,h,null);
-            canvas.clipRect(w-artWidth,0,w,h);
-            canvas.drawBitmap(art,null,new RectF(x,y,x+width,y+height),paint);
-            paint.setAlpha(255);
-            paint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));
-            paint.setShader(new LinearGradient(w-artWidth,0,w-artWidth*.75f,0,Color.TRANSPARENT,Color.WHITE,Shader.TileMode.CLAMP));
-            canvas.drawRect(w-artWidth,0,w,h,paint);paint.setShader(null);paint.setXfermode(null);
-            canvas.restoreToCount(clip);
+            canvas.drawBitmap(art,null,bounds,paint);
             if(w-artWidth>=dp(370)){
                 int saved=canvas.save();canvas.translate(w-artWidth-dp(36),h*.14f);
                 canvas.rotate(-12);note.draw(canvas);canvas.translate(-dp(23),dp(26));spark.draw(canvas);

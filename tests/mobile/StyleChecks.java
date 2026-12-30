@@ -27,7 +27,53 @@ final class StyleChecks extends SceneDriver {
             !Ink.hasLabel("0/O 1/l/I")&&!Ink.hasLabel("日本語🍃")&&
             !regular.equals(d.label("节点",15,d.ink,true).getTypeface()),"V03 actual font roles system="+system);
     }
+    private static void afterChange(MainActivity a,Runnable action){
+        // OneClash.change posts the redraw. Wait for that view, never the retired one.
+        a.app.main.post(()->afterFrame(a.root,action));
+    }
+    static void starting(MainActivity a){
+        long ticket=a.app.beginStart();
+        check(ticket!=0,"V05 starting request");
+        afterChange(a,()->{
+            frame(a);
+            a.app.authorize(ticket,true);
+            afterChange(a,()->{
+                frame(a);
+                check(all(a.root,TextView.class).stream().anyMatch(v->"等待系统授权".contentEquals(v.getText())&&v.isShown()),
+                    "V05 pending permission remains visible");
+                a.app.cancelStart(ticket);
+                afterChange(a,()->{frame(a);log("READY check-starting");});
+            });
+        });
+    }
+    static void frame(MainActivity a){
+        Design.Banner banner=all(a.root,Design.Banner.class).get(0);
+        TextView label=a.root.findViewWithTag("home.status");
+        boolean normal=a.getResources().getConfiguration().fontScale<=1.3f;
+        if(!normal||!a.app.state.illustration){
+            check(banner.artWidth==0,"V08 hidden drawing has no reserved column");return;
+        }
+        if(a.width>=320&&("未连接".contentEquals(label.getText())||"已连接".contentEquals(label.getText())))
+            check(banner.artWidth>0,"V05 show both ponytails on 320dp and wider");
+        check(label.getLineCount()>=1&&label.getLayout().getEllipsisCount(label.getLineCount()-1)==0,"V05 intact heading");
+        if(banner.artWidth<=0)return;
+        int w=banner.getWidth(),h=banner.getHeight();
+        android.graphics.RectF art=banner.placement(w,h);
+        check(art.left>=w-banner.artWidth&&art.right<=w-a.ui.dp(6)&&art.top>=a.ui.dp(4)&&
+            Math.abs(art.bottom-h)<1&&Math.abs(art.width()/art.height()-1.847f)<.002f&&
+            art.width()>=a.ui.dp(132),"V05 full, uncropped day/night frame "+art+" / "+w+"x"+h);
+        android.graphics.Rect area=new android.graphics.Rect();
+        android.view.ViewGroup hero=a.root.findViewWithTag("home.hero");
+        for(View control:new View[]{label,hero.findViewWithTag("home.power")}){
+            if(control==null)continue;
+            control.getDrawingRect(area);hero.offsetDescendantRectToMyCoords(control,area);
+            check(area.right<=art.left,"V05 illustration clear of control "+area+" / "+art);
+        }
+        if(a.app.online())check("已连接".contentEquals(label.getText())&&
+            "VPN 已连接".contentEquals(label.getContentDescription()),"V05 connected heading and spoken status");
+    }
     void begin(String scene){
+        frame(a);
         long first=SystemClock.elapsedRealtime()-android.os.Process.getStartElapsedRealtime();
         int width=a.width;float font=a.getResources().getConfiguration().fontScale;
         boolean visible=all(a.root,Design.Banner.class).get(0).artWidth>0;

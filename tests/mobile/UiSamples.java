@@ -125,6 +125,10 @@ public final class UiSamples extends Activity {
         MainActivity a=(MainActivity)app.screen;
         if(!a.root.isLaidOut()){retry(this::ready);return;}
         if(live)app.since=SystemClock.elapsedRealtime()-data.optInt("seconds")*1000L;
+        if(live||scene.equals("empty")||scene.equals("home")||scene.equals("dark"))StyleChecks.frame(a);
+        if(scene.equals("check-starting")){
+            StyleChecks.starting(a);return;
+        }
         if(scene.equals("check-home")){
             View home=a.root;
             View power=home.findViewWithTag("home.power"),route=home.findViewWithTag("home.route");

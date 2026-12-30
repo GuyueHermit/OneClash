@@ -179,7 +179,7 @@ $scenes=switch($Suite){
     'Forms' { 'check-forms' }
     'Data' { 'check-data' }
     'Access' { 'check-access' }
-    'Artwork' { 'check-plain','check-art' }
+    'Artwork' { 'check-plain','check-art','check-starting','empty','dark' }
     'Perf' { 'perf' }
     'Stability' { 'check-soak' }
 }

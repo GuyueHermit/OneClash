@@ -94,24 +94,36 @@ final class Home {
         hero.setClipToOutline(true);hero.setTag("home.hero");
         int size=large?72:a.bodyWidth<312?48:54;
         int margin=large?24:14,gap=large?16:10;
-        TextView title=d.heading(access.title,large?26:24,d.ink);
+        String heading=access.online?access.phase.title:
+            access.action==ConnectionView.Action.ADD?"还没有订阅":access.title;
+        TextView title=d.heading(heading,large?26:24,d.ink);
+        if(!heading.equals(access.title))title.setContentDescription(access.title);
         title.setTag("home.status");title.setMaxLines(3);title.setAccessibilityHeading(true);
         title.setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED);
         // Don't repeat the mode, the VPN type or the power action in the banner.
         boolean explain=access.phase==ConnectionView.Phase.RETRY||app.awaitingPermission||
             access.action==ConnectionView.Action.WAIT&&!app.loading&&access.phase!=ConnectionView.Phase.ENDING;
         TextView scope=explain?d.body(access.scope,d.tone("HeroSub")):null;
-        float claim=title.getPaint().measureText(access.title);
+        float claim=title.getPaint().measureText(heading);
         if(explain)claim=Math.max(claim,scope.getPaint().measureText(access.scope));
         boolean showPower=access.action!=ConnectionView.Action.ADD;
-        int needed=margin+(showPower?size+gap:0)+6+(int)Math.ceil(claim/d.density);
-        int area=Math.min(a.bodyWidth-needed,Math.round(a.bodyWidth*.48f));
-        if(!app.state.illustration||area<110||scale>1.3f||a.bodyWidth<308)area=0;
+        // A short status fits below the power button on phones. Give the
+        // entire remaining width to the drawing, including both hair tips.
+        int text=(int)Math.ceil(claim/d.density);
+        boolean column=showPower&&!explain&&a.bodyWidth<412;
+        int needed=column?Math.max(size,text)+24:margin+(showPower?size+gap:0)+6+text;
+        int area=Math.min(a.bodyWidth-needed,Math.round(a.bodyWidth*(column?.67f:large?.48f:.57f)));
+        if(!app.state.illustration||area<146||scale>1.3f||a.bodyWidth<288)area=0;
+        column=column&&area>0;
         hero.addView(d.new Banner(area),new FrameLayout.LayoutParams(MATCH,MATCH));
-        LinearLayout content=d.row();
+        LinearLayout content=d.box(!column);
         boolean shortScreen=a.getResources().getConfiguration().screenHeightDp<650;
-        content.setMinimumHeight(d.dp(area==0?104:large?(shortScreen?138:170):124));
-        d.pad(content,margin,14,area>0?area:margin,14);
+        int phoneHeight=Math.min(124,Math.max(106,Math.round(a.bodyWidth*.36f)));
+        content.setMinimumHeight(d.dp(area==0?104:large?(shortScreen?138:170):phoneHeight));
+        if(column){
+            content.setGravity(Gravity.CENTER);
+            d.pad(content,4,6,area,6);
+        }else d.pad(content,margin,14,area>0?area:margin,14);
         if(showPower){
             FrameLayout power=new FrameLayout(a);
             power.setBackground(new InkPaper(d,InkPaper.POWER));
@@ -120,13 +132,15 @@ final class Home {
             d.add(content,d.click(power,a.power(access),access.button),size,size);power.setTag("home.power");
             d.available(power,access.action!=ConnectionView.Action.WAIT,access.scope);
             if(!power.isEnabled())power.setContentDescription("暂不可用 · "+access.scope);
-            d.gap(content,gap);
+            if(!column)d.gap(content,gap);
         }
-        LinearLayout state=d.stretch(content,d.col(),WRAP);
+        LinearLayout state=d.col();
+        if(column)d.put(content,state,3);else d.stretch(content,state,WRAP);
         d.put(state,title,0);
         if(scope!=null)d.put(state,scope,4);
         time=d.label("",14,d.tone("HeroSub"),false);time.setMaxLines(2);
-        d.put(state,time,4);
+        if(column){title.setGravity(Gravity.CENTER);time.setGravity(Gravity.CENTER);}
+        d.put(state,time,column?1:4);
         if(access.action==ConnectionView.Action.MANAGE||access.action==ConnectionView.Action.CANCEL)
             d.click(state,a.power(access),access.title+" · "+access.scope+" · "+access.button);
         hero.addView(content,new FrameLayout.LayoutParams(MATCH,WRAP,Gravity.CENTER_VERTICAL));

@@ -88,6 +88,7 @@ final class AccessChecks {
                     mode.getHeight()<a.ui.dp(72)||traffic.getHeight()<a.ui.dp(72)||
                     a.split&&(mode.getHeight()!=traffic.getHeight()||mode.getRight()>traffic.getLeft()))
                     throw new AssertionError("offline mode and usage panels collapsed or overlapping");
+                StyleChecks.frame(a);
                 View hero=a.root.findViewWithTag("home.hero");
                 View route=a.root.findViewWithTag("home.route");
                 View source=a.root.findViewWithTag("home.profile");
