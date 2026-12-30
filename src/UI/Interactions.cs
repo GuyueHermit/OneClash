@@ -91,9 +91,12 @@ internal sealed partial class MainShell
     static DropShadowEffect Shadow()=>new(){Color=Dark?Colors.Black:Color.FromRgb(46,68,105),Opacity=.15,BlurRadius=30,ShadowDepth=7};
     FocusReturn? _dialogOrigin;
     void Modal(string title,FrameworkElement contents,Action? submit=null,string accept="确定",double width=480,
-        string? subtitle=null,bool danger=false,Action? closing=null,UIElement? leftFooter=null,FrameworkElement? focus=null,string cancel="取消")
+        string? subtitle=null,bool danger=false,Action? closing=null,UIElement? leftFooter=null,FrameworkElement? focus=null,string cancel="取消",
+        Func<bool>? dirty=null)
     {
+        if(AskToLeave(()=>Modal(title,contents,submit,accept,width,subtitle,danger,closing,leftFooter,focus,cancel,dirty)))return;
         if(_dialog.Visibility==Visibility.Visible)Dismiss(replacing:true);
+        _dirtyEditor=dirty;
         _dialogOrigin=Origin()??_dialogOrigin;
         _message.Visibility=Visibility.Collapsed;
         _dialog.Children.Clear();
@@ -133,6 +136,7 @@ internal sealed partial class MainShell
         frame.MaxHeight=Math.Max(340,(ActualHeight>0?ActualHeight:Height)-58);
         frame.Effect=Shadow();
         _dialog.Children.Add(frame);
+        if(dirty!=null)frame.GotKeyboardFocus+=(_,e)=>_editorFocus=e.NewFocus as UIElement;
         KeyboardNavigation.SetTabNavigation(frame,KeyboardNavigationMode.Cycle);
         KeyboardNavigation.SetControlTabNavigation(frame,KeyboardNavigationMode.Cycle);
         _shell.IsHitTestVisible=false;
@@ -143,12 +147,14 @@ internal sealed partial class MainShell
     void Dismiss()=>Dismiss(false);
     void Dismiss(bool replacing)
     {
+        _dirtyEditor=null;_resumeEditor=null;_editorFocus=null;
         _inDialog=null;_dialogDefault=null;_dialog.Visibility=Visibility.Collapsed;
         _dialog.Children.Clear();_shell.IsHitTestVisible=true;
         _shell.ClearValue(KeyboardNavigation.TabNavigationProperty);
         _shell.ClearValue(KeyboardNavigation.ControlTabNavigationProperty);
         var close=_onDismiss;_onDismiss=null;close?.Invoke();
         if(replacing)return;
+        if(_themePending)SyncSystemTheme();
         var origin=_dialogOrigin;
         _dialogOrigin=null;
         ReturnFocus(origin);
@@ -314,7 +320,9 @@ internal sealed partial class MainShell
             ("添加订阅","add",Hint(ShortcutAction.Add),()=>ProfileDialog()),("导入文件","folder",Hint(ShortcutAction.Import),PickLocal),
             (_batchRefresh==null?"更新全部订阅":BatchAction,"refresh",PageHint(ShortcutAction.Refresh),BindRefreshAll()),
             ("测试当前组延迟","speed",allowTest?PageHint(ShortcutAction.Test):"测速进行中",()=>{if(!allowTest||C.Testing)return;Go(Section.Nodes);TestGroup();}),
-            ("复制 HTTP 代理地址","copy",Hint(ShortcutAction.CopyAddress),()=>Copy("http://127.0.0.1:"+C.Prefs.Port)),
+            ("复制 HTTP 代理地址","copy",Hint(ShortcutAction.CopyAddress),()=>CopyAddress()),
+            ("复制 SOCKS5 代理地址","copy","",()=>CopyAddress("SOCKS5")),
+            ("复制主机和端口","copy","",()=>CopyAddress("主机和端口")),
             ("复制终端代理命令","terminal","",CopyTerminal),
             ("切换明暗主题",Dark?"sun":"moon",Hint(ShortcutAction.Theme),()=>ChangeTheme(Dark?Appearance.Light:Appearance.Dark)),
             ("键盘快捷键","command",Hint(ShortcutAction.EditKeys),Shortcuts),

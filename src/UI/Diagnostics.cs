@@ -20,6 +20,7 @@ internal sealed partial class MainShell
         ShortcutMap.Lookup(C.State.Shortcuts,spec.Action) is {Global:true,Key:not Key.None})?_globalKeys!=null:null;
     void Diagnostics()
     {
+        if(AskToLeave(Diagnostics))return;
         if(_dialog.Visibility==Visibility.Visible){Notify("请先完成当前编辑，再运行诊断");return;}
         Run(async token=>
         {

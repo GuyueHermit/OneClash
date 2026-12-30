@@ -80,7 +80,7 @@ internal sealed record RuleBook(IReadOnlyList<Policy> Rules,IReadOnlyList<string
     public static RuleBook Empty=>new([],[],[]);
     public static RuleBook From(Catalog c)=>new(c.Rules,c.RuleSets,
         c.Nodes.Values.Where(n=>n.Group&&n.Name!="GLOBAL").Select(n=>n.Name)
-        .Concat(c.Nodes.Values.Where(n=>!n.Group&&!n.BuiltIn&&n.Provider==null).Take(300).Select(n=>n.Name)).ToArray());
+        .Concat(c.Nodes.Values.Where(n=>!n.Group&&!n.BuiltIn&&n.Provider==null).Select(n=>n.Name)).ToArray());
 }
 internal sealed record BuiltConfig(string Yaml,Catalog Catalog);
 

@@ -15,7 +15,7 @@ internal interface IEngineSession : IAsyncDisposable
     Task RefreshProvider(string name,bool rules,CancellationToken ct);
     Task Flush(bool fake,CancellationToken ct);
     Task UpdateGeo(CancellationToken ct);
-    Task<string[]> Resolve(string host,CancellationToken ct);
+    Task<string[]> Resolve(string host,CancellationToken ct,bool ipv6=false);
     Task<Catalog> Nodes(CancellationToken ct);
     Task<Catalog> Observe(CancellationToken ct)=>Nodes(ct);
     bool CompactDirectory=>false;

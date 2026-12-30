@@ -85,6 +85,7 @@ internal sealed partial class MainShell
     }
     void JumpToGroup(string? group,string? member)
     {
+        if(AskToLeave(()=>JumpToGroup(group,member)))return;
         if(C.Active is not {} p)return;
         RememberPage();
         _temporary=new(p.Id,_current==Section.Nodes?Section.Home:_current);

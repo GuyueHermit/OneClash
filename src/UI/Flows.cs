@@ -32,7 +32,8 @@ internal sealed partial class MainShell
         var notice=T("",13,"Sub");
         var pages=new Border();
         var visible=new List<(Flow Original,Action<Flow?> Update)>();
-        Traffic? fixedList=null,prior=null;
+        List<Flow>? fixedList=null;
+        Traffic? prior=null;
         bool refreshing=false;
         var clear=Identify(Btn("清空筛选",()=>
         {
@@ -41,8 +42,11 @@ internal sealed partial class MainShell
         var kill=Identify(Btn("关闭全部",()=>Ask("关闭全部连接？",
             "将中断当前会话的全部请求，包括筛选以外的请求。应用仍可建立新连接。","确认关闭全部",
             ()=>DropFlow(batch),true),"close","danger",34,10),"flows.closeAll");
+        Button additions=null!;
         var protocol=Choice(new[]{("全部协议","全部"),("TCP","TCP"),("UDP","UDP")},_protocol,t=>{_protocol=t;Reset();},110,true);
         var sort=Choice(new[]{("流量排序","流量"),("最新连接","最新"),("进程排序","进程")},_flowSort,t=>{_flowSort=t;Reset();},112,true);
+        additions=Identify(Btn("查看新匹配",()=>{_flowPage=0;_flowPlace.Top();scroller.ScrollToTop();Draw(true);},style:"link",height:34,inset:8),"flows.new");
+        additions.Visibility=Visibility.Collapsed;
         var refresh=Identify(IBtn("refresh","刷新连接列表",()=>{Draw(true);refreshing=true;_=C.Poll(true);}),"flows.refresh");
         var controls=Columns("* auto auto auto auto",InputWithHint(search,"搜索目标、进程、规则或节点",true),
             clear.M(left:4),protocol.M(left:4),sort.M(left:8),refresh.M(left:8));
@@ -66,37 +70,59 @@ internal sealed partial class MainShell
             notice.Text=C.TrafficReadFailed?(latest==null?"读取失败，请刷新或运行诊断":"读取失败 · 上次更新 "+stamp+" · 请重试"):
                 latest==null?"正在获取连接明细…":(freeze?"已固定顺序   ·   ":"")+stamp;
             notice.Foreground=B(C.TrafficReadFailed?"Bad":"Sub");
-            if(!rebuild&&latest==prior&&visible.Count>0)return;
+            if(!rebuild&&latest==prior&&fixedList!=null)return;
             if(refreshing&&latest!=prior){refreshing=false;rebuild=true;}
             prior=latest;
-            if(!rebuild&&freeze&&fixedList!=null&&latest!=null)
-            {
-                var live=new Dictionary<string,Flow>();
-                foreach(var f in latest.Flows)live.TryAdd(f.Id,f);
-                foreach(var (original,update) in visible)
-                    update(live.TryGetValue(original.Id,out var item)&&FlowTarget.Same(original,item)?item:null);
-                return;
-            }
-            fixedList=latest;
-            var choices=(latest?.Flows??[]).Where(f=>(_protocol=="全部"||f.Network==_protocol)&&
-                (filter.Length==0||string.Join(' ',f.Host,f.Ip,f.Application,f.Port,f.Chain,f.Rule).Contains(filter,StringComparison.OrdinalIgnoreCase)));
-            var data=(_flowSort switch{
-                "进程"=>choices.OrderBy(x=>x.Application),"最新"=>choices.OrderByDescending(x=>x.Start),_=>choices.OrderByDescending(x=>x.Up+x.Down)
-            }).ToList();
+            bool Fits(Flow f)=>(_protocol=="全部"||f.Network==_protocol)&&
+                (filter.Length==0||string.Join(' ',f.Host,f.Ip,f.Application,f.Port,f.Chain,f.Rule).Contains(filter,StringComparison.OrdinalIgnoreCase));
+            var matches=(latest?.Flows??[]).Where(Fits).ToList();
             const int size=25;
+            int newCount=0,ended=0;
+            var data=matches;
+            if(!rebuild&&freeze&&fixedList is {Count:>0}&&latest!=null)
+            {
+                // Keep the whole filtered order, including the pages the user hasn't
+                // visited. A reused kernel ID is a new target, never the old button.
+                var live=new Dictionary<string,Flow>();
+                foreach(var f in matches)live.TryAdd(f.Id,f);
+                var kept=new List<Flow>(matches.Count);
+                foreach(var original in fixedList)
+                {
+                    if(!live.TryGetValue(original.Id,out var item)||!FlowTarget.Same(original,item))continue;
+                    kept.Add(item);live.Remove(original.Id);
+                }
+                newCount=live.Count;
+                ended=fixedList.Count-kept.Count;
+                if(ended>0&&(scroller.IsKeyboardFocusWithin||scroller.IsMouseOver))
+                {
+                    foreach(var (original,update) in visible)
+                        update(matches.FirstOrDefault(f=>FlowTarget.Same(original,f)));
+                    footer.Text=$"匹配 {matches.Count:N0} · 已结束 {ended:N0} · 新增 {newCount:N0}";
+                    additions.Visibility=newCount>0?Visibility.Visible:Visibility.Collapsed;
+                    return;
+                }
+                kept.AddRange(live.Values);
+                data=kept;
+            }
+            else data=(_flowSort switch{
+                "进程"=>matches.OrderBy(x=>x.Application),"最新"=>matches.OrderByDescending(x=>x.Start),_=>matches.OrderByDescending(x=>x.Up+x.Down)
+            }).ToList();
+            fixedList=data;
             int count=Math.Max(1,(data.Count+size-1)/size);
             _flowPage=Math.Clamp(_flowPage,0,count-1);
             footer.Text=latest==null?"尚未取得明细":$"显示 {data.Count:N0} / {latest.Count:N0} 条连接"+
-                (latest.Memory>0?"    ·    内核内存 "+BinaryBytes(latest.Memory):"");
-            pages.Child=count==1?null:Pager(_flowPage,count,i=>{_flowPage=i;Draw(true);scroller.ScrollToTop();});
-            if(!rebuild&&visible.Count>0&&visible.Select(x=>x.Original).Zip(data.Skip(_flowPage*size),FlowTarget.Same).All(b=>b)&&
-                visible.Count==Math.Min(size,data.Count-_flowPage*size))
+                (newCount>0?$" · 新增 {newCount:N0}":latest.Memory>0?"    ·    内核内存 "+BinaryBytes(latest.Memory):"");
+            additions.Visibility=newCount>0&&count>1?Visibility.Visible:Visibility.Collapsed;
+            pages.Child=count==1?null:Pager(_flowPage,count,i=>{_flowPage=i;prior=null;Draw();scroller.ScrollToTop();});
+            var slice=data.Skip(_flowPage*size).Take(size).ToArray();
+            bool append=!rebuild&&visible.Count>0&&visible.Count<=slice.Length&&
+                visible.Select(x=>x.Original).Zip(slice,FlowTarget.Same).All(b=>b);
+            if(append)
             {
-                for(int i=0;i<visible.Count;i++)visible[i].Update(data[_flowPage*size+i]);
-                return;
+                for(int i=0;i<visible.Count;i++)visible[i].Update(slice[i]);
             }
-            rows.Children.Clear();anchors.Clear();visible.Clear();
-            foreach(var f in data.Skip(_flowPage*size).Take(size))
+            else {rows.Children.Clear();anchors.Clear();visible.Clear();}
+            foreach(var f in slice.Skip(visible.Count))
             {
                 string destination=Destination(f),process=f.Application.Length==0?"未知进程":f.Application;
                 string description=destination+" · "+process+" · "+f.Network+" · 第 "+(visible.Count+1)+" 项";
@@ -109,14 +135,14 @@ internal sealed partial class MainShell
                 var down=T("",12.5,"Down");var up=T("",12.5,"Up");
                 var duration=T("",12.5,"Sub");
                 var protocolBox=VStack(T(f.Network.Length==0?"未知":f.Network,12.5,"Sub",true),duration.M(top:3));
-                var action=Identify(IBtn("close","关闭连接",()=>DropFlow(batch with{Item=f}),size:34,iconSize:16),
+                var action=Identify(IBtn("close","确认关闭这条连接",()=>FlowDialog(batch with{Item=current}),size:34,iconSize:16),
                     "flows.close."+f.Id,"关闭连接 · "+description);
                 void Update(Flow? item)
                 {
                     if(item!=null)current=item;
                     down.Text=BinaryBytes(current.Down);up.Text=BinaryBytes(current.Up);
                     duration.Text=item==null?"已结束":current.Start==default?"未知":Duration(DateTimeOffset.Now-current.Start);
-                    Available(action,item!=null&&f.Id.Length>0,"无法确认这条连接的身份");
+                    Available(action,item!=null&&FlowTarget.Same(f,f)&&!C.TrafficReadFailed,"无法确认这条连接的身份");
                     AutomationProperties.SetHelpText(action,action.IsEnabled?"":"原连接已结束或缺少标识，请刷新。");
                 }
                 Update(f);visible.Add((f,Update));
@@ -135,7 +161,8 @@ internal sealed partial class MainShell
         _tick=()=>Draw();
         if(!_preview)_=C.Poll(true);
         KeepPlace(_flowPlace,scroller,anchors,search);
-        var list=Card(Rows("auto * auto",labels,scroller,Columns("* auto",footer,pages).M(6,7,0)),new Thickness(11,11,11,7));
+        Draw(true);
+        var list=Card(Rows("auto * auto",labels,scroller,Columns("* auto auto",footer,additions,pages).M(6,7,0)),new Thickness(11,11,11,7));
         return Rows("auto auto *",controls,Columns("* auto",notice,kill).M(4,9,0,9),list);
     }
     void DropFlow(FlowTarget target)=>Run(ct=>C.CloseFlow(target,ct),"正在关闭连接",target.Item==null?"已关闭全部连接":"已关闭连接");

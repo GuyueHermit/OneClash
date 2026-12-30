@@ -37,18 +37,42 @@ internal sealed partial class MainShell
         var list=VStack();
         var rows=new Dictionary<string,FrameworkElement>();
         var viewer=Identify(Scroll(list),"profiles.list","其他订阅与配置");
+        var clocks=new List<(TextBlock Label,string Prefix,DateTimeOffset Updated)>();
+        void RefreshTime()
+        {
+            var now=DisplayNow;
+            foreach(var (label,prefix,updated) in clocks)
+            {
+                if(!label.IsVisible&&!_preview)continue;
+                if(viewer.IsAncestorOf(label))
+                {
+                    double y=label.TranslatePoint(new Point(),viewer).Y;
+                    if(y+label.ActualHeight<0||y>viewer.ActualHeight)continue;
+                }
+                var value=prefix+TimeAgo(updated,now);
+                if(value!=label.Text)label.Text=value;
+            }
+        }
+        long minute=-1;
+        _tick=()=>
+        {
+            var current=DisplayNow.ToUnixTimeSeconds()/60;
+            if(minute!=current){minute=current;RefreshTime();}
+        };
+        viewer.ScrollChanged+=(_,_)=>RefreshTime();
+        viewer.IsVisibleChanged+=(_,_)=>RefreshTime();
         foreach(var p in C.State.Profiles.Where(p=>p.Id!=C.Active?.Id))
         {
-            var card=ProfileCard(p).M(bottom:12);
+            var card=ProfileCard(p,clocks).M(bottom:12);
             rows[p.Id]=card;list.Children.Add(card);
         }
         KeepPlace(_profileReading,viewer,rows);
-        var current=C.Active is {} active?ProfileCard(active).M(bottom:12):null;
+        var current=C.Active is {} active?ProfileCard(active,clocks).M(bottom:12):null;
         return Rows("auto auto *",top,current,viewer);
     }
 
     readonly ReadingPosition _profileReading=new();
-    Border ProfileCard(Profile p)
+    Border ProfileCard(Profile p,List<(TextBlock,string,DateTimeOffset)> clocks)
     {
         bool active=C.Active?.Id==p.Id;
         bool refreshing=C.Refreshing(p.Id);
@@ -60,7 +84,10 @@ internal sealed partial class MainShell
             failed?Badge("更新失败","Bad","Rose").M(left:8):null);
         string kind=p.Remote?"远程订阅":"本地配置";
         string nodes=C.Counts.TryGetValue(p.Id,out int n)&&n>0?$"   ·   {n} 个节点":"";
-        var subtitle=T(kind+nodes+(p.Remote?"   ·   最近成功  ":"   ·   保存时间  ")+TimeAgo(p.Updated),13,"Sub").M(top:4);
+        string prefix=kind+nodes+(p.Remote?"   ·   最近成功  ":"   ·   保存时间  ");
+        var subtitle=T(prefix+TimeAgo(p.Updated,DisplayNow),13,"Sub").M(top:4);
+        subtitle.ToolTip=p.Updated.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz");
+        clocks.Add((subtitle,prefix,p.Updated));
         var mini=VStack(line,subtitle);
         var actions=HStack();
         if(!active)
@@ -105,16 +132,17 @@ internal sealed partial class MainShell
             string when=refreshing?"正在更新订阅":p.NextUpdate==null?"仅手动更新":
                 (failed?"下次重试  ":"下次更新  ")+p.NextUpdate.Value.ToLocalTime().ToString("MM-dd HH:mm");
             var dates=HStack(Icon("timer",16,"Sub").M(right:6),T(when,13,"Sub"));
-            string quantity=q.Total>0?$"服务商额度   {Size(q.Used)} / {Size(q.Total)}":"";
-            var quota=q.Total>0?T(quantity,13,q.Used>=q.Total?"Bad":"Sub"):null;
-            var expire=q.Expires<=0?null:T(DateTimeOffset.FromUnixTimeSeconds(q.Expires).ToLocalTime().ToString("yyyy-MM-dd")+
+            string quantity=QuotaLabel(q);
+            var quota=quantity.Length>0?T(quantity,13,q.HasUsed&&q.HasTotal&&q.Used>=q.Total?"Bad":"Sub"):null;
+            if(quota!=null)quota.ToolTip="服务商上次上报 · "+(q.Reported?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz")??"时间未知");
+            var expire=q.Expires is <=0 or >253402300799?null:T(DateTimeOffset.FromUnixTimeSeconds(q.Expires).ToLocalTime().ToString("yyyy-MM-dd")+
                 (q.Expired?" 已过期":" 到期"),13,q.Expired?"Bad":"Sub");
             var facts=new WrapPanel();
             if(quota!=null)facts.Children.Add(quota.M(right:12));
             if(expire!=null)facts.Children.Add(expire.M(right:12));
             if(active&&C.Connected)facts.Children.Add(T("内容变更即重载",13,"Sub").M(right:12));
             block.Children.Add(Columns("* auto",facts,dates).M(top:12));
-            if(q.Total>0)
+            if(q.HasUsed&&q.Total>0)
             {
                 var bar=new ProgressBar{Value=Math.Clamp(100d*q.Used/q.Total,0,100),Maximum=100,Height=5,
                     Foreground=B(q.Used>=.93*q.Total?"Warn":"Accent"),Background=B("Well"),BorderThickness=new(0)};
@@ -130,6 +158,14 @@ internal sealed partial class MainShell
         var card=Identify(Card(block,new(18,16,16,16)),key+"card");
         if(active)card.BorderBrush=B("Accent");
         return card;
+    }
+
+    internal static string QuotaLabel(Quota q)
+    {
+        if(!q.HasUpload&&!q.HasDownload&&!q.HasTotal&&q.Expires<=0)return "";
+        var used=q.HasUsed?Size(q.Used):q.HasUpload?"上传 "+Size(q.Upload):q.HasDownload?"下载 "+Size(q.Download):"未知";
+        var quantity=q.HasUpload||q.HasDownload||q.HasTotal?$"  {used} / {(q.HasTotal?Size(q.Total):"未知")}":"";
+        return "服务商上报 "+(q.Reported?.ToLocalTime().ToString("MM-dd HH:mm")??"时间未知")+quantity;
     }
 
     void UseProfile(Profile target)
@@ -166,6 +202,7 @@ internal sealed partial class MainShell
     };
     void PickLocal()
     {
+        if(AskToLeave(PickLocal))return;
         var dialog=LocalPicker();
         if(dialog.ShowDialog(this)==true)OpenLocal(dialog.FileName);
     }
@@ -278,8 +315,9 @@ internal sealed partial class MainShell
         },existing!=null?"确认更新":"确认导入",465);
     }
 
-    internal void ProfileDialog(Profile? p=null,int initial=0,string localText="",string localTitle="",string? file=null)
+    internal void ProfileDialog(Profile? p=null,int initial=0,string localText="",string localTitle="",string? file=null,Func<string?>? selectFile=null)
     {
+        if(AskToLeave(()=>ProfileDialog(p,initial,localText,localTitle,file,selectFile)))return;
         bool edit=p!=null;
         int type=edit?(p!.Remote?0:2):initial;
         var source=p??new Profile();
@@ -287,7 +325,42 @@ internal sealed partial class MainShell
         var request=new NewProfile(C);
         var names=new[]{EditBox(source.Title),EditBox(localTitle),EditBox(edit?source.Title:"")};
         foreach(var name in names)name.MaxLength=96;
-        var link=Identify(SecretBox(source.Url),"import.url","订阅地址");
+        var link=Identify(SecretBox(""),"import.url","订阅地址");
+        var linkBox=InputWithHint(link,"https://…");
+        var linkContainer=new Border{Child=linkBox};
+        var hidden=source.Url;
+        var masked=false;var swapping=false;
+        int offset=0,length=0;
+        string Address()=>masked?hidden:link.Text;
+        void Reveal()
+        {
+            if(!masked||Covered||_operation!=null)return;
+            swapping=true;
+            masked=false;linkContainer.Child=linkBox;
+            link.Text=hidden;hidden="";link.Select(offset,length);
+            swapping=false;
+            link.Focus();
+        }
+        void Conceal()
+        {
+            if(masked)return;
+            if(!edit&&(!Uri.TryCreate(link.Text.Trim(),UriKind.Absolute,out var parsed)||parsed.Host.Length==0)
+                &&link.Text.IndexOfAny(['/', '?', '=', '#', '@'])<0)return;
+            swapping=true;
+            offset=link.SelectionStart;length=link.SelectionLength;
+            hidden=link.Text;masked=true;
+            link.Clear();
+            string label=Uri.TryCreate(hidden.Trim(),UriKind.Absolute,out var uri)&&uri.Host.Length>0&&uri.Scheme is "http" or "https"
+                ?uri.IdnHost:"地址已隐藏";
+            linkContainer.Child=Identify(Click(Columns("* auto",T(label,14,"Ink"),T("显示并编辑",13,"Accent",true)),
+                Reveal,"Well","Edge",height:39,padding:Pad(12,0)),"import.reveal","显示并编辑订阅地址 · "+label);
+            swapping=false;
+        }
+        if(edit&&source.Remote){link.Text=source.Url;Conceal();}
+        void HideAddress(object? sender,EventArgs e){if(type==0&&(link.Text.Length>0||edit))Conceal();}
+        link.LostKeyboardFocus+=(_,_)=>{if(link.Text.Length>0||edit)Conceal();};
+        Deactivated+=HideAddress;
+        _hideAddress=()=>HideAddress(null,EventArgs.Empty);
         var ua=Identify(SecretBox(source.UserAgent),"import.ua","User-Agent（选填）");
         var paste=Identify(SecretBox(edit?source.Body:type==2?localText:"",true,150),"import.paste","粘贴配置内容");
         var local=Identify(SecretBox(type==1?localText:"",true,132),"import.file","本地文件内容");
@@ -297,22 +370,27 @@ internal sealed partial class MainShell
         var error=P("",13,"Bad").M(top:12);error.Visibility=Visibility.Collapsed;
         var confirm=new Border();
         var title=new Border();
-        var urlSection=VStack(Label("订阅地址"),InputWithHint(link,"https://…"),warning).M(bottom:14);
+        var urlSection=VStack(Label("订阅地址"),linkContainer,warning).M(bottom:14);
         var times=Choice(UpdateOptions,interval,x=>interval=x,selfUpdate:true);
         var remote=Columns(".8* 14 1.2*",VStack(Label("自动更新"),times),null,
             VStack(Label("User-Agent（选填）"),InputWithHint(ua,"默认 · clash.meta"))).M(top:15);
         var pasteSection=VStack(Label("配置内容"),InputWithHint(paste,"Clash YAML、Base64 或节点分享链接，每行一个")).M(top:15);
-        var fileSection=VStack(Columns("* auto",Label("文件内容"),Btn("选择文件",()=>LoadFile(),"folder","link",32)),
+        string fileBody=local.Text,fileName=names[1].Text;
+        var baseline=(names[0].Text,names[1].Text,names[2].Text,Address(),ua.Text,paste.Text,local.Text,interval);
+        bool Dirty()=>request.Explicit||baseline!=(names[0].Text,names[1].Text,names[2].Text,Address(),ua.Text,paste.Text,local.Text,interval);
+        int fileGeneration=0;
+        var fileSection=VStack(Columns("* auto",Label("文件内容"),Identify(Btn("选择文件",()=>LoadFile(),"folder","link",32),"import.pick")),
             InputWithHint(local,"选择 YAML 或节点列表文件")).M(top:12);
         var nameFields=names.Select((n,i)=>InputWithHint(Identify(n,"import.name."+i,"配置名称（选填）"),"留空将自动命名")).ToArray();
         void Changed()
         {
+            if(swapping)return;
             error.Visibility=Visibility.Collapsed;
             confirm.Child=null;
-            warning.Visibility=link.Text.TrimStart().StartsWith("http:",StringComparison.OrdinalIgnoreCase)?Visibility.Visible:Visibility.Collapsed;
+            warning.Visibility=Address().TrimStart().StartsWith("http:",StringComparison.OrdinalIgnoreCase)?Visibility.Visible:Visibility.Collapsed;
         }
         foreach(var box in names.Append(link).Append(ua).Append(paste).Append(local))box.TextChanged+=(_,_)=>Changed();
-        TextBox FocusField()=>type==0?link:type==1?local:paste;
+        FrameworkElement FocusField()=>type==0?(masked?(FrameworkElement)linkContainer.Child:link):type==1?local:paste;
         void Build()
         {
             Changed();
@@ -323,7 +401,7 @@ internal sealed partial class MainShell
             if(edit)return;
             tabs.Child=Segment(new (string,int)[]{("订阅链接",0),("粘贴配置",2),("本地文件",1)},type,n=>
             {
-                type=n;Build();
+                fileGeneration++;type=n;Build();
                 if(n==1&&local.Text.Length==0){LoadFile();return;}
                 var target=FocusField();
                 Dispatcher.BeginInvoke(DispatcherPriority.Input,()=>{if(target.IsVisible)target.Focus();});
@@ -334,16 +412,43 @@ internal sealed partial class MainShell
             if(_operation!=null)return;
             if(path==null)
             {
+                if(selectFile!=null)
+                {
+                    var chosen=selectFile();
+                    if(chosen!=null)LoadFile(chosen);
+                    return;
+                }
                 var picker=LocalPicker();
                 if(picker.ShowDialog(this)!=true)return;
                 path=picker.FileName;
             }
+            var generation=++fileGeneration;
+            confirm.Child=null;
             Run(async token=>
             {
                 var body=await SubscriptionSource.ReadLocal(path,token);
                 token.ThrowIfCancellationRequested();
-                local.Text=body;names[1].Text=Path.GetFileNameWithoutExtension(path);
-            },"正在读取文件",failed:e=>FormError(error,e));
+                if(generation!=fileGeneration||type!=1||_exiting)return;
+                var proposed=Path.GetFileNameWithoutExtension(path);
+                bool changedName=names[1].Text!=fileName;
+                string currentText=local.Text,currentName=names[1].Text;
+                void Replace(bool rename)
+                {
+                    if(generation!=fileGeneration||type!=1||local.Text!=currentText||names[1].Text!=currentName)return;
+                    fileGeneration++;confirm.Child=null;
+                    fileBody=local.Text=body;
+                    if(rename||!changedName)fileName=names[1].Text=proposed;
+                    local.Focus();
+                }
+                bool changedBody=local.Text!=fileBody&&body!=local.Text;
+                if(!changedBody&&!changedName){Replace(false);return;}
+                string note=changedBody?"新文件将替换手动修改的正文。":"已修改配置名称。";
+                var keep=Btn("保留原稿",()=>{confirm.Child=null;fileGeneration++;local.Focus();},style:"ghost",height:34);
+                var replace=Identify(Btn(changedName?"保留名称，替换正文":"替换正文",()=>Replace(false),style:"soft",height:34),"import.replace");
+                var both=changedName?Btn("同时换名称",()=>Replace(true),style:"outline",height:34).M(left:6):null;
+                confirm.Child=VStack(P(note,13,"Warn"),HStack(keep.M(right:6),replace,both).M(top:6)).M(top:12);
+                confirm.BringIntoView();
+            },"正在读取文件",failed:e=>{if(generation==fileGeneration)FormError(error,e);});
         }
         void Check(string info,string action,Action proceed)
         {
@@ -353,7 +458,7 @@ internal sealed partial class MainShell
         void Submit()
         {
             if(_operation!=null)return;
-            string name=names[type].Text.Trim(),url=link.Text.Trim(),agent=ua.Text.Trim();
+            string name=names[type].Text.Trim(),url=Address().Trim(),agent=ua.Text.Trim();
             string text=type==1?local.Text.Trim():paste.Text.Trim();
             bool byLink=type==0;
             if(!byLink&&text.Length==0)
@@ -397,26 +502,67 @@ internal sealed partial class MainShell
         var field=VStack(tabs,urlSection,Label("配置名称（选填）"),title,remote,pasteSection,fileSection,edit?null:request.Control(),confirm,error);
         void Clear()
         {
+            fileGeneration++;_hideAddress=null;Deactivated-=HideAddress;
+            swapping=true;hidden="";fileBody="";fileName="";baseline=default;confirm.Child=null;
             foreach(var box in names.Append(link).Append(ua).Append(paste).Append(local))box.Clear();
         }
-        Modal(edit?"编辑配置":"添加订阅",field,Submit,edit?"保存":"导入",550,closing:Clear,focus:FocusField());
+        Modal(edit?"编辑配置":"添加订阅",field,Submit,edit?"保存":"导入",550,closing:Clear,focus:edit?names[type]:FocusField(),dirty:Dirty);
         if(file!=null)LoadFile(file);
     }
 
-    void EditContent(Profile p,bool clone)
+    internal void EditContent(Profile p,bool clone)
     {
-        var body=Identify(SecretBox(p.Body,true,335),"profile.body","当前配置内容");body.FontFamily=Mono;body.MaxLength=SubscriptionSource.Limit;
-        var name=Identify(EditBox(clone?Limit(p.Title,82)+" · 本地副本":p.Title),"profile.name","配置名称");
-        var panel=VStack(name.M(bottom:12),body);
-        void Confirm()
+        if(AskToLeave(()=>EditContent(p,clone)))return;
+        var body=Identify(SecretBox(p.Body,true,302),"profile.body","当前配置内容");body.FontFamily=Mono;
+        var initialName=clone?Limit(p.Title,82)+" · 本地副本":p.Title;
+        var name=Identify(EditBox(initialName),"profile.name","配置名称");
+        var error=P("",13,"Bad");error.Visibility=Visibility.Collapsed;
+        var actions=new Border();var compare=new Border();
+        TextBox? latest=null;
+        bool Dirty()=>body.Text!=p.Body||name.Text!=initialName;
+        Profile? Current()=>C.State.Profiles.FirstOrDefault(row=>row.Id==p.Id);
+        void Back()
         {
-            var next=clone? new Profile{Title=name.Text.Trim(),Body=body.Text.Trim(),UpdateMinutes=0,Overrides=p.Overrides}
-                :p with {Title=name.Text.Trim(),Body=body.Text.Trim(),Previous=p.Body==body.Text.Trim()?p.Previous:p.Body,
-                    ETag="",LastModified=null,Updated=DateTimeOffset.Now,Error="",ConsecutiveFailures=0,LastAttempt=null};
-            Run(t=>C.Import(next,false,t,clone ? null : p,editingBody:true),"正在校验配置","配置已保存",true);
+            if(latest!=null)latest.Clear();
+            latest=null;compare.Child=null;body.Visibility=Visibility.Visible;
+            name.IsEnabled=true;body.Focus();
         }
-        Modal(clone?"另存为本地副本":"编辑配置内容",panel,Confirm,"校验并保存",720,
-            !clone&&p.Remote?"下次更新会覆盖手动编辑的内容。要长期保留修改，可另存为本地副本。":"编辑原始配置，应用接入设置将在运行时覆盖。",focus:body);
+        void ShowLatest()
+        {
+            if(Current() is not {} current){FormError(error,new UserError("该配置已移除，可另存本地副本。"));return;}
+            body.Visibility=Visibility.Collapsed;name.IsEnabled=false;
+            latest=Identify(SecretBox(current.Body,true,255),"profile.latest","当前版本，只读");
+            latest.IsReadOnly=true;latest.FontFamily=Mono;
+            compare.Child=VStack(Columns("* auto",T("当前版本 · 只读",13,"Sub"),Btn("返回草稿",Back,style:"link")).M(bottom:5),latest);
+            latest.Focus();
+        }
+        void Failed(Exception ex)
+        {
+            FormError(error,ex);
+            if(clone||Current() is {} stored&&stored.Body==p.Body&&stored.Url==p.Url&&stored.Title==p.Title&&stored.UserAgent==p.UserAgent)return;
+            actions.Child=HStack(Btn("保留草稿",()=>{Back();actions.Child=null;error.Visibility=Visibility.Collapsed;},style:"link"),
+                Current()!=null?Btn("查看当前版本",ShowLatest,style:"outline").M(left:5):null,
+                Identify(Btn("另存本地副本",()=>Confirm(true),style:"soft"),"profile.saveCopy").M(left:7)).M(top:7);
+            actions.BringIntoView();
+        }
+        void Confirm(bool copy)
+        {
+            if(latest!=null){Back();return;}
+            var title=name.Text.Trim();
+            if(copy&&!clone)title=Limit(title,82)+" · 本地副本";
+            var next=copy?new Profile{Title=title,Body=body.Text.Trim(),UpdateMinutes=0,Overrides=p.Overrides}
+                :p with {Title=title,Body=body.Text.Trim(),Previous=p.Body==body.Text.Trim()?p.Previous:p.Body,
+                    ETag="",LastModified=null,Updated=DateTimeOffset.Now,Error="",ConsecutiveFailures=0,LastAttempt=null};
+            Run(t=>C.Import(next,false,t,copy?null:p,editingBody:true),"正在校验配置",copy?"已保存本地副本":"配置已保存",true,failed:Failed);
+        }
+        var restore=Identify(Btn("恢复打开时的内容",()=>
+        {
+            Back();body.Text=p.Body;name.Text=initialName;actions.Child=null;error.Visibility=Visibility.Collapsed;
+        },"refresh","link",34,4),"profile.restore");
+        var panel=VStack(name.M(bottom:12),body,compare,error.M(top:7),actions);
+        Modal(clone?"另存为本地副本":"编辑配置内容",panel,()=>Confirm(clone),"校验并保存",720,
+            !clone&&p.Remote?"下次订阅更新会覆盖手动修改。":null,focus:body,dirty:Dirty,leftFooter:restore,
+            closing:()=>{latest?.Clear();body.Clear();name.Clear();});
     }
     void ExportProfile(Profile p)
     {

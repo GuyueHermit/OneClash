@@ -47,7 +47,7 @@ internal static class SubscriptionSource
         using var rsp=await (useProxy ? SystemClient : Direct).SendAsync(req,HttpCompletionOption.ResponseHeadersRead,timeout.Token);
         string? Header(string key)=>rsp.Headers.TryGetValues(key,out var list)?list.FirstOrDefault():null;
         var now=DateTimeOffset.Now;
-        var quota=ParseQuota(Header("subscription-userinfo")) ?? source.Quota;
+        var quota=ParseQuota(Header("subscription-userinfo"),now) ?? source.Quota;
         if(rsp.StatusCode==HttpStatusCode.NotModified && (req.Headers.IfNoneMatch.Count>0||req.Headers.IfModifiedSince.HasValue))
             return source with { Updated=now, LastAttempt=now, Quota=quota, Error="", ConsecutiveFailures=0 };
         if(rsp.StatusCode==HttpStatusCode.PartialContent)throw new UserError("订阅内容不完整，请稍后重试。");
@@ -77,7 +77,7 @@ internal static class SubscriptionSource
             Quota=quota, Error="", ConsecutiveFailures=0 };
     }
 
-    internal static Quota? ParseQuota(string? input)
+    internal static Quota? ParseQuota(string? input,DateTimeOffset? received=null)
     {
         if(string.IsNullOrWhiteSpace(input)) return null;
         var fields=new Dictionary<string,long>(StringComparer.OrdinalIgnoreCase);
@@ -87,10 +87,15 @@ internal static class SubscriptionSource
             if(kv.Length==2 && long.TryParse(kv[1],NumberStyles.Integer,CultureInfo.InvariantCulture,out var num) && num>=0)
                 fields[kv[0]]=num;
         }
-        if(fields.Count==0) return null;
-        long expires=fields.GetValueOrDefault("expire");
-        if(expires>253402300799) expires=0;
-        return new(fields.GetValueOrDefault("upload"),fields.GetValueOrDefault("download"),fields.GetValueOrDefault("total"),expires);
+        var parts=QuotaPart.None;
+        if(fields.ContainsKey("upload"))parts|=QuotaPart.Upload;
+        if(fields.ContainsKey("download"))parts|=QuotaPart.Download;
+        if(fields.ContainsKey("total"))parts|=QuotaPart.Total;
+        if(fields.TryGetValue("expire",out var expires)&&expires<=253402300799)parts|=QuotaPart.Expiry;
+        else expires=0;
+        if(parts==QuotaPart.None)return null;
+        return new(fields.GetValueOrDefault("upload"),fields.GetValueOrDefault("download"),fields.GetValueOrDefault("total"),expires)
+            {Parts=parts,Reported=received??DateTimeOffset.Now};
     }
 
     public static async Task<string> ReadLocal(string file,CancellationToken token=default)

@@ -96,11 +96,8 @@ internal sealed partial class MainShell : Window
         SizeChanged+=(_,_)=>{AdjustSidebar();};
         Closing+=BeforeClose;
         AllowDrop=true;
-        PreviewDragOver+=(_,e)=>{e.Effects=e.Data.GetDataPresent(DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;e.Handled=true;};
-        Drop+=(_,e)=>{
-            if(Covered||_dialog.IsVisible||_operation!=null)return;
-            if(e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length>0) OpenLocal(files[0]);
-        };
+        PreviewDragOver+=CheckDrop;PreviewDrop+=CheckDrop;
+        PreviewDragLeave+=(_,_)=>_dropHint="";
         ObserveClient();
         try {SystemEvents.PowerModeChanged+=PowerChanged;_watchingPower=true;}
         catch(Exception e) when(e is InvalidOperationException or System.Runtime.InteropServices.ExternalException)
@@ -127,12 +124,17 @@ internal sealed partial class MainShell : Window
         DwmSetWindowAttribute(handle,20,ref dark,sizeof(int));
         DwmSetWindowAttribute(handle,33,ref round,sizeof(int));
     }
+    bool _themePending;
     void ThemeChanged(object sender,UserPreferenceChangedEventArgs args)
     {
-        if(C.Prefs.Theme==Appearance.Auto && !_exiting) Dispatcher.BeginInvoke(()=>
-        {
-            if(Dark!=SystemDark()&&!_dialog.IsVisible){Palette(Appearance.Auto);RenderFrame();}
-        });
+        if(!_exiting&&!Dispatcher.HasShutdownStarted)Dispatcher.BeginInvoke(SyncSystemTheme);
+    }
+    internal void SyncSystemTheme()
+    {
+        _themePending=false;
+        if(_exiting||C.Prefs.Theme!=Appearance.Auto||Dark==SystemDark())return;
+        if(_dialog.Visibility==Visibility.Visible||Covered){_themePending=true;return;}
+        Palette(Appearance.Auto);RenderFrame();
     }
 
     public async Task Initialize(bool silent,bool? resume=null)
@@ -311,8 +313,12 @@ internal sealed partial class MainShell : Window
         _headerProgress=C.Testing?T(ProgressText(),13,"Accent",true):null;
         var test=_headerProgress==null?null:Identify(Click(HStack(_headerProgress,Icon("stop",16,"Bad").M(left:6)),
             C.BindStopTest(),height:36,padding:Pad(8),tip:"停止测速"),"test.stop","停止本批测速");
-        var controls=HStack(test,DownloadIndicator(),quick.M(right:2),cover.M(right:2),
-            IBtn(Dark?"sun":"moon",Dark?"切换浅色":"切换深色",()=>ChangeTheme(Dark?Appearance.Light:Appearance.Dark),iconSize:20),
+        (string Label,Appearance Value)[] themes=[("跟随系统",Appearance.Auto),("浅色",Appearance.Light),("深色",Appearance.Dark)];
+        var selected=themes.First(x=>x.Value==C.Prefs.Theme);
+        Button theme=null!;
+        theme=Identify(IBtn(Dark?"sun":"moon","切换主题 · 当前"+selected.Label,()=>
+            Popup(theme,themes.Select(x=>(x.Label,x.Value==C.Prefs.Theme,(Action)(()=>ChangeTheme(x.Value))))),iconSize:20),"theme.choose");
+        var controls=HStack(test,DownloadIndicator(),quick.M(right:2),cover.M(right:2),theme,
             Line(true).M(11,8,11,8),
             IBtn("min","最小化",()=>WindowState=WindowState.Minimized,iconSize:16),
             IBtn(WindowState==WindowState.Maximized?"restore":"max","最大化 / 还原",Maximize,iconSize:16),
@@ -326,6 +332,7 @@ internal sealed partial class MainShell : Window
     });
     internal void Go(Section destination)
     {
+        if(AskToLeave(()=>Go(destination)))return;
         _message.Visibility=Visibility.Collapsed;
         if(_dialog.Visibility==Visibility.Visible)Dismiss();
         RememberPage();
@@ -366,7 +373,8 @@ internal sealed partial class MainShell : Window
         if(_exiting||_preview)return;
         Show();
         if(WindowState==WindowState.Minimized) WindowState=WindowState.Normal;
-        Activate();Focus();
+        Activate();
+        if(_dialog.Visibility!=Visibility.Visible)Focus();
     }
     void Keys(object sender,KeyEventArgs e)
     {
@@ -385,6 +393,7 @@ internal sealed partial class MainShell : Window
     internal void EmergencyClose()
     {
         _exiting=true;
+        if(_dialog.Visibility==Visibility.Visible)Dismiss(replacing:true);
         _recovery?.Cancel();
         StopEvents();
         try { if(C.Proxy.Active)C.Proxy.Restore(); } catch { }
@@ -409,6 +418,7 @@ internal sealed partial class MainShell : Window
     {
         if(_exiting)return;
         _exiting=true;
+        if(_dialog.Visibility==Visibility.Visible)Dismiss(replacing:true);
         _recovery?.Cancel();
         StopEvents();
         _operation?.Cancel();_batchRefresh?.Cancel();_download?.Cancel();

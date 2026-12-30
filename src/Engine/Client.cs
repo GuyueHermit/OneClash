@@ -435,13 +435,14 @@ internal sealed partial class Client : IAsyncDisposable
             if(current.Url!=original.Url || current.UserAgent!=original.UserAgent || (!metadataOnly && current.Body!=original.Body) ||
                (current.Title!=original.Title&&profile.Title!=original.Title&&profile.Title!=current.Title) ||
                (current.UpdateMinutes!=original.UpdateMinutes&&profile.UpdateMinutes!=original.UpdateMinutes&&profile.UpdateMinutes!=current.UpdateMinutes))
-                throw new UserError("编辑期间配置已更新。请先复制你的修改，重新打开最新配置再保存。");
+                throw new UserError("编辑期间配置已更新。已保留本次修改，未覆盖新版。");
             profile=profile with {Title=profile.Title==original.Title?current.Title:profile.Title,
                 UpdateMinutes=profile.UpdateMinutes==original.UpdateMinutes?current.UpdateMinutes:profile.UpdateMinutes};
             if(metadataOnly)
                 profile=current with {Title=profile.Title,UpdateMinutes=profile.UpdateMinutes};
             else
-                profile=profile with {Selection=current.Selection,Stars=current.Stars,Overrides=current.Overrides};
+                profile=profile with {Selection=current.Selection,Stars=current.Stars,Overrides=current.Overrides,
+                    Quota=editingBody?current.Quota:profile.Quota};
         }
         if(State.Profiles.Any(p=>p.Id!=profile.Id&&profile.Remote&&p.Url==profile.Url))
             throw new UserError("此订阅已存在，直接更新即可。");

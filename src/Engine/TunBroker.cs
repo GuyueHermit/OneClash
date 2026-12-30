@@ -68,7 +68,7 @@ internal static class TunBroker
                 activePort=input.Settings.Port;
                 active.Exited+=Lost;
                 if(!active.Alive)throw new UserError("虚拟网卡内核未能启动。");
-                return new(active.ProcessId,Directory(active.Catalog),Answers:["health-v1"]);
+                return new(active.ProcessId,Directory(active.Catalog),Answers:scope==null?["health-v1"]:["health-v1","dns-aaaa"]);
             }
             var engine=active??throw new UserError("请先建立虚拟网卡连接。");
             switch(command.Action)
@@ -108,7 +108,7 @@ internal static class TunBroker
                 case "drop" when command.Name==null || Guid.TryParse(command.Name,out _):
                     await engine.Drop(command.Name,ct);break;
                 case "dns" when command.Name!=null&&Uri.CheckHostName(command.Name)==UriHostNameType.Dns:
-                    return new(Answers:await engine.Resolve(command.Name,ct));
+                    return new(Answers:await engine.Resolve(command.Name,ct,command.Flag));
                 default:throw new UserError("虚拟网卡服务不接受此操作。");
             }
             return new();

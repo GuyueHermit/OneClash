@@ -1,0 +1,140 @@
+using System.IO;
+using System.Reflection;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Threading;
+using OneClash.Engine;
+using OneClash.UI;
+
+namespace OneClash.Tests;
+
+internal static partial class Program
+{
+    static async Task CheckEditors(Vault parent)
+    {
+        var vault=new Vault(Path.Combine(parent.Root,"drafts"));
+        using var feed=new LocalServer();
+        var prefs=new Preferences{Transport=Transport.Local,Port=WindowsIntegration.FreePort()};
+        var p=Single("proxies:\n"+string.Concat(Enumerable.Range(1,1000)
+            .Select(i=>$"  - {{name: Static-{i:0000}, type: http, server: 127.0.0.1, port: {feed.Port}}}\n"))+
+            "proxy-groups:\n  - {name: Pick, type: select, proxies: [Static-0001]}\nrules:\n  - MATCH,Pick")
+            with {Url=feed.Url+"/subscription?token=CanaryDraft",UpdateMinutes=0};
+        vault.Save(new ClientState{Settings=prefs}.Put(p,true));
+        await using var c=new Client(vault,new FakeInternet());await c.Initialize();
+        var shell=new MainShell(c,true){ShowActivated=false,ShowInTaskbar=false,Opacity=0,
+            WindowStartupLocation=WindowStartupLocation.Manual,Left=-30000,Top=-30000};
+        var root=shell.Root;
+        void Layout()
+        {
+            shell.UpdateLayout();shell.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle,new Action(()=>{}));shell.UpdateLayout();
+        }
+        T? Find<T>(string id) where T:FrameworkElement=>Children<T>(root)
+            .FirstOrDefault(x=>x.IsVisible&&AutomationProperties.GetAutomationId(x)==id);
+        T Part<T>(string id) where T:FrameworkElement=>Find<T>(id)??throw new Exception("No control "+id);
+        void Click(string id)
+        {
+            var b=Part<Button>(id);
+            if(!b.IsEnabled)throw new Exception("Disabled "+id);
+            b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Layout();
+        }
+        void Press(string text)
+        {
+            var b=Children<Button>(root).Last(x=>x.IsVisible&&x.IsEnabled&&Children<TextBlock>(x).Any(t=>t.Text==text));
+            b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Layout();
+        }
+        bool Text(string text)=>Children<TextBlock>(root).Any(t=>t.IsVisible&&t.Text.Contains(text));
+        async Task Wait(Func<bool> check,string what)
+        {
+            for(int n=0;n<400;n++){await Task.Delay(30);Layout();if(!c.Changing&&check())return;}
+            throw new Exception("Timed out waiting for "+what);
+        }
+        try
+        {
+            shell.Show();Layout();shell.Go(Section.Profiles);Layout();
+            string a=Path.Combine(vault.Root,"first.yaml"),b=Path.Combine(vault.Root,"second.yml");
+            await File.WriteAllTextAsync(a,"first file");await File.WriteAllTextAsync(b,"second file");
+            Expect(shell.DroppedFile([a],out _)==a&&shell.DroppedFile([a,b],out string why)==null&&why.Contains("一个")&&
+                shell.DroppedFile([vault.Root],out _)==null&&shell.DroppedFile([a+".exe"],out _)==null,"P08 one supported file only");
+            shell.ProfileDialog(p);Layout();
+            bool Concealed()=>Find<Button>("import.reveal")!=null&&Children<FrameworkElement>(root).All(el=>
+                !(el is TextBox x&&x.Text.Contains("CanaryDraft")||el is TextBlock t&&t.Text.Contains("CanaryDraft")||
+                  AutomationProperties.GetName(el).Contains("CanaryDraft")||el.ToolTip?.ToString()?.Contains("CanaryDraft")==true));
+            Expect(Concealed(),"P10 saved tokens are absent from the default control and automation trees");
+            Click("import.reveal");var link=Part<TextBox>("import.url");
+            Expect(link.Text==p.Url&&!link.IsUndoEnabled&&!link.AllowDrop,"P10 reveal retains the exact URL and inhibits implicit transfer");
+            typeof(Window).GetMethod("OnDeactivated",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(shell,[EventArgs.Empty]);
+            Layout();Expect(Concealed()&&link.Text=="","P10 backgrounding clears the displayed value");
+            Click("import.reveal");Expect(link.Text==p.Url,"P10 reveal after blur restores the address");
+            Click("dialog.cancel");
+            string chosen=b;
+            shell.ProfileDialog(initial:1,file:a,selectFile:()=>chosen);Layout();
+            await Wait(()=>Find<TextBox>("import.file")?.Text=="first file","first file");
+            var file=Part<TextBox>("import.file");var name=Part<TextBox>("import.name.1");
+            file.Text="unsaved YAML";file.Select(2,5);name.Text="My own name";Layout();
+            Expect(shell.DroppedFile([a],out _)==null,"P08 an open editor rejects a drop");
+            var tray=shell.TrayPanel(()=>{});
+            tray.Measure(new Size(349,700));tray.Arrange(new Rect(new Point(),tray.DesiredSize));tray.UpdateLayout();
+            Children<Button>(tray).Single(x=>AutomationProperties.GetAutomationId(x)=="tray.adjust")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Layout();
+            Click("draft.keep");
+            Expect(file.Text=="unsaved YAML"&&file.SelectedText=="saved"&&name.Text=="My own name",
+                "P04 returning from the tray restores the actual draft controls and selection");
+            shell.OnGlobalKey(ShortcutAction.Palette,new(Key.K,ModifierKeys.Control));Layout();
+            Expect(Find<Button>("draft.keep")!=null&&shell.HandleKey(new(Key.Escape))&&file.Text=="unsaved YAML",
+                "P04 global navigation asks first and Escape keeps the draft");
+            Click("import.pick");await Wait(()=>Find<Button>("import.replace")!=null,"replacement confirmation");
+            Press("保留原稿");
+            Expect(file.Text=="unsaved YAML"&&name.Text=="My own name","P06 cancel leaves both edited fields intact");
+            chosen=a+".missing";Click("import.pick");await Wait(()=>file.IsEnabled,"failed read");
+            Expect(file.Text=="unsaved YAML"&&name.Text=="My own name","P06 a read failure cannot overwrite either field");
+            chosen=b;Click("import.pick");await Wait(()=>Find<Button>("import.replace")!=null,"replacement");
+            Click("import.replace");
+            Expect(file.Text=="second file"&&name.Text=="My own name","P06 the file and the local name have independent consent");
+            shell.Go(Section.Settings);Layout();Click("draft.discard");
+            Expect(file.Text==""&&name.Text==""&&Find<Button>("dialog.close")==null,"P04 discard clears sensitive fields before navigating");
+
+            shell.EditContent(c.Active!,false);Layout();
+            var body=Part<TextBox>("profile.body");
+            body.Text="";Click("profile.restore");
+            Expect(body.Text==p.Body,"P10 restore is in-memory and exact");
+            string draft=body.Text+"\n# my draft";body.Text=draft;
+            string newer=p.Body+"\n# refreshed";
+            await c.Edit(p.Id,x=>x with{Body=newer});Layout();Click("dialog.accept");
+            await Wait(()=>Find<Button>("profile.saveCopy")!=null,"content conflict");
+            Press("查看当前版本");
+            Expect(Part<TextBox>("profile.latest").Text==newer&&Part<TextBox>("profile.latest").IsReadOnly,
+                "P05 conflict offers a read-only current revision");
+            Press("返回草稿");Expect(body.Text==draft,"P05 comparing never replaces the user's draft");
+            Click("profile.saveCopy");await Wait(()=>c.State.Profiles.Count==2,"save copy");
+            Expect(c.Active!.Body==newer&&c.State.Profiles.Any(x=>!x.Remote&&x.Body==draft)&&body.Text=="",
+                "P05 save as local keeps the refreshed source active and clears the editor");
+
+            shell.OpenRules(p.Id);Layout();Click("rules.new");
+            Part<TextBox>("rule.match").Text="example.invalid";
+            Click("rule.target");
+            Expect(Children<Button>(root).Count(x=>AutomationProperties.GetAutomationId(x).StartsWith("rule.option."))<=8,
+                "R01 large static target list creates at most eight item buttons");
+            Part<TextBox>("rule.find").Text="Static-1000";Layout();Click("rule.option.0");Click("dialog.accept");
+            await Wait(()=>c.Active!.Overrides.Count==1,"target rule");
+            Expect(vault.Load().Profiles.Single(x=>x.Id==p.Id).Overrides[0].Target=="Static-1000",
+                "R01 the last of 1000 nodes can be found and saved");
+            var rules=new List<OverrideRule>{new("DOMAIN","a.invalid","DIRECT"),new("DOMAIN","b.invalid","DIRECT",false),
+                new("DOMAIN","c.invalid","REJECT")};
+            await c.Edit(p.Id,x=>x with{Overrides=rules});
+            shell.OpenRules(p.Id);Layout();
+            Part<TextBox>("rules.search").Text="c.invalid";Layout();Click("rules.2.up");
+            Expect(Text("b.invalid")&&Text("第 3 条")&&c.Active!.Overrides.SequenceEqual(rules),"R02 filtered move previews the hidden adjacent disabled rule");
+            Click("dialog.accept");await Wait(()=>c.Active!.Overrides[1].Match=="c.invalid","filtered move");
+            shell.OpenRules(p.Id);Layout();Click("rules.undo");
+            await Wait(()=>c.Active!.Overrides.SequenceEqual(rules),"undo");
+            Expect(c.Active!.Overrides.SequenceEqual(rules),"R02 undo restores the complete priority order");
+            var port=WindowsIntegration.FreePort();
+            await c.Customize(prefs with{Port=port});
+            Expect(shell.MixedAddress("HTTP")=="http://127.0.0.1:"+port&&shell.MixedAddress("SOCKS5")=="socks5://127.0.0.1:"+port&&
+                shell.MixedAddress("主机和端口")=="127.0.0.1:"+port&&!c.Connected,"S10 formatters read the live port even when offline");
+        }
+        finally {shell.EmergencyClose();shell.Close();}
+    }
+}

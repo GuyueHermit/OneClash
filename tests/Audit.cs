@@ -41,6 +41,33 @@ internal static partial class Program
         foreach(var transport in Enum.GetValues<Transport>())
             Expect(AccessView.Map(true,transport,false,false,false,0,false,false,true,"未连接").Power==PowerAction.Start,
                 "C01 "+transport+" accepts connection intent during an offline measurement");
+        var clock=DateTimeOffset.Parse("2026-12-28T23:59:50+08:00");
+        var complete=SubscriptionSource.ParseQuota("upload=0; download=0; total=0",clock)!;
+        var partial=SubscriptionSource.ParseQuota("upload=5; download=-11; total=oops; expire=999999999999",clock)!;
+        Expect(complete.Reported==clock&&complete.HasUsed&&complete.HasTotal&&MainShell.QuotaLabel(complete).Contains("0 B / 0 B")&&
+               !partial.HasTotal&&!partial.HasUsed&&partial.HasUpload&&partial.Expires==0&&MainShell.QuotaLabel(partial).Contains("未知"),
+            "P09 absent, partial and explicit zero quota fields remain distinct");
+        Expect(SubscriptionSource.ParseQuota("garbage=4; expire=-1")==null&&
+            MainShell.QuotaLabel(new Quota(1,3,45)).Contains("时间未知"),"P09 invalid headers and older profiles never manufacture a date");
+        feed.Body=profile.Body;
+        var previous=profile with {Quota=complete,ETag="\"valid\""};
+        foreach(string path in new[]{"/subscription/bare","/notmodified"})
+        {
+            var refreshed=await SubscriptionSource.Download(previous with{Url=feed.Url+path},false,false,ct);
+            Expect(refreshed.Quota==complete&&refreshed.Updated!=complete.Reported,
+                "P09 headerless response preserves the original provider date "+path);
+        }
+        Expect(Ui.TimeAgo(clock,clock.AddMinutes(2))=="2 分钟前"&&Ui.TimeAgo(clock,clock.AddHours(1))=="1 小时前"&&
+            Ui.TimeAgo(clock,clock.AddDays(1))==clock.ToLocalTime().ToString("MM-dd HH:mm"),"P12 time across midnight, hours, days");
+        using(var doc=System.Text.Json.JsonDocument.Parse("""
+            {"Status":0,"Answer":[{"type":5,"data":"name.invalid."},{"type":1,"data":"192.0.2.2"},
+             {"type":28,"data":"2001:db8::3"},{"type":1,"data":"2001:db8::4"}]}
+            """))
+        {
+            Expect(CoreSession.Addresses(doc.RootElement,false).SequenceEqual(["192.0.2.2"])&&
+                   CoreSession.Addresses(doc.RootElement,true).SequenceEqual(["2001:db8::3"]),
+                   "R05 only valid addresses of the requested family are returned, excluding aliases");
+        }
         var exact="https://example.invalid/";
         exact=exact.PadRight(4096,'x');
         (prefs with{TestUrl=exact}).Validate();

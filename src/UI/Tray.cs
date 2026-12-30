@@ -189,7 +189,7 @@ internal sealed partial class MainShell
                     var refreshAction=BindRefreshAll();
                     rows.Children.Add(Entry(_batchRefresh==null?"更新全部订阅":BatchAction,"refresh",()=>Finish(refreshAction)));
                 }
-                rows.Children.Add(Entry("复制代理地址","copy",()=>Apply(()=>Copy("http://127.0.0.1:"+owner.Settings.Port)),"127.0.0.1:"+owner.Settings.Port));
+                rows.Children.Add(Entry(C.Connected?"复制 HTTP 地址":"复制预设 HTTP 地址","copy",()=>Finish(()=>CopyAddress()),MixedAddress("主机和端口")));
                 rows.Children.Add(Entry("运行诊断","diagnostics",()=>Finish(()=>{BringBack();Diagnostics();})));
             }
             else
@@ -275,7 +275,7 @@ internal sealed partial class MainShell
         var bottom=Columns("auto * auto auto auto",
             Click(HStack(ConnectionMark(22).M(right:8),T("OneClash",14,"Ink",true)),
                 ()=>Finish(BringBack),height:36,padding:Pad(6),tip:"打开 OneClash"),
-            null,IBtn("adjust","设置",()=>Finish(()=>{BringBack();Go(Section.Settings);}),iconSize:20),
+            null,Identify(IBtn("adjust","设置",()=>Finish(()=>{BringBack();Go(Section.Settings);}),iconSize:20),"tray.adjust"),
             Line(true).M(12,6,10,6),Btn("退出",()=>Finish(Quit),"exit","danger",36,9).Tip("退出 OneClash"));
         var panel=Card(Rows("auto * auto auto",hero.M(bottom:12),pane,Line().M(8,8,8,8),bottom),new Thickness(12),18);
         panel.Effect=Shadow();

@@ -76,7 +76,7 @@ internal static class TunProtocol
 internal sealed class TunSession : IEngineSession
 {
     readonly NamedPipeClientStream _pipe;
-    bool _checkHealth,_readsAddressPolicy,_legacy;
+    bool _checkHealth,_readsAddressPolicy,_legacy,_queryV6;
     readonly Journal _log;
     readonly SemaphoreSlim _turn=new(1,1);
     readonly CancellationTokenSource _lifetime=new();
@@ -119,7 +119,8 @@ internal sealed class TunSession : IEngineSession
             var ready=await session.Call(new("start",input,Value:"scope-v1/"+CoreSession.ProofScope),ct);
             if(ready.Pid<=0||ready.Nodes==null)throw new UserError("虚拟网卡服务没有返回内核状态。");
             session.ProcessId=ready.Pid;
-            session._checkHealth=ready.Answers is ["health-v1"];
+            session._checkHealth=ready.Answers?.Contains("health-v1")==true;
+            session._queryV6=ready.Answers?.Contains("dns-aaaa")==true;
             session.Catalog=ready.Nodes with {Addresses=input.Addresses};
             await CoreSession.EnsureGlobal(session,p,settings.Mode,log,ct);
             return session;
@@ -211,7 +212,11 @@ internal sealed class TunSession : IEngineSession
     public Task RefreshProvider(string name,bool rules,CancellationToken ct)=>Call(new("provider",Name:name,Flag:rules),ct);
     public Task Flush(bool fake,CancellationToken ct)=>Call(new("flush",Flag:fake),ct);
     public Task UpdateGeo(CancellationToken ct)=>Call(new("geo"),ct);
-    public async Task<string[]> Resolve(string host,CancellationToken ct)=>(await Call(new("dns",Name:host),ct)).Answers??[];
+    public async Task<string[]> Resolve(string host,CancellationToken ct,bool ipv6=false)
+    {
+        if(ipv6&&!_queryV6)throw new NotSupportedException();
+        return (await Call(new("dns",Name:host,Flag:ipv6),ct)).Answers??[];
+    }
     public bool CompactDirectory=>!_legacy;
     public async Task<Catalog> Observe(CancellationToken ct)
     {

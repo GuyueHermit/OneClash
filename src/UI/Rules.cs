@@ -9,6 +9,7 @@ internal sealed partial class MainShell
         public string Search="";
         public int Page;
         public bool CustomOnly;
+        public (List<OverrideRule> After,int From,int To)? Undo;
         public readonly ReadingPosition Reading=new();
         public void FirstPage(){Page=0;Reading.Top();}
     }
@@ -17,6 +18,7 @@ internal sealed partial class MainShell
     string? _ruleActiveAtOpen;
     internal void OpenRules(string id)
     {
+        if(AskToLeave(()=>OpenRules(id)))return;
         _ruleOwner=id;
         _ruleActiveAtOpen=C.Active?.Id;
         Go(Section.Rules);
@@ -53,7 +55,12 @@ internal sealed partial class MainShell
         var top=Columns("* auto",search,actions);
         var note=C.Prefs.Mode==Routing.Rule?null:T(RouteName(C.Prefs.Mode)+"模式 · 切回规则模式后生效",13,"Warn");
         var activeLabel=current?null:T("当前使用  "+active.Title,14,"Ink",true).Tip(active.Title);
-        var info=Columns("* auto",activeLabel?.M(right:14),note);
+        if(visit.Undo?.After!=p.Overrides)visit.Undo=null;
+        var undo=visit.Undo is {} previous?
+            Identify(Btn($"撤销排序 · 第 {previous.To+1} 条回到第 {previous.From+1} 条",()=>
+                ChangeRules(p,l=>(l[previous.From],l[previous.To])=(l[previous.To],l[previous.From]),completed:()=>visit.Undo=null),
+                style:"link",height:32,inset:6),"rules.undo"):null;
+        var info=Columns("* auto auto",activeLabel?.M(right:14),undo,note);
         const string widths="1.1* 2* 1.2* 190";
         var names=Columns(widths,T("类型",12.5,"Muted"),T("匹配内容",12.5,"Muted"),T("策略",12.5,"Muted"),T("来源 / 管理",12.5,"Muted").At(Horizontal.Right));
         var heading=Box(names,"Well",10,Pad(15,11));
@@ -75,7 +82,7 @@ internal sealed partial class MainShell
             var data=candidates.ToList();
             const int perPage=45;
             int pages=Math.Max(1,(data.Count+perPage-1)/perPage);
-            static string Key(Policy r,bool custom)=>$"{custom}\u001F{r.Kind}\u001F{r.Match}\u001F{r.Target}";
+            static string Key(Policy r,bool custom)=>$"{custom}\u001F{r.Index}\u001F{r.Kind}\u001F{r.Match}\u001F{r.Target}";
             if(visit.Reading.Key is {} first)
             {
                 int index=data.FindIndex(row=>Key(row.Policy,row.Local)==first);
@@ -97,13 +104,31 @@ internal sealed partial class MainShell
                     int idx=r.Index;
                     var custom=p.Overrides[idx];
                     string id="rules."+idx+".",refName=" · 第 "+(idx+1)+" 条个人规则 · "+match;
-                    var up=Identify(IBtn("up","提高优先级"+refName,()=>ChangeRules(p,l=>(l[idx-1],l[idx])=(l[idx],l[idx-1]))),id+"up");
-                    var down=Identify(IBtn("down","降低优先级"+refName,()=>ChangeRules(p,l=>(l[idx+1],l[idx])=(l[idx],l[idx+1]))),id+"down");
+                    void Move(int other)
+                    {
+                        if(other<0||other>=p.Overrides.Count)return;
+                        void Commit()
+                        {
+                            ChangeRules(p,l=>(l[other],l[idx])=(l[idx],l[other]),completed:()=>
+                            {
+                                var after=C.State.Profiles.FirstOrDefault(x=>x.Id==p.Id);
+                                if(after!=null)visit.Undo=(after.Overrides,idx,other);
+                            });
+                        }
+                        if(terms.Length==0&&idx/perPage==other/perPage){Commit();return;}
+                        var adjacent=p.Overrides[other];
+                        string Detail(OverrideRule row)=>row.Match+" → "+row.Target+(row.Enabled?"":"（已停用）");
+                        Ask("交换个人规则顺序？",$"第 {idx+1} 条  {Detail(custom)}"+Environment.NewLine+
+                            $"第 {other+1} 条  {Detail(adjacent)}","确认交换",Commit);
+                    }
+                    var up=Identify(IBtn("up","提高优先级"+refName,()=>Move(idx-1)),id+"up");
+                    var down=Identify(IBtn("down","降低优先级"+refName,()=>Move(idx+1)),id+"down");
                     Available(up,idx>0,"已经是第一条");Available(down,idx<p.Overrides.Count-1,"已经是最后一条");
                     var toggle=Identify(Switch(custom.Enabled,v=>ChangeRules(p,l=>l[idx]=custom with{Enabled=v}),"启用规则"+refName),id+"switch");
                     tools=HStack(toggle.M(right:4),up,down,Identify(IBtn("edit","编辑"+refName,()=>RuleDialog(idx,owner:p)),id+"edit"),
                         Identify(IBtn("trash","删除"+refName,()=>Ask("删除规则？",custom.Text,"删除",()=>ChangeRules(p,l=>l.RemoveAt(idx)),true),"Bad"),id+"remove")).At(Horizontal.Right);
-                    if(!custom.Enabled)selector.Text="已停用 · "+r.Kind;
+                    selector.Text=$"{idx+1}  "+(custom.Enabled?r.Kind:"已停用 · "+r.Kind);
+                    selector.ToolTip=selector.Text;
                 }
                 var item=Columns(widths,selector,test,target.M(right:5),tools).M(15,0,15);
                 item.Height=46;
@@ -120,7 +145,7 @@ internal sealed partial class MainShell
         return Rows("auto auto auto *",scope,top,info.M(2,activeLabel==null&&note==null?0:11,0,12),list);
     }
 
-    void ChangeRules(Profile expected,Action<List<OverrideRule>> act,bool close=false)
+    void ChangeRules(Profile expected,Action<List<OverrideRule>> act,bool close=false,Action? completed=null)
     {
         Task Save(CancellationToken token)=>C.Edit(expected.Id,src=>
         {
@@ -129,7 +154,59 @@ internal sealed partial class MainShell
             var rules=src.Overrides.ToList();act(rules);
             return src with {Overrides=rules};
         },token);
-        Run(t=>C.Active?.Id==expected.Id?ApplySwitch(Save,t):Save(t),"正在校验并保存规则","规则已保存",close);
+        Run(t=>C.Active?.Id==expected.Id?ApplySwitch(Save,t):Save(t),"正在校验并保存规则","规则已保存",close,completed:completed);
+    }
+    FrameworkElement RuleTarget(List<(string Label,string Key)> options,string selected,Action<string> change)
+    {
+        if(options.Count<=40)return Identify(Choice(options,selected,change,selfUpdate:true),"rule.target");
+        var label=LineName(options.First(x=>x.Key==selected).Label,13.5,"Ink");
+        var menu=new Border();
+        Button open=null!;
+        void Present()
+        {
+            if(menu.Child!=null){menu.Child=null;open.Focus();return;}
+            var search=Identify(EditBox(),"rule.find","搜索策略组或静态节点");
+            var results=new Border();var paging=new Border();
+            const int size=8;
+            var found=options;
+            void Select((string Label,string Key) item)
+            {
+                change(item.Key);selected=item.Key;SetLineName(label,item.Label);
+                System.Windows.Automation.AutomationProperties.SetName(open,"目标策略 · "+selected);
+                menu.Child=null;open.Focus();
+            }
+            void Paint(int page)
+            {
+                var rows=VStack();
+                if(found.Count==0)rows.Children.Add(T("无匹配目标",13,"Sub").M(8,7));
+                foreach(var item in found.Skip(page*size).Take(size))
+                {
+                    bool chosen=item.Key==selected;
+                    rows.Children.Add(Identify(Click(LineName(item.Label,13.5,chosen?"Accent":"Ink",chosen),()=>Select(item),
+                        chosen?"Selected":"Clear",height:33,padding:Pad(9,1),tip:item.Label),"rule.option."+rows.Children.Count));
+                }
+                results.Child=rows;
+                paging.Child=found.Count<=size?null:Pager(page,(found.Count+size-1)/size,Paint);
+            }
+            search.TextChanged+=(_,_)=>
+            {
+                string term=search.Text.Trim();
+                found=term.Length==0?options:options.Where(x=>x.Label.Contains(term,StringComparison.OrdinalIgnoreCase)).ToList();
+                Paint(0);
+            };
+            search.PreviewKeyDown+=(_,e)=>
+            {
+                if(e.Key!=Key.Enter||e.ImeProcessedKey!=Key.None)return;
+                e.Handled=true;
+                if(found.Count>0)Select(found[0]);
+            };
+            Paint(Math.Max(0,options.FindIndex(x=>x.Key==selected))/size);
+            menu.Child=VStack(InputWithHint(search,"搜索策略组或静态节点",true),results.M(top:6),paging.M(top:4)).M(top:8);
+            search.Focus();search.BringIntoView();
+        }
+        open=Identify(Click(Columns("* auto",label,Icon("unfold",15,"Sub").M(left:10)),Present,"Input","Border",9,37,Pad(12)),
+            "rule.target","目标策略 · "+selected);
+        return VStack(open,menu);
     }
     void RuleDialog(int? index=null,string? initial=null,Profile? owner=null)
     {
@@ -144,6 +221,7 @@ internal sealed partial class MainShell
         }
         var strategy=current?.Target??"DIRECT";
         var input=Identify(EditBox(current?.Match??initial??""),"rule.match","匹配内容");
+        var opened=(kind,input.Text,strategy);
         var conflict=P("",13,"Warn");
         void CheckDuplicate()
         {
@@ -164,13 +242,13 @@ internal sealed partial class MainShell
         var strategies=new List<(string,string)>{("DIRECT · 直连","DIRECT"),("REJECT · 拒绝","REJECT")};
         strategies.AddRange(C.RulesFor(p.Id).Targets.Select(name=>(name,name)));
         if(!strategies.Any(x=>x.Item2==strategy)) strategies.Add((strategy,strategy));
-        var dest=Choice(strategies,strategy,t=>strategy=t,selfUpdate:true);
+        var dest=RuleTarget(strategies,strategy,t=>strategy=t);
         var contents=VStack(Label("规则类型"),type,Label("匹配内容").M(top:16,bottom:7),input,placeholder,conflict.M(top:8),Label("目标策略").M(top:16,bottom:7),dest);
         void Submit()
         {
             var rule=new OverrideRule(kind,input.Text.Trim(),strategy,current?.Enabled??true);
             ChangeRules(p,items=>{if(index is {} i)items[i]=rule;else items.Insert(0,rule);},true);
         }
-        Modal(index==null?"添加分流规则":"编辑分流规则",contents,Submit,"保存规则",480,subtitle:"仅保存到「"+p.Title+"」。新规则默认插入最前面。",focus:input);
+        Modal(index==null?"添加分流规则":"编辑分流规则",contents,Submit,"保存规则",480,subtitle:"仅保存到「"+p.Title+"」。新规则默认插入最前面。",focus:input,closing:input.Clear,dirty:()=>opened!=(kind,input.Text,strategy));
     }
 }

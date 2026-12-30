@@ -6,7 +6,7 @@ internal sealed record FlowTarget(IEngineSession Session,string? Owner,Flow? Ite
 {
     internal static bool Same(Flow a,Flow b)=>
         !string.IsNullOrWhiteSpace(a.Id)&&a.Id is not ("." or "..")&&a.Id==b.Id&&a.Start==b.Start&&a.Network==b.Network&&
-        a.Host==b.Host&&a.Port==b.Port&&a.Ip==b.Ip;
+        a.Host==b.Host&&a.Port==b.Port&&a.Ip==b.Ip&&a.Application==b.Application;
     internal bool Current(Client client)=>ReferenceEquals(Session,client.Runtime)&&Owner==client.Active?.Id&&client.Connected;
 }
 
@@ -32,7 +32,8 @@ internal sealed partial class Client
                 limit.CancelAfter(TimeSpan.FromSeconds(5));
                 var snapshot=await target.Session.Stats(true,limit.Token);
                 Verify();
-                if(!snapshot.Flows.Any(f=>FlowTarget.Same(item,f)))
+                var candidates=snapshot.Flows.Where(f=>f.Id==item.Id).Take(2).ToArray();
+                if(candidates.Length!=1||!FlowTarget.Same(item,candidates[0]))
                     throw new UserError("原连接已结束或身份发生变化。请刷新列表。");
             }
             await target.Session.Drop(target.Item?.Id,ct);

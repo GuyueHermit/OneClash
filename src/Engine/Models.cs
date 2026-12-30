@@ -130,8 +130,17 @@ internal sealed record Preferences
     }
 }
 
+[Flags] internal enum QuotaPart { None=0, Upload=1, Download=2, Total=4, Expiry=8 }
 internal sealed record Quota(long Upload = 0, long Download = 0, long Total = 0, long Expires = 0)
 {
+    // Old profiles used zero for both "missing" and "0". Never invent a report
+    // date or an explicit zero for those legacy entries.
+    public DateTimeOffset? Reported { get; init; }
+    public QuotaPart Parts { get; init; }
+    [JsonIgnore] public bool HasTotal=>Total>0||Parts.HasFlag(QuotaPart.Total);
+    [JsonIgnore] public bool HasUpload=>Upload>0||Parts.HasFlag(QuotaPart.Upload);
+    [JsonIgnore] public bool HasDownload=>Download>0||Parts.HasFlag(QuotaPart.Download);
+    [JsonIgnore] public bool HasUsed=>HasUpload&&HasDownload;
     [JsonIgnore] public long Used => (long)Math.Min((decimal)long.MaxValue, (decimal)Upload + Download);
     [JsonIgnore] public bool Expired => Expires > 0 && DateTimeOffset.UtcNow.ToUnixTimeSeconds() > Expires;
 }

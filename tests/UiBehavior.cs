@@ -63,6 +63,7 @@ internal static partial class Program
         CheckDisplayState();
         await CheckNodeNavigation(vault);
         await CheckKeyboard(vault);
+        await CheckEditors(vault);
         CheckTaskbar(s);
         Expect(TunHealth.Summary(TunHealth.Missing.Replace("网络与恢复」","网络」"))==TunHealth.Missing&&
             TunHealth.Summary(TunHealth.Missing+" host.invalid")==null,"A12 legacy service advice points to the new tab and still rejects appended details");
@@ -453,6 +454,23 @@ internal static partial class Program
         await client.Poll(true);s.ReadTick();Layout();
         Expect(ReferenceEquals(identity,ById("flows.detail."+originalFlow.Id))&&ById("flows.clear").IsEnabled,
             "filtered flow rows keep the same target and button through refresh");
+        FlowSearch().Text="later-flow";Layout();
+        Expect(!Has("later-flow.invalid:80"),"F01 search begins before a matching flow exists");
+        var laterRequest=http.GetAsync("http://later-flow.invalid/hold");
+        for(int n=0;n<50&&!Has("later-flow.invalid:80");n++){await Task.Delay(30);await client.Poll(true);s.ReadTick();Layout();}
+        Expect(Has("later-flow.invalid:80"),"F01 a new match reaches an empty filtered view without manual refresh");
+        var added=client.FlowDetails!.Flows.Single(f=>f.Host=="later-flow.invalid");
+        Activate("flows.close."+added.Id);Layout();
+        Expect(Has("连接详情"),"F02 the row close action opens the exact connection details");
+        Press("取消");await client.Poll(true);
+        Expect(!laterRequest.IsCompleted&&!pending.IsCompleted&&client.FlowDetails!.Flows.Count(x=>x.Host.EndsWith("-flow.invalid"))==2,
+            "F02 cancelling preserves two live requests");
+        Activate("flows.close."+added.Id);Layout();Press("关闭连接");
+        await Until(()=>!client.Changing&&client.FlowDetails!.Flows.All(x=>x.Id!=added.Id));
+        Expect(!pending.IsCompleted&&client.FlowDetails!.Flows.Any(x=>FlowTarget.Same(originalFlow,x)),
+            "F02 confirmation closes only the chosen connection");
+        try{using var rsp=await laterRequest;}catch(HttpRequestException){}
+        FlowSearch().Text="test-flow";Layout();
         Activate("flows.closeAll");Layout();
         Expect(Has("确认关闭全部")&&Texts().Any(t=>t.Text.Contains("筛选以外")),"closing all includes unfiltered requests and requires its own confirmation");
         Press("取消");Activate("flows.clear");Layout();

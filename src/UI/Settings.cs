@@ -330,27 +330,70 @@ internal sealed partial class MainShell
         Modal("自定义 DNS",body,()=>ApplySettings(opened with {DnsServers=dns.Text.Trim()},true,opened),"保存",510,
             "每行一个解析服务器。留空使用订阅或内核默认值，填写后覆盖订阅的 DNS 分流策略。",leftFooter:Btn("清空",dns.Clear,style:"ghost"),focus:dns);
     }
-    void ResolveDialog()
+    internal void ResolveDialog()
     {
-        if(!C.Connected){Notify("请先连接再执行查询");return;}
         var name=Identify(EditBox(),"dns.query","查询域名");
         var result=Identify(P("",13,"Sub"),"dns.result");
         result.Visibility=Visibility.Collapsed;
-        name.TextChanged+=(_,_)=>result.Visibility=Visibility.Collapsed;
-        Modal("DNS 查询",VStack(InputWithHint(name,"example.com"),result.M(top:12)),()=>
+        int type=0,generation=0;
+        CancellationTokenSource? pending=null;
+        void Invalidate()
         {
-            string domain=name.Text.Trim();
-            if(Uri.CheckHostName(domain)!=UriHostNameType.Dns){Notify("请输入有效的域名。",true);return;}
-            Run(async ct=>
+            generation++;pending?.Cancel();pending=null;
+            result.Visibility=Visibility.Collapsed;result.Text="";
+        }
+        name.TextChanged+=(_,_)=>Invalidate();
+        var types=new Border();
+        void Types()=>types.Child=Segment(new[]{("A",0),("AAAA",1),("两者",2)},type,i=>
+        {
+            if(type==i)return;
+            type=i;Invalidate();Types();
+        },36,"dns.type");
+        Types();
+        void Show(string value)
+        {
+            result.Text=value;result.Visibility=Visibility.Visible;
+        }
+        async void Query()
+        {
+            if(pending!=null)return;
+            var domain=name.Text.Trim();
+            if(domain.Length>253||Uri.CheckHostName(domain)!=UriHostNameType.Dns){Show("请输入有效的域名。");return;}
+            if(C.Runtime is not {} runtime||!C.Connected){Show("未连接，无法查询。");return;}
+            var version=C.StopVersion;var profile=C.Active;
+            var settings=C.Prefs.DnsServers;
+            int ticket=++generation;
+            using var cancel=new CancellationTokenSource();
+            pending=cancel;
+            Show(domain+" · 查询中…");
+            try
             {
-                if(C.Runtime==null)return;
-                result.Visibility=Visibility.Collapsed;
-                var values=await C.Runtime.Resolve(domain,ct);
-                if(ct.IsCancellationRequested||domain!=name.Text.Trim())return;
-                result.Text=values.Length==0?"没有返回 A 记录。":string.Join(Environment.NewLine,values);
-                result.Visibility=Visibility.Visible;
-            },"正在解析域名");
-        },"查询",475,focus:name);
+                bool[] families=type==2?[false,true]:[type==1];
+                var answers=await Task.WhenAll(families.Select(v6=>DnsAnswer(runtime,domain,v6,cancel.Token)));
+                if(ticket!=generation||cancel.IsCancellationRequested)return;
+                if(runtime!=C.Runtime||!C.Connected||version!=C.StopVersion||profile?.Id!=C.Active?.Id||
+                   profile?.Body!=C.Active?.Body||profile?.Url!=C.Active?.Url||settings!=C.Prefs.DnsServers)
+                {Show("会话已变化，请重新查询。");return;}
+                Show(domain+Environment.NewLine+string.Join(Environment.NewLine,answers));
+            }
+            finally{if(pending==cancel)pending=null;}
+        }
+        Modal("DNS 查询",VStack(InputWithHint(name,"example.com"),types.M(top:12),result.M(top:12)),Query,
+            "查询",475,focus:name,closing:Invalidate);
+    }
+    internal static async Task<string> DnsAnswer(IEngineSession runtime,string domain,bool ipv6,CancellationToken ct)
+    {
+        using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(9));
+        string type=ipv6?"AAAA":"A";
+        try
+        {
+            var ips=await runtime.Resolve(domain,limit.Token,ipv6).WaitAsync(limit.Token);
+            return type+"   "+(ips.Length==0?"无此类记录":string.Join("、",ips));
+        }
+        catch(Exception e) when(e is TimeoutException or OperationCanceledException){return type+"   查询超时";}
+        catch(NotSupportedException){return type+"   需要更新虚拟网卡服务";}
+        catch(Exception e) when(e is not OutOfMemoryException){return type+"   查询失败";}
     }
     void RuntimeWork(Func<IEngineSession,CancellationToken,Task> call,string task)
     {

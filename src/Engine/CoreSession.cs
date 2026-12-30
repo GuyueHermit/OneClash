@@ -309,10 +309,17 @@ internal sealed partial class CoreSession : IEngineSession
     public Task RefreshProvider(string name,bool rules,CancellationToken ct)=>Send(HttpMethod.Put,"providers/"+(rules?"rules/":"proxies/")+Encode(name),null,ct);
     public Task Flush(bool fake,CancellationToken ct)=>Send(HttpMethod.Post,fake?"cache/fakeip/flush":"cache/dns/flush",null,ct);
     public Task UpdateGeo(CancellationToken ct)=>Send(HttpMethod.Post,"configs/geo",null,ct);
-    public async Task<string[]> Resolve(string host,CancellationToken ct)
+    public async Task<string[]> Resolve(string host,CancellationToken ct,bool ipv6=false)
     {
-        var root=await Get("dns/query?type=A&name="+Encode(host),ct);
-        return root.Get("Answer").Items().Select(x=>x.Str("data")).Where(x=>x.Length>0).ToArray();
+        var root=await Get("dns/query?type="+(ipv6?"AAAA":"A")+"&name="+Encode(host),ct);
+        return Addresses(root,ipv6);
+    }
+    internal static string[] Addresses(JsonElement root,bool ipv6)
+    {
+        if(root.Num("Status") is not (0 or 3))throw new UserError("DNS 服务器未能完成解析。");
+        var family=ipv6?System.Net.Sockets.AddressFamily.InterNetworkV6:System.Net.Sockets.AddressFamily.InterNetwork;
+        return root.Get("Answer").Items().Where(x=>x.Num("type")==(ipv6?28:1))
+            .Select(x=>x.Str("data").Trim()).Where(x=>IPAddress.TryParse(x,out var ip)&&ip.AddressFamily==family).Distinct().ToArray();
     }
     public async Task<int> Test(Node node,Preferences prefs,CancellationToken ct)
     {

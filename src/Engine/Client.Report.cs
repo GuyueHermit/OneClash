@@ -72,7 +72,7 @@ internal sealed record LocalReport(List<ReportItem> Items,bool PortConflict)
         else
         {
             var q=profile.Quota;
-            string? issue=q.Expired?"订阅已过期":q.Total>0&&q.Used>=q.Total?"订阅流量已用完":
+            string? issue=q.Expired?"服务商上次上报的有效期已过":q.HasUsed&&q.Total>0&&q.Used>=q.Total?"上次上报的订阅流量已用完":
                 profile.Error.Length>0?"上次更新失败，正在沿用原配置":null;
             Item("当前配置",issue==null,issue??(profile.Remote?"远程订阅":"本地配置"),CheckTopic.Profile);
             try

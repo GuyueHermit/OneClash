@@ -63,13 +63,17 @@ internal sealed partial class MainShell
         if(action==ShortcutAction.Cancel)
         {
             if(_operation!=null)_operation.Cancel();
-            else if(_dialog.Visibility==Visibility.Visible)Dismiss();
+            else if(_dialog.Visibility==Visibility.Visible)CancelDialog();
             return;
         }
         if(_operation!=null){if(action==ShortcutAction.Toggle&&C.CanStop)ToggleConnection();return;}
         if(_dialog.Visibility==Visibility.Visible)
         {
-            if(action!=ShortcutAction.Toggle)return;
+            if(action!=ShortcutAction.Toggle)
+            {
+                if(LeavesEditor(action))AskToLeave(()=>DispatchAction(action));
+                return;
+            }
             // Keep unsaved edits intact if connecting requires a setup dialog.
             if(!C.Connected&&!C.Recovering)
             {
@@ -132,7 +136,14 @@ internal sealed partial class MainShell
         }
         if(_dialog.Visibility==Visibility.Visible)
         {
-            if(CancelKey(input)){Dismiss();return true;}
+            if(CancelKey(input)){CancelDialog();return true;}
+            if(!repeat&&(!editing||!ShortcutMap.EditingKey(input))&&ShortcutMap.Resolve(C.State.Shortcuts,input,_current) is {} key)
+            {
+                if(key==ShortcutAction.Toggle&&C.CanStop){ToggleConnection();return true;}
+                if(LeavesEditor(key)&&AskToLeave(()=>DispatchAction(key)))return true;
+            }
+            if(input==new ShortcutKey(Key.Enter)&&Keyboard.FocusedElement is TextBox box&&
+                System.Windows.Automation.AutomationProperties.GetAutomationId(box)=="rule.find")return false;
             if(input==new ShortcutKey(Key.Enter)&&_dialogDefault!=null&&
                 Keyboard.FocusedElement is not TextBox{AcceptsReturn:true} and not ButtonBase)
             {
@@ -147,6 +158,8 @@ internal sealed partial class MainShell
         if(command==null||command==ShortcutAction.Cancel)return false;
         return repeat||DispatchAction(command.Value);
     }
+    static bool LeavesEditor(ShortcutAction action)=>action is ShortcutAction.Palette or ShortcutAction.Add or
+        ShortcutAction.Import or ShortcutAction.EditKeys or (>=ShortcutAction.Home and <=ShortcutAction.AlternateSettings);
     bool DispatchAction(ShortcutAction command)
     {
         switch(command)
@@ -167,7 +180,7 @@ internal sealed partial class MainShell
             case ShortcutAction.SystemProxy:SelectTransport(Transport.SystemProxy);break;
             case ShortcutAction.Tun:SelectTransport(Transport.Tun);break;
             case ShortcutAction.Local:SelectTransport(Transport.Local);break;
-            case ShortcutAction.CopyAddress:Copy("http://127.0.0.1:"+C.Prefs.Port);break;
+            case ShortcutAction.CopyAddress:CopyAddress();break;
             case ShortcutAction.Theme:ChangeTheme(Dark?Appearance.Light:Appearance.Dark);break;
             case ShortcutAction.EditKeys:Shortcuts();break;
             default:return false;

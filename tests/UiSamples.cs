@@ -32,8 +32,16 @@ internal static partial class Program
         public Task RefreshProvider(string name,bool rules,CancellationToken ct)=>throw new NotSupportedException();
         public Task Flush(bool fake,CancellationToken ct)=>throw new NotSupportedException();
         public Task UpdateGeo(CancellationToken ct)=>throw new NotSupportedException();
-        public Task<string[]> Resolve(string host,CancellationToken ct)
-            =>host=="preview.invalid"?Task.FromResult(new[]{"192.0.2.1"}):throw new NotSupportedException();
+        public Task<string[]> Resolve(string host,CancellationToken ct,bool ipv6=false)
+            =>host switch
+            {
+                "preview.invalid"=>Task.FromResult(new[]{ipv6?"2001:db8::1":"192.0.2.1"}),
+                "v4.invalid"=>Task.FromResult<string[]>(ipv6?[]:["192.0.2.2"]),
+                "v6.invalid"=>Task.FromResult<string[]>(ipv6?["2001:db8::2"]:[]),
+                "none.invalid"=>Task.FromResult(Array.Empty<string>()),
+                "timeout.invalid"=>throw new TimeoutException(),
+                _=>throw new NotSupportedException()
+            };
         public Task<Catalog> Nodes(CancellationToken ct)=>throw new NotSupportedException();
         public Task<Traffic> Stats(bool details,CancellationToken ct)=>throw new NotSupportedException();
         public Task<bool> Healthy(int port,CancellationToken ct)=>throw new NotSupportedException();
@@ -310,9 +318,19 @@ internal static partial class Program
             if(Visible(result))throw new InvalidOperationException("Idle DNS form should have no result");
             fieldName.Text="preview.invalid";
             Find(dns,"查询").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Layout(dns);
-            if(!Visible(result)||result.Text!="192.0.2.1")throw new InvalidOperationException("Missing mock result");
+            if(!Visible(result)||!result.Text.Contains("preview.invalid")||!result.Text.Contains("A   192.0.2.1"))throw new InvalidOperationException("Missing mock result");
             fieldName.Text="changed.invalid";Layout(dns);
             if(Visible(result))throw new InvalidOperationException("DNS answer belongs to the previous input");
+            Find(dns,"两者").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            foreach(var (host,a,aaaa) in new[]{("preview","192.0.2.1","2001:db8::1"),("v4","192.0.2.2","无此类记录"),
+                ("v6","无此类记录","2001:db8::2"),("none","无此类记录","无此类记录"),("timeout","查询超时","查询超时")})
+            {
+                fieldName.Text=host+".invalid";
+                Find(dns,"查询").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Layout(dns);
+                var lines=result.Text.Split(Environment.NewLine);
+                if(!Visible(result)||lines.Length!=3||lines[0]!=fieldName.Text||lines[1]!="A   "+a||lines[2]!="AAAA   "+aaaa)
+                    throw new InvalidOperationException("Mixed-up DNS answers for "+host);
+            }
             Console.WriteLine("PASS compact measurements and isolated DNS results");
             var delayed=Scene(online:false);
             var catalog=delayed.C.Catalog;

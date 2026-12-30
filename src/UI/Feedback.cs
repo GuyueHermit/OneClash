@@ -8,13 +8,14 @@ internal sealed partial class MainShell
     // Replace the entire presentation, including dialogs and automation peers.
     // No user-supplied strings are bound in this view. Keep the live editor
     // detached so returning never serializes or submits a sensitive draft.
-    Action? _feedbackTick;
+    Action? _feedbackTick,_hideAddress;
     CancellationTokenSource? _feedback;
     bool Covered=>_feedback!=null;
     WeakReference<UIElement>? _beforeCover;
     internal void Cover()
     {
         if(Covered||_exiting)return;
+        _hideAddress?.Invoke();
         if(Keyboard.FocusedElement is UIElement origin)_beforeCover=new(origin);
         _flyout?.Close();_trayReadout=null;_trayBack=null;
         var lifetime=_feedback=new CancellationTokenSource();
@@ -144,6 +145,7 @@ internal sealed partial class MainShell
         _feedback.Cancel();_feedback.Dispose();_feedback=null;_feedbackTick=null;
         Root.Children.Clear();
         Root.Children.Add(_shell);Root.Children.Add(_dialog);Root.Children.Add(_busy);Root.Children.Add(_message);
+        if(_themePending)SyncSystemTheme();
         ReadTick();
         var saved=_beforeCover;_beforeCover=null;
         Dispatcher.BeginInvoke(DispatcherPriority.Input,()=>

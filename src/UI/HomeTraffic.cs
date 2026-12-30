@@ -83,6 +83,16 @@ internal sealed partial class MainShell
         return Card(body,new(20,12,20,8));
     }
 
+    internal string MixedAddress(string format)=>format switch
+    {
+        "HTTP"=>"http://127.0.0.1:"+C.Prefs.Port,
+        "SOCKS5"=>"socks5://127.0.0.1:"+C.Prefs.Port,
+        "主机和端口"=>"127.0.0.1:"+C.Prefs.Port,
+        _=>throw new ArgumentOutOfRangeException(nameof(format))
+    };
+    void CopyAddress(string format="HTTP")=>Copy(MixedAddress(format),
+        "已复制"+(C.Connected?"":"预设 ")+format+(format=="主机和端口"?"":" 代理地址"));
+
     Border HomeControls()
     {
         var prefs=C.Prefs;
@@ -92,14 +102,21 @@ internal sealed partial class MainShell
         var heading=Columns("* auto",T("接入方式",16,"Ink",true),HStack(update,net));
         var local=prefs.Transport==Transport.Local;
         var address="127.0.0.1:"+prefs.Port;
-        var copy=Identify(Click(Columns("auto * auto auto",T("混合端口",13,"Sub"),null,
-            T(address,14,local?"Accent":"Ink",true),Icon("copy",17,"Accent").M(left:10)),
-            ()=>Copy("http://"+address,"已复制 HTTP 代理地址"),height:36,padding:Pad(2),
-            tip:"复制 HTTP 代理地址  ·  SOCKS5 也使用此端口"),"home.port");
+        var endpoint=T(address,13,local?"Accent":"Ink",true);
+        endpoint.FontFamily=Mono;
+        var copy=Identify(Click(Columns("auto * auto auto",T(C.Connected?"混合端口":"预设端口",13,"Sub"),null,
+            endpoint,Icon("copy",16,"Accent").M(left:7)),()=>CopyAddress(),height:36,padding:Pad(1),
+            tip:C.Connected?"复制 HTTP 代理地址":"复制预设 HTTP 代理地址"),"home.port");
+        Button menu=null!;
+        menu=Identify(IBtn("more","选择复制格式",()=>Popup(menu,new[]{"HTTP","SOCKS5","主机和端口"}
+            .Select(x=>("复制 "+x,false,(Action)(()=>CopyAddress(x))))),size:32,iconSize:17),"home.port.format");
         var body=Rows("auto auto * auto auto * auto auto",
             heading,AccessSwitch(40).M(top:6),null,
-            T("代理模式",16,"Ink",true).M(top:8),Segment(Modes,prefs.Mode,SelectMode,40).M(top:8),
-            null,Line().M(top:10),copy.M(top:4));
-        return Card(body,new(18,12,18,8));
+            T("代理模式",16,"Ink",true).M(top:10),Segment(Modes,prefs.Mode,SelectMode,40).M(top:7),
+            null,Line().M(top:10),Columns("* auto",copy,menu.M(left:2)).M(top:4));
+        body.RowDefinitions[2].MaxHeight=14;
+        body.RowDefinitions[5].MaxHeight=14;
+        body.VerticalAlignment=Vertical.Center;
+        return Card(body,new(17,12,14,8));
     }
 }

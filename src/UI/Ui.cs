@@ -288,9 +288,9 @@ internal static partial class Ui
         return d.ToString(u==0?"0":rate?d>=100?"0":d>=10?"0.0":"0.00":d>=100?"0.#":"0.##",CultureInfo.InvariantCulture)+" "+units[u]+(rate?"/s":"");
     }
     public static string Duration(TimeSpan value)=>$"{Math.Max(0,(int)value.TotalHours):00}:{Math.Max(0,value.Minutes):00}:{Math.Max(0,value.Seconds):00}";
-    public static string TimeAgo(DateTimeOffset date)
+    public static string TimeAgo(DateTimeOffset date,DateTimeOffset? now=null)
     {
-        var diff=DateTimeOffset.Now-date;
+        var diff=(now??DateTimeOffset.Now)-date;
         return diff.TotalMinutes<1?"刚刚":diff.TotalHours<1?$"{(int)diff.TotalMinutes} 分钟前":diff.TotalDays<1?$"{(int)diff.TotalHours} 小时前":date.ToLocalTime().ToString("MM-dd HH:mm");
     }
     public static string RouteName(Routing m)=>m switch { Routing.Rule=>"规则",Routing.Global=>"全局",_=>"直连" };
