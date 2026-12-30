@@ -15,6 +15,14 @@ import static app.oneclash.Design.WRAP;
 import static app.oneclash.Util.*;
 
 public final class MainActivity extends Activity implements OneClash.Events {
+    static final class Memory {
+        ImportEditor.Draft add;
+    }
+    Memory memory;
+    @Override public Object onRetainNonConfigurationInstance(){
+        if(dialogs!=null&&dialogs.editor!=null)dialogs.editor.capture();
+        return memory;
+    }
     OneClash app;
     Design ui;
     Bitmap art;
@@ -41,6 +49,8 @@ public final class MainActivity extends Activity implements OneClash.Events {
     @Override protected void onCreate(Bundle saved){
         super.onCreate(saved);
         app=(OneClash)getApplication();
+        memory=(Memory)getLastNonConfigurationInstance();
+        if(memory==null)memory=new Memory();
         art=BitmapFactory.decodeResource(getResources(),R.drawable.breeze);
         root=new FrameLayout(this);
         if(saved!=null){
@@ -66,6 +76,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
         });
         width=getResources().getConfiguration().screenWidthDp;
         render(false);
+        if(memory.add!=null)ImportEditor.open(this,memory.add);
         if(saved==null)incoming(getIntent());
     }
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);incoming(intent);}
@@ -85,12 +96,8 @@ public final class MainActivity extends Activity implements OneClash.Events {
             String name="OneVPN".equals(u.getQueryParameter("name"))?"OneVPN":host;
             root.post(()->{
                 if(isFinishing()||isDestroyed())return;
-                dialogs.confirm("导入订阅","来自 "+target.getProtocol()+"://"+target.getAuthority()+"\n\n仅在信任这个来源时继续。已有相同订阅将更新，正在使用的其他订阅不会自动切换。","确认导入",()->{
-                    for(Profile p:app.state.profiles)if(link.equals(p.url)){
-                        app.subscriptions.refresh(p.id);return;
-                    }
-                    app.remote("正在导入并校验配置",()->app.add(name,link,"",app.service==null,6),"订阅已导入");
-                });
+                if(dialogs.visible!=null&&dialogs.visible.isShowing()){notice("请先完成当前操作，再从网页导入");return;}
+                ImportEditor.web(this,link,name,target.getProtocol()+"://"+target.getAuthority());
             });
         }catch(Exception e){root.post(()->notice("导入链接无效，请从订阅页重新复制"));}
     }
@@ -110,7 +117,11 @@ public final class MainActivity extends Activity implements OneClash.Events {
         foreground=false;if(app.screen==this)app.screen=null;super.onStop();
     }
     @Override protected void onDestroy(){
-        if(dialogs!=null)dialogs.dismiss();super.onDestroy();
+        if(dialogs!=null){
+            if(!isChangingConfigurations()&&dialogs.editor!=null)dialogs.editor.dispose();
+            dialogs.dismiss();
+        }
+        super.onDestroy();
     }
     @Override public void onBackPressed(){
         if(page==1&&(!filter.isEmpty()||starred)){filter="";starred=false;offset=0;render(false);}
@@ -241,10 +252,8 @@ public final class MainActivity extends Activity implements OneClash.Events {
         }
     }
     void pick(){
-        try{
-            Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
-            startActivityForResult(i,12);
-        }catch(Exception e){notice("无法打开文件选择器，请粘贴配置");}
+        if(dialogs.editor==null)dialogs.addProfile(2);
+        if(dialogs.editor!=null)dialogs.editor.pick();
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
@@ -253,14 +262,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
             if(result==RESULT_OK)launchTunnel(ticket);
             else if(app.validStart(ticket)){app.cancelStart(ticket);notice("未授权 VPN，网络未变更");}
         }
-        if(request==12&&result==RESULT_OK&&data!=null&&data.getData()!=null){
-            Uri uri=data.getData();
-            if(!"content".equals(uri.getScheme())){notice("请选择本机文档");return;}
-            app.remote("正在读取文件",()->{
-                String body=text(read(getContentResolver().openInputStream(uri),MAX_CONFIG));
-                app.main.post(()->{if(!isFinishing()&&!isDestroyed())dialogs.importForm(false,body);});
-            },"");
-        }
+        if(request==12)ImportEditor.document(this,result==RESULT_OK&&data!=null?data.getData():null);
         if(request==14)continueInstall();
     }
     private LinearLayout brand(){
@@ -387,5 +389,6 @@ public final class MainActivity extends Activity implements OneClash.Events {
         ScrollView current=scroll;
         if(y>0)current.post(()->{if(scroll==current)current.scrollTo(0,y);});
         tick();
+        if(dialogs.editor!=null)dialogs.editor.refresh();
     }
 }

@@ -397,8 +397,23 @@ internal sealed partial class Client : IAsyncDisposable
         var next=State.Profiles.First(p=>p.Id==id);
         await CommitProfile(next,true,token);
     },ct);
-    public Task Import(Profile profile,bool use,CancellationToken ct=default,Profile? original=null,bool editingBody=false)=>Exclusive(async token=>
+    // An offline editor can outlive a tray connection or recovery. Re-evaluate
+    // its default under the same gate that commits the validated profile.
+    internal sealed record ImportTarget(string? Profile,IEngineSession? Session,int Version,bool DefaultUse);
+    internal ImportTarget NewTarget()=>new(Active?.Id,Connected?Runtime:null,StopVersion,!CanStop&&!Disconnecting);
+    internal bool UseNew(ImportTarget target,bool requested,bool explicitChoice)
     {
+        if(!requested)return false;
+        bool same=target.Profile==Active?.Id&&target.Session==(Connected?Runtime:null)&&target.Version==StopVersion;
+        if(!explicitChoice)return same&&target.DefaultUse&&!CanStop&&!Disconnecting;
+        if(!same||Connecting||Recovering||Disconnecting)
+            throw new UserError("连接或当前订阅已变化。请仅添加，或重新确认切换。");
+        return true;
+    }
+    public Task Import(Profile profile,bool use,CancellationToken ct=default,Profile? original=null,bool editingBody=false,
+        ImportTarget? target=null,bool explicitChoice=false)=>Exclusive(async token=>
+    {
+        if(original==null&&target!=null)use=UseNew(target,use,explicitChoice);
         // A scheduled refresh or tray action can finish while an editor is open.
         if(original!=null)
         {

@@ -253,20 +253,43 @@ public final class OneClash extends Application {
         if(p.remote())for(Profile other:state.profiles)if(!other.id.equals(p.id)&&other.url.equals(p.url))
             throw new Problem("此订阅已存在，请直接更新");
     }
+    static final class ImportTarget {
+        final String owner;
+        final long token;
+        final boolean initial;
+        ImportTarget(OneClash app){
+            owner=app.state.activeId;token=app.ticket();
+            initial=app.service==null&&!app.pendingStart();
+        }
+        boolean use(OneClash app,boolean requested,boolean explicit)throws Problem{
+            if(!requested)return false;
+            boolean same=app.ticket()==token&&owner.equals(app.state.activeId);
+            if(!explicit)return initial&&same&&app.service==null&&!app.pendingStart();
+            if(!same||app.pendingStart()||app.service!=null&&!app.online())
+                throw new Problem("连接已变化，请仅添加，或重新确认切换");
+            return true;
+        }
+    }
     void add(String title,String link,String yaml,boolean active,int hours)throws Exception{
+        add(title,link,yaml,active,hours,null,false,new Request());
+    }
+    Profile add(String title,String link,String yaml,boolean active,int hours,ImportTarget target,boolean manual,Request request)throws Exception{
         if(state.profiles.size()>=40)throw new Problem("最多可保存 40 份订阅");
         Profile p=new Profile();p.url=link.trim();p.hours=hours;checkUnique(p);
         p.title=title.trim().isEmpty()?(p.remote()?secure(p.url).getHost():"本地配置 "+(state.profiles.size()+1)):title.trim();
         if(p.title.length()>70)throw new Problem("名称过长");
-        p.body=p.remote()?subscription(p,false,new Request()):yaml.trim();p.refreshed=System.currentTimeMillis();
-        Engine.preflight(this,p,state,new Request());
+        p.body=p.remote()?subscription(p,false,request):yaml.trim();p.refreshed=System.currentTimeMillis();
+        Engine.preflight(this,p,state,request);
         onControl(()->{
-            if(state.profiles.size()>=40)throw new Problem("最多可保存 40 份订阅");
-            checkUnique(p);
-            Store.State next=new Store.State(state);next.put(p,active);
-            try{commit(next,next.active()==p);}
-            catch(Exception e){try{store.clearCache(p);}catch(IOException ignored){}throw e;}
+            try{
+                request.check();
+                if(state.profiles.size()>=40)throw new Problem("最多可保存 40 份订阅");
+                checkUnique(p);
+                Store.State next=new Store.State(state);next.put(p,target==null?active:target.use(this,active,manual));
+                commit(next,next.active()==p);
+            }catch(Exception e){try{store.clearCache(p);}catch(IOException ignored){}throw e;}
         });
+        return p;
     }
     void edit(String id,String title,String link,int hours)throws Exception{
         Profile original=copy(id);

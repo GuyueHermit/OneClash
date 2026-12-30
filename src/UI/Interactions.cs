@@ -34,9 +34,11 @@ internal sealed partial class MainShell
         catch { Notify("剪贴板正在使用，请稍后重试。",true); }
     }
     Action<double>? _busyProgress;
-    async void Run(Func<CancellationToken,Task> work,string label="",string? success=null,bool dismiss=false)
-        =>await RunAsync(work,label,success,dismiss);
-    async Task RunAsync(Func<CancellationToken,Task> work,string label="",string? success=null,bool dismiss=false)
+    async void Run(Func<CancellationToken,Task> work,string label="",string? success=null,bool dismiss=false,
+        Action<Exception>? failed=null,Action? completed=null)
+        =>await RunAsync(work,label,success,dismiss,failed,completed);
+    async Task RunAsync(Func<CancellationToken,Task> work,string label="",string? success=null,bool dismiss=false,
+        Action<Exception>? failed=null,Action? completed=null)
     {
         if(_operation!=null||_exiting)return;
         using var cts=new CancellationTokenSource();_operation=cts;
@@ -63,8 +65,9 @@ internal sealed partial class MainShell
             await work(cts.Token);
             if(dismiss)Dismiss();
             if(success!=null)Notify(success);
+            completed?.Invoke();
         }
-        catch(Exception e) {Report(e);}
+        catch(Exception e) {if(failed!=null)failed(e);else Report(e);}
         finally
         {
             wait.Stop();_busy.Visibility=Visibility.Collapsed;_busy.Children.Clear();_operation=null;_busyProgress=null;
@@ -73,7 +76,7 @@ internal sealed partial class MainShell
     }
     static DropShadowEffect Shadow()=>new(){Color=Dark?Colors.Black:Color.FromRgb(46,68,105),Opacity=.15,BlurRadius=30,ShadowDepth=7};
     void Modal(string title,FrameworkElement contents,Action? submit=null,string accept="确定",double width=480,
-        string? subtitle=null,bool danger=false,Action? closing=null,UIElement? leftFooter=null,FrameworkElement? focus=null)
+        string? subtitle=null,bool danger=false,Action? closing=null,UIElement? leftFooter=null,FrameworkElement? focus=null,string cancel="取消")
     {
         if(_dialog.Visibility==Visibility.Visible)Dismiss();
         _message.Visibility=Visibility.Collapsed;
@@ -92,7 +95,7 @@ internal sealed partial class MainShell
         Grid? actions=null;
         if(submit!=null)
         {
-            actions=Columns("* auto",leftFooter,HStack(Btn("取消",Dismiss,style:"ghost",inset:18).M(right:8),
+            actions=Columns("* auto",leftFooter,HStack(Btn(cancel,Dismiss,style:"ghost",inset:18).M(right:8),
                 Btn(accept,submit,style:danger?"danger":"primary",inset:20))).M(top:22);
         }
         var frame=Card(Rows("auto * auto",top,Scroll(contents),actions),new Thickness(25,19,25,23),18).At(Horizontal.Center);

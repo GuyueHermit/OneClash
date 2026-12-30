@@ -22,7 +22,9 @@ final class Dialogs {
     Dialog visible;
     Dialogs(MainActivity owner){a=owner;app=a.app;}
     void dismiss(){if(visible!=null){visible.dismiss();visible=null;}}
-    private void dialog(String title,View content,String ok,Runnable fn){
+    ImportEditor editor;
+    void dialog(String title,View content,String ok,Runnable fn){dialog(title,content,ok,fn,"取消");}
+    void dialog(String title,View content,String ok,Runnable fn,String cancel){
         dismiss();Design d=a.ui;
         Dialog window=new Dialog(a,android.R.style.Theme_Material_Light_Dialog_NoActionBar);
         visible=window;window.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -38,8 +40,8 @@ final class Dialogs {
         };
         area.setVerticalScrollBarEnabled(false);area.addView(content,new FrameLayout.LayoutParams(MATCH,WRAP));d.put(panel,area,0);
         if(fn!=null){
-            LinearLayout buttons=d.row();d.stretch(buttons,d.button("取消",false,this::dismiss),45);d.gap(buttons,10);
-            d.stretch(buttons,d.button(ok,true,fn),45);d.put(panel,buttons,18);
+            LinearLayout buttons=d.row();d.stretch(buttons,d.button(cancel,false,this::dismiss),48);d.gap(buttons,10);
+            d.stretch(buttons,d.button(ok,true,fn),48);d.put(panel,buttons,18);
         }
         window.setContentView(panel);window.setCanceledOnTouchOutside(true);
         Window w=window.getWindow();w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));w.setDimAmount(.34f);
@@ -66,31 +68,7 @@ final class Dialogs {
         edit.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING|EditorInfo.IME_ACTION_DONE);
         return edit;
     }
-    void addProfile(int tab){importForm(tab==0,"");}
-    void importForm(boolean remote,String initial){
-        Design d=a.ui;LinearLayout panel=d.col();
-        final EditText name=d.input("订阅名称（可选）","",false);
-        final EditText body=d.input(remote?"https://…":"粘贴 YAML 或节点链接",initial,!remote);
-        if(remote)secret(body);
-        d.put(panel,d.segment(new String[]{"订阅链接","粘贴配置","本地文件"},remote?0:1,i->{
-            if(i==2){dismiss();a.pick();}
-            else if((i==0)!=remote)importForm(i==0,"");
-        }),0);
-        d.put(panel,name,14);d.put(panel,body,10);
-        final boolean[] use={app.state.active()==null||!app.online()};
-        if(app.state.active()!=null){
-            TextView on=d.button("导入后"+(use[0]?"使用此订阅":"保留当前订阅"),false,()->{});
-            on.setOnClickListener(v->{use[0]=!use[0];on.setText(use[0]?"导入后使用此订阅":"导入后保留当前订阅");});
-            d.put(panel,on,10);
-        }
-        d.put(panel,d.body(remote?"仅导入可信的 HTTPS 订阅。默认每 6 小时检查，可在订阅管理中更改。":"先由 Mihomo 校验，配置通过后再保存。",d.muted),11);
-        dialog("添加订阅",panel,"导入",()->{
-            String value=body.getText().toString().trim(),label=name.getText().toString().trim();
-            if(value.isEmpty()){body.setError(remote?"请填写订阅链接":"请先粘贴配置");return;}
-            if(remote)try{secure(value);}catch(Exception e){body.setError(problem(e));return;}
-            if(app.remote("正在导入并校验配置",()->app.add(label,remote?value:"",remote?"":value,use[0],remote?6:0),"导入成功"))dismiss();
-        });
-    }
+    void addProfile(int tab){ImportEditor.open(a,tab);}
     void edit(Profile p){
         Design d=a.ui;LinearLayout panel=d.col();
         EditText name=d.input("订阅名称",p.title,false),link=secret(d.input("订阅地址",p.url,false));d.put(panel,name,0);
@@ -110,9 +88,21 @@ final class Dialogs {
         TextView remove=d.button("移除这份订阅",false,()->confirm("移除订阅","本机保存的规则、节点选择与收藏也会一起移除。","确认移除",
             ()->app.task("正在移除订阅",()->app.remove(p.id),"已移除")));
         remove.setTextColor(d.bad);remove.setBackground(d.shape(d.well,11,0));d.put(panel,remove,16);
+        LinearLayout replace=d.col();d.put(panel,replace,8);
         dialog("管理订阅",panel,"保存",()->{
             String title=name.getText().toString(),url=link.getText().toString();
-            if(app.remote("正在保存订阅",()->app.edit(p.id,title,url,selection[0]),"已保存"))dismiss();
+            Runnable save=()->{
+                if(!url.contentEquals(link.getText())||!title.contentEquals(name.getText())){
+                    replace.removeAllViews();a.notice("内容有变化，请重新确认");return;
+                }
+                if(app.remote("正在保存订阅",()->app.edit(p.id,title,url,selection[0]),"已保存"))dismiss();
+            };
+            if(p.remote()&&!url.trim().equals(p.url)){
+                replace.removeAllViews();
+                d.put(replace,d.body("替换来源将清除旧额度与回退版本。切换使用中的订阅可能短暂中断连接。",d.bad),0);
+                d.put(replace,d.button("确认替换",false,save),8);
+                replace.post(()->replace.requestRectangleOnScreen(new Rect(0,0,replace.getWidth(),replace.getHeight())));
+            }else save.run();
         });
     }
     void rule(Profile p,int edit){

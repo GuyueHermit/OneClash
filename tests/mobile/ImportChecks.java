@@ -1,0 +1,92 @@
+package app.oneclash;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.SystemClock;
+import android.widget.*;
+import java.util.function.BooleanSupplier;
+import static app.oneclash.UiChecks.check;
+import static app.oneclash.UiSamples.*;
+
+final class ImportChecks {
+    static final String FILE="proxies: [{name: Test, type: http, server: 127.0.0.1, port: 18902}]\nrules: ['MATCH,Test']\n";
+    static final String source="http://127.0.0.1:18899/";
+    final OneClash app;
+    String active;Engine engine;
+    long limit;
+    ImportChecks(OneClash app){this.app=app;limit=SystemClock.elapsedRealtime()+65000;}
+    void waitFor(BooleanSupplier predicate,Runnable task){
+        if(predicate.getAsBoolean()){task.run();return;}
+        if(SystemClock.elapsedRealtime()>limit)throw new AssertionError("import timeout "+app.phase+" / "+app.working);
+        app.main.postDelayed(()->waitFor(predicate,task),65);
+    }
+    void start(MainActivity a){
+        a.dialogs.addProfile(0);
+        ImportEditor e=a.dialogs.editor;
+        e.name.setText("Demo");e.body.setText("invalid");e.body.requestFocus();e.body.setSelection(2,5);
+        tap(dialog(a),"导入");
+        check(e.feedback.length()>0&&app.state.active()==null&&"invalid".contentEquals(e.body.getText()),
+            "A01 inline error leaves the URL editable");
+        tap(dialog(a),"粘贴配置");
+        e.body.setText("draft");e.body.setSelection(1,3);
+        tap(dialog(a),"订阅链接");
+        check("invalid".contentEquals(e.body.getText())&&e.body.getSelectionStart()==2&&e.body.getSelectionEnd()==5,
+            "A01 independent draft and caret");
+        e.draft.picking=true;
+        a.onActivityResult(12,Activity.RESULT_CANCELED,null);
+        check(!e.draft.picking&&"invalid".contentEquals(e.body.getText())&&e.window.isShowing(),"A01 document cancellation does not dismiss form");
+        a.recreate();
+        waitFor(()->app.screen instanceof MainActivity&&a!=app.screen,()->restored((MainActivity)app.screen));
+    }
+    void restored(MainActivity a){
+        ImportEditor e=a.dialogs.editor;
+        check(e!=null&&"invalid".contentEquals(e.body.getText())&&e.body.getSelectionStart()==2,
+            "A01 recreation retains editing position without a bundle");
+        tap(dialog(a),"粘贴配置");
+        check("draft".contentEquals(e.body.getText())&&e.body.getSelectionEnd()==3,"A01 recreation retains other tab");
+        tap(dialog(a),"订阅链接");e.body.setText(source+"a");
+        ImportEditor.Draft draft=e.draft;
+        e.submit();e.submit();
+        waitFor(()->app.state.active()!=null&&a.memory.add==null,()->{
+            check(app.state.profiles.size()==1&&!app.online()&&draft.values[0].isEmpty()&&draft.values[1].isEmpty(),
+                "A01 double-tap creates one profile, clears drafts and waits for consent");
+            tap(dialog(a),"稍后");
+            active=app.state.activeId;
+            a.connect();
+            waitFor(app::online,()->{engine=app.connected;online(a,0);});
+        });
+    }
+    void online(MainActivity a,int i){
+        if(i==4){
+            a.dialogs.addProfile(0);ImportEditor e=a.dialogs.editor;
+            e.body.setText(source+"a");e.submit();
+            check(e.confirm.isShown()&&app.state.profiles.size()==5,"A02 duplicate requires confirmation");
+            e.dispose();app.service.requestStop();
+            waitFor(()->app.service==null,()->log("READY check-import"));return;
+        }
+        if(i==0){
+            a.dialogs.addProfile(0);a.dialogs.editor.body.setText(source+"b");
+        }else if(i==1){
+            a.dialogs.addProfile(1);a.dialogs.editor.body.setText(FILE);
+        }else if(i==2){
+            a.dialogs.addProfile(2);
+            Intent file=new Intent().setData(Uri.parse("content://app.oneclash.sandbox.document/example"));
+            a.onActivityResult(12,Activity.RESULT_OK,file);
+        }else{
+            String url=source+"portal";
+            Intent view=new Intent(Intent.ACTION_VIEW,Uri.parse("oneclash://install-config?url="+Uri.encode(url)+"&name=OneVPN"));
+            a.incoming(view);
+        }
+        waitFor(()->a.dialogs.editor!=null&&!a.memory.add.working,()->{
+            ImportEditor e=a.dialogs.editor;
+            check(!e.draft.activate,"A02 add-only default "+i);
+            tap(dialog(a),i==3?"确认导入":"导入");
+            waitFor(()->a.memory.add==null||!e.draft.error.isEmpty(),()->{
+                check(app.online()&&app.connected==engine&&active.equals(app.state.activeId)&&app.state.profiles.size()==i+2,
+                    "A02 same session after "+new String[]{"link","paste","file","web"}[i]+" / "+e.draft.error);
+                online(a,i+1);
+            });
+        });
+    }
+}

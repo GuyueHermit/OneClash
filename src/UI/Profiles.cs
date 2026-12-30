@@ -54,9 +54,9 @@ internal sealed partial class MainShell
         string proxyText=C.Counts.TryGetValue(p.Id,out int n)&&n>0?$"  ·  {n} 个节点":"";
         var subtitle=T(kind+proxyText+"  ·  "+TimeAgo(p.Updated)+(p.Remote?"更新":"保存"),12.6,"Muted").M(top:5);
         var mini=VStack(line,subtitle);
-        var actions=HStack(active?null:Btn("使用",()=>Run(t=>C.Use(p.Id,t),"正在校验并切换配置","已切换配置"),style:"soft",height:33,inset:14).M(right:7),
+        var actions=HStack(active?null:Btn("使用",()=>Run(t=>ApplySwitch(ct=>C.Use(p.Id,ct),t),"正在校验并切换配置","已切换配置"),style:"soft",height:33,inset:14).M(right:7),
             IBtn("rules","管理规则 · "+p.Title,()=>OpenRules(p.Id)),
-            p.Remote?IBtn("refresh",C.Refreshing(p.Id)?"正在更新":"更新订阅",()=>RefreshSingle(p.Id)):null,
+            p.Remote?Btn(C.Refreshing(p.Id)?"更新中":"更新",()=>RefreshSingle(p.Id),"refresh","link",34,8):null,
             IBtn("edit","编辑配置",()=>ProfileDialog(p)));
         Button more=null!;
         more=IBtn("more","更多操作",()=>
@@ -100,10 +100,84 @@ internal sealed partial class MainShell
         return card;
     }
 
+    static OpenFileDialog LocalPicker()=>new(){
+        Filter="配置或节点列表|*.yaml;*.yml;*.txt;*.conf;*.json|所有文件|*.*",
+        Title="导入本地配置",CheckFileExists=true,AddToRecent=false
+    };
     void PickLocal()
     {
-        var dlg=new OpenFileDialog{Filter="配置或节点列表|*.yaml;*.yml;*.txt;*.conf;*.json|所有文件|*.*",Title="导入本地配置",CheckFileExists=true};
-        if(dlg.ShowDialog(this)==true)OpenLocal(dlg.FileName);
+        var dialog=LocalPicker();
+        if(dialog.ShowDialog(this)==true)OpenLocal(dialog.FileName);
+    }
+    void OpenLocal(string file)=>ProfileDialog(initial:1,file:file);
+
+    // Keep drafts in the current controls only. Explicitly clear undo histories
+    // and prevent WPF's copy/cut/drag operations from populating the clipboard.
+    static TextBox SecretBox(string value,bool multi=false,double height=39)
+    {
+        var box=EditBox(value,multi,height);
+        box.IsUndoEnabled=false;box.AllowDrop=false;box.IsReadOnlyCaretVisible=true;
+        SpellCheck.SetIsEnabled(box,false);
+        DataObject.AddCopyingHandler(box,(_,e)=>e.CancelCommand());
+        return box;
+    }
+    sealed class NewProfile
+    {
+        readonly Client client;
+        internal Client.ImportTarget Target;
+        internal NewProfile(Client client)
+        {
+            this.client=client;Target=client.NewTarget();Use=Target.DefaultUse;
+        }
+        internal bool First=>Target.Profile==null;
+        internal bool Use;
+        internal bool Explicit;
+        internal UIElement? Control()
+        {
+            if(First)return null;
+            var title=T("",14,"Ink",true);
+            var detail=P("",13,"Sub");
+            void Update()
+            {
+                title.Text=Use?"添加并切换":"仅添加，继续使用当前订阅";
+                detail.Text=Use?"正在使用的连接可能短暂中断。":"开启右侧选项可添加并切换，连接可能短暂中断。";
+            }
+            Update();
+            var toggle=Switch(Use,value=>{Target=client.NewTarget();Use=value;Explicit=true;Update();},"添加并切换");
+            toggle.IsEnabled=!client.Recovering&&!client.Connecting&&!client.Disconnecting;
+            if(!toggle.IsEnabled)detail.Text="连接正在变化，本次仅添加。";
+            return Columns("* auto",VStack(title,detail.M(top:4)).M(right:12),toggle).M(top:16);
+        }
+    }
+    void Imported(Profile value,NewProfile request)
+    {
+        var saved=C.State.Profiles.FirstOrDefault(p=>p.Id==value.Id);
+        if(saved==null)return;
+        var current=C.Active?.Id==saved.Id;
+        string count=C.Counts.TryGetValue(saved.Id,out int n)&&n>0?$"{n} 个节点":
+            current&&C.Catalog.Nodes.Values.Count(x=>x.Group&&!x.Hidden) is >0 and var groups?$"{groups} 个策略组":"已通过校验";
+        if(!request.First||!current||C.CanStop)
+        {
+            Notify("已添加「"+saved.Title+"」 · "+count+(current?" · 已切换":" · 保留当前订阅"));return;
+        }
+        var start=BindPower(AccessView.Read(C));
+        Modal("导入成功",P("「"+saved.Title+"」 · "+count+"\n仅在你确认后连接。",15,"Sub"),
+            ()=>{Dismiss();start();},"立即连接",430,cancel:"稍后");
+    }
+    static void FormError(TextBlock error,Exception failure)
+    {
+        error.Text=Journal.Clean(Journal.Friendly(failure));
+        error.Visibility=Visibility.Visible;
+        System.Windows.Automation.AutomationProperties.SetLiveSetting(error,System.Windows.Automation.AutomationLiveSetting.Assertive);
+        error.BringIntoView();
+    }
+    async Task<string> UpdateExisting(Profile existing,CancellationToken token)
+    {
+        if(!C.State.Profiles.Any(p=>p.Id==existing.Id&&p.Url==existing.Url))
+            throw new UserError("订阅来源已变化，请重新检查。");
+        var result=await C.Refresh(existing.Id,true,token);
+        return result==RefreshOutcome.Updated&&C.Connected&&C.Active?.Id==existing.Id?
+            "订阅已更新，当前连接已重新载入配置":RefreshLabel(result);
     }
     internal async void WebImport(ImportLink link)
     {
@@ -117,111 +191,160 @@ internal sealed partial class MainShell
         if(_exiting)return;
         var origin=new Uri(link.Url);
         var existing=C.State.Profiles.FirstOrDefault(x=>x.Url==link.Url);
-        var msg=existing!=null?"相同订阅已存在。确认后将刷新这份订阅，保留自定义规则和节点选择。":
-            C.Connected?"仅在信任这个来源时继续。将添加订阅并保留当前连接。":"仅在信任这个来源时继续。订阅校验通过后将成为当前配置。";
+        var request=new NewProfile(C);
+        var msg=existing!=null?"相同订阅已存在。确认后刷新原订阅，保留个人规则与选择。更新使用中的订阅可能立即重载配置。":
+            "仅在信任这个来源时继续。可在设置中关闭网页导入关联。";
+        var error=P("",13,"Bad");error.Visibility=Visibility.Collapsed;
         var info=VStack(T("来源   "+origin.Scheme+"://"+origin.IdnHost+(origin.IsDefaultPort?"":":"+origin.Port),14,"Accent",true),
-            P(msg,14,"Sub").M(top:12));
+            P(msg,14,"Sub").M(top:12),existing==null?request.Control():null,error.M(top:12));
+        Profile? saved=null;string updated="";
         Modal(existing!=null?"更新已有订阅":"导入订阅",info,()=>
         {
-            Dismiss();
             Run(async token=>
             {
-                if(existing!=null)Notify(RefreshLabel(await C.Refresh(existing.Id,true,token)));
+                if(existing!=null)updated=await UpdateExisting(existing,token);
                 else
                 {
-                    var profile=await SubscriptionSource.Download(new Profile{Title=link.Title,Url=link.Url},C.Prefs.UpdateViaProxy,true,token);
-                    await C.Import(profile,!C.Connected,token);
+                    saved=await SubscriptionSource.Download(new Profile{Title=link.Title,Url=link.Url},C.Prefs.UpdateViaProxy,true,token);
+                    await ApplySwitch(ct=>C.Import(saved,request.Use,ct,target:request.Target,explicitChoice:request.Explicit),token);
                 }
+            },"正在获取并校验订阅",dismiss:true,failed:e=>FormError(error,e),completed:()=>
+            {
                 Go(Section.Profiles);
-            },"正在获取并校验订阅",existing==null?"订阅已导入":null);
+                if(saved!=null)Imported(saved,request);else Notify(updated);
+            });
         },existing!=null?"确认更新":"确认导入",465);
     }
-    async void OpenLocal(string file)
-    {
-        try
-        {
-            var body=await SubscriptionSource.ReadLocal(file);
-            ProfileDialog(initial:1,localText:body,localTitle:Path.GetFileNameWithoutExtension(file));
-        }
-        catch(Exception e){Report(e);}
-    }
 
-    internal void ProfileDialog(Profile? p=null,int initial=0,string localText="",string localTitle="")
+    internal void ProfileDialog(Profile? p=null,int initial=0,string localText="",string localTitle="",string? file=null)
     {
         bool edit=p!=null;
         int type=edit?(p!.Remote?0:2):initial;
         var source=p??new Profile();
         int interval=source.UpdateMinutes;
-        bool activate=!edit;
-        var title=EditBox(edit?source.Title:localTitle);
-        title.MaxLength=96;
-        var link=EditBox(source.Url);
-        var ua=EditBox(source.UserAgent);
-        var body=EditBox(edit?source.Body:localText,true,165);
-        body.FontFamily=Mono;
+        var request=new NewProfile(C);
+        var names=new[]{EditBox(source.Title),EditBox(localTitle),EditBox(edit?source.Title:"")};
+        foreach(var name in names)name.MaxLength=96;
+        var link=SecretBox(source.Url);
+        var ua=SecretBox(source.UserAgent);
+        var paste=SecretBox(edit?source.Body:type==2?localText:"",true,150);
+        var local=SecretBox(type==1?localText:"",true,132);
+        local.FontFamily=paste.FontFamily=Mono;
         var tabs=new Border();
-        var warning=P("HTTP 链接未加密，建议使用 HTTPS。",12,"Warn").M(top:6);
-        void Warning()=>warning.Visibility=link.Text.TrimStart().StartsWith("http:",StringComparison.OrdinalIgnoreCase)?Visibility.Visible:Visibility.Collapsed;
-        link.TextChanged+=(_,_)=>Warning();Warning();
+        var warning=P("HTTP 链接未加密，建议使用 HTTPS。",13,"Warn").M(top:6);
+        var error=P("",13,"Bad").M(top:12);error.Visibility=Visibility.Collapsed;
+        var confirm=new Border();
+        var title=new Border();
         var urlSection=VStack(Label("订阅地址"),InputWithHint(link,"https://…"),warning).M(bottom:14);
-        var nameLabel=Label("配置名称");
-        var placeholder=InputWithHint(title,"留空将自动命名");
         var times=Choice(UpdateOptions,interval,x=>interval=x,selfUpdate:true);
-        var remoteSection=Columns(".8* 14 1.2*",VStack(Label("自动更新"),times),null,
+        var remote=Columns(".8* 14 1.2*",VStack(Label("自动更新"),times),null,
             VStack(Label("User-Agent（选填）"),InputWithHint(ua,"默认 · clash.meta"))).M(top:15);
-        var localSection=VStack(Label("配置内容"),
-            InputWithHint(body,"Clash YAML、Base64 或节点分享链接，每行一个")).M(top:15);
-        var activateCheck=(!edit&&C.Active!=null)?Columns("* auto",T("导入后切换到此配置",13.5,"Sub"),
-            Switch(activate,value=>activate=value,"切换到此配置")).M(top:18):null;
-        var field=VStack(urlSection,nameLabel,placeholder,remoteSection,localSection,activateCheck,
-            P("请只导入可信来源的配置。导入后会先由 Mihomo 进行校验。",12.3,"Muted").M(top:15));
+        var pasteSection=VStack(Label("配置内容"),InputWithHint(paste,"Clash YAML、Base64 或节点分享链接，每行一个")).M(top:15);
+        var fileSection=VStack(Columns("* auto",Label("文件内容"),Btn("选择文件",()=>LoadFile(),"folder","link",32)),
+            InputWithHint(local,"选择 YAML 或节点列表文件")).M(top:12);
+        var nameFields=names.Select(n=>InputWithHint(n,"留空将自动命名")).ToArray();
+        void Changed()
+        {
+            error.Visibility=Visibility.Collapsed;
+            confirm.Child=null;
+            warning.Visibility=link.Text.TrimStart().StartsWith("http:",StringComparison.OrdinalIgnoreCase)?Visibility.Visible:Visibility.Collapsed;
+        }
+        foreach(var box in names.Append(link).Append(ua).Append(paste).Append(local))box.TextChanged+=(_,_)=>Changed();
+        TextBox FocusField()=>type==0?link:type==1?local:paste;
         void Build()
         {
-            bool isUrl=type==0;
-            urlSection.Visibility=remoteSection.Visibility=isUrl?Visibility.Visible:Visibility.Collapsed;
-            localSection.Visibility=isUrl?Visibility.Collapsed:Visibility.Visible;
-            nameLabel.Text="配置名称（选填）";
-            if(!edit)
-                tabs.Child=Segment(new (string,int)[]{("订阅链接",0),("本地文件",1),("粘贴配置",2)},type,n=>
-                {
-                    if(n==1){PickLocal();return;}
-                    type=n;Build();
-                    Dispatcher.BeginInvoke(DispatcherPriority.Input,()=>{if(type==0)link.Focus();else body.Focus();});
-                },37).M(bottom:17);
+            Changed();
+            urlSection.Visibility=remote.Visibility=type==0?Visibility.Visible:Visibility.Collapsed;
+            pasteSection.Visibility=type==2?Visibility.Visible:Visibility.Collapsed;
+            fileSection.Visibility=type==1?Visibility.Visible:Visibility.Collapsed;
+            title.Child=nameFields[type];
+            if(edit)return;
+            tabs.Child=Segment(new (string,int)[]{("订阅链接",0),("粘贴配置",2),("本地文件",1)},type,n=>
+            {
+                type=n;Build();
+                if(n==1&&local.Text.Length==0){LoadFile();return;}
+                var target=FocusField();
+                Dispatcher.BeginInvoke(DispatcherPriority.Input,()=>{if(target.IsVisible)target.Focus();});
+            },40).M(bottom:16);
         }
-        Build();
-        void Submit()
+        void LoadFile(string? path=null)
         {
-            var name=title.Text.Trim();
-            var text=body.Text.Trim();
-            string url=link.Text.Trim();
-            bool remote=type==0;
-            var agent=ua.Text.Trim();
-            var next=source with { Title=name,UpdateMinutes=remote?interval:0 };
-            if(!remote)
-                next=next with {Title=name.Length>0?name:"本地配置 "+DateTime.Now.ToString("MM-dd HH:mm"),Body=text,
-                    Previous=source.Body==text?source.Previous:source.Body,Updated=DateTimeOffset.Now,Error=""};
+            if(_operation!=null)return;
+            if(path==null)
+            {
+                var picker=LocalPicker();
+                if(picker.ShowDialog(this)!=true)return;
+                path=picker.FileName;
+            }
             Run(async token=>
             {
-                if(remote)
-                {
-                    SubscriptionSource.CheckUrl(url);
-                    if(!edit || source.Url!=url || source.UserAgent!=agent)
-                    {
-                        next=await SubscriptionSource.DownloadEdited(next,url,agent,C.Prefs.UpdateViaProxy,token);
-                    }
-                    else if(name.Length==0)next=next with {Title=new Uri(url).IdnHost};
-                }
-                await C.Import(next,activate,token,p);
-            },remote?"正在获取并校验订阅":"正在校验配置",edit?"更改已保存":"配置已导入",true);
+                var body=await SubscriptionSource.ReadLocal(path,token);
+                token.ThrowIfCancellationRequested();
+                local.Text=body;names[1].Text=Path.GetFileNameWithoutExtension(path);
+            },"正在读取文件",failed:e=>FormError(error,e));
         }
-        Modal(edit?"编辑配置":type==1?"导入本地配置":"添加订阅",VStack(tabs,field),Submit,edit?"保存":"导入",550,
-            focus:type==0?link:body);
+        void Check(string info,string action,Action proceed)
+        {
+            confirm.Child=VStack(P(info,13,"Warn"),Btn(action,proceed,style:"soft",height:36).At().M(top:6)).M(top:12);
+            confirm.BringIntoView();
+        }
+        void Submit()
+        {
+            if(_operation!=null)return;
+            string name=names[type].Text.Trim(),url=link.Text.Trim(),agent=ua.Text.Trim();
+            string text=type==1?local.Text.Trim():paste.Text.Trim();
+            bool byLink=type==0;
+            if(!byLink&&text.Length==0)
+            {FormError(error,new UserError(type==1?"请选择文件。":"请先粘贴配置。"));return;}
+            if(byLink&&!edit&&C.State.Profiles.FirstOrDefault(x=>x.Remote&&x.Url==url) is {} existing)
+            {
+                string result="";
+                Check("已有相同订阅。更新会保留选择和个人规则，使用中的配置可能立即重载。","确认更新",
+                    ()=>Run(async t=>{result=await UpdateExisting(existing,t);},"正在更新订阅",dismiss:true,
+                        failed:e=>FormError(error,e),completed:()=>Notify(result)));
+                return;
+            }
+            if(edit&&byLink&&source.Url!=url)
+                Check("替换来源会清除旧来源的缓存与回退副本。使用中的配置可能立即重载。","确认替换",Apply);
+            else Apply();
+            void Apply()
+            {
+                var next=source with {Title=name,UpdateMinutes=byLink?interval:0};
+                if(!byLink)next=next with {Title=name.Length>0?name:"本地配置 "+DateTime.Now.ToString("MM-dd HH:mm"),Body=text,
+                    Previous=source.Body==text?source.Previous:source.Body,Updated=DateTimeOffset.Now,Error=""};
+                Run(async token=>
+                {
+                    if(byLink)
+                    {
+                        SubscriptionSource.CheckUrl(url);
+                        if(!edit||source.Url!=url||source.UserAgent!=agent)
+                            next=await SubscriptionSource.DownloadEdited(next,url,agent,C.Prefs.UpdateViaProxy,token);
+                        else if(name.Length==0)next=next with {Title=new Uri(url).IdnHost};
+                    }
+                    Task Save(CancellationToken ct)=>C.Import(next,request.Use,ct,p,target:request.Target,explicitChoice:request.Explicit);
+                    if(request.Explicit&&request.Use||edit&&C.Active?.Id==source.Id)await ApplySwitch(Save,token);
+                    else await Save(token);
+                },byLink?"正在获取并校验订阅":"正在校验配置",dismiss:true,failed:e=>FormError(error,e),completed:()=>
+                {
+                    if(!edit)Imported(next,request);
+                    else Notify(C.Active?.Id==source.Id&&source.Body!=next.Body&&C.Connected?"配置已保存并重载":"更改已保存");
+                });
+            }
+        }
+        Build();
+        var field=VStack(tabs,urlSection,Label("配置名称（选填）"),title,remote,pasteSection,fileSection,edit?null:request.Control(),
+            P("仅导入可信来源的配置，保存前由 Mihomo 校验。",13,"Muted").M(top:14),confirm,error);
+        void Clear()
+        {
+            foreach(var box in names.Append(link).Append(ua).Append(paste).Append(local))box.Clear();
+        }
+        Modal(edit?"编辑配置":"添加订阅",field,Submit,edit?"保存":"导入",550,closing:Clear,focus:FocusField());
+        if(file!=null)LoadFile(file);
     }
 
     void EditContent(Profile p,bool clone)
     {
-        var body=EditBox(p.Body,true,335);body.FontFamily=Mono;body.MaxLength=SubscriptionSource.Limit;
+        var body=SecretBox(p.Body,true,335);body.FontFamily=Mono;body.MaxLength=SubscriptionSource.Limit;
         var name=EditBox(clone?Limit(p.Title,82)+" · 本地副本":p.Title);
         var panel=VStack(name.M(bottom:12),body);
         void Confirm()
@@ -258,8 +381,10 @@ internal sealed partial class MainShell
         if(C.Refreshing(id)){Notify("这份订阅正在更新");return;}
         try
         {
-            var result=await C.Refresh(id,true);
-            if(!_exiting)Notify(RefreshLabel(result));
+            var p=C.State.Profiles.FirstOrDefault(p=>p.Id==id);
+            if(p==null)return;
+            var result=await UpdateExisting(p,CancellationToken.None);
+            if(!_exiting)Notify(result);
         }
         catch(Exception e){if(!_exiting)Notify(Journal.Friendly(e),true);}
     }

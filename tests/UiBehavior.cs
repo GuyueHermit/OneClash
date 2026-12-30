@@ -147,11 +147,18 @@ internal static partial class Program
         }
         Press("订阅");Press("添加订阅");Layout();
         var url=Children<TextBox>(visual).First(Visible);
-        url.Text=server.Url+"/subscription";
+        url.Text="invalid";Press("导入");Layout();
+        Expect(client.Active==null&&url.Text=="invalid"&&Texts().Any(t=>t.Text.Contains("订阅地址格式错误")),
+            "A01 invalid link stays editable and reports an inline validation error");
+        url.Text=server.Url+"/subscription";url.Select(4,5);
         Press("粘贴配置");Layout();
         Expect(Children<TextBox>(visual).Any(x=>Visible(x)&&x.AcceptsReturn),"WPF switch to pasted configuration");
+        var pendingBody=Children<TextBox>(visual).Single(x=>Visible(x)&&x.AcceptsReturn);
+        pendingBody.Text="first draft";pendingBody.Select(2,3);
         Press("订阅链接");Layout();
         Expect(Children<TextBox>(visual).First(Visible).Text==server.Url+"/subscription","dialog retains unsaved address");
+        Expect(url.SelectionStart==4&&url.SelectionLength==5&&pendingBody.SelectedText=="rst",
+            "A01 switching import types preserves separate selections");
         server.Body=$$"""
         proxies:
           - {name: 回环测试 A, type: http, server: 127.0.0.1, port: {{server.Port}}}
@@ -164,6 +171,9 @@ internal static partial class Program
         Children<TextBox>(visual).Where(Visible).ElementAt(1).Text="本机回环测试";
         Press("导入");await Until(()=>client.Active!=null && !Has("订阅地址"));
         Expect(client.Active!.Title=="本机回环测试" && client.Catalog.Count==2,"WPF remote import drives Mihomo validation");
+        Expect(Has("立即连接")&&Has("稍后")&&!client.Connected&&url.Text==""&&pendingBody.Text=="",
+            "A01 first import clears drafts and asks before starting");
+        Press("稍后");
         s.Go(Section.Home);
         var install=MainShell.ServicePrompt(false,false,true);
         var repair=MainShell.ServicePrompt(true,false,true);
@@ -265,6 +275,7 @@ internal static partial class Program
         Expect(client.Probing&&!linking&&s.Status==LinkState.Idle&&NativeWindowPixels(s,0).SequenceEqual(idleSmall),
             "offline latency tests keep the idle Windows icon");
         Expect(client.Catalog.CurrentNode(Routing.Rule)=="回环测试 B"&&client.Active.Selection["手动选择"]=="回环测试 B","batch test never selects its own result");
+        var offlineTarget=client.NewTarget();
         Press("概览");Press("开始连接");await Until(()=>client.Connected);
         Expect(client.Connected&&fake.Read()==original,"connect button starts local-only mode");
         Expect(linking&&LiveArt(LinkState.Online),"the sidebar and taskbar change in sync from yellow chevrons to the mint smile");
@@ -275,6 +286,34 @@ internal static partial class Program
         Expect(online!=null&&online!=sleeping&&testTray.Text.Contains("仅本地端口"),"live proxy updates tray artwork and tooltip");
         linking=false;
         var activeSession=client.Runtime;
+        var activeId=client.Active.Id;
+        bool KeptSession()=>client.Connected&&client.Runtime==activeSession&&client.Active?.Id==activeId;
+        Expect(!client.UseNew(offlineTarget,true,false),"A02 delayed default does not take over a new connection");
+        async Task Added(string path)
+        {
+            await Until(()=>client.State.Profiles.Count==2&&!Has("订阅地址"));
+            var other=client.State.Profiles.Single(p=>p.Id!=activeId);
+            Expect(KeptSession()&&other.Body.Length>0,"A02 "+path+" retains the running profile and session");
+            await client.Delete(other.Id);
+        }
+        s.ProfileDialog();Layout();
+        var extraLink=Children<TextBox>(visual).First(Visible);
+        extraLink.Text=server.Url+"/subscription/manual";
+        Expect(Has("仅添加，继续使用当前订阅"),"A02 online manual import is add-only by default");
+        Press("导入");await Added("manual link");
+        s.ProfileDialog(initial:2);Layout();Children<TextBox>(visual).Single(x=>Visible(x)&&x.AcceptsReturn).Text=server.Body;
+        Press("导入");await Added("paste");
+        var file=Path.Combine(vault.Root,"example.yaml");await File.WriteAllTextAsync(file,server.Body);
+        s.ProfileDialog(initial:1,file:file);
+        await Until(()=>Children<TextBox>(visual).Any(x=>Visible(x)&&x.AcceptsReturn&&x.Text.Contains("回环测试 A")));
+        Press("导入");await Added("local file");
+        // Exercise the post-parse consent dialog with a loopback test source.
+        // ImportLink.Parse's HTTPS-only policy is separately tested in Desktop.
+        s.WebImport(new ImportLink(server.Url+"/subscription/portal","test"));Layout();
+        Press("确认导入");await Added("web");
+        s.ProfileDialog();Layout();Children<TextBox>(visual).First(Visible).Text=client.Active!.Url;Press("导入");Layout();
+        Expect(Has("确认更新")&&KeptSession()&&client.State.Profiles.Count==1,"A02 duplicate link only offers an update");
+        Press("取消");s.Go(Section.Home);Layout();
         await client.TestNodes(["回环测试 A","回环测试 B"]);
         Expect(s.Status==LinkState.Online&&!linking&&testTray.Icon==online&&client.Runtime==activeSession&&
             client.Catalog.CurrentNode(Routing.Rule)=="回环测试 B","online probes reuse the current session, node and notification icon");

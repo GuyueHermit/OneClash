@@ -159,7 +159,7 @@ internal sealed partial class MainShell
             if(page==3)
             {
                 foreach(var p in C.State.Profiles.OrderByDescending(x=>x.Id==C.Active?.Id).Take(30))
-                    all.Children.Add(Entry(p.Title,p.Remote?"link":"folder",()=>Finish(()=>Run(t=>C.Use(p.Id,t),"正在切换配置")),selected:p.Id==C.Active?.Id,hint:p.Title));
+                    all.Children.Add(Entry(p.Title,p.Remote?"link":"folder",()=>Finish(()=>Run(t=>ApplySwitch(ct=>C.Use(p.Id,ct),t),"正在切换配置")),selected:p.Id==C.Active?.Id,hint:p.Title));
                 all.Children.Add(Entry("订阅管理","list",()=>Finish(()=>{BringBack();Go(Section.Profiles);}),next:true));
             }
             holder.Child=all;

@@ -50,7 +50,7 @@ public final class UiSamples extends Activity {
     }
     Store.State model()throws Exception{
         Store.State s=new Store.State();s.theme=scene.contains("dark")?"dark":"light";
-        if(scene.equals("empty")||scene.equals("import-error"))return s;
+        if(scene.equals("empty")||scene.equals("import-error")||scene.equals("check-import"))return s;
         boolean reject=scene.equals("reject"),held=reject||scene.equals("held");
         Profile p=new Profile();p.title=data.getString("title");p.hours=0;p.url="https://source.invalid";
         p.refreshed=System.currentTimeMillis()-1800000;
@@ -95,6 +95,7 @@ public final class UiSamples extends Activity {
         MainActivity a=(MainActivity)app.screen;
         if(!a.root.isLaidOut()){retry(this::ready);return;}
         if(live)app.since=SystemClock.elapsedRealtime()-data.optInt("seconds")*1000L;
+        if(scene.equals("check-import")){new ImportChecks(app).start(a);return;}
         if(scene.equals("check-state")){
             try{UiChecks.state(a);}catch(Exception e){throw new AssertionError(e);}
         }

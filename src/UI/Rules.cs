@@ -33,7 +33,7 @@ internal sealed partial class MainShell
         owner.ToolTip="查看和编辑此订阅的规则，不切换当前连接";
         var status=Badge(current?"使用中":"未启用",current?"Good":"Muted",current?"Mint":"Well");
         var counts=T($"{book.Sets.Count} 个规则集  ·  {p.Overrides.Count} 条自定义",12.6,"Muted");
-        var use=Btn(p.Remote?"使用此订阅":"使用此配置",()=>Run(t=>C.Use(p.Id,t),"正在校验并切换配置","已切换配置"),style:"soft",height:34,inset:12);
+        var use=Btn(p.Remote?"使用此订阅":"使用此配置",()=>Run(t=>ApplySwitch(ct=>C.Use(p.Id,ct),t),"正在校验并切换配置","已切换配置"),style:"soft",height:34,inset:12);
         var scope=Card(Columns("auto 12 * auto auto auto",HStack(Icon("link",17,"Accent").M(right:8),T("规则归属",14,"Ink",true)),null,
             owner,status.M(left:12),counts.M(left:16),current?null:use.M(left:15)),new Thickness(15,11,15,11),14).M(bottom:14);
         var field=EditBox(_ruleSearch,false,37);

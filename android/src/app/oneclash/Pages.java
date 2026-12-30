@@ -189,17 +189,20 @@ final class Pages {
         else dialogs.benchmark(profile,list,single);
     }
     private void profiles(){
-        for(Profile p:app.state.profiles){
+        List<Profile> profiles=new ArrayList<>(app.state.profiles);
+        String current=app.state.activeId;
+        profiles.sort((x,y)->Boolean.compare(y.id.equals(current),x.id.equals(current)));
+        for(Profile p:profiles){
             boolean active=p.id.equals(app.state.activeId);
             LinearLayout item=d.panel(),head=d.row();
             d.stretch(head,d.caption(p.title,p.remote()?"bow":"journal"),WRAP);d.gap(head,6);
             if(active)d.add(head,d.chip("使用中",d.accent,d.mint),WRAP,WRAP);
-            else d.add(head,d.button("使用",false,()->app.task("正在切换订阅",()->{app.use(p.id);a.group="";a.owner="";},"已切换订阅")),WRAP,38);
+            else d.add(head,d.button("使用",false,()->app.task("正在切换订阅",()->app.use(p.id),"已切换订阅")),WRAP,38);
             d.put(item,head,0);
             Config.Index catalog=active?app.index():p.index;
             String info=(p.remote()?"远程订阅":"本地配置")+(catalog==null?" · 需修复":"   ·   "+catalog.count+" 个节点   ·   "+catalog.sets.size()+" 个规则集");
             d.put(item,d.body(info,d.sub),10);
-            d.put(item,d.body("上次更新  "+since(p.refreshed)+(p.remote()?(p.hours==0?"   ·   仅手动":"   ·   每 "+p.hours+" 小时"):""),d.muted),4);
+            d.put(item,d.body("最近成功  "+since(p.refreshed)+(p.remote()?(p.hours==0?"   ·   仅手动":"   ·   每 "+p.hours+" 小时"):""),d.muted),4);
             if(p.total>0||p.expires>0){
                 String usage=p.total>0?"已用 "+size(p.used)+" / "+size(p.total):"";
                 if(p.expires>0){
@@ -216,7 +219,7 @@ final class Pages {
                 }
             }
             if(!p.issue.isEmpty())d.put(item,d.body(p.issue+(p.next()>0?" · "+since(p.next())+" 后重试":""),d.bad),6);
-            if(p.staged)d.put(item,d.body("新版已校验，下次连接时自动生效。",d.accent),7);
+            if(p.staged)d.put(item,d.body("有新配置 · 下次连接生效。自动重连仍使用当前版本。",d.accent),7);
             LinearLayout controls=d.row();
             if(p.remote()){
                 d.stretch(controls,d.button(app.subscriptions.busy(p.id)?"更新中":"更新",false,()->app.subscriptions.refresh(p.id)),42);d.gap(controls,9);
