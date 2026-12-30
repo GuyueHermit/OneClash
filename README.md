@@ -2,15 +2,15 @@
 
 中文代理客户端，支持 Windows 和 Android 手机、平板。基于 [Mihomo v1.19.36](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.36)。第一次打开时保持未连接，请添加自己的可信订阅。
 
-**[下载 OneClash 1.7.0](https://github.com/GuyueHermit/OneClash/releases/tag/v1.7.0)**　[Windows x64](https://github.com/GuyueHermit/OneClash/releases/download/v1.7.0/OneClash-1.7.0-win-x64-setup.exe) · [Windows ARM64](https://github.com/GuyueHermit/OneClash/releases/download/v1.7.0/OneClash-1.7.0-win-arm64-setup.exe) · [Android 通用版](https://github.com/GuyueHermit/OneClash/releases/download/v1.7.0/OneClash-1.7.0-android-universal.apk) · [其他架构与校验](#下载)
+**[下载 OneClash 1.7.1](https://github.com/GuyueHermit/OneClash/releases/tag/v1.7.1)**　[Windows x64](https://github.com/GuyueHermit/OneClash/releases/download/v1.7.1/OneClash-1.7.1-win-x64-setup.exe) · [Windows ARM64](https://github.com/GuyueHermit/OneClash/releases/download/v1.7.1/OneClash-1.7.1-win-arm64-setup.exe) · [Android 通用版](https://github.com/GuyueHermit/OneClash/releases/download/v1.7.1/OneClash-1.7.1-android-universal.apk) · [其他架构与校验](#下载)
 
-1.7.0 支持在离线测速中发起连接。Windows 混合端口被占用时会自动换到空闲端口。两端都能保留更多未提交的编辑内容，区分本轮测速和历史结果。首页换上彩铅立绘，手机窄屏也能看到完整双马尾。
+1.7.1 修复了规则选择、离线测速和草稿保护等 10 个问题。Windows 规则搜索框留空时，按回车会保留原策略。Android 在测速中发起连接，等待 VPN 授权期间仍会沿用发起时的配置。
 
-[本版改动和验证范围](docs/audit-160.md) · [插画与字体](docs/illustration.md) · [1.6.0 入口对照](docs/ui-review.md) · [最新稳定版](https://github.com/GuyueHermit/OneClash/releases/latest) · [OneVPN 服务端](https://github.com/GuyueHermit/OneVPN) · [第三方组件及源码](THIRD-PARTY.md)
+[本版改动和验证范围](docs/delta-170.md) · [插画与字体](docs/illustration.md) · [1.6.0 入口对照](docs/ui-review.md) · [最新稳定版](https://github.com/GuyueHermit/OneClash/releases/latest) · [OneVPN 服务端](https://github.com/GuyueHermit/OneVPN) · [第三方组件及源码](THIRD-PARTY.md)
 
-**Windows 虚拟网卡**　1.5.0 和 1.6.0 的服务仍可用。建议在「设置 → 网络与恢复 → 更新服务」确认管理员授权，换用 1.7.0 随附内核，以便跨内核核对集合成员来源。选「更新并重连」会短暂断开。只用系统代理或本地端口无需安装服务。
+**Windows 虚拟网卡**　1.7.0 的服务可以继续使用。仍在用 1.5.0 或 1.6.0 服务时，建议在「设置 → 网络与恢复 → 更新服务」确认管理员授权，换用随附内核，以便跨内核核对集合成员来源。选「更新并重连」会短暂断开。只用系统代理或本地端口无需安装服务。
 
-**Android 用户**　1.7.0 沿用正式签名。请直接覆盖安装，保留原应用数据。系统要求签名匹配、版本码不低于已安装版本。开发包无法覆盖正式版。
+**Android 用户**　1.7.1 沿用正式签名。请直接覆盖安装，保留原应用数据。系统要求签名匹配、版本码不低于已安装版本。开发包无法覆盖正式版。
 
 ![Windows 实时流量与接入方式](docs/desktop.png)
 
@@ -28,14 +28,14 @@ Windows 任务栏、托盘和窗口内的图标会同步切换。断开时是淡
 
 | 设备 | 选择一个文件 |
 | --- | --- |
-| Windows x64，Intel / AMD | [x64 安装包，含运行库](https://github.com/GuyueHermit/OneClash/releases/download/v1.7.0/OneClash-1.7.0-win-x64-setup.exe) |
-| Windows ARM64 | [ARM64 安装包，含运行库](https://github.com/GuyueHermit/OneClash/releases/download/v1.7.0/OneClash-1.7.0-win-arm64-setup.exe) |
-| Android 9 及以上，不确定处理器型号 | [通用 APK](https://github.com/GuyueHermit/OneClash/releases/download/v1.7.0/OneClash-1.7.0-android-universal.apk) |
-| Android 分架构包 | [ARM64](https://github.com/GuyueHermit/OneClash/releases/download/v1.7.0/OneClash-1.7.0-android-arm64-v8a.apk) · [ARMv7](https://github.com/GuyueHermit/OneClash/releases/download/v1.7.0/OneClash-1.7.0-android-armeabi-v7a.apk) · [x86_64](https://github.com/GuyueHermit/OneClash/releases/download/v1.7.0/OneClash-1.7.0-android-x86_64.apk) |
+| Windows x64，Intel / AMD | [x64 安装包，含运行库](https://github.com/GuyueHermit/OneClash/releases/download/v1.7.1/OneClash-1.7.1-win-x64-setup.exe) |
+| Windows ARM64 | [ARM64 安装包，含运行库](https://github.com/GuyueHermit/OneClash/releases/download/v1.7.1/OneClash-1.7.1-win-arm64-setup.exe) |
+| Android 9 及以上，不确定处理器型号 | [通用 APK](https://github.com/GuyueHermit/OneClash/releases/download/v1.7.1/OneClash-1.7.1-android-universal.apk) |
+| Android 分架构包 | [ARM64](https://github.com/GuyueHermit/OneClash/releases/download/v1.7.1/OneClash-1.7.1-android-arm64-v8a.apk) · [ARMv7](https://github.com/GuyueHermit/OneClash/releases/download/v1.7.1/OneClash-1.7.1-android-armeabi-v7a.apk) · [x86_64](https://github.com/GuyueHermit/OneClash/releases/download/v1.7.1/OneClash-1.7.1-android-x86_64.apk) |
 
-Windows 10 和 11 安装到 `%LOCALAPPDATA%\Programs\OneClash\app`。安装后可移动或删除下载的安装包，请保留程序目录中的文件。1.2.4 及更早版本请直接运行上面的安装包，或先升级到 [1.3.5](https://github.com/GuyueHermit/OneClash/releases/tag/v1.3.5)。发布的 EXE 未做 Authenticode 签名，下载后可用 `Get-FileHash` 对照 [SHA-256 清单](https://github.com/GuyueHermit/OneClash/releases/download/v1.7.0/SHA256SUMS.txt)。安卓安装时请核对应用名称和来源，官方 APK 签名证书的 SHA-256 指纹为 `9b61162d659a3110f9039d02af8b30d345ee44719f9aad26b66bee0b5d928f5f`。
+Windows 10 和 11 安装到 `%LOCALAPPDATA%\Programs\OneClash\app`。安装后可移动或删除下载的安装包，请保留程序目录中的文件。1.2.4 及更早版本请直接运行上面的安装包，或先升级到 [1.3.5](https://github.com/GuyueHermit/OneClash/releases/tag/v1.3.5)。发布的 EXE 未做 Authenticode 签名，下载后可用 `Get-FileHash` 对照 [SHA-256 清单](https://github.com/GuyueHermit/OneClash/releases/download/v1.7.1/SHA256SUMS.txt)。安卓安装时请核对应用名称和来源，官方 APK 签名证书的 SHA-256 指纹为 `9b61162d659a3110f9039d02af8b30d345ee44719f9aad26b66bee0b5d928f5f`。
 
-[选线与稳定性](docs/stability.md) · [测速与用量](docs/measurements.md) · [断线恢复及保护范围](docs/recovery.md) · [1.7.0 回归记录](docs/audit-160.md#发布验证) · [1.6.0 升级复核](docs/ui-review.md#正式版升级复核) · [1.5.0 升级记录](docs/acceptance.md) · [1.5.0 长测](docs/longrun-results.md)
+[选线与稳定性](docs/stability.md) · [测速与用量](docs/measurements.md) · [断线恢复及保护范围](docs/recovery.md) · [1.7.1 回归记录](docs/delta-170.md#发布验证) · [1.7.0 改动](docs/audit-160.md) · [1.6.0 升级复核](docs/ui-review.md#正式版升级复核) · [1.5.0 升级记录](docs/acceptance.md) · [1.5.0 长测](docs/longrun-results.md)
 
 ## 导入并连接
 
@@ -153,7 +153,7 @@ Windows 每隔约 30 秒检查本地控制器与接入端口，唤醒后提前�
 - 只有节点的订阅会补齐手动「节点选择」组和基本的内网直连规则。已有的订阅策略组按原配置保留。服务商定义的「订阅自动策略」、故障转移或负载均衡可能自行改变出口，如需固定节点，请在手动组中选择具体节点。远程代理集合可按需加载。支持 HTTP(S) 和 inline 集合，不会按订阅指定的本地路径读取文件。OneClash 管理监听端口、控制器、接入方式及其他网络设置，部分上游顶层配置会被忽略或覆盖。
 - 规则页可设置域名、进程、地址段、端口等分流规则。个人规则优先于订阅规则，按配置保存，刷新后保留。直接编辑远程订阅正文可能被下次更新覆盖，可先另存为本地副本。
 - 节点页支持筛选、收藏、手选节点和批量延迟测试。连接中手动测速使用独立的临时内核，结果不会写入当前内核的策略组测速历史。延迟测试默认访问 `www.gstatic.com/generate_204`，可改地址、并发和超时。下载测速单独启动临时内核，默认向 Cloudflare 请求最多 5 MiB 测试数据，可改为可信文件直链。测速会消耗流量。
-- 「活动连接」页可查看已知的进程、目标、命中规则和代理链。筛选时列表保持顺序，关闭单条和全部连接分别确认。「日志」可筛选、暂停和清空，向上阅读时保留位置并提示新增条数。实时图表可切换 1、5、15 分钟，显示本次内核会话数据，与服务商计费统计可能不同。
+- 「活动连接」页可查看已知的进程、目标、命中规则和代理链。Windows 筛选时保持顺序，「查看新匹配」会跳到新增连接所在页并短暂高亮。关闭单条和全部连接分别确认。「日志」可筛选、暂停和清空，向上阅读时保留位置并提示新增条数。实时图表可切换 1、5、15 分钟，显示本次内核会话数据，与服务商计费统计可能不同。
 
 ## 快速排查
 
@@ -170,7 +170,7 @@ Windows 从概览、托盘或「设置 → 维护与关于 → 运行诊断」�
 - 「设置 → 维护与关于 → 订阅与配置备份 → 备份」生成本机加密的 `.oneclash` 文件，需用同一台电脑的同一 Windows 账户恢复。恢复时合并新配置，跳过重复项，并保留收藏、节点选择和个人规则。不会替换当前的网络设置或开机启动项。
 - 首次需要时会把内核释放到 `versions\v1.19.36-oneclash-route4` 并校验 SHA-256。内置地理数据可离线使用。「设置 → 维护与关于」可手动检查官方稳定版、升级和切回内置版。同组可以手动或自动更新 GEO 数据。「设置 → 网络与恢复」可配置 DNS 和清理缓存。
 - TUN 在配置未指定上游 DNS 且没有自定义服务器时使用阿里 DNS 和 DNSPod 的 DoH。局域网共享默认关闭。如需开启，只在可信网络使用，并为私网设备设置独立强密码。
-- 连接时若混合端口被占用，默认自动寻找 TCP 和 UDP 都可用的端口。连接成功后会记住新端口，概览里可复制实际地址。系统代理会随之更新，手填地址的应用需同步修改。要保留固定端口，请到「设置 → 网络与恢复 → HTTP / SOCKS5 混合端口 → 更改」，关闭「端口被占用时自动切换」。
+- 连接时若混合端口被占用，默认自动寻找 TCP 和 UDP 都可用的端口。连接成功后会记住新端口并同步系统代理。手填地址的应用需同步修改。点概览中端口旁的「…」可查看上一次自动切换、复制地址或固定端口。也可到「设置 → 网络与恢复 → HTTP / SOCKS5 混合端口 → 更改」关闭自动切换。
 - 若异常退出后代理仍指向 OneClash，先重新打开程序，让它检查恢复记录。仍有问题时，先核对 Windows 当前代理与之前的代理或 PAC 配置，再手动还原。
 - 停用时先关闭开机自启并断开连接。如安装了虚拟网卡服务，请先在「设置 → 网络与恢复」中卸载服务，再完全退出。移除应用文件后，本机数据会保留。清理本机数据前请先备份需要的订阅与规则。
 
@@ -205,7 +205,7 @@ Windows 从概览、托盘或「设置 → 维护与关于 → 运行诊断」�
 ```
 
 - 两端构建脚本使用 `tools/GeoData.ps1` 下载固定版本的四份数据库并核对哈希值。源码包包含清单、下载脚本和许可。已有校验通过的缓存时将直接复用。
-- 输出在 `artifacts\1.7.0`。Android 原生界面使用 Java，JNI 负责传递 VpnService 的文件描述符，Mihomo 作为子进程运行。开发版使用本地生成的测试签名，不能覆盖官方 APK。新开发密钥存于 `%LOCALAPPDATA%\OneClash-Development`。若 `.cache\android` 中已有旧开发密钥，会优先沿用，清理缓存前请妥善保存该密钥和对应的密码文件。
+- 输出在 `artifacts\1.7.1`。Android 原生界面使用 Java，JNI 负责传递 VpnService 的文件描述符，Mihomo 作为子进程运行。开发版使用本地生成的测试签名，不能覆盖官方 APK。新开发密钥存于 `%LOCALAPPDATA%\OneClash-Development`。若 `.cache\android` 中已有旧开发密钥，会优先沿用，清理缓存前请妥善保存该密钥和对应的密码文件。
 - Windows 和安卓共用 [Mihomo 构建脚本](tools/Build-Mihomo.ps1)。脚本校验上游源码，构建时应用 Go overlay。详细来源、构建选项和许可见[第三方声明](THIRD-PARTY.md)。桌面 `-Test` 和 `-FullCheck` 会运行[内核回归测试](tests/mihomo/udp_test.go)，用内存中的发包器和回显服务检查真实 TUN 和 SOCKS5 处理路径，不改系统路由。
 - 发行方使用 `Build-Android.ps1 -Release` 和 `Release.ps1 -Notes '…'` 构建签名文件。私钥不在仓库或源码包中。分支若需独立发布，请替换更新仓库、验证公钥、应用标识和签名身份。
 - 从 1.3.6 开始，默认保留两个 Windows 离线安装包和四个 Android 包。Windows 1.2.5 及之后的更新器和 OneVPN 下载页都使用这些文件名。1.2.4 及更早的用户可手动安装最新版，或先安装 [1.3.5](https://github.com/GuyueHermit/OneClash/releases/tag/v1.3.5)。需要额外提供早期升级包时，给 `Build.ps1` 和 `Release.ps1` 同时加 `-LegacyWindows`。
@@ -213,7 +213,7 @@ Windows 从概览、托盘或「设置 → 维护与关于 → 运行诊断」�
 - 发布前执行 `.\tools\Measure-Release.ps1` 查看文件大小和总量。可传入 `-ReleaseJson <GitHub 发布接口返回的本地 JSON>` 核对已上传的附件，配合 `-MaxMiB 205` 等预算检查剩余字节。脚本只读取本地文件，超出预算或同名文件不一致时返回错误。
 - 使用 `OneClash.Tests.exe --check-release <本地 OneClash-update.json 路径>` 校验签名及同目录下全部安装包。不传路径时只下载签名清单和 GitHub 发布元数据，比对文件名、长度和 SHA-256，避免再次下载整套安装包。
 - `-FullCheck` 另编译隔离安装向导，验证安装、迁移、回滚与卸载，全程不写入真实安装目录和启动项。桌面测试使用真实 Mihomo 和本机回环服务。WinINet 只读，代理写入使用测试替身。TUN 测试使用真实命名管道和回环代理替身，无需注册服务或更改操作系统路由。桌面实测使用 Windows x64。ARM64 通过交叉构建检查，尚未在 ARM 电脑上运行。
-- 安卓测试在一次性 AOSP x86_64 模拟器执行。启动空白模拟器后执行 `.\tools\Test-Android.ps1 -Serial emulator-5554 -BootstrapSdk`，替换实际的模拟器编号，确保可以运行 `adb.exe`，仅在该模拟器内确认 VPN。测试包使用独立应用 ID、本地开发签名和回环测试流量。在同一模拟器上用 `.\tools\Test-AndroidUi.ps1 -Serial emulator-5554 -Suite Check` 运行界面回归。Android 9、10、11、15、16 是历次版本的覆盖范围，本轮见[发布验证](docs/audit-160.md#发布验证)。ARM 真机和华为系统仍需实测。
+- 安卓测试在一次性 AOSP x86_64 模拟器执行。启动空白模拟器后执行 `.\tools\Test-Android.ps1 -Serial emulator-5554 -BootstrapSdk`，替换实际的模拟器编号，确保可以运行 `adb.exe`，仅在该模拟器内确认 VPN。测试包使用独立应用 ID、本地开发签名和回环测试流量。在同一模拟器上用 `.\tools\Test-AndroidUi.ps1 -Serial emulator-5554 -Suite Check` 运行界面回归。Android 9、10、11、15、16 是历次版本的覆盖范围，本轮见[发布验证](docs/delta-170.md#发布验证)。ARM 真机和华为系统仍需实测。
 - `tests/OneVPN.example.yaml` 从示例配置生成，节点仅指向回环，凭据为占位值，远程规则集替换成本地测试数据。截图来自隔离的测试订阅。
 
 [查看节点页](docs/nodes.png) · [第三方声明及对应源码](THIRD-PARTY.md)
