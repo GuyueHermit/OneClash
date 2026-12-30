@@ -60,8 +60,8 @@ internal sealed partial class MainShell
             string filter=_flowFilter.Trim();
             bool filtering=filter.Length!=0||_protocol!="全部";
             bool freeze=filtering||scroller.IsKeyboardFocusWithin||scroller.IsMouseOver||_flowPage!=0;
-            clear.IsEnabled=filtering||search.Text.Length!=0;
-            kill.IsEnabled=latest is {Count:>0}&&!C.TrafficReadFailed;
+            Available(clear,filtering||search.Text.Length!=0,"当前没有筛选条件");
+            Available(kill,latest is {Count:>0}&&!C.TrafficReadFailed,C.TrafficReadFailed?"读取失败，请先刷新":"尚未取得可关闭的连接");
             string stamp=C.FlowTime?.ToLocalTime().ToString("HH:mm:ss")??"";
             notice.Text=C.TrafficReadFailed?(latest==null?"读取失败，请刷新或运行诊断":"读取失败 · 上次更新 "+stamp+" · 请重试"):
                 latest==null?"正在获取连接明细…":(freeze?"已固定顺序 · 刷新可重新排列":"按实际命中显示代理链")+"   ·   "+stamp;
@@ -116,7 +116,7 @@ internal sealed partial class MainShell
                     if(item!=null)current=item;
                     down.Text=BinaryBytes(current.Down);up.Text=BinaryBytes(current.Up);
                     duration.Text=item==null?"已结束":current.Start==default?"未知":Duration(DateTimeOffset.Now-current.Start);
-                    action.IsEnabled=item!=null&&f.Id.Length>0;
+                    Available(action,item!=null&&f.Id.Length>0,"无法确认这条连接的身份");
                     AutomationProperties.SetHelpText(action,action.IsEnabled?"":"原连接已结束或缺少标识，请刷新。");
                 }
                 Update(f);visible.Add((f,Update));
@@ -147,7 +147,7 @@ internal sealed partial class MainShell
             Property("命中规则",f.Rule),Property("代理链",f.Chain),Property("开始时间",f.Start==default?"":f.Start.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")),
             Property("已传输","↓ "+BinaryBytes(f.Down)+"    ↑ "+BinaryBytes(f.Up)),P("以上为打开时的快照。关闭前会再次核对这条连接。",13,"Sub"));
         var tools=HStack(Btn("复制目标",()=>Copy(f.Host),"copy","soft"),Btn("创建规则",()=>{Dismiss();RuleDialog(initial:f.Host);},"rules","soft").M(left:8));
-        tools.IsEnabled=f.Host.Length>0;
+        Available(tools,f.Host.Length>0,"未获取到目标地址");
         Modal("连接详情",items,()=>{Dismiss();DropFlow(target);},"关闭连接",550,danger:true,leftFooter:tools);
     }
 }

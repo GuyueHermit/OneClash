@@ -46,7 +46,7 @@ internal sealed partial class MainShell
                 if(download==_download&&!download.IsCancellationRequested){download.Cancel();Header();}
             },height:34,tip:checking?"取消检查更新":"取消下载更新"),"update.cancel");
             stop.Width=checking?112:148;
-            stop.IsEnabled=!download.IsCancellationRequested;
+            Available(stop,!download.IsCancellationRequested,"正在取消");
             return stop.M(right:7);
         }
         if(_offer is {} release)

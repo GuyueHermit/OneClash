@@ -252,7 +252,7 @@ internal sealed partial class MainShell
             {
                 var action=BindPower(view);
                 var power=PowerCircle(()=>Finish(()=>{if(C.Active==null)BringBack();action();}),view.Action,C.Connected,50);
-                power.IsEnabled=view.Power!=PowerAction.Wait;
+                Available(power,view.Power!=PowerAction.Wait,view.Busy);
                 bool focused=powerSlot.IsKeyboardFocusWithin;
                 powerSlot.Child=power;
                 if(focused&&power is Viewbox {Child:Button button})FocusEntry(button);

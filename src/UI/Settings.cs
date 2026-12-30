@@ -54,7 +54,7 @@ internal sealed partial class MainShell
     {
         var prefs=C.Prefs;
         var group=_settingsTab;
-        var tabs=Segment(TabOptions,group,next=>SettingsTab(next,"tab"),44);
+        var tabs=Segment(TabOptions,group,next=>SettingsTab(next,"tab"),44,"settings.tab");
         var content=VStack();
         var view=Identify(Scroll(content),"settings.list");
         var anchors=new Dictionary<string,FrameworkElement>();
@@ -199,7 +199,7 @@ internal sealed partial class MainShell
     }
     void ShowLicense(string component)
     {
-        var body=EditBox(CorePackage.License(component),true,370);
+        var body=Identify(EditBox(CorePackage.License(component),true,370),"settings.field.license","开源许可");
         body.FontFamily=Mono;body.IsReadOnly=true;body.FontSize=12.5;
         var tabs=Segment(new[]{("Mihomo · GPL-3.0","MihomoLicense"),("gVisor 许可","GVisorLicense"),("GEO 数据","GeoNotices"),("YamlDotNet · MIT","YamlLicense"),(".NET · MIT","Runtime")},component,ShowLicense).M(bottom:15);
         Modal("开源许可",VStack(tabs,body),width:680);
@@ -207,7 +207,7 @@ internal sealed partial class MainShell
     static int Number(TextBox input)=>int.TryParse(input.Text.Trim(),out int value)?value:-1;
     void PortDialog()
     {
-        var input=EditBox(C.Prefs.Port.ToString());
+        var input=Identify(EditBox(C.Prefs.Port.ToString()),"settings.field.port","混合端口，1024 至 65535");
         var random=Btn("查找可用端口",()=>input.Text=WindowsIntegration.FreePort().ToString(),"refresh","soft",39);
         var row=Columns("* auto",input,random.M(left:10));
         Modal("混合端口",VStack(Label("本地端口  ·  1024–65535"),row),()=>
@@ -220,7 +220,7 @@ internal sealed partial class MainShell
     }
     void BypassDialog()
     {
-        var entries=EditBox(C.Prefs.Bypass.Replace(";",Environment.NewLine),true,215);
+        var entries=Identify(EditBox(C.Prefs.Bypass.Replace(";",Environment.NewLine),true,215),"settings.field.bypass","系统代理绕过列表，每行一项");
         Modal("系统代理绕过列表",entries,()=>
         {
             string bypass=string.Join(';',entries.Text.Split(['\r','\n',';'],StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries).Distinct());
@@ -232,8 +232,9 @@ internal sealed partial class MainShell
     {
         var prefs=C.Prefs;
         bool enabled=prefs.AllowLan;
-        var name=EditBox(prefs.LanUser);
+        var name=Identify(EditBox(prefs.LanUser),"settings.field.user","局域网用户名");
         var password=new PasswordBox{Password=prefs.LanPassword.Length>0?prefs.LanPassword:Convert.ToHexString(RandomNumberGenerator.GetBytes(10))};
+        Identify(password,"settings.field.password","局域网密码（至少 12 位）");
         var toggle=Switch(enabled,v=>enabled=v,"允许局域网访问");
         var fields=VStack(Columns("* auto",T("允许私有网段的设备连接",14,"Ink",true),toggle).M(bottom:17),Label("用户名"),name,
             Label("密码（至少 12 位）").M(top:14,bottom:7),Columns("* auto auto",password,IBtn("refresh","生成随机密码",()=>password.Password=Convert.ToHexString(RandomNumberGenerator.GetBytes(10))).M(left:7),
@@ -297,7 +298,7 @@ internal sealed partial class MainShell
     {
         var prefs=C.Prefs;
         string stack=prefs.TunStack;bool strict=prefs.StrictRoute;
-        var mtu=EditBox(prefs.Mtu.ToString());
+        var mtu=Identify(EditBox(prefs.Mtu.ToString()),"settings.field.mtu","MTU");
         var row=Columns("* 12 *",VStack(Label("协议栈"),Choice(StackOptions,stack,v=>stack=v,selfUpdate:true)),null,VStack(Label("MTU"),mtu));
         Modal("虚拟网卡选项",VStack(row,Setting("严格路由","可减少绕过 TUN 的 DNS 请求，可能影响局域网解析。",Switch(strict,v=>strict=v,"严格路由")),
             P("设备名称为 OneClash，自动设置路由、识别出口并接管 53 端口的 DNS 查询。",12.5,"Muted")),
@@ -306,14 +307,14 @@ internal sealed partial class MainShell
     void TestDialog()
     {
         var prefs=C.Prefs;
-        var url=EditBox(prefs.TestUrl);var timeout=EditBox(prefs.Timeout.ToString());var workers=EditBox(prefs.Parallelism.ToString());
+        var url=Identify(EditBox(prefs.TestUrl),"settings.field.test","HTTP 测速地址");var timeout=Identify(EditBox(prefs.Timeout.ToString()),"settings.field.timeout","超时（毫秒）");var workers=Identify(EditBox(prefs.Parallelism.ToString()),"settings.field.workers","并发数，1 至 24");
         var fields=VStack(Label("HTTP(S) 测速地址"),url,Columns("* 14 *",VStack(Label("超时（毫秒）"),timeout),null,VStack(Label("并发数 · 1–24"),workers)).M(top:16));
         Modal("测速选项",fields,()=>ApplySettings(prefs with{TestUrl=url.Text.Trim(),Timeout=Number(timeout),Parallelism=Number(workers)},true),"保存",515,
         "向指定 URL 发送真实请求，结果显示往返延迟。",leftFooter:Btn("恢复默认",()=>{url.Text=ProductInfo.DefaultTestUrl;timeout.Text="5000";workers.Text="6";},style:"ghost"));
     }
     void DnsDialog()
     {
-        var dns=EditBox(C.Prefs.DnsServers,true,144);
+        var dns=Identify(EditBox(C.Prefs.DnsServers,true,144),"settings.field.dns","DNS 服务器，每行一项");
         var body=InputWithHint(dns,"例如 https://dns.alidns.com/dns-query");
         Modal("自定义 DNS",body,()=>ApplySettings(C.Prefs with {DnsServers=dns.Text.Trim()},true),"保存",510,
             "每行一个解析服务器。留空使用订阅或内核默认值，填写后覆盖订阅的 DNS 分流策略。",leftFooter:Btn("清空",dns.Clear,style:"ghost"),focus:dns);

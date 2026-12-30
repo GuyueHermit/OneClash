@@ -99,7 +99,7 @@ internal sealed partial class MainShell
                     string id="rules."+idx+".",refName=" · 第 "+(idx+1)+" 条个人规则 · "+match;
                     var up=Identify(IBtn("up","提高优先级"+refName,()=>ChangeRules(p,l=>(l[idx-1],l[idx])=(l[idx],l[idx-1]))),id+"up");
                     var down=Identify(IBtn("down","降低优先级"+refName,()=>ChangeRules(p,l=>(l[idx+1],l[idx])=(l[idx],l[idx+1]))),id+"down");
-                    up.IsEnabled=idx>0;down.IsEnabled=idx<p.Overrides.Count-1;
+                    Available(up,idx>0,"已经是第一条");Available(down,idx<p.Overrides.Count-1,"已经是最后一条");
                     var toggle=Identify(Switch(custom.Enabled,v=>ChangeRules(p,l=>l[idx]=custom with{Enabled=v}),"启用规则"+refName),id+"switch");
                     tools=HStack(toggle.M(right:4),up,down,Identify(IBtn("edit","编辑"+refName,()=>RuleDialog(idx,owner:p)),id+"edit"),
                         Identify(IBtn("trash","删除"+refName,()=>Ask("删除规则？",custom.Text,"删除",()=>ChangeRules(p,l=>l.RemoveAt(idx)),true),"Bad"),id+"remove")).At(Horizontal.Right);

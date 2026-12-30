@@ -49,9 +49,9 @@ internal sealed partial class MainShell
         var nodeRow=Columns("auto * auto auto",Tile("nodes",size:36,iconSize:21).M(right:12),
             VStack(detail,picked.M(top:3)).At(Horizontal.Stretch),delay.M(left:8),Icon("chevron",17,"Sub").M(left:10));
         var choose=Identify(Click(nodeRow,GoNodes,"Card","Line",14,70,Pad(14),"切换节点"),"home.route");
-        var actions=Columns("* 8 * 8 *",Btn("添加订阅",()=>ProfileDialog(),"add","primary",44,6),null,
-            Btn("导入文件",PickLocal,"folder","white",44,6),null,
-            Btn("粘贴配置",()=>ProfileDialog(initial:2),"clipboard","white",44,6));
+        var actions=Columns("* 8 * 8 *",Identify(Btn("添加订阅",()=>ProfileDialog(),"add","primary",44,6),"home.add"),null,
+            Identify(Btn("导入文件",PickLocal,"folder","white",44,6),"home.file"),null,
+            Identify(Btn("粘贴配置",()=>ProfileDialog(initial:2),"clipboard","white",44,6),"home.paste"));
         var second=configured?(FrameworkElement)choose:actions;
         var group=Columns("* 0 *",heading,null,second);
         group.RowDefinitions.Add(new());group.RowDefinitions.Add(new());

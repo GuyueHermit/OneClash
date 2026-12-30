@@ -19,7 +19,7 @@ internal sealed partial class MainShell
         void Add(string label,Action action,bool enabled,string reason)
         {
             var button=Btn(label,action,"speed",height:42);
-            button.IsEnabled=enabled;ToolTipService.SetShowOnDisabled(button,true);
+            Available(button,enabled,reason);
             if(!enabled)button.ToolTip=reason;
             list.Children.Add(button.M(top:12));
         }
@@ -47,8 +47,8 @@ internal sealed partial class MainShell
         bool single=download&&names.Length==1;
         if(names.Length==0){Notify("请先加载集合或选择包含独立节点的分组。");return;}
         if(names.Length>256){Notify("每批最多 256 项，请先按名称或收藏筛选。");return;}
-        var address=EditBox(DownloadTest.DefaultAddress);
-        var target=EditBox(C.Prefs.TestUrl);
+        var address=Identify(EditBox(DownloadTest.DefaultAddress),"benchmark.address","下载测试文件地址");
+        var target=Identify(EditBox(C.Prefs.TestUrl),"benchmark.response","响应测试地址");
         var summary=P("",13.5,"Accent");
         bool compare=!download;
         int cap=5,budget=single?5:20;
@@ -122,7 +122,7 @@ internal sealed partial class MainShell
         {
             var prior=Btn("上一页",()=>BenchmarkResults(report,plan,single,page-1),style:"ghost",height:30);
             var next=Btn("下一页",()=>BenchmarkResults(report,plan,single,page+1),style:"ghost",height:30);
-            prior.IsEnabled=page>0;next.IsEnabled=page+1<pages;
+            Available(prior,page>0,"已在第一页");Available(next,page+1<pages,"已在最后一页");
             list.Children.Add(HStack(prior,T($"{page+1} / {pages}",12,"Muted"),next).At(Horizontal.Center));
         }
         foreach(var row in report.Rows.Skip(page*pageSize).Take(pageSize))

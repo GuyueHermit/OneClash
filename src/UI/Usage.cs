@@ -54,7 +54,7 @@ internal sealed partial class MainShell
             {
                 var prev=Btn("上一页",()=>{page--;Display();},style:"ghost",height:34);
                 var next=Btn("下一页",()=>{page++;Display();},style:"ghost",height:34);
-                prev.IsEnabled=page>0;next.IsEnabled=page+1<pages;
+                Available(prev,page>0,"已在第一页");Available(next,page+1<pages,"已在最后一页");
                 list.Children.Add(HStack(prev,T($"{page+1} / {pages}",13,"Sub"),next).At(Horizontal.Center));
             }
             breakdown.Child=list;

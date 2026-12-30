@@ -84,6 +84,7 @@ internal sealed partial class MainShell
             stars.M(left:8),test.M(left:8),more.M(left:8));
         var count=T("",13,"Sub");
         var progress=T("",13,"Accent",true);
+        System.Windows.Automation.AutomationProperties.SetItemStatus(stars,spot.Stars?"已选中":"未选中");
         var tools=HStack();
         if(group is {Automatic:true}&&p.Selection.ContainsKey(group.Name))
             tools.Children.Add(Btn("恢复自动",()=>Run(t=>C.Choose(group.Name,"",t),"正在恢复自动选择","已恢复自动选择"),"refresh","link",34,8));
@@ -147,8 +148,10 @@ internal sealed partial class MainShell
         {
             bool testing=C.Testing;
             pendingSort|=testing;
+            bool transfer=testing?start.IsKeyboardFocused:stop.IsKeyboardFocused;
             start.Visibility=testing?Visibility.Collapsed:Visibility.Visible;
             stop.Visibility=testing?Visibility.Visible:Visibility.Collapsed;
+            if(transfer)(testing?stop:start).Focus();
             progress.Text=testing?ProgressText():"";
             foreach(var line in lines)
             {
@@ -235,7 +238,7 @@ internal sealed partial class MainShell
             if(mode==Routing.Direct)count.Text+="  ·  直连模式中";
             else if(mode==Routing.Global&&group?.Name!="GLOBAL")count.Text+="  ·  全局模式使用 GLOBAL 组";
             count.ToolTip=count.Text;
-            start.IsEnabled=targets>0;
+            Available(start,targets>0,"此范围没有可测节点");
             start.ToolTip=WithHint(targets==0?"此范围没有可测节点":$"测量全部匹配的 {targets} 项，不更改选择",ShortcutAction.Test);
             ToolTipService.SetShowOnDisabled(start,true);
             if(title!=null)title.Visibility=_visibleNodes.Count>0?Visibility.Visible:Visibility.Collapsed;
@@ -289,8 +292,8 @@ internal sealed partial class MainShell
     }
     FrameworkElement Pager(int index,int pages,Action<int> change)
     {
-        var prev=IBtn("back","上一页",()=>change(index-1));prev.IsEnabled=index>0;
-        var next=IBtn("arrow","下一页",()=>change(index+1));next.IsEnabled=index+1<pages;
+        var prev=IBtn("back","上一页",()=>change(index-1));Available(prev,index>0,"已在第一页");
+        var next=IBtn("arrow","下一页",()=>change(index+1));Available(next,index+1<pages,"已在最后一页");
         return HStack(prev,T($"{index+1} / {pages}",12.5,"Sub",true).M(10,0,10),next).At(Horizontal.Right);
     }
 
@@ -338,10 +341,12 @@ internal sealed partial class MainShell
         string select=canSelect?n.Group?"选用这个组":"选用节点":group==null?"选择目标策略组":"查看详情";
         var body=ActionFor("choose",Click(identity,Choose,padding:Pad(12,6),tip:select+" · "+detail),
             (chosen?"已选中 · ":"")+select+" · "+source);
+        System.Windows.Automation.AutomationProperties.SetItemStatus(body,chosen?"已选中":canSelect?"未选中":"");
         var fav=ActionFor("star",IBtn("star",starred?"取消收藏":"收藏节点",()=>
         {
             if(C.Active?.Id==profile.Id)Run(_=>C.Star(n.Name));
         },starred?"Warn":"Sub",36,18,starred),starred?"已收藏，取消收藏":"收藏节点");
+        System.Windows.Automation.AutomationProperties.SetItemStatus(fav,starred?"已收藏":"未收藏");
         var tools=HStack();
         if(n.Group&&!n.Hidden)tools.Children.Add(ActionFor("open",IBtn("chevron","查看组内成员",()=>OpenGroup(n.Name,true),size:36),"查看组内成员"));
         else if(Independent(n))tools.Children.Add(ActionFor("download",IBtn("throughput","单节点下载测速",()=>DownloadDialog(n),size:36),"单节点下载测速"));
@@ -365,8 +370,8 @@ internal sealed partial class MainShell
             var latest=C.Rate(n.Name);
             string value=latest==null?"—":Size(latest.BytesPerSecond,true);
             if(rate.Text!=value)rate.Text=value;
-            latency.IsEnabled=!C.Testing;
-            if(actions.TryGetValue("download",out var download))download.IsEnabled=!C.Testing;
+            Available(latency,!C.Testing,"请先停止正在进行的测速");
+            if(actions.TryGetValue("download",out var download))Available(download,!C.Testing,"请先停止正在进行的测速");
         }
         if(cards)
         {
@@ -415,7 +420,7 @@ internal sealed partial class MainShell
         foreach(var g in groups)
         {
             list.Children.Add(Click(Columns("* auto",T(g.Name,14),Icon(g.Now==n.Name?"check":"chevron",17,g.Now==n.Name?"Accent":"Muted")),
-                ()=>SelectNode(g.Name,n.Name,true),height:44,padding:Pad(10)));
+                ()=>SelectNode(g.Name,n.Name,true),height:44,padding:Pad(10),tip:"选用目标组 · "+g.Name));
         }
         Modal("选择目标策略组",list,width:420,subtitle:n.Name);
     }

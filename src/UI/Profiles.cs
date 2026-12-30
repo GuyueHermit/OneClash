@@ -76,7 +76,7 @@ internal sealed partial class MainShell
         {
             string action=refreshing?"更新中":failed?"重试":"更新";
             var sync=Identify(Btn(action,()=>RefreshSingle(p.Id),"refresh","link",36,8),key+"refresh",action+"订阅 · "+p.Title);
-            sync.IsEnabled=!refreshing;
+            Available(sync,!refreshing,"正在更新这份订阅");
             sync.ToolTip=refreshing?"正在更新订阅":active&&C.Connected?"更新订阅，配置有变化时会立即重载":"更新这份订阅";
             ToolTipService.SetShowOnDisabled(sync,true);
             actions.Children.Add(sync.M(right:4));
@@ -206,7 +206,7 @@ internal sealed partial class MainShell
             }
             Update();
             var toggle=Switch(Use,value=>{Target=client.NewTarget();Use=value;Explicit=true;Update();},"添加并切换");
-            toggle.IsEnabled=!client.Recovering&&!client.Connecting&&!client.Disconnecting;
+            Available(toggle,!client.Recovering&&!client.Connecting&&!client.Disconnecting,"连接正在变化，本次仅添加");
             if(!toggle.IsEnabled)detail.Text="连接正在变化，本次仅添加。";
             return Columns("* auto",VStack(title,detail.M(top:4)).M(right:12),toggle).M(top:16);
         }
@@ -287,10 +287,10 @@ internal sealed partial class MainShell
         var request=new NewProfile(C);
         var names=new[]{EditBox(source.Title),EditBox(localTitle),EditBox(edit?source.Title:"")};
         foreach(var name in names)name.MaxLength=96;
-        var link=SecretBox(source.Url);
-        var ua=SecretBox(source.UserAgent);
-        var paste=SecretBox(edit?source.Body:type==2?localText:"",true,150);
-        var local=SecretBox(type==1?localText:"",true,132);
+        var link=Identify(SecretBox(source.Url),"import.url","订阅地址");
+        var ua=Identify(SecretBox(source.UserAgent),"import.ua","User-Agent（选填）");
+        var paste=Identify(SecretBox(edit?source.Body:type==2?localText:"",true,150),"import.paste","粘贴配置内容");
+        var local=Identify(SecretBox(type==1?localText:"",true,132),"import.file","本地文件内容");
         local.FontFamily=paste.FontFamily=Mono;
         var tabs=new Border();
         var warning=P("HTTP 链接未加密，建议使用 HTTPS。",13,"Warn").M(top:6);
@@ -304,7 +304,7 @@ internal sealed partial class MainShell
         var pasteSection=VStack(Label("配置内容"),InputWithHint(paste,"Clash YAML、Base64 或节点分享链接，每行一个")).M(top:15);
         var fileSection=VStack(Columns("* auto",Label("文件内容"),Btn("选择文件",()=>LoadFile(),"folder","link",32)),
             InputWithHint(local,"选择 YAML 或节点列表文件")).M(top:12);
-        var nameFields=names.Select(n=>InputWithHint(n,"留空将自动命名")).ToArray();
+        var nameFields=names.Select((n,i)=>InputWithHint(Identify(n,"import.name."+i,"配置名称（选填）"),"留空将自动命名")).ToArray();
         void Changed()
         {
             error.Visibility=Visibility.Collapsed;
@@ -406,8 +406,8 @@ internal sealed partial class MainShell
 
     void EditContent(Profile p,bool clone)
     {
-        var body=SecretBox(p.Body,true,335);body.FontFamily=Mono;body.MaxLength=SubscriptionSource.Limit;
-        var name=EditBox(clone?Limit(p.Title,82)+" · 本地副本":p.Title);
+        var body=Identify(SecretBox(p.Body,true,335),"profile.body","当前配置内容");body.FontFamily=Mono;body.MaxLength=SubscriptionSource.Limit;
+        var name=Identify(EditBox(clone?Limit(p.Title,82)+" · 本地副本":p.Title),"profile.name","配置名称");
         var panel=VStack(name.M(bottom:12),body);
         void Confirm()
         {

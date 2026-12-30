@@ -134,7 +134,7 @@ internal sealed partial class MainShell
         {
             if(CancelKey(input)){Dismiss();return true;}
             if(input==new ShortcutKey(Key.Enter)&&_dialogDefault!=null&&
-                Keyboard.FocusedElement is not TextBox{AcceptsReturn:true} and not Button)
+                Keyboard.FocusedElement is not TextBox{AcceptsReturn:true} and not ButtonBase)
             {
                 if(!repeat)_dialogDefault();return true;
             }
@@ -214,7 +214,7 @@ internal sealed partial class MainShell
                 items.Edit.Background=B(active?"Selected":"Well");
                 items.Edit.BorderBrush=B(active?"Accent":"Clear");
                 items.Edit.ToolTip=active?"按 Esc 取消录入":label.Length==0?"点击录入":label;
-                items.Clear.IsEnabled=!active&&label.Length>0;
+                Available(items.Clear,!active&&label.Length>0,active?"正在录入组合键":"没有可清除的快捷键");
                 items.Clear.Visibility=items.Clear.IsEnabled?Visibility.Visible:Visibility.Hidden;
                 items.Reset.Visibility=binding!=spec.Default?Visibility.Visible:Visibility.Hidden;
             }

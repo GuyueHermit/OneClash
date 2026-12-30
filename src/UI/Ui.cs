@@ -161,13 +161,21 @@ internal static partial class Ui
         AutomationProperties.SetName(b,label);
         return b;
     }
+    public static void Available(FrameworkElement control,bool enabled,string reason)
+    {
+        if(control.IsEnabled!=enabled||!enabled&&control.ReadLocalValue(UIElement.IsEnabledProperty)==DependencyProperty.UnsetValue)
+            control.IsEnabled=enabled;
+        string help=enabled?"":reason;
+        if(AutomationProperties.GetHelpText(control)!=help)AutomationProperties.SetHelpText(control,help);
+        if(!enabled)ToolTipService.SetShowOnDisabled(control,true);
+    }
     public static Button IBtn(string name,string tip,Action onClick,string fg="Sub",double size=34,double iconSize=17,bool filled=false)
     {
         size=Math.Max(32,size);
         var b=Click(Icon(name,iconSize,fg,1.7,filled).At(Horizontal.Center),onClick,height:size,tip:tip,radius:9);
         b.Width=size;return b;
     }
-    public static Grid Segment<TValue>(IEnumerable<(string Label,TValue Key)> list,TValue current,Action<TValue> action,double height=36)
+    public static Grid Segment<TValue>(IEnumerable<(string Label,TValue Key)> list,TValue current,Action<TValue> action,double height=36,string? id=null)
     {
         var options=list.ToList();
         var root=new Grid {Height=Math.Max(38,height)};
@@ -180,6 +188,8 @@ internal static partial class Ui
             var text=T(option.Label,13,on?"Accent":"Sub",on).At(Horizontal.Center);
             var button=Click(on?Painted(text.M(bottom:2),"tab"):text,()=>action(option.Key),radius:9);
             AutomationProperties.SetName(button,option.Label+(on?"，已选中":""));
+            AutomationProperties.SetItemStatus(button,on?"已选中":"未选中");
+            if(id!=null)AutomationProperties.SetAutomationId(button,id+"."+option.Key);
             buttons.ColumnDefinitions.Add(new(){Width=new(1,GridUnitType.Star)});
             Grid.SetColumn(button,i++);buttons.Children.Add(button);
         }
@@ -200,6 +210,8 @@ internal static partial class Ui
         foreach(var (label,active,onClick) in options)
         {
             var item=new MenuItem{Header=T(label,13.5,active?"Accent":"Ink",active),IsChecked=active,MaxWidth=460};
+            AutomationProperties.SetName(item,label);
+            AutomationProperties.SetItemStatus(item,active?"已选中":"");
             item.Click+=(_,_)=>onClick();
             menu.Items.Add(item);
         }
@@ -225,6 +237,7 @@ internal static partial class Ui
     public static CheckBox Switch(bool value,Action<bool> click,string label="")
     {
         var check=new CheckBox{IsChecked=value,VerticalAlignment=Vertical.Center};
+        KeyboardNavigation.SetAcceptsReturn(check,true);
         check.Click+=(_,_)=>click(check.IsChecked==true);
         AutomationProperties.SetName(check,label);return check;
     }

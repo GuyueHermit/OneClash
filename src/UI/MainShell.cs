@@ -85,22 +85,20 @@ internal sealed partial class MainShell : Window
         TextCompositionManager.AddPreviewTextInputStartHandler(this,(_,_)=>_composing=true);
         TextCompositionManager.AddPreviewTextInputHandler(this,(_,_)=>_composing=false);
         LostKeyboardFocus+=(_,_)=>_composing=false;
+        PreviewKeyDown+=Keys;
         if(preview){_ready=true;return;}
         SourceInitialized+=(_,_)=>{UpdateNativeTitle();};
         StateChanged+=(_,_)=>{AdjustBounds();AdjustSidebar();Header();ReadTick();};
         IsVisibleChanged+=(_,_)=>ReadTick();
         SizeChanged+=(_,_)=>{AdjustSidebar();};
         Closing+=BeforeClose;
-        PreviewKeyDown+=Keys;
         AllowDrop=true;
         PreviewDragOver+=(_,e)=>{e.Effects=e.Data.GetDataPresent(DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;e.Handled=true;};
         Drop+=(_,e)=>{
             if(Covered||_dialog.IsVisible||_operation!=null)return;
             if(e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length>0) OpenLocal(files[0]);
         };
-        C.Changed+=RequestRedraw;
-        C.Alert+=Notify;
-        C.Tick+=ReadTick;
+        ObserveClient();
         _timer.Tick+=async (_,_)=>
         {
             if(_exiting||!_ready)return;
@@ -170,6 +168,12 @@ internal sealed partial class MainShell : Window
         _=C.Maintenance();
     }
 
+    internal void ObserveClient()
+    {
+        C.Changed+=RequestRedraw;
+        C.Alert+=Notify;
+        C.Tick+=ReadTick;
+    }
     internal void ReadTick()
     {
         if(_preview||IsVisible&&WindowState!=WindowState.Minimized)(_feedbackTick??_tick)?.Invoke();
@@ -265,7 +269,12 @@ internal sealed partial class MainShell : Window
             var label=T(item.Label,rail?13:15,fg,active);
             var row=rail?VStack(icon.At(Horizontal.Center),label.At(Horizontal.Center).M(top:2)).At(Horizontal.Center):
                 HStack(icon.M(right:12),label).M(left:compact?12:16);
-            var btn=Identify(Click(active?Painted(row,"nav"):row,()=>Go(item.Key),radius:12,height:rail?54:48),
+            var btn=Identify(Click(active?Painted(row,"nav"):row,()=>
+            {
+                var focus=Origin();
+                Go(item.Key);
+                ReturnFocus(focus);
+            },radius:12,height:rail?54:48),
                 "page."+item.Key,item.Label).M(0,0,0,4);
             System.Windows.Automation.AutomationProperties.SetItemStatus(btn,active?"已选中":"");
             btn.ToolTip=item.Label+(NavigationHint(item.Key) is {Length:>0} hint?"   "+hint:"");
@@ -355,6 +364,7 @@ internal sealed partial class MainShell : Window
     {
         var key=e.Key==Key.System?e.SystemKey:e.Key;
         if(key is Key.ImeProcessed or Key.DeadCharProcessed||_composing&&key is Key.Enter or Key.Escape)return;
+        if(e.IsRepeat&&key==Key.Enter&&Keyboard.FocusedElement is ButtonBase){e.Handled=true;return;}
         if(HandleKey(new(key,Keyboard.Modifiers),e.IsRepeat,Keyboard.FocusedElement is TextBoxBase or PasswordBox))
             e.Handled=true;
     }

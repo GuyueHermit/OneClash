@@ -58,6 +58,7 @@ internal static partial class Program
         CheckVisualContract();
         CheckDisplayState();
         await CheckNodeNavigation(vault);
+        await CheckKeyboard(vault);
         CheckTaskbar(s);
         Expect(TunHealth.Summary(TunHealth.Missing.Replace("网络与恢复」","网络」"))==TunHealth.Missing&&
             TunHealth.Summary(TunHealth.Missing+" host.invalid")==null,"A12 legacy service advice points to the new tab and still rejects appended details");

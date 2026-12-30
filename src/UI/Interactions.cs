@@ -45,6 +45,9 @@ internal sealed partial class MainShell
         Action<Exception>? failed=null,Action? completed=null)
     {
         if(_operation!=null||_exiting)return;
+        var origin=Origin();
+        var editor=Keyboard.FocusedElement as FrameworkElement;
+        if(editor!=null&&!_dialog.IsAncestorOf(editor))editor=null;
         using var cts=new CancellationTokenSource();_operation=cts;
         _shell.IsEnabled=false;_dialog.IsEnabled=false;
         var wait=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(200)};
@@ -76,16 +79,21 @@ internal sealed partial class MainShell
         {
             wait.Stop();_busy.Visibility=Visibility.Collapsed;_busy.Children.Clear();_operation=null;_busyProgress=null;
             _shell.IsEnabled=true;_dialog.IsEnabled=true;
+            if(_dialog.Visibility==Visibility.Visible)
+            {
+                _dialogOrigin??=origin;
+                if(editor is {IsVisible:true,IsEnabled:true}&&_dialog.IsAncestorOf(editor))editor.Focus();
+            }
+            else ReturnFocus(origin);
         }
     }
     static DropShadowEffect Shadow()=>new(){Color=Dark?Colors.Black:Color.FromRgb(46,68,105),Opacity=.15,BlurRadius=30,ShadowDepth=7};
-    WeakReference<UIElement>? _dialogOrigin;
+    FocusReturn? _dialogOrigin;
     void Modal(string title,FrameworkElement contents,Action? submit=null,string accept="确定",double width=480,
         string? subtitle=null,bool danger=false,Action? closing=null,UIElement? leftFooter=null,FrameworkElement? focus=null,string cancel="取消")
     {
         if(_dialog.Visibility==Visibility.Visible)Dismiss(replacing:true);
-        if(Keyboard.FocusedElement is UIElement element&&_shell.IsAncestorOf(element))
-            _dialogOrigin=new(element);
+        _dialogOrigin=Origin()??_dialogOrigin;
         _message.Visibility=Visibility.Collapsed;
         _dialog.Children.Clear();
         _dialog.Background=B("Shade");
@@ -96,19 +104,29 @@ internal sealed partial class MainShell
             "添加订阅" or "编辑订阅"=>"bow","键盘快捷键"=>"keys","添加规则" or "编辑规则"=>"score",
             "节点测速" or "下载测速"=>"gauge",_=>null
         }:null;
+        var close=Identify(IBtn("close","关闭",Dismiss),"dialog.close");
+        var mask=Identify(IBtn("privacy","遮盖当前弹窗和主窗口",Cover),"privacy.dialog");
         var heading=Columns("auto * auto auto",motif==null?null:Sticker(motif,23).M(right:9),
-            T(title,18,"Ink",true),Identify(IBtn("privacy","遮盖当前弹窗和主窗口",Cover),"privacy.dialog").M(right:3),
-            IBtn("close","关闭",Dismiss).M(right:-6));
+            T(title,18,"Ink",true),mask.M(right:3),close.M(right:-6));
         _dialogNumber++;
         _inDialog=new Border{Margin=new(0,12,0,0),Visibility=Visibility.Collapsed};
         var top=VStack(heading,subtitle==null?null:P(subtitle,12.8,"Muted").M(top:5),_inDialog).M(bottom:18);
         Grid? actions=null;
         if(submit!=null)
         {
-            actions=Columns("* auto",leftFooter,HStack(Btn(cancel,Dismiss,style:"ghost",inset:18).M(right:8),
-                Btn(accept,submit,style:danger?"danger":"primary",inset:20))).M(top:22);
+            var dismiss=Identify(Btn(cancel,Dismiss,style:"ghost",inset:18),"dialog.cancel");
+            var ok=Identify(Btn(accept,submit,style:danger?"danger":"primary",inset:20),"dialog.accept");
+            actions=Columns("* auto",leftFooter,HStack(dismiss.M(right:8),ok)).M(top:22);
+            focus??=dismiss;
         }
-        var frame=Card(Rows("auto * auto",top,Scroll(contents),actions),new Thickness(25,19,25,23),18).At(Horizontal.Center);
+        var body=Scroll(contents);
+        body.Focusable=false;
+        body.ScrollChanged+=(_,e)=>
+        {
+            if(e.OriginalSource==body)body.Focusable=body.ScrollableHeight>0;
+        };
+        var frame=Identify(Card(Rows("auto * auto",top,body,actions),new Thickness(25,19,25,23),18).At(Horizontal.Center),
+            "dialog.frame",title);
         frame.Width=width;
         frame.MaxWidth=Math.Max(400,(ActualWidth>0?ActualWidth:Width)-60);
         frame.MaxHeight=Math.Max(340,(ActualHeight>0?ActualHeight:Height)-58);
@@ -117,29 +135,22 @@ internal sealed partial class MainShell
         KeyboardNavigation.SetTabNavigation(frame,KeyboardNavigationMode.Cycle);
         KeyboardNavigation.SetControlTabNavigation(frame,KeyboardNavigationMode.Cycle);
         _shell.IsHitTestVisible=false;
-        if(!_preview)Dispatcher.BeginInvoke(DispatcherPriority.Input,()=>
-        {
-            if(frame.IsVisible)
-            {
-                if(focus!=null)focus.Focus();
-                else frame.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
-            }
-        });
+        KeyboardNavigation.SetTabNavigation(_shell,KeyboardNavigationMode.None);
+        KeyboardNavigation.SetControlTabNavigation(_shell,KeyboardNavigationMode.None);
+        FocusDialog(frame,focus??close,close);
     }
     void Dismiss()=>Dismiss(false);
     void Dismiss(bool replacing)
     {
         _inDialog=null;_dialogDefault=null;_dialog.Visibility=Visibility.Collapsed;
         _dialog.Children.Clear();_shell.IsHitTestVisible=true;
+        _shell.ClearValue(KeyboardNavigation.TabNavigationProperty);
+        _shell.ClearValue(KeyboardNavigation.ControlTabNavigationProperty);
         var close=_onDismiss;_onDismiss=null;close?.Invoke();
         if(replacing)return;
         var origin=_dialogOrigin;
         _dialogOrigin=null;
-        if(origin!=null)Dispatcher.BeginInvoke(DispatcherPriority.Input,()=>
-        {
-            if(_dialog.Visibility!=Visibility.Visible&&origin.TryGetTarget(out var element)&&element.IsVisible&&element.IsEnabled)
-                element.Focus();
-        });
+        ReturnFocus(origin);
     }
     void Ask(string title,string body,string accept,Action execute,bool danger=false)
         =>Modal(title,P(body,14,"Sub"),()=>{Dismiss();execute();},accept,430,danger:danger);
