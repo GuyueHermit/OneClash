@@ -180,51 +180,93 @@ internal sealed partial class MainShell
         },token);
         Run(t=>C.Active?.Id==expected.Id?ApplySwitch(Save,t):Save(t),"正在校验并保存规则","规则已保存",close,completed:completed);
     }
+    Action? _collapseRuleTarget;
     FrameworkElement RuleTarget(List<(string Label,string Key)> options,string selected,Action<string> change)
     {
         if(options.Count<=40)return Identify(Choice(options,selected,change,selfUpdate:true),"rule.target");
         var label=LineName(options.First(x=>x.Key==selected).Label,13.5,"Ink");
         var menu=new Border();
         Button open=null!;
+        void Collapse()
+        {
+            menu.Child=null;_collapseRuleTarget=null;open.Focus();
+        }
         void Present()
         {
-            if(menu.Child!=null){menu.Child=null;open.Focus();return;}
+            if(menu.Child!=null){Collapse();return;}
             var search=Identify(EditBox(),"rule.find","搜索策略组或静态节点");
             var results=new Border();var paging=new Border();
             const int size=8;
             var found=options;
+            int page=0,highlight=-1;
+            bool filtering=false;
             void Select((string Label,string Key) item)
             {
-                change(item.Key);selected=item.Key;SetLineName(label,item.Label);
-                System.Windows.Automation.AutomationProperties.SetName(open,"目标策略 · "+selected);
-                menu.Child=null;open.Focus();
+                if(menu.Child==null)return;
+                if(item.Key!=selected)
+                {
+                    change(item.Key);selected=item.Key;SetLineName(label,item.Label);
+                    System.Windows.Automation.AutomationProperties.SetName(open,"目标策略 · "+selected);
+                }
+                Collapse();
             }
-            void Paint(int page)
+            int Chosen()=>found.FindIndex(x=>x.Key==selected);
+            Button? Paint(int next,int cursor)
             {
+                page=next;
+                Button? current=null;
+                int first=page*size,last=Math.Min(first+size,found.Count);
+                highlight=cursor>=first&&cursor<last?cursor:-1;
                 var rows=VStack();
                 if(found.Count==0)rows.Children.Add(T("无匹配目标",13,"Sub").M(8,7));
-                foreach(var item in found.Skip(page*size).Take(size))
+                for(int i=first;i<last;i++)
                 {
-                    bool chosen=item.Key==selected;
-                    rows.Children.Add(Identify(Click(LineName(item.Label,13.5,chosen?"Accent":"Ink",chosen),()=>Select(item),
-                        chosen?"Selected":"Clear",height:33,padding:Pad(9,1),tip:item.Label),"rule.option."+rows.Children.Count));
+                    var item=found[i];
+                    bool active=i==highlight;
+                    var option=Identify(Click(LineName(item.Label,13.5,active?"Accent":"Ink",active),()=>Select(item),
+                        active?"Selected":"Clear",height:33,padding:Pad(9,1),tip:item.Label),"rule.option."+(i-first));
+                    System.Windows.Automation.AutomationProperties.SetItemStatus(option,active?"当前高亮":"");
+                    if(active)current=option;
+                    rows.Children.Add(option);
                 }
                 results.Child=rows;
-                paging.Child=found.Count<=size?null:Pager(page,(found.Count+size-1)/size,Paint);
+                paging.Child=found.Count<=size?null:Pager(page,(found.Count+size-1)/size,i=>
+                {
+                    Paint(i,filtering?i*size:Chosen());search.Focus();
+                });
+                return current;
             }
-            search.TextChanged+=(_,_)=>
+            void Reset()
             {
                 string term=search.Text.Trim();
-                found=term.Length==0?options:options.Where(x=>x.Label.Contains(term,StringComparison.OrdinalIgnoreCase)).ToList();
-                Paint(0);
-            };
+                filtering=term.Length>0;
+                found=filtering?options.Where(x=>x.Label.Contains(term,StringComparison.OrdinalIgnoreCase)).ToList():options;
+                int index=filtering?0:Math.Max(0,Chosen());
+                Paint(index/size,index);
+            }
+            search.TextChanged+=(_,_)=>Reset();
             search.PreviewKeyDown+=(_,e)=>
             {
-                if(e.Key!=Key.Enter||e.ImeProcessedKey!=Key.None)return;
+                if(_composing||e.Key is Key.ImeProcessed or Key.DeadCharProcessed||Keyboard.Modifiers!=ModifierKeys.None)return;
+                if(e.Key==Key.Enter)
+                {
+                    e.Handled=true;
+                    if(e.IsRepeat)return;
+                    if(highlight>=0)Select(found[highlight]);
+                    else if(!filtering)Collapse();
+                    return;
+                }
+                if(found.Count==0||e.Key is not (Key.Up or Key.Down or Key.PageUp or Key.PageDown))return;
                 e.Handled=true;
-                if(found.Count>0)Select(found[0]);
+                int index=e.Key switch{
+                    Key.PageDown=>Math.Min((found.Count-1)/size,page+1)*size,
+                    Key.PageUp=>Math.Max(0,page-1)*size,
+                    _ when highlight<0=>page*size,
+                    _=>Math.Clamp(highlight+(e.Key==Key.Down?1:-1),0,found.Count-1)
+                };
+                Paint(index/size,index)?.BringIntoView();
             };
-            Paint(Math.Max(0,options.FindIndex(x=>x.Key==selected))/size);
+            Reset();_collapseRuleTarget=Collapse;
             menu.Child=VStack(InputWithHint(search,"搜索策略组或静态节点",true),results.M(top:6),paging.M(top:4)).M(top:8);
             search.Focus();search.BringIntoView();
         }

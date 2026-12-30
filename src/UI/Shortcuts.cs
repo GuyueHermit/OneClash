@@ -136,7 +136,14 @@ internal sealed partial class MainShell
         }
         if(_dialog.Visibility==Visibility.Visible)
         {
-            if(CancelKey(input)){CancelDialog();return true;}
+            if(CancelKey(input))
+            {
+                if(!repeat){
+                    if(_resumeEditor==null&&_collapseRuleTarget is {} collapse)collapse();
+                    else CancelDialog();
+                }
+                return true;
+            }
             if(!repeat&&(!editing||!ShortcutMap.EditingKey(input))&&ShortcutMap.Resolve(C.State.Shortcuts,input,_current) is {} key)
             {
                 if(key==ShortcutAction.Toggle&&C.CanStop){ToggleConnection();return true;}

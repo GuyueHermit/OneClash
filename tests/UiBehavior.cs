@@ -22,7 +22,7 @@ internal static partial class Program
         for(int i=0;i<VisualTreeHelper.GetChildrenCount(obj);i++)
             foreach(var c in Children<T>(VisualTreeHelper.GetChild(obj,i)))yield return c;
     }
-    static void RunWpfChecks(Vault vault,string outputs,bool load,int stability=0,bool keyboard=false)
+    static void RunWpfChecks(Vault vault,string outputs,bool load,int stability=0,bool keyboard=false,bool editors=false)
     {
         Directory.CreateDirectory(outputs);
         var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
@@ -36,7 +36,8 @@ internal static partial class Program
         {
             try
             {
-                if(keyboard){Ui.Palette(Appearance.Light);await CheckKeyboard(vault);}
+                if(editors){Ui.Palette(Appearance.Light);await CheckEditors(vault);}
+                else if(keyboard){Ui.Palette(Appearance.Light);await CheckKeyboard(vault);}
                 else if(stability!=0)await UiStability(vault,stability);
                 else await Simulate(vault,outputs,errors,load);
             }

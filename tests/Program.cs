@@ -142,6 +142,11 @@ internal static partial class Program
                 Console.WriteLine($"PASS {passed} WPF stability checks");
                 return 0;
             }
+            if(args is ["--editors"])
+            {
+                RunWpfChecks(vault,root,false,editors:true);
+                Console.WriteLine($"PASS {passed} editor checks");return 0;
+            }
             if(args is ["--keyboard"])
             {
                 RunWpfChecks(vault,root,false,keyboard:true);

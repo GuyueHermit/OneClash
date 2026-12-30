@@ -173,7 +173,7 @@ internal sealed partial class MainShell
     void Dismiss()=>Dismiss(false);
     void Dismiss(bool replacing)
     {
-        _dirtyEditor=null;_resumeEditor=null;_editorFocus=null;
+        _dirtyEditor=null;_resumeEditor=null;_editorFocus=null;_collapseRuleTarget=null;
         _inDialog=null;_dialogDefault=null;_dialog.Visibility=Visibility.Collapsed;
         _dialog.Children.Clear();_shell.IsHitTestVisible=true;
         _shell.ClearValue(KeyboardNavigation.TabNavigationProperty);

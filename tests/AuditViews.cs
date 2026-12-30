@@ -39,6 +39,13 @@ internal static partial class Program
             if(!b.IsEnabled)throw new Exception("Disabled "+id);
             b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Layout();
         }
+        bool KeyIn(TextBox box,Key key)
+        {
+            var e=new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(shell),Environment.TickCount,key)
+                {RoutedEvent=Keyboard.PreviewKeyDownEvent};
+            box.RaiseEvent(e);Layout();
+            return e.Handled;
+        }
         void Press(string text)
         {
             var b=Children<Button>(root).Last(x=>x.IsVisible&&x.IsEnabled&&Children<TextBlock>(x).Any(t=>t.Text==text));
@@ -120,6 +127,64 @@ internal static partial class Program
             await Wait(()=>c.Active!.Overrides.Count==1,"target rule");
             Expect(vault.Load().Profiles.Single(x=>x.Id==p.Id).Overrides[0].Target=="Static-1000",
                 "R01 the last of 1000 nodes can be found and saved");
+            shell.OpenRules(p.Id);Layout();Click("rules.0.edit");Click("rule.target");
+            var find=Part<TextBox>("rule.find");
+            Expect(find.Text==""&&Text("Static-1000")&&KeyIn(find,Key.Enter)&&Find<Button>("dialog.accept")!=null,
+                "W01 Enter in an empty target search does not submit the editor");
+            Click("dialog.accept");
+            await Wait(()=>Find<Button>("dialog.accept")==null,"save unchanged last target");
+            Expect(vault.Load().Profiles.Single(x=>x.Id==p.Id).Overrides.Single().Target=="Static-1000",
+                "W01 empty search on the last page keeps the saved target instead of DIRECT");
+            shell.OpenRules(p.Id);Layout();Click("rules.0.edit");Click("rule.target");
+            find=Part<TextBox>("rule.find");
+            find.Text="no-such-member";Layout();
+            Expect(KeyIn(find,Key.Enter)&&find.IsVisible&&Text("无匹配目标"),"W01 no result cannot commit");
+            find.Text="Static-0";Layout();
+            Expect(KeyIn(find,Key.PageDown)&&KeyIn(find,Key.Down),"W01 highlight moves on the filtered page");
+            string visible=AutomationProperties.GetName(Part<Button>("rule.option.1"));
+            Expect(visible=="Static-0010"&&KeyIn(find,Key.Enter)&&!find.IsVisible&&
+                AutomationProperties.GetName(Part<Button>("rule.target")).EndsWith(visible)&&!c.Changing,
+                "W01 Enter selects only the visible highlight, without saving");
+            Click("rule.target");find=Part<TextBox>("rule.find");
+            find.Text="Static-0333";Layout();
+            var composition=new TextComposition(InputManager.Current,find,"",TextCompositionAutoComplete.Off);
+            TextCompositionManager.StartComposition(composition);
+            KeyIn(find,Key.Enter);
+            Expect(find.IsVisible&&AutomationProperties.GetName(Part<Button>("rule.target")).EndsWith(visible),
+                "W01 confirming IME composition does not select an item");
+            TextCompositionManager.CompleteComposition(composition);
+            Expect(KeyIn(find,Key.Escape)&&Find<TextBox>("rule.find")==null&&Find<TextBox>("rule.match")!=null&&
+                AutomationProperties.GetName(Part<Button>("rule.target")).EndsWith(visible),"W01 Esc only collapses the target list");
+            Click("rule.target");find=Part<TextBox>("rule.find");find.Text="Static-1000";Layout();
+            Expect(KeyIn(find,Key.Enter)&&AutomationProperties.GetName(Part<Button>("rule.target")).EndsWith("Static-1000"),
+                "W01 exact search selects its first visible result");
+            Click("dialog.cancel");
+            foreach(int total in new[]{40,41})
+            {
+                var yaml="proxies:\n"+string.Concat(Enumerable.Range(1,total-3)
+                    .Select(i=>$"  - {{name: Test{i:00}, type: http, server: 127.0.0.1, port: {feed.Port}}}\n"))+
+                    "proxy-groups:\n  - {name: Pick, type: select, proxies: [Test01]}\nrules:\n  - MATCH,Pick";
+                await c.Edit(p.Id,x=>x with{Body=yaml,Overrides=[new("DOMAIN","first.invalid","REJECT")]});
+                shell.OpenRules(p.Id);Layout();Click("rules.0.edit");
+                var button=Part<Button>("rule.target");
+                Expect(c.RulesFor(p.Id).Targets.Count+2==total&&AutomationProperties.GetName(button).Contains("REJECT"),
+                    "W01 first page non-default selection at "+total+" choices");
+                if(total==41)
+                {
+                    Click("rule.target");find=Part<TextBox>("rule.find");find.Text="   ";Layout();
+                    Expect(KeyIn(find,Key.Enter)&&!find.IsVisible&&AutomationProperties.GetName(button).EndsWith("REJECT"),
+                        "W01 whitespace keeps first page selection");
+                    Click("rule.target");find=Part<TextBox>("rule.find");find.Text="Test";Layout();
+                    Children<Button>(Part<FrameworkElement>("dialog.frame")).Single(x=>AutomationProperties.GetName(x)=="下一页")
+                        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Layout();
+                    Expect(AutomationProperties.GetName(Part<Button>("rule.option.0"))=="Test09"&&KeyIn(find,Key.Enter)&&
+                        AutomationProperties.GetName(button).EndsWith("Test09"),"W01 mouse paging and Enter share the visible page");
+                    Click("rule.target");find=Part<TextBox>("rule.find");find.Text="REJECT";Layout();KeyIn(find,Key.Enter);
+                }
+                Click("dialog.accept");await Wait(()=>Find<Button>("dialog.accept")==null,"save at boundary");
+                Expect(vault.Load().Profiles.Single(x=>x.Id==p.Id).Overrides.Single().Target=="REJECT",
+                    "W01 keep non-default strategy at "+total+" choices");
+            }
             var rules=new List<OverrideRule>{new("DOMAIN","a.invalid","DIRECT"),new("DOMAIN","b.invalid","DIRECT",false),
                 new("DOMAIN","c.invalid","REJECT")};
             await c.Edit(p.Id,x=>x with{Overrides=rules});
