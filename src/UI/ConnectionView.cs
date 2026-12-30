@@ -37,14 +37,18 @@ internal sealed record AccessView(string Title,string Scope,string Action,PowerA
 internal sealed record AffectedGroup(string ProfileId,string Name,string? Destination,bool OnPath,bool CanReset);
 
 internal sealed record RouteView(string Label,string Choice,string? Group,string? Member,string? Leaf,
-    IReadOnlyList<AffectedGroup> Affected)
+    IReadOnlyList<AffectedGroup> Affected,Routing Mode)
 {
     internal string Warning(bool online)
     {
         if(Affected.Count==0)return "";
         var first=Affected[0];
-        if(Affected.Count>1)return $"{Affected.Count} 个组需重选"+(online?" · 相关组的新连接受阻":"");
-        return $"「{first.Name}」组需重选"+(online?" · 仅此组的新连接受阻":"");
+        string action=Affected.Count>1?$"{Affected.Count} 个组需重选":$"「{first.Name}」组需重选";
+        // Keep inactive pins repairable. They cannot affect a direct connection
+        // or a different GLOBAL selection.
+        if(!online||Mode==Routing.Direct)return action;
+        if(Mode==Routing.Global)return action+(first.OnPath?" · GLOBAL 的新连接受阻":"");
+        return action+(Affected.Count>1?" · 相关组的新连接受阻":" · 仅此组的新连接受阻");
     }
 
     // Follow only controller-reported selections. In particular, never infer the
@@ -58,7 +62,7 @@ internal sealed record RouteView(string Label,string Choice,string? Group,string
         var visited=new HashSet<string>(StringComparer.Ordinal);
         string? current=primary,group=null,member=null,leaf=null;
         string choice=direct?"流量不经代理":"目录未就绪";
-        if(profile==null)return new(title,"添加订阅",null,null,null,[]);
+        if(profile==null)return new(title,"添加订阅",null,null,null,[],mode);
         if(primary!=null&&mode==Routing.Rule)title+=" · "+primary;
         for(int i=0;i<16&&current!=null;i++)
         {
@@ -89,7 +93,7 @@ internal sealed record RouteView(string Label,string Choice,string? Group,string
             string? target=n.Hidden||!n.Selectable?VisibleParent(key):key;
             issues.Add(new(profile.Id,key,target,visited.Contains(key),target==key&&n.Automatic));
         }
-        return new(title,choice,group,member,leaf,issues.OrderByDescending(i=>i.OnPath).ToArray());
+        return new(title,choice,group,member,leaf,issues.OrderByDescending(i=>i.OnPath).ToArray(),mode);
 
         string? VisibleParent(string name)
         {

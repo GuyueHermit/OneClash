@@ -20,7 +20,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
         PanelState panel,coveredPanel;
         final Navigation nav=new Navigation();
         Attention.Issue announced;
-        int mark;
+        ConnectionView.Phase lastPhase;
     }
     Memory memory;
     @Override public Object onRetainNonConfigurationInstance(){
@@ -178,12 +178,12 @@ public final class MainActivity extends Activity implements OneClash.Events {
     private void announceResult(){
         Attention.Issue current=app.attention.latest();
         ConnectionView view=ConnectionView.read(app);
-        boolean result=memory.mark!=0&&memory.mark!=view.mark&&view.mark!=R.drawable.mark_linking;
+        boolean result=view.resultAfter(memory.lastPhase);
         boolean problem=current!=null&&memory.announced!=current;
-        memory.mark=view.mark;memory.announced=current;
+        memory.lastPhase=view.phase;memory.announced=current;
         if(!foreground||!problem&&!result)return;
         String message=problem?(app.covered?"有操作需要处理，请关闭遮罩后查看。":current.text):
-            view.online?view.title+"，"+view.scope:"VPN 已停止";
+            view.online||view.phase==ConnectionView.Phase.BLOCKED?view.title+"，"+view.scope:"VPN 已停止";
         // Use the real, visible status text as the live region. Avoid making the
         // whole page live, since that would also announce every traffic tick.
         TextView status=root.findViewWithTag(problem?"issue.text":"home.status");

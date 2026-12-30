@@ -44,6 +44,10 @@ final class UiChecks {
             .online,"A05 late ready cannot supersede stopping");
         check(map(true,Phase.BLOCKED,"rule",true,false,false,true,true,3,false,false,false,false,"",false)
             .action==Action.MANAGE,"A05 always-on management replaces manual disconnect");
+        ConnectionView stopping=map(true,Phase.ONLINE,"rule",true,true,true,false,false,0,false,false,false,false,"",false);
+        ConnectionView stopped=map(true,Phase.STOPPED,"rule",false,false,false,false,false,0,false,false,false,false,"",false);
+        check(!stopping.resultAfter(Phase.ONLINE)&&stopped.resultAfter(stopping.phase)&&!stopped.resultAfter(stopped.phase),
+            "A05 A11 announce a completed stop once, never while releasing VPN");
         Config.Index index=new Config.Index();
         Profile p=new Profile();
         JSONArray list=new JSONArray().put("REJECT").put("DIRECT").put("Video").put("Series").put("Alt")
@@ -54,6 +58,14 @@ final class UiChecks {
         Route route=route(index,p,"rule");
         check(route.choice.contains("拒绝")&&route.affected.size()==1&&"Video".equals(route.affected.get(0).destination)&&
             !route.affected.get(0).onPath&&!route.warning(false).contains("受阻"),"A03 unrelated rejection is not a fault in Main");
+        Config.Node global=new Config.Node("GLOBAL","select",list,"DIRECT",false);
+        index.put(global);
+        check(route(index,p,"direct").warning(true).equals("「Video」组需重选")&&
+            route(index,p,"global").warning(true).equals("「Video」组需重选"),
+            "A03 direct mode and unrelated GLOBAL selections retain only the repair reminder");
+        global.now="Video";
+        check(route(index,p,"global").warning(true).contains("GLOBAL 的新连接受阻"),"A03 GLOBAL follows the affected path");
+        index.nodes.remove("GLOBAL");index.groups.remove("GLOBAL");
         main.now="Video";p.selected.put("Main","Video");
         Config.Node auto=new Config.Node("Series","fallback",list,"REJECT",false);
         index.put(auto);p.selected.put("Series","missing");

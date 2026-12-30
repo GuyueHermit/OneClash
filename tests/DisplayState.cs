@@ -24,6 +24,14 @@ internal static partial class Program
             "A03 explicit reject stays independent of a held secondary group");
         Expect(!explicitReject.Warning(false).Contains("受阻")&&explicitReject.Warning(true).Contains("Video"),
             "A03 only live held groups claim blocked traffic");
+        Group("GLOBAL","A","A");
+        Expect(Read(Routing.Direct).Warning(true)=="「Video」组需重选"&&
+            Read(Routing.Global).Warning(true)=="「Video」组需重选",
+            "A03 direct mode and unrelated GLOBAL selections retain only the repair reminder");
+        Group("GLOBAL","Video","Video");
+        Expect(Read(Routing.Global).Warning(true).Contains("GLOBAL 的新连接受阻"),
+            "A03 GLOBAL points at a held group on the current chain");
+        c.Nodes.Remove("GLOBAL");p.Selection.Remove("GLOBAL");
         Group("Main","Video","Video");Group("Series","REJECT","absent",type:"Fallback");
         Expect(Read().Affected is [{Name:"Video",OnPath:true},{Name:"Series",CanReset:true}]&&Read().Group=="Video",
             "A03 nested owner and additional automatic pin have distinct actions");

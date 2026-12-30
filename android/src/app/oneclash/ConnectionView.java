@@ -15,11 +15,19 @@ final class ConnectionView {
     enum Action { ADD, START, CANCEL, STOP, MANAGE, WAIT }
     final String title,scope,button;
     final Action action;
+    final Phase phase;
     final int mark;
     final boolean online;
-    private ConnectionView(String title,String scope,String button,Action action,int mark){
-        this.title=title;this.scope=scope;this.button=button;this.action=action;this.mark=mark;
-        online=mark==R.drawable.mark;
+    private ConnectionView(String title,String scope,String button,Action action,Phase phase){
+        this.title=title;this.scope=scope;this.button=button;this.action=action;this.phase=phase;
+        online=phase==Phase.ONLINE;
+        boolean linking=phase==Phase.STARTING||phase==Phase.RETRY||phase==Phase.CHANGING;
+        mark=online?R.drawable.mark:linking?R.drawable.mark_linking:R.drawable.mark_idle;
+    }
+    boolean resultAfter(Phase previous){
+        if(previous==null||phase==previous)return false;
+        if(phase==Phase.ONLINE||phase==Phase.BLOCKED)return true;
+        return (phase==Phase.IDLE||phase==Phase.STOPPED)&&previous!=Phase.IDLE&&previous!=Phase.STOPPED;
     }
     static ConnectionView read(OneClash app){
         Tunnel t=app.service;
@@ -30,29 +38,28 @@ final class ConnectionView {
     static ConnectionView map(boolean configured,Phase phase,String mode,boolean service,boolean engine,
             boolean stopping,boolean always,boolean blocked,int attempt,boolean pending,boolean prompt,
             boolean failed,boolean loading,String busy,boolean testing){
-        int idle=R.drawable.mark_idle,linking=R.drawable.mark_linking;
         if(stopping||service&&phase==Phase.ENDING)
-            return new ConnectionView("正在断开","正在释放 VPN","正在断开",Action.WAIT,idle);
+            return new ConnectionView("正在断开","正在释放 VPN","正在断开",Action.WAIT,Phase.ENDING);
         if(service){
-            if(blocked)return new ConnectionView("已阻止流量","VPN 尚未恢复","管理系统 VPN",Action.MANAGE,idle);
+            if(blocked)return new ConnectionView("已阻止流量","VPN 尚未恢复","管理系统 VPN",Action.MANAGE,Phase.BLOCKED);
             Action stop=always?Action.MANAGE:Action.CANCEL;
             if(phase==Phase.ONLINE&&engine)
                 return new ConnectionView("VPN 已连接","direct".equals(mode)?"直连模式 · 流量不经代理":
                     "global".equals(mode)?"全局模式 · 使用 GLOBAL":"按规则分流",always?"管理系统 VPN":"断开连接",
-                    always?Action.MANAGE:Action.STOP,R.drawable.mark);
+                    always?Action.MANAGE:Action.STOP,Phase.ONLINE);
             if(phase==Phase.RETRY)return new ConnectionView("正在重连",
-                attempt>0&&attempt<=3?"第 "+attempt+" 次，共 3 次":"正在恢复 VPN",always?"管理系统 VPN":"取消重连",stop,linking);
+                attempt>0&&attempt<=3?"第 "+attempt+" 次，共 3 次":"正在恢复 VPN",always?"管理系统 VPN":"取消重连",stop,Phase.RETRY);
             return new ConnectionView(phase==Phase.CHANGING?"正在切换":"正在连接","正在准备 VPN",
-                always?"管理系统 VPN":"取消连接",stop,linking);
+                always?"管理系统 VPN":"取消连接",stop,phase==Phase.CHANGING?phase:Phase.STARTING);
         }
-        if(pending)return new ConnectionView("正在连接",prompt?"等待 VPN 授权":"正在启动 VPN","取消连接",Action.CANCEL,linking);
+        if(pending)return new ConnectionView("正在连接",prompt?"等待 VPN 授权":"正在启动 VPN","取消连接",Action.CANCEL,Phase.STARTING);
         if(loading||failed)return new ConnectionView(loading?"正在读取配置":"配置未就绪",loading?"请稍候":"请查看诊断",
-            loading?"正在读取配置":"查看诊断",Action.WAIT,idle);
-        if(!configured)return new ConnectionView("添加第一份订阅","也可以导入本地配置","添加订阅",Action.ADD,idle);
+            loading?"正在读取配置":"查看诊断",Action.WAIT,Phase.IDLE);
+        if(!configured)return new ConnectionView("添加第一份订阅","也可以导入本地配置","添加订阅",Action.ADD,Phase.IDLE);
         boolean wait=testing||!busy.isEmpty();
         String why=testing?"请先停止离线测速":busy;
         return new ConnectionView(phase==Phase.STOPPED?"已断开":"未连接",wait?why:"下次使用系统 VPN",
-            wait?why:"开始连接",wait?Action.WAIT:Action.START,idle);
+            wait?why:"开始连接",wait?Action.WAIT:Action.START,phase==Phase.STOPPED?Phase.STOPPED:Phase.IDLE);
     }
 
     static final class Affected {
@@ -63,16 +70,19 @@ final class ConnectionView {
         }
     }
     static final class Route {
-        final String label,choice,group,member,leaf;
+        final String label,choice,group,member,leaf,mode;
         final List<Affected> affected;
-        Route(String label,String choice,String group,String member,String leaf,List<Affected> issues){
+        Route(String label,String choice,String group,String member,String leaf,List<Affected> issues,String mode){
             this.label=label;this.choice=choice;this.group=group;this.member=member;this.leaf=leaf;
-            affected=Collections.unmodifiableList(issues);
+            affected=Collections.unmodifiableList(issues);this.mode=mode;
         }
         String warning(boolean live){
             if(affected.isEmpty())return "";
-            if(affected.size()>1)return affected.size()+" 个组需重选"+(live?" · 相关组的新连接受阻":"");
-            return "「"+affected.get(0).name+"」组需重选"+(live?" · 仅此组的新连接受阻":"");
+            Affected first=affected.get(0);
+            String action=affected.size()>1?affected.size()+" 个组需重选":"「"+first.name+"」组需重选";
+            if(!live||"direct".equals(mode))return action;
+            if("global".equals(mode))return action+(first.onPath?" · GLOBAL 的新连接受阻":"");
+            return action+(affected.size()>1?" · 相关组的新连接受阻":" · 仅此组的新连接受阻");
         }
     }
     static Route route(Config.Index index,Profile p,String mode){
@@ -80,7 +90,7 @@ final class ConnectionView {
         String label=direct?"直连模式":"global".equals(mode)?"全局策略 · GLOBAL":"主策略组";
         String choice=direct?"流量不经代理":"目录未就绪",group="",member="",leaf="";
         List<Affected> issues=new ArrayList<>();
-        if(index==null||p==null)return new Route(label,choice,group,member,leaf,issues);
+        if(index==null||p==null)return new Route(label,choice,group,member,leaf,issues,mode);
         String key=direct?"":index.preferred(mode);
         if("rule".equals(mode)&&!key.isEmpty())label+=" · "+key;
         Set<String> path=new HashSet<>();
@@ -109,7 +119,7 @@ final class ConnectionView {
             issues.add(new Affected(p.id,name,target,path.contains(name),name.equals(target)&&n.automatic));
         }
         issues.sort((left,right)->Boolean.compare(right.onPath,left.onPath));
-        return new Route(label,choice,group,member,leaf,issues);
+        return new Route(label,choice,group,member,leaf,issues,mode);
     }
     private static String parent(Config.Index index,String key){
         Set<String> seen=new HashSet<>();seen.add(key);
