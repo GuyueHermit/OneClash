@@ -110,9 +110,11 @@ internal sealed partial class Client
     int _resumeGeneration;
     internal void Resumed()
     {
-        if(_stopping||!Connected)return;
-        Interlocked.Increment(ref _resumeGeneration);
+        if(_stopping)return;
+        // A suspended laptop can invalidate a standalone offline sample too.
         CancelTests(TestHandle,"系统已唤醒，网络路径需重新确认");
+        if(!Connected)return;
+        Interlocked.Increment(ref _resumeGeneration);
         _links.Reset(Environment.TickCount64);
         _checks.Restart(Environment.TickCount64,true);
         _lastProxyCheck=default;

@@ -254,7 +254,7 @@ internal sealed partial class MainShell
                 if(C.Testing&&C.TestHandle!=conflict){Notify("测速批次已变化，请重新确认。");return;}
                 if(C.NeedsTunnelSetup)ServiceDialog(false,Start);
                 else Run(Start,"正在准备连接");
-            },"停止测速并连接",446,leftFooter:Btn("继续测速",Dismiss,style:"ghost"));
+            },"停止测速并连接",446,cancel:"继续测速");
             return;
         }
         if(C.Prefs.Transport==Transport.Tun&&C.NeedsTunnelSetup)

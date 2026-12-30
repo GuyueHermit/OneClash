@@ -204,7 +204,15 @@ internal static partial class Program
         var updated=await updating;
         Expect(measured.Responses==1&&updated==RefreshOutcome.Updated&&client.Active!.Body==feed.Body.Trim()&&client.LastMeasurement is {Historical:true},
             "M04 deferred refresh applies after settlement and keeps the previous report marked historical");
-        client.BeforeProbe=null;
         await client.Disconnect();
+        started=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.BeforeProbe=token=>{started.TrySetResult();return Task.Delay(Timeout.Infinite,token);};
+        var asleep=client.TestNodes(["A"],ct);
+        await started.Task.WaitAsync(ct);
+        client.Resumed();
+        try{await asleep;}catch(OperationCanceledException){}
+        Expect(asleep.IsCanceled&&client.TestEndReason?.Contains("唤醒")==true&&!client.Testing&&!client.Connected,
+            "C03 waking invalidates an offline batch without implicitly starting a connection");
+        client.BeforeProbe=null;
     }
 }

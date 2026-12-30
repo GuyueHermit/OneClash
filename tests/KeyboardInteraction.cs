@@ -33,7 +33,13 @@ internal static partial class Program
         vault.Save(new ClientState{Settings=new Preferences{
             Port=WindowsIntegration.FreePort(),Transport=Transport.Local,TestUrl=server.Url+"/slow"
         }});
-        await using var client=new Client(vault,fake);
+        int attempts=0;
+        Task<TunSession> OfflineService(Journal _,Profile p,Preferences settings,CancellationToken ct)
+        {
+            attempts++;
+            throw new UserError("测试服务未启动");
+        }
+        await using var client=new Client(vault,fake,OfflineService);
         await client.Initialize();
         var shell=new MainShell(client,true){ShowActivated=false,ShowInTaskbar=false,Opacity=0,
             WindowStartupLocation=WindowStartupLocation.Manual,Left=-30000,Top=-30000};
@@ -193,6 +199,51 @@ internal static partial class Program
                     "A11 arrow, Enter and restored selection on "+tab);
                 Audit("settings."+tab);
             }
+
+            // Keep a real measurement in preparation until the UI explicitly
+            // confirms its cancellation. This fake never opens the OS service.
+            await client.Customize(client.Prefs with{Transport=Transport.Tun});
+            shell.Go(Section.Home);Layout();
+            using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(25));
+            client.BeforeProbe=ct=>Task.Delay(Timeout.Infinite,ct);
+            Task<BenchmarkReport> Begin()=>client.Benchmark(client.Active!.Id,
+                new BenchmarkPlan(["Keyboard A"],server.Url+"/payload",server.Url+"/delay",131072,131072,2000),
+                null,deadline.Token);
+            var run=Begin();var first=client.TestHandle;
+            await WaitFor(()=>Find("test.stop")!=null);
+            TabTo("palette.open");Press(Key.Enter);
+            await WaitFor(()=>Id()=="palette.search");
+            ((TextBox)Current()!).Text="测试当前组延迟";Layout();
+            var option=Find("palette.option.0");
+            Expect(option is {IsEnabled:false}&&AutomationProperties.GetHelpText(option).Length>0,
+                "M01 test action disabled with explanation");
+            Press(Key.Enter);Press(Key.Escape);
+            Expect(first!=null&&client.TestHandle==first&&!first.IsCancellationRequested,
+                "M01 Enter on a disabled command does not cancel the download");
+            async Task OpenConflict()
+            {
+                await WaitFor(()=>Find("home.power") is {IsEnabled:true});
+                Find("home.power")!.Focus();Press(Key.Enter);
+                await WaitFor(()=>Id()=="dialog.cancel");
+                Expect(AutomationProperties.GetName(Current()!)=="继续测速"&&
+                    AutomationProperties.GetName(Find("dialog.accept")!)=="停止测速并连接"&&
+                    Children<TextBlock>(shell.Root).Any(t=>t.IsVisible&&t.Text.Contains("0/1")&&t.Text.Contains("在途上限")),
+                    "C01 TUN shows current count, in-flight budget and a safe default");
+            }
+            await OpenConflict();Press(Key.Enter);
+            Expect(client.TestHandle==first&&!run.IsCompleted&&attempts==0,"C01 continue preserves the active batch");
+            await OpenConflict();client.CancelTests();
+            try{await run;}catch(OperationCanceledException){}
+            var replacement=Begin();var next=client.TestHandle;
+            TabTo("dialog.accept",true);Press(Key.Enter);Layout();
+            Expect(next!=null&&client.TestHandle==next&&!next.IsCancellationRequested&&attempts==0,
+                "C01 stale confirmation cannot cancel the next batch");
+            await OpenConflict();TabTo("dialog.accept",true);Press(Key.Enter);
+            await WaitFor(()=>attempts==1&&!client.Testing&&!client.Changing);
+            try{await replacement;}catch(OperationCanceledException){}
+            Expect(replacement.IsCanceled&&client.LastAttempt is {Cancelled:true}&&client.TestBytes==0&&
+                !client.Connected&&fake.Read()==snapshot,"C01 authorized stop settles before service denial without a retry");
+            client.BeforeProbe=null;
         }
         finally
         {

@@ -32,12 +32,21 @@ internal static partial class Program
         await session.Reload(profile,mode with{Port=spare},Ct);
         Expect(session.Alive&&!await session.Healthy(port,Ct)&&await session.Healthy(spare,Ct),
             "detect a live controller whose expected proxy listener disappeared");
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var blocked=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        app.BeforeProbe=token=>{blocked.TrySetResult();return Task.Delay(Timeout.Infinite,token);};
+        var slow=app.TestNodes(["标准 B"],deadline.Token);
+        await blocked.Task.WaitAsync(deadline.Token);
         for(int i=0;i<3;i++)
         {
             await Task.Delay(i==0?2650:4150);
             await app.Poll(false);
-            if(i<2)Expect(app.Runtime?.ProcessId==pid,"a single missed local check does not tear down the core");
+            if(i<2)Expect(app.Runtime?.ProcessId==pid&&app.Testing&&!slow.IsCompleted,
+                "C03 one or two failed health checks preserve an independent slow sample");
         }
+        try{await slow;}catch(OperationCanceledException){}
+        app.BeforeProbe=null;
+        Expect(slow.IsCanceled&&!app.Testing,"C03 three failures cancel the old path and settle its sample");
         Expect(app.Connected&&app.Runtime?.ProcessId!=pid&&app.Runtime!=null&&await app.Runtime.Healthy(port,Ct)&&
             app.Active==profile&&WindowsIntegration.PortAvailable(spare),"stalled session recovers the correct port without changing the subscription");
     }
