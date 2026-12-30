@@ -6,7 +6,7 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^emulator-\d+$')][string]$Serial,
     [ValidateRange(1024,65535)][int]$AdbPort=5037,
     [string]$Adb='adb.exe',
-    [ValidateSet('Check','Access','Perf','Stability')][string]$Suite='Check'
+    [ValidateSet('Check','Access','Matrix','Perf','Stability')][string]$Suite='Check'
 )
 $ErrorActionPreference='Stop'
 $package='app.oneclash.sandbox'
@@ -62,6 +62,52 @@ function Invoke-UiScene([string]$Name) {
     }while([DateTime]::UtcNow -lt $end)
     throw "$Name timed out. Check the sandbox build and emulator VPN permission."
 }
+# The optional Matrix suite temporarily resizes only the disposable emulator
+# checked above. Preserve even an explicit override equal to the physical size.
+function Get-UiOverride([string]$Field,[string]$Format){
+    $value=(Invoke-UiDevice shell wm $Field) -join [Environment]::NewLine
+    if($value -notmatch "(?m)^Physical $Field\s*:\s*($Format)\s*$"){
+        throw "Cannot verify physical $Field before running the matrix."
+    }
+    if($value -match "(?m)^Override $Field\s*:\s*($Format)\s*$"){return $Matches[1]}
+    if($value -match 'Override'){throw "Unknown $Field override."}
+    return 'reset'
+}
+function Invoke-UiMatrix {
+    $oldSize=Get-UiOverride 'size' '\d+x\d+'
+    $oldDensity=Get-UiOverride 'density' '\d+'
+    $oldFont=(Invoke-UiDevice shell settings get system font_scale).Trim()
+    if($oldFont -cnotmatch '^(null|\d+(\.\d+)?)$'){throw 'Unrecognized font scale.'}
+    $cases=0
+    try{
+        Invoke-UiDevice shell wm density 320
+        foreach($font in '1.0','1.3','2.0'){
+            Invoke-UiDevice shell settings put system font_scale $font
+            foreach($width in 320,360,412,600,719,720,759,760,879,880,959,960,1024){
+                $height=if($width -ge 720){740}elseif($width -eq 320){700}else{800}
+                "MATRIX width=$width height=$height font=$font"
+                Invoke-UiDevice shell wm size "$($width*2)x$($height*2)"
+                Start-Sleep -Milliseconds 850
+                $report=@(Invoke-UiScene 'check-access')
+                $report
+                if(!($report -cmatch "PASS A11 \d+ controls at $width dp font=$([regex]::Escape($font))\s*$")){
+                    throw "Unexpected window at $width dp with font scale $font. Check rotation and insets."
+                }
+                $cases++
+            }
+        }
+    }finally{
+        try{Invoke-UiDevice shell wm size $oldSize}
+        finally{
+            try{Invoke-UiDevice shell wm density $oldDensity}
+            finally{
+                if($oldFont -ceq 'null'){Invoke-UiDevice shell settings delete system font_scale}
+                else{Invoke-UiDevice shell settings put system font_scale $oldFont}
+            }
+        }
+    }
+    "PASS $cases Android layout and accessibility cases"
+}
 $scenes=switch($Suite){
     'Check' { 'check-state','check-repair','check-home','check-access','check-navigation','check-usage','check-report',
               'check-errors','check-update','check-privacy','check-flows','check-import' }
@@ -70,7 +116,8 @@ $scenes=switch($Suite){
     'Stability' { 'check-soak' }
 }
 try{
-    foreach($scene in $scenes){Invoke-UiScene $scene}
+    if($Suite -eq 'Matrix'){Invoke-UiMatrix}
+    else{foreach($scene in $scenes){Invoke-UiScene $scene}}
     "PASS Android UI $Suite"
 }finally{
     Invoke-UiDevice shell am force-stop $package
