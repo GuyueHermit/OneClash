@@ -151,7 +151,13 @@ final class MobileRegression {
             call("slow-port/18901");auto("Fast",b,"fastB");
             call("slow-port/18902");auto("Fast",a,"fastA");
             call("slow-port/0");
-            serial(()->{app.choose("Fast",b);app.choose("Fast","");app.mode("rule");app.mode("global");});
+            serial(()->{app.choose("Fast",b);app.choose("Fast","");app.mode("rule");});
+            ConnectionView ruleView=ConnectionView.read(app);
+            boolean ruleNotice=app.service.noticeMatches(ruleView);
+            serial(()->app.mode("global"));
+            check(ruleNotice&&app.service.noticeMatches(ConnectionView.read(app))&&
+                !app.service.noticeMatches(ruleView),
+                "A05 posted notification follows the saved routing mode");
             check(!app.state.active().selected.containsKey("Fast")&&app.connected.fullReads==fullBefore,
                 "P1-01 restored auto, steady foreground full requests="+(app.connected.fullReads-fullBefore));
             serial(()->{app.choose("GLOBAL","Main");app.choose("Main","DIRECT");});

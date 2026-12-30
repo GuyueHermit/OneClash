@@ -44,7 +44,11 @@ public final class QuickTile extends TileService {
     // In standard mode System UI binds us while the panel is visible.
     // Subscribe for that entire interval: a VPN start completes asynchronously.
     @Override public void onStartListening(){
-        super.onStartListening();((OneClash)getApplication()).listening=this;showStatus();
+        super.onStartListening();
+        OneClash app=(OneClash)getApplication();
+        app.listening=this;showStatus();
+        Tunnel owner=app.service;
+        if(owner!=null)owner.syncNotice();
     }
     private void release(){
         OneClash app=(OneClash)getApplication();

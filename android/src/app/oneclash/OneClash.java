@@ -458,6 +458,8 @@ public final class OneClash extends Application {
             e.restoreGlobal(state.active(),true);
         }
         liveChange(next,e,()->e.mode(mode),()->e.mode(prior));
+        Tunnel owner=service;
+        if(owner!=null&&e!=null&&connected==e)owner.syncNotice();
     }
     void illustrate(boolean show)throws Exception{
         Store.State next=new Store.State(state);next.illustration=show;save(next);
@@ -614,6 +616,8 @@ public final class OneClash extends Application {
     private boolean choiceAlert;
     void foreground(){
         Engine current=connected;
+        Tunnel owner=service;
+        if(owner!=null)owner.syncNotice();
         if(current!=null)watch.execute(()->reconcile(current));
     }
     private void reconcile(Engine current){
@@ -623,7 +627,7 @@ public final class OneClash extends Application {
             boolean changed=current.refresh(this);
             if(current!=connected)return;
             Profile p=state.active();boolean held=p!=null&&current.index.needsChoice(p);
-            if(held&&!choiceAlert)notice("手选节点已失效，已阻止该组新连接。请重选或等待原来源恢复");
+            if(held&&!choiceAlert)notice("有手选节点需重选。请从概览查看对应组，或等待原来源恢复");
             choiceAlert=held;
             if(changed){pruneSamples();change();}
         }catch(Problem permanent){

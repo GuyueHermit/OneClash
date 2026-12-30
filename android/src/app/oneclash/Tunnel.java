@@ -44,9 +44,8 @@ public final class Tunnel extends VpnService {
         return PendingIntent.getActivity(this,1,new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE);
     }
-    Notification build(String text){
-        long token=app.ticket();
-        ConnectionView view=ConnectionView.read(app);
+    Notification build(String text){return build(text,app.ticket(),ConnectionView.read(app));}
+    private Notification build(String text,long token,ConnectionView view){
         boolean managed=view.action==ConnectionView.Action.MANAGE;
         if(app.covered)text=view.title+" · 临时遮罩已开启";
         else if(text==null)text=view.title+" · "+view.scope;
@@ -67,11 +66,29 @@ public final class Tunnel extends VpnService {
         }
         return builder.build();
     }
+    // Remember only the last posted presentation, never use it to control
+    // the VPN. Returning from Settings can change the permitted action.
+    private volatile ConnectionView posted;
+    boolean noticeMatches(ConnectionView current){
+        ConnectionView last=posted;
+        return last!=null&&last.action==current.action&&last.phase==current.phase&&last.scope.equals(current.scope);
+    }
+    void syncNotice(){publish(null,true);}
     void updateNotice(){updateNotice(null);}
-    void updateNotice(String text){
+    void updateNotice(String text){publish(text,false);}
+    private synchronized void publish(String text,boolean onlyChanges){
         // A vendor notification failure must not roll back a saved profile
         // or interrupt a healthy foreground VPN.
-        try{if(!closing)getSystemService(NotificationManager.class).notify(ID,build(text));}
+        if(closing||app.service!=this)return;
+        try{
+            long token=app.ticket();
+            ConnectionView view=ConnectionView.read(app);
+            if(onlyChanges&&noticeMatches(view))return;
+            Notification next=build(text,token,view);
+            if(app.service!=this||app.ticket()!=token||closing)return;
+            getSystemService(NotificationManager.class).notify(ID,next);
+            posted=view;
+        }
         catch(RuntimeException denied){app.record("无法更新 VPN 通知，请检查系统通知权限");}
     }
     @Override public int onStartCommand(Intent intent,int flags,int id){
@@ -79,11 +96,11 @@ public final class Tunnel extends VpnService {
         if(STOP.equals(action)){
             if(app.service!=this){stopSelfResult(id);return START_NOT_STICKY;}
             if(intent.getLongExtra("ticket",0)!=app.ticket())return restartPolicy();
-            if(alwaysOn())return START_STICKY;
-            if(blocked())return restartPolicy();
+            if(alwaysOn()){syncNotice();return START_STICKY;}
+            if(blocked()){syncNotice();return restartPolicy();}
             requestStop();return START_NOT_STICKY;
         }
-        if(app.service==this)return closing?START_NOT_STICKY:restartPolicy();
+        if(app.service==this){syncNotice();return closing?START_NOT_STICKY:restartPolicy();}
         if(START.equals(action)&&!app.acceptStart(intent.getLongExtra("ticket",0),this)){
             // A queued startForegroundService must still be acknowledged
             // before stopping. Never acquire a VPN device for a stale start.
