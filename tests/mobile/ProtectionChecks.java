@@ -42,6 +42,8 @@ final class ProtectionChecks {
             "managed notification must navigate without a disconnect service intent");
         helper.ui(()->{
             screen.go(4);
+            require(MobileMetrics.find(screen.root,"点按可管理系统 VPN")!=null,
+                "the tile guide must describe managed VPN rather than manual disconnection");
             screen.incoming(MainActivity.vpnControls(screen,ticket-1));
         });
         helper.ui(()->{

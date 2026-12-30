@@ -50,7 +50,8 @@ final class SettingsScreen {
         d.space(appearance,8);
         row(appearance,"art","显示首页插画",(s.illustration?"已开启":"已关闭")+"，立即生效。紧凑屏和大字时自动收起",
             ()->app.task("正在保存外观",()->app.illustrate(!s.illustration),""),"image");
-        row(appearance,"quick","快捷开关",(QuickTile.added(a)?"已添加":"添加到系统快捷设置")+"，可连接或断开",()->QuickTile.add(a),"power");
+        String tile=ConnectionView.read(app).action==ConnectionView.Action.MANAGE?"，点按可管理系统 VPN":"，可连接或断开";
+        row(appearance,"quick","快捷开关",(QuickTile.added(a)?"已添加":"添加到系统快捷设置")+tile,()->QuickTile.add(a),"power");
 
         LinearLayout about=section(last,"维护与关于","about");
         row(about,"update","检查软件更新","OneClash "+version(a)+" · Android。安装前校验版本、文件与签名",app::checkUpdate,"refresh");
