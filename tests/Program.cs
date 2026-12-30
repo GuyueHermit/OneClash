@@ -62,6 +62,11 @@ internal static partial class Program
                 CheckUsage(vault).GetAwaiter().GetResult();
                 return 0;
             }
+            if(args is ["--overlap"])
+            {
+                CheckOverlap(vault).GetAwaiter().GetResult();
+                Console.WriteLine($"PASS {passed} overlap checks");return 0;
+            }
             if(args is ["--audit"])
             {
                 CheckAudit(vault).GetAwaiter().GetResult();

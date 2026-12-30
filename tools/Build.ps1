@@ -87,6 +87,7 @@ try {
             )
             Invoke-OneClashTests @()
             if ($FullCheck) {
+                Invoke-OneClashTests @('--overlap')
                 Invoke-OneClashTests @('--ui','--load')
                 Invoke-OneClashTests @('--upstream')
             } else { Invoke-OneClashTests @('--ui') }

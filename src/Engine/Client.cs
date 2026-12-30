@@ -47,6 +47,7 @@ internal sealed partial class Client : IAsyncDisposable
     readonly bool _sandbox;
     internal delegate Task<TunSession> TunnelLauncher(Journal log,Profile profile,Preferences preferences,CancellationToken token);
     readonly TunnelLauncher? _sandboxTunnel;
+    internal Func<IEngineSession,CancellationToken,Task>? BeforeConnectionCommit {get;set;}
     internal bool NeedsTunnelSetup=>_sandbox ? _sandboxTunnel==null : !TunService.Ready&&!WindowsIntegration.IsAdministrator;
     readonly SynchronizationContext? _ui=SynchronizationContext.Current;
     DateTimeOffset _probeUsed,_lastStats,_lastCatalog,_lastProxyCheck;
@@ -206,6 +207,8 @@ internal sealed partial class Client : IAsyncDisposable
         {
             ct.ThrowIfCancellationRequested();
             if(!session.Alive)throw new UserError("启动时内核已退出。");
+            if(_sandbox&&BeforeConnectionCommit!=null)await BeforeConnectionCommit(session,ct);
+            ct.ThrowIfCancellationRequested();
             if(settings.Transport==Transport.SystemProxy)
                 Proxy.Apply(settings.Port,settings.Bypass,expectedProxy);
             // Commit a legacy name only after a complete live source lookup.

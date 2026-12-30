@@ -6,12 +6,14 @@ param(
     [ValidateRange(1024,65535)][int]$AdbPort=5037,
     [string]$Adb='adb.exe',
     [switch]$Regression,
+    [switch]$Overlap,
     [switch]$PrepareProtection,
     [ValidateRange(0,86400)][int]$SoakSeconds=0,
     [switch]$BootstrapSdk
 )
 $ErrorActionPreference='Stop'
 if($SoakSeconds -ne 0 -and ($SoakSeconds -lt 60 -or $Regression)){throw 'Soak requires at least 60 seconds and a separate invocation.'}
+if($Overlap -and ($SoakSeconds -or $Regression -or $PrepareProtection)){throw 'Use Overlap separately.'}
 $project=Split-Path -Parent $PSScriptRoot
 $ca=Join-Path $project '.cache\android'
 $version=([xml](Get-Content -LiteralPath "$project\src\OneClash.csproj" -Raw)).Project.PropertyGroup.Version
@@ -53,7 +55,7 @@ try{
     }finally{$env:OC_APKSIGN=$null}
     Invoke-TestDevice install -r "$fixture\fixture.apk"
     $listener=$null
-    if($Regression -or $SoakSeconds){
+    if($Regression -or $Overlap -or $SoakSeconds){
         Add-Type -Path "$project\tests\mobile\Loopback.cs"
         $listener=[OneClash.Tests.AndroidLoopback]::new()
         Invoke-TestDevice shell am start -n app.oneclash.fixture/.Fixture --ei hostPort $listener.Port
@@ -64,6 +66,7 @@ try{
         Invoke-TestDevice shell am start -n app.oneclash.sandbox/app.oneclash.MobileChecks --es control prepare
     }
     elseif($SoakSeconds){Invoke-TestDevice shell am start -n app.oneclash.sandbox/app.oneclash.MobileChecks --ei soak $SoakSeconds}
+    elseif($Overlap){Invoke-TestDevice shell am start -n app.oneclash.sandbox/app.oneclash.MobileChecks --ez overlap true}
     elseif($Regression){Invoke-TestDevice shell am start -n app.oneclash.sandbox/app.oneclash.MobileChecks --ez regression true}
     else{Invoke-TestDevice shell am start -n app.oneclash.sandbox/app.oneclash.MobileChecks}
     'Approve the VPN request in your disposable emulator. Press Ctrl+C to cancel.'
@@ -127,6 +130,13 @@ try{
                 return
             }
             continue
+        }
+        if($Overlap -and $lines -cmatch 'OneClashQA\s*:\s*OVERLAP DONE'){
+            $lines
+            if($listener.Ids.Count -or $lines -cmatch 'REGRESSION MISS' -or
+                @($lines -cmatch 'OneClashQA\s*:\s*PASS C01 overlap ').Count -ne 18){throw 'Overlap check failed.'}
+            'PASS 18 Android VPN overlap cases'
+            return
         }
         if($Regression -and $lines -cmatch 'OneClashQA\s*:\s*REGRESSION DONE'){
             $lines

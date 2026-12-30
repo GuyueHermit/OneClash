@@ -269,7 +269,7 @@ final class MobileRegression {
     }
     // Only the UUIDs allocated by this regression run. Never enumerate the
     // private store or discard a cache referenced by the restored profiles.
-    private void releaseFixtures(Store.State before)throws Exception{
+    void releaseFixtures(Store.State before)throws Exception{
         if(!"app.oneclash.sandbox".equals(app.getPackageName())||
             (app.getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_TEST_ONLY)==0||
             app.testing||app.connected!=null||app.service!=null)throw new AssertionError("sandbox still in use");

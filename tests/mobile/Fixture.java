@@ -35,6 +35,9 @@ public class Fixture extends Activity {
     static final AtomicInteger[] probes={new AtomicInteger(),new AtomicInteger(),new AtomicInteger()};
     static final AtomicInteger slowNext=new AtomicInteger(),lateRules=new AtomicInteger();
     static volatile int hostPort;
+    static volatile CountDownLatch matrixGate=new CountDownLatch(0);
+    static final AtomicInteger matrixBodies=new AtomicInteger(),matrixReached=new AtomicInteger();
+    static volatile String matrixHold="";
     static volatile String lastError="";
     // Record arrivals on the two actual proxy listeners. Keep the three
     // request types separate so a retry cannot erase a failed first attempt.
@@ -137,6 +140,15 @@ public class Fixture extends Activity {
     }
     static volatile ConnectivityManager manager;
     static byte[] dynamic(String uri)throws Exception{
+        if(uri.startsWith("/audit/matrix/")){
+            String next=uri.substring("/audit/matrix/".length());
+            if(next.equals("release"))matrixGate.countDown();
+            else if(!next.equals("read")){
+                matrixHold=next;matrixReached.set(0);matrixBodies.set(0);
+                matrixGate=new CountDownLatch(next.equals("off")?0:1);
+            }
+            return (matrixReached+","+matrixBodies).getBytes(StandardCharsets.US_ASCII);
+        }
         if(uri.equals("/dynamic")&&revision.get()==4)Thread.sleep(250);
         if(uri.startsWith("/set/"))revision.set(Integer.parseInt(uri.substring(5)));
         if(uri.startsWith("/slow-port/"))slowPort.set(Integer.parseInt(uri.substring(11)));
@@ -229,6 +241,14 @@ public class Fixture extends Activity {
                         }
                         String uri=first.split(" ")[1];
                         if(port>=18901)arrived(port,uri);
+                        if(port==18902&&uri.contains("/matrix/")){
+                            if(uri.endsWith("/payload"))matrixBodies.incrementAndGet();
+                            if(uri.endsWith("/"+matrixHold)){
+                                CountDownLatch gate=matrixGate;
+                                matrixReached.incrementAndGet();
+                                if(!gate.await(12,TimeUnit.SECONDS))return;
+                            }
+                        }
                         boolean paced=uri.endsWith("/paced-payload");
                         boolean delay=uri.endsWith("/delay"),hold=uri.endsWith("/hold"),payload=uri.endsWith("/payload")||paced;
                         if(uri.startsWith("/download-")){

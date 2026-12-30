@@ -485,6 +485,13 @@ public final class MobileChecks extends Activity {
             }
             int seconds=getIntent().getIntExtra("soak",0);
             if(seconds!=0){new MobileSoak(new MobileRegression(this,app)).run(seconds);return;}
+            if(getIntent().getBooleanExtra("overlap",false)){
+                String saved=app.state.json().toString();
+                new MobileOverlap(new MobileRegression(this,app)).run();
+                ok(saved.equals(app.state.json().toString())&&saved.equals(app.store.load().json().toString()),
+                    "overlap suite restored sandbox profiles");
+                android.util.Log.i("OneClashQA","OVERLAP DONE");return;
+            }
             if(getIntent().getBooleanExtra("regression",false)){
                 String priorProfiles=app.state.json().toString();
                 new MobileRegression(this,app).run();
