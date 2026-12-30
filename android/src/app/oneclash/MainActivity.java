@@ -17,10 +17,14 @@ import static app.oneclash.Util.*;
 public final class MainActivity extends Activity implements OneClash.Events {
     static final class Memory {
         ImportEditor.Draft add;
+        PanelState panel;
+        final Navigation nav=new Navigation();
     }
     Memory memory;
     @Override public Object onRetainNonConfigurationInstance(){
+        remember();
         if(dialogs!=null&&dialogs.editor!=null)dialogs.editor.capture();
+        else if(dialogs!=null)memory.panel=dialogs.capture();
         return memory;
     }
     OneClash app;
@@ -30,16 +34,19 @@ public final class MainActivity extends Activity implements OneClash.Events {
     Dialogs dialogs;
     FrameLayout root;
     ScrollView scroll;
+    Navigation nav;
+    LayoutPlan layout;
     boolean wide,split;
+    private BackNavigation back;
+    private boolean touching,deferred;
+    private TextView testStatus;
     int page=0,width,bodyWidth;
     final String[] labels={"概览","节点","订阅","规则","设置"};
     final String[] icons={"headset","globe","bow","score","mixer"};
-    final String[] titles={"概览","代理节点","订阅管理","规则","设置"};
+    final String[] titles={"概览","节点","订阅","规则","设置"};
     final String[] modes={"rule","global","direct"};
     final String[] modeLabels={"规则","全局","直连"};
-    String group="",filter="",owner="",rulesFilter="";
-    int offset,ruleOffset;
-    boolean starred;
+    private boolean fresh=true;
     private long vpnRequest;
     private String requestedHash="";
     private Updates.Pending requestedPackage;
@@ -51,12 +58,13 @@ public final class MainActivity extends Activity implements OneClash.Events {
         app=(OneClash)getApplication();
         memory=(Memory)getLastNonConfigurationInstance();
         if(memory==null)memory=new Memory();
+        nav=memory.nav;
+        if(Build.VERSION.SDK_INT>=33)back=new BackNavigation(this);
         art=BitmapFactory.decodeResource(getResources(),R.drawable.breeze);
         root=new FrameLayout(this);
         if(saved!=null){
             vpnRequest=saved.getLong("vpnRequest");
-            page=saved.getInt("page",0);owner=saved.getString("owner","");group=saved.getString("group","");
-            filter=saved.getString("filter","");starred=saved.getBoolean("starred");requestedHash=saved.getString("installHash","");
+            page=saved.getInt("page",0);requestedHash=saved.getString("installHash","");
         }
         Window w=getWindow();
         if(Build.VERSION.SDK_INT>=30)w.setDecorFitsSystemWindows(false);
@@ -66,17 +74,21 @@ public final class MainActivity extends Activity implements OneClash.Events {
             if(Build.VERSION.SDK_INT>=30){
                 Insets a=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
                 v.setPadding(a.left,a.top,a.right,a.bottom);
-            }else v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),0);
+            }else v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());
             return i;
         });
         setContentView(root);
         root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
             int value=Math.round((r-l-v.getPaddingLeft()-v.getPaddingRight())/getResources().getDisplayMetrics().density);
-            if(value>0&&width!=value){width=value;root.post(()->render(false));}
+            if(value>0&&width!=value){width=value;root.post(()->{if(width==value)render(true);});}
         });
         width=getResources().getConfiguration().screenWidthDp;
         render(false);
         if(memory.add!=null)ImportEditor.open(this,memory.add);
+        else if(memory.panel!=null){
+            PanelState savedPanel=memory.panel;memory.panel=null;
+            savedPanel.restore(dialogs);
+        }
         if(saved==null)incoming(getIntent());
     }
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);incoming(intent);}
@@ -102,11 +114,14 @@ public final class MainActivity extends Activity implements OneClash.Events {
         }catch(Exception e){root.post(()->notice("导入链接无效，请从订阅页重新复制"));}
     }
     @Override protected void onSaveInstanceState(Bundle data){
-        super.onSaveInstanceState(data);data.putLong("vpnRequest",vpnRequest);data.putInt("page",page);data.putString("owner",owner);data.putString("group",group);
-        data.putString("filter",filter);data.putBoolean("starred",starred);data.putString("installHash",requestedHash);
+        remember();
+        super.onSaveInstanceState(data);data.putLong("vpnRequest",vpnRequest);data.putInt("page",page);
+        data.putString("installHash",requestedHash);
     }
     @Override protected void onStart(){
-        super.onStart();foreground=true;app.screen=this;render(true);app.foreground();
+        super.onStart();foreground=true;app.screen=this;
+        if(!fresh)render(true);
+        fresh=false;updateBack();app.foreground();
         app.subscriptions.due(new Request(),()->{});
     }
     @Override protected void onPostResume(){
@@ -114,7 +129,8 @@ public final class MainActivity extends Activity implements OneClash.Events {
     }
     @Override protected void onPause(){resumed=false;super.onPause();}
     @Override protected void onStop(){
-        foreground=false;if(app.screen==this)app.screen=null;super.onStop();
+        remember();foreground=false;touching=false;deferred=false;updateBack();
+        if(app.screen==this)app.screen=null;super.onStop();
     }
     @Override protected void onDestroy(){
         if(dialogs!=null){
@@ -123,16 +139,36 @@ public final class MainActivity extends Activity implements OneClash.Events {
         }
         super.onDestroy();
     }
-    @Override public void onBackPressed(){
-        if(page==1&&(!filter.isEmpty()||starred)){filter="";starred=false;offset=0;render(false);}
-        else if(page!=0)go(0);
-        else super.onBackPressed();
+    private void updateBack(){if(back!=null)back.enable(foreground&&page!=0);}
+    boolean returnInside(){
+        if(dialogs.visible!=null&&dialogs.visible.isShowing()){dialogs.dismiss();return true;}
+        remember();
+        int target=nav.back(page);
+        if(target<0)return false;
+        nav.leave(target);page=target;render(false);return true;
     }
-    @Override public void changed(){if(foreground){render(true);continueInstall();}}
+    @Override public void onBackPressed(){if(!returnInside())super.onBackPressed();}
+    @Override public boolean dispatchTouchEvent(MotionEvent event){
+        int action=event.getActionMasked();
+        if(action==MotionEvent.ACTION_DOWN)touching=true;
+        try{return super.dispatchTouchEvent(event);}
+        finally{
+            if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
+                touching=false;
+                if(deferred){deferred=false;root.post(this::changed);}
+            }
+        }
+    }
+    @Override public void changed(){
+        if(!foreground)return;
+        if(touching){deferred=true;tick();return;}
+        render(true);continueInstall();
+    }
     private TextView downloadInfo;
     @Override public void tick(){
         if(!foreground)return;
         if(progress!=null)progress.setText(app.working);
+        if(testStatus!=null)testStatus.setText(measurementText());
         if(downloadInfo!=null)downloadInfo.setText(app.downloadStatus());
         if(pages!=null)pages.tick();
     }
@@ -183,11 +219,27 @@ public final class MainActivity extends Activity implements OneClash.Events {
         }
         app.installUpdate(update);
     }
+    void remember(){
+        if(scroll==null||!scroll.isLaidOut()||pages==null)return;
+        nav.profile.scroll[page]=scroll.getScrollY();
+        pages.capture();
+    }
     void go(int area){
-        if(page!=area){filter="";rulesFilter="";offset=ruleOffset=0;starred=false;group="";owner="";}
+        remember();
+        if(page!=area)nav.leave(area);
         page=area;render(false);
     }
-    void rulesFor(String id){page=3;owner=id;rulesFilter="";ruleOffset=0;render(false);}
+    void openGroup(String name,boolean child){
+        remember();
+        if(!nav.visit().open(name,child)){notice("分组已在返回路径中，或嵌套过深");return;}
+        page=1;render(false);
+    }
+    void rulesFor(String id){
+        if(app.state.profile(id)==null){notice("订阅已移除");return;}
+        remember();
+        if(page!=3)nav.profile.ruleSource=page;
+        nav.profile.ruleId=id;page=3;render(false);
+    }
     ConnectionView.Route route(){return ConnectionView.route(app.index(),app.state.active(),app.state.mode);}
     void repair(ConnectionView.Affected requested){
         List<ConnectionView.Affected> affected=route().affected;
@@ -205,7 +257,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
         notice("该组已更新，请检查最新选择");
     }
     void jump(String target,String member){
-        page=1;filter="";starred=false;group=target;offset=0;render(false);
+        remember();nav.jump(page,target,member);page=1;render(false);
     }
     Runnable power(ConnectionView access){
         long version=app.ticket();String owner=app.state.activeId;
@@ -271,16 +323,18 @@ public final class MainActivity extends Activity implements OneClash.Events {
     }
     private LinearLayout navigation(){
         LinearLayout nav=ui.box(!wide);nav.setBackgroundColor(ui.card);nav.setGravity(Gravity.CENTER_VERTICAL);
-        if(wide){
+        boolean expanded=layout.rail==192;
+        if(expanded){
             ui.pad(nav,15,22,15,16);ui.put(nav,brand(),0);ui.space(nav,32);
-        }else ui.pad(nav,6,6,6,7);
+        }else if(wide){ui.pad(nav,4,16,4,8);ui.add(nav,ui.mark(),MATCH,36);ui.space(nav,16);}
+        else ui.pad(nav,4,4,4,4);
         for(int i=0;i<labels.length;i++){
             final int pos=i;
             boolean yes=i==page;
             int tint=yes?ui.accent:ui.sub;
-            LinearLayout item=ui.box(wide);
+            LinearLayout item=ui.box(expanded);
             item.setGravity(Gravity.CENTER);
-            if(wide){
+            if(expanded){
                 item.setGravity(Gravity.CENTER_VERTICAL);ui.pad(item,16,0,6,0);
                 if(yes)item.setBackground(new InkPaper(ui,InkPaper.NAV));
                 ui.add(item,ui.symbol(icons[i],tint),25,25);ui.gap(item,12);
@@ -291,16 +345,23 @@ public final class MainActivity extends Activity implements OneClash.Events {
                 FrameLayout icon=ui.round(new FrameLayout(this),yes?ui.mint:Color.TRANSPARENT,15,0);
                 if(yes)icon.setBackground(new InkPaper(ui,InkPaper.NAV));
                 icon.addView(ui.symbol(icons[i],tint),new FrameLayout.LayoutParams(ui.dp(24),ui.dp(24),Gravity.CENTER));
-                ui.add(item,icon,52,29);ui.add(item,ui.label(labels[i],11.5f,tint,yes),WRAP,20);ui.stretch(nav,item,54);
+                ui.add(item,icon,48,28);ui.add(item,ui.label(labels[i],12,tint,yes),WRAP,WRAP);
+                if(wide)ui.add(nav,item,MATCH,WRAP,0,10);else ui.stretch(nav,item,MATCH);
+                item.setMinimumHeight(ui.dp(52));
             }
             item.setSelected(yes);ui.click(item,()->go(pos),labels[i]);
         }
-        if(wide){
+        if(expanded){
             ui.add(nav,new Space(this),MATCH,0,1,0);ui.divider(nav);ui.space(nav,14);
             ui.put(nav,ui.label(app.online()?"●   Mihomo 运行中":"○   Mihomo 待机",13,app.online()?ui.accent:ui.muted,false),0);
         }
         return nav;
     }
+    String measurementText(){
+        if(app.total==0)return "读取集合中";
+        return "测速 "+app.tested+" / "+app.total+(app.benchmarkProgress.isEmpty()?"":" · "+app.benchmarkProgress);
+    }
+    boolean smallTitle(){return bodyWidth<310||getResources().getConfiguration().fontScale>1.3f;}
     private LinearLayout header(){
         LinearLayout top=ui.row();ui.pad(top,wide?24:18,0,wide?18:12,0);
         if(!wide&&page==0)ui.add(top,brand(),WRAP,WRAP);
@@ -320,19 +381,33 @@ public final class MainActivity extends Activity implements OneClash.Events {
         }else if(page==2)ui.add(top,ui.button("＋ 添加订阅",true,()->dialogs.addProfile(0)),WRAP,40);
         else if(page==3&&app.state.active()!=null)ui.add(top,ui.button("＋ 添加规则",true,()->dialogs.rule(pages.ruleOwner(),-1)),WRAP,40);
         else if(page==4)ui.add(top,ui.chip("v"+version(this),ui.accent,ui.mint),WRAP,WRAP);
-        else if(page==1&&app.state.active()!=null)ui.add(top,ui.button(app.testing?"停止测速":"批量测速",!app.testing,()->pages.batch()),WRAP,40);
+        else if(page==1&&app.state.active()!=null){
+            if(!smallTitle()&&!app.testing){
+                ui.add(top,ui.button("更多测速",false,()->{if(pages.nodes!=null)pages.nodes.measurements();}),WRAP,48);
+                ui.gap(top,8);
+            }
+            TextView start=ui.button(app.testing?"停止测速":"测延迟",!app.testing,()->{
+                if(app.testing)app.cancelMeasurements();else if(pages.nodes!=null)pages.nodes.batch();
+            });
+            start.setTag("nodes.test");ui.add(top,start,WRAP,48);
+        }
         return top;
     }
     void setPrefs(String theme,String test){app.task("正在保存设置",()->app.prefs(theme,test),"");}
     void render(boolean keep){
         if(isFinishing()||isDestroyed())return;
-        int y=keep&&scroll!=null?scroll.getScrollY():0;
+        if(keep)remember();
+        nav.bind(app);updateBack();
+        int y=nav.profile.scroll[page];
         ui=new Design(this,app.state.theme);
         if(dialogs==null)dialogs=new Dialogs(this);
-        wide=width>=760;
-        int margin=wide?24:width<360?12:16;
-        bodyWidth=width-(wide?192:0)-margin*2;
-        split=bodyWidth>=640;
+        TextView sample=ui.label("设置",13,ui.ink,true);
+        int label=(int)Math.ceil(sample.getPaint().measureText("设置")/ui.density);
+        layout=new LayoutPlan(width,label,getResources().getConfiguration().fontScale);
+        wide=layout.rail>0;
+        int margin=layout.margin;
+        bodyWidth=layout.body;
+        split=layout.split;
         if(Build.VERSION.SDK_INT>=30){
             int flags=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
             getWindow().getInsetsController().setSystemBarsAppearance(ui.dark?0:flags,flags);
@@ -341,7 +416,11 @@ public final class MainActivity extends Activity implements OneClash.Events {
         if(Build.VERSION.SDK_INT<30)getWindow().setNavigationBarColor(ui.card);
         root.removeAllViews();root.setBackgroundColor(ui.bg);
         LinearLayout outer=ui.box(wide);root.addView(outer,new FrameLayout.LayoutParams(MATCH,MATCH));
-        if(wide)ui.add(outer,navigation(),192,MATCH);
+        if(wide){
+            ScrollView rail=new ScrollView(this);rail.setFillViewport(true);rail.setVerticalScrollBarEnabled(false);
+            rail.addView(navigation(),new FrameLayout.LayoutParams(MATCH,WRAP));
+            ui.add(outer,rail,layout.rail,MATCH);
+        }
         LinearLayout content=ui.col();
         if(wide)ui.stretch(outer,content,MATCH);else ui.add(outer,content,MATCH,0,1,0);
         ui.add(content,header(),MATCH,wide?73:65);
@@ -366,13 +445,18 @@ public final class MainActivity extends Activity implements OneClash.Events {
             ui.add(bar,ui.click(resume,()->ready(update),"安装已下载的更新"),MATCH,40);
             ui.put(content,bar,0);
         }
-        if(page!=1&&app.testing){
-            LinearLayout tools=ui.col();ui.pad(tools,margin,0,margin,10);
-            ui.add(tools,ui.button("停止测速",false,app::cancelMeasurements),MATCH,42);
+        testStatus=null;
+        if(app.testing){
+            LinearLayout tools=ui.row();ui.pad(tools,margin,0,margin,6);
+            testStatus=ui.stretch(tools,ui.body(measurementText(),ui.accent),WRAP);
+            if(page!=1)ui.add(tools,ui.button("停止测速",false,app::cancelMeasurements),WRAP,48);
             ui.put(content,tools,0);
         }
         scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);scroll.setClipToPadding(false);scroll.setFillViewport(true);
         ui.add(content,scroll,MATCH,0,1,0);
+        scroll.setOnScrollChangeListener((v,x,yNow,oldX,oldY)->{
+            if(v==scroll&&pages!=null&&pages.nodes!=null)pages.nodes.tick();
+        });
         LinearLayout panel=ui.col();ui.pad(panel,margin,0,margin,16);
         scroll.addView(panel,new FrameLayout.LayoutParams(MATCH,WRAP));
         pages=new Pages(this,panel);progress=null;
@@ -385,9 +469,9 @@ public final class MainActivity extends Activity implements OneClash.Events {
             ui.put(panel,ui.click(error,()->{app.error="";render(true);},"关闭提示"),0);ui.space(panel,10);
         }
         if(!app.failed)pages.show();
-        if(!wide){ui.divider(outer);ui.add(outer,navigation(),MATCH,67);}
+        if(!wide){ui.divider(outer);ui.add(outer,navigation(),MATCH,getResources().getConfiguration().fontScale>1.4?78:66);}
         ScrollView current=scroll;
-        if(y>0)current.post(()->{if(scroll==current)current.scrollTo(0,y);});
+        current.post(()->{if(scroll==current&&!pages.restore()&&y>0)current.scrollTo(0,y);});
         tick();
         if(dialogs.editor!=null)dialogs.editor.refresh();
     }

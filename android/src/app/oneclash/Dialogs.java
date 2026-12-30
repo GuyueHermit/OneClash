@@ -20,8 +20,17 @@ final class Dialogs {
     final MainActivity a;
     final OneClash app;
     Dialog visible;
+    ScrollView area;
+    Consumer<Dialogs> reopen;
+    PanelState capture(){
+        if(visible==null||!visible.isShowing()||reopen==null||area==null)return null;
+        PanelState panel=new PanelState(reopen);panel.capture(area);return panel;
+    }
     Dialogs(MainActivity owner){a=owner;app=a.app;}
-    void dismiss(){if(visible!=null){visible.dismiss();visible=null;}}
+    void dismiss(){
+        if(visible!=null){visible.dismiss();visible=null;}
+        reopen=null;area=null;
+    }
     ImportEditor editor;
     void dialog(String title,View content,String ok,Runnable fn){dialog(title,content,ok,fn,"取消");}
     void dialog(String title,View content,String ok,Runnable fn,String cancel){
@@ -32,7 +41,7 @@ final class Dialogs {
         LinearLayout heading=d.row();d.stretch(heading,d.label(title,18,d.ink,true),WRAP);
         TextView close=d.label("×",24,d.muted,false);close.setGravity(Gravity.CENTER);
         d.add(heading,d.click(close,this::dismiss,"关闭"),36,36);d.put(panel,heading,0);d.space(panel,11);
-        ScrollView area=new ScrollView(a){
+        area=new ScrollView(a){
             @Override protected void onMeasure(int w,int h){
                 int limit=(int)(a.getResources().getDisplayMetrics().heightPixels*.54f);
                 super.onMeasure(w,MeasureSpec.makeMeasureSpec(Math.min(MeasureSpec.getSize(h),limit),MeasureSpec.AT_MOST));
@@ -44,9 +53,18 @@ final class Dialogs {
             d.stretch(buttons,d.button(ok,true,fn),48);d.put(panel,buttons,18);
         }
         window.setContentView(panel);window.setCanceledOnTouchOutside(true);
+        window.setOnDismissListener(unused->{if(visible==window){visible=null;area=null;reopen=null;}});
         Window w=window.getWindow();w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));w.setDimAmount(.34f);
         w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);window.show();
         w.setLayout(d.dp(Math.min(490,a.width-32)),WindowManager.LayoutParams.WRAP_CONTENT);
+    }
+    void sheet(String title,View content){
+        dialog(title,content,null,null);
+        if(a.width<720){
+            Window window=visible.getWindow();
+            WindowManager.LayoutParams params=window.getAttributes();
+            params.gravity=Gravity.BOTTOM;params.y=a.ui.dp(12);window.setAttributes(params);
+        }
     }
     void confirm(String title,String message,String ok,Runnable fn){dialog(title,a.ui.body(message,a.ui.sub),ok,()->{dismiss();fn.run();});}
     void text(String title,String message){TextView v=a.ui.body(message,a.ui.sub);v.setTextIsSelectable(true);dialog(title,v,null,null);}
@@ -104,6 +122,7 @@ final class Dialogs {
                 replace.post(()->replace.requestRectangleOnScreen(new Rect(0,0,replace.getWidth(),replace.getHeight())));
             }else save.run();
         });
+        reopen=next->{if(next.app.state.profile(p.id)==p)next.edit(p);};
     }
     void rule(Profile p,int edit){
         if(p==null||p.index==null){a.notice("请先导入有效配置");return;}
@@ -130,6 +149,7 @@ final class Dialogs {
             if(edit<0)rules.add(0,rule);else rules.set(edit,rule);
             if(app.task("正在校验规则",()->app.rules(p.id,rules),"规则已保存"))dismiss();
         });
+        reopen=next->{if(next.app.state.profile(p.id)==p)next.rule(p,edit);};
     }
     Spinner spinner(List<String> labels,int selected){
         Design d=a.ui;Spinner spinner=new Spinner(a,Spinner.MODE_DIALOG);
@@ -191,6 +211,7 @@ final class Dialogs {
         d.put(v,d.button("清零本机统计",false,()->confirm("确认清零","将清除所有日期的流量和提醒记录。订阅、连接与提醒上限保持不变。","清零",
             ()->app.task("正在清零",()->app.configureUsage(ledger.limit(),true),"已清零本机统计"))),12);
         dialog("流量统计",v,null,null);
+        reopen=next->next.usage(monthly,applications,page);
     }
     private EditText number(String value){
         EditText box=a.ui.input("MiB",value,false);box.setInputType(InputType.TYPE_CLASS_NUMBER);
@@ -205,9 +226,13 @@ final class Dialogs {
         return 0;
     }
     void benchmark(Profile profile,List<String> names,boolean download){
+        benchmark(profile,names,download,names.size());
+    }
+    void benchmark(Profile profile,List<String> names,boolean download,int matched){
+        MeasurementScope scope=new MeasurementScope(app,names);
         Design d=a.ui;LinearLayout v=d.col();
         String target=app.state.test;
-        d.put(v,d.body(names.size()==1?names.get(0):"当前筛选中的 "+names.size()+" 个节点，最多同时测 2 个",d.ink),0);
+        d.put(v,d.body(names.size()==1&&matched==1?names.get(0):"当前筛选共 "+matched+" 项，其中 "+names.size()+" 个独立节点可测，最多同时测 2 个",d.ink),0);
         TextView estimate=d.body("",d.accent);d.put(v,estimate,7);
         d.put(v,d.body("移动网络可能产生额外费用。预算只计下载正文，另有探测、协议、重传和缓冲开销。可随时停止。",d.bad),7);
         LinearLayout limits=d.row(),left=d.stretch(limits,d.col(),WRAP);
@@ -230,19 +255,25 @@ final class Dialogs {
         EditText file=d.input("HTTPS 文件地址",Benchmark.FILE,false);d.put(v,file,5);
         if(!download)d.put(v,d.body("空闲和负载时使用同一地址，各最多 3 次 HTTP 探测。\n"+target,d.sub),9);
         d.put(v,d.body("独立测速，不切换当前节点。预算用完后跳过剩余节点。",d.sub),9);
-        dialog(download?"单节点下载测速":"综合测速",v,"开始测速",()->{
+        dialog(download?names.size()==1?"单节点下载测速":"下载测速":"综合测速",v,"开始测速",()->{
             try{
                 Benchmark plan=new Benchmark(names,file.getText().toString().trim(),target,
                     limit(cap,32)*Benchmark.MIB,limit(batch,128)*Benchmark.MIB,6000,download);
-                app.benchmark(profile,plan);dismiss();
+                if(!scope.matchesAll(app))throw new Problem("订阅或节点来源已变化，请重新选择");
+                a.nav.freeze(app);app.benchmark(profile,plan);dismiss();
             }catch(Exception e){a.notice(problem(e));}
         });
+        reopen=next->{
+            if(scope.matchesAll(next.app))next.benchmark(profile,names,download,matched);
+            else next.a.notice("订阅或节点来源已变化，请重新选择");
+        };
     }
     void report(Benchmark.Report result,int offset){
+        if(result==null||result!=app.lastReport()){dismiss();a.notice("结果已过期，请重新测速");return;}
         Design d=a.ui;LinearLayout v=d.col();
         d.put(v,d.body(result.summary(),d.accent),0);
         if(!result.plan.download)d.put(v,d.body("响应取中位数。波动取连续成功样本相邻绝对差的中位数。两组各至少 2 个有效样本才计算差值。",d.sub),7);
-        d.put(v,d.body("不足 128 KiB 或 250 ms 时不估算速率。用量只含下载正文。",d.sub),6);
+        d.put(v,d.body("Mbps 按十进制换算。不足 128 KiB 或 250 ms 时不估算速率。用量只含下载正文。",d.sub),6);
         int stop=Math.min(result.rows.size(),offset+12);
         for(int i=offset;i<stop;i++){
             JSONObject row=result.rows.get(i);d.space(v,13);d.divider(v);
@@ -257,6 +288,7 @@ final class Dialogs {
             d.put(v,nav,13);
         }
         dialog(result.plan.download?"下载结果":"综合测速结果",v,null,null);
+        reopen=next->next.report(result,offset);
     }
     void testUrl(){
         Design d=a.ui;LinearLayout v=d.col();
@@ -300,6 +332,7 @@ final class Dialogs {
         d.put(v,d.button(strict?"退出严格保护 · 打开系统设置":"打开系统 VPN 设置",false,
             ()->system(android.provider.Settings.ACTION_VPN_SETTINGS,false)),14);
         dialog("断线恢复与严格保护",v,null,null);
+        reopen=Dialogs::recovery;
     }
     void background(){
         Design d=a.ui;LinearLayout v=d.col();
@@ -317,6 +350,7 @@ final class Dialogs {
         d.pad(tip,13,12,13,12);d.put(v,tip,5);
         d.put(v,d.body("强行停止、撤销 VPN 授权或系统限制可能中断连接。开启「阻止非 VPN 连接」前，请先确认订阅可用。",d.muted),13);
         dialog("断线排查",v,null,null);
+        reopen=Dialogs::background;
     }
     void diagnostics(){
         String info=LocalReport.inspect(app);
@@ -360,6 +394,7 @@ final class Dialogs {
             })),0);
         }
         dialog("活动连接 · "+list.length(),v,null,null);
+        reopen=Dialogs::flows;
     }
     void licenses(){
         List<String> titles=Arrays.asList("Mihomo · GPL-3.0","gVisor 许可","SnakeYAML · Apache-2.0","GEO 数据来源与许可");

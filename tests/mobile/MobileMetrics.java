@@ -41,8 +41,9 @@ final class MobileMetrics {
     void controls(MainActivity screen)throws Exception{
         FutureTask<Boolean> trial=new FutureTask<>(()->{
             try{
-                screen.go(1);screen.group="Main";screen.render(false);
-                boolean button=find(screen.root,"单项下载")!=null&&find(screen.root,"批量测速")!=null&&click(screen.root,"综合测速");
+                screen.go(1);screen.openGroup("Main",false);
+                boolean button=find(screen.root,"测延迟")!=null&&click(screen.root,"更多测速")&&
+                    find(dialog(screen),"下载测速")!=null&&click(dialog(screen),"综合测速");
                 if(!button)return false;
                 View form=dialog(screen);
                 lab.check(find(form,"2 项")!=null&&find(form,"预计最多 10 MiB")!=null&&find(form,"移动网络")!=null&&

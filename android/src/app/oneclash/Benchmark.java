@@ -94,7 +94,8 @@ final class Benchmark {
         String summary(){
             long remaining=Math.min(plan.budget-used,Math.min(2,plan.names.size()-rows.size())*plan.cap);
             return outcome+"  ·  "+rows.size()+" / "+plan.names.size()+" 项\n已计 "+binary(used)+"  /  预算 "+binary(plan.budget)+
-                (end?(skipped>0?"\n余量不足，未分配 "+skipped+" 项":""):"\n停止前在途未计最多 "+binary(remaining));
+                "\n预算跳过 "+skipped+" 项，未测试 "+Math.max(0,plan.names.size()-rows.size()-skipped)+" 项"+
+                (end?"":"\n停止前在途未计最多 "+binary(remaining));
         }
     }
 }

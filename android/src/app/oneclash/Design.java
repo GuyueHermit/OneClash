@@ -116,6 +116,8 @@ final class Design {
         e.setHint(hint);e.setHintTextColor(muted);e.setTextColor(ink);e.setTextSize(14);
         e.setSingleLine(!multi);e.setMinHeight(dp(46));e.setGravity((multi?Gravity.TOP:Gravity.CENTER_VERTICAL)|Gravity.START);
         e.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS|(multi?InputType.TYPE_TEXT_FLAG_MULTI_LINE:0));
+        e.setSaveEnabled(false);
+        e.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         e.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         if(multi){e.setMinLines(4);e.setMaxLines(8);}e.setText(text);
         round(e,well,11,0);pad(e,13,11,13,11);return e;
@@ -164,6 +166,9 @@ final class Design {
             if(stamp!=null){stamp.setBounds(0,0,size,size);stamp.draw(x);return;}
             x.scale(size/24f,size/24f);
             switch(name){
+                case "sort":path(x,4,6,20,6);path(x,4,12,15,12);path(x,4,18,10,18);break;
+                case "back":path(x,15,5,8,12,15,19);break;
+                case "more":p.setStyle(Paint.Style.FILL);for(int i=5;i<=19;i+=7)x.drawCircle(i,12,1.6f,p);break;
                 case "next":path(x,9,5,16,12,9,19);break;
                 case "add":path(x,12,4,12,20);path(x,4,12,20,12);break;
                 case "power":p.setStrokeWidth(2.15f);x.drawArc(3,3.5f,21,21.5f,-48,276,false,p);path(x,12,2.2f,11.9f,11);break;

@@ -18,12 +18,11 @@ final class Pages {
     private final LinearLayout root;
     private final Dialogs dialogs;
     private Home home;
-    private Config.Index index;
-    private Config.Node group;
+    NodeScreen nodes;
     private LinearLayout cards;
-    private TextView count;
-    private final LinkedHashMap<String,TextView> delay=new LinkedHashMap<>();
-    private final List<String> filtered=new ArrayList<>();
+    private EditText ruleSearch;
+    private Navigation.Position rules;
+    private final Map<String,View> ruleRows=new LinkedHashMap<>();
     Pages(MainActivity activity,LinearLayout panel){
         a=activity;app=a.app;root=panel;d=a.ui;dialogs=a.dialogs;
     }
@@ -31,21 +30,52 @@ final class Pages {
         if(a.page==0){home=new Home(a);home.draw(root);return;}
         if(a.page==4){settings();return;}
         if(app.state.active()==null){empty();return;}
-        if(a.page==1)nodes();
+        if(a.page==1){nodes=new NodeScreen(a,root);nodes.show();}
         else if(a.page==2)profiles();
         else if(a.page==3)rules();
     }
     void tick(){
         if(home!=null)home.tick();
-        if(a.page==1&&count!=null){
-            count.setText(app.testing?"测速 "+app.tested+" / "+app.total+
-                (app.benchmarkProgress.isEmpty()?"":"  ·  "+app.benchmarkProgress):"共 "+filtered.size()+" 项");
-            for(Map.Entry<String,TextView> row:delay.entrySet()){
-                Integer value=app.delay(row.getKey());TextView v=row.getValue();
-                v.setText(value==null?"未测":value>0?value+" ms":value<0?"超时":"失败");
-                v.setTextColor(value==null?d.sub:value>0?d.accent:d.bad);
+        if(nodes!=null)nodes.tick();
+    }
+    void capture(){
+        if(nodes!=null)nodes.capture();
+        if(rules!=null)capture(rules,ruleRows,ruleSearch);
+    }
+    boolean restore(){
+        if(nodes!=null)return nodes.restore();
+        if(rules!=null){restore(rules,ruleRows,ruleSearch);return true;}
+        return false;
+    }
+    void capture(Navigation.Position position,Map<String,View> rows,EditText field){
+        position.scroll=a.scroll.getScrollY();
+        position.first="";position.focused="";
+        if(field!=null){
+            position.editing=field.isFocused();
+            position.start=field.getSelectionStart();position.end=field.getSelectionEnd();
+        }
+        for(Map.Entry<String,View> entry:rows.entrySet()){
+            View v=entry.getValue();
+            if(v.hasFocus())position.focused=entry.getKey();
+            if(!position.first.isEmpty()||!v.isLaidOut())continue;
+            Rect r=new Rect();v.getDrawingRect(r);a.scroll.offsetDescendantRectToMyCoords(v,r);
+            if(r.bottom>position.scroll){
+                position.first=entry.getKey();position.inset=r.top-position.scroll;
             }
         }
+    }
+    void restore(Navigation.Position position,Map<String,View> rows,EditText field){
+        if(position.editing&&field!=null){
+            field.requestFocus();
+            field.setSelection(Math.max(0,Math.min(position.start,field.length())),Math.max(0,Math.min(position.end,field.length())));
+        }else if(rows.containsKey(position.focused))rows.get(position.focused).requestFocus();
+        View anchor=rows.get(position.first);
+        int y=position.scroll;
+        if(anchor!=null){
+            Rect r=new Rect();anchor.getDrawingRect(r);a.scroll.offsetDescendantRectToMyCoords(anchor,r);
+            y=Math.max(0,r.top-position.inset);
+        }
+        a.scroll.scrollTo(0,y);
     }
     void empty(){
         LinearLayout box=d.panel();box.setGravity(Gravity.CENTER_HORIZONTAL);d.pad(box,22,31,22,28);
@@ -56,7 +86,7 @@ final class Pages {
         d.space(box,10);d.add(box,d.button("导入文件",false,a::pick),187,46);d.put(root,box,0);
     }
     private void filter(LinearLayout parent,String hint,String text,Consumer<String> handler){
-        EditText search=d.input(hint,text,false);d.round(search,d.card,12,d.line);
+        EditText search=ruleSearch=d.input(hint,text,false);d.round(search,d.card,12,d.line);
         search.addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence s,int b,int n,int r){}
             public void afterTextChanged(Editable s){}
@@ -64,129 +94,13 @@ final class Pages {
         });
         d.stretch(parent,search,46);
     }
-    private void pages(LinearLayout parent,int start,int length,int step,java.util.function.IntConsumer click){
+    void pages(LinearLayout parent,int start,int length,int step,java.util.function.IntConsumer click){
         if(length<=step)return;
         LinearLayout controls=d.row();controls.setGravity(Gravity.CENTER);
         if(start>0)d.add(controls,d.button("上一页",false,()->click.accept(start-step)),91,42);
         d.gap(controls,12);d.add(controls,d.label((start/step+1)+" / "+((length+step-1)/step),13,d.sub,false),WRAP,WRAP);d.gap(controls,12);
         if(start+step<length)d.add(controls,d.button("下一页",false,()->click.accept(start+step)),91,42);
         d.put(parent,controls,14);
-    }
-    void nodes(){
-        index=app.index();if(index==null||index.groups.isEmpty()){empty();return;}
-        if(!index.groups.contains(a.group))a.group=index.preferred(app.state.mode);
-        group=index.nodes.get(a.group);
-        LinearLayout bar=d.round(d.row(),d.card,13,d.line);d.pad(bar,13,0,12,0);
-        d.add(bar,d.symbol("globe",d.accent),22,22);d.gap(bar,8);
-        d.stretch(bar,d.label(group.name,15,d.ink,true),WRAP);
-        String saved=app.state.active().selected.get(group.name);
-        boolean pinned=group.automatic&&saved!=null;
-        boolean missing=saved!=null&&(index.restore(saved,group)==null||index.held(group,app.state.active().selected));
-        String label=missing?"已失效，请重选":group.manual?"手动选择":group.automatic?(pinned?"已指定":"自动选择"):"订阅策略";
-        d.add(bar,d.chip(label,d.accent,d.mint),WRAP,WRAP);d.gap(bar,6);d.add(bar,d.symbol("next",d.sub),16,16);
-        d.add(root,d.click(bar,()->dialogs.pick("选择分组",index.groups,a.group,name->{
-            a.group=name;a.offset=0;a.filter="";a.render(false);}),"选择分组"),MATCH,54);
-        LinearLayout tools=d.row();
-        filter(tools,"搜索名称或协议",a.filter,s->{a.filter=s;a.offset=0;nodeList();});
-        d.gap(tools,9);
-        FrameLayout favorite=d.round(new FrameLayout(a),a.starred?d.mint:d.card,12,d.line);
-        favorite.addView(d.symbol(a.starred?"starred":"star",a.starred?d.accent:d.sub),new FrameLayout.LayoutParams(d.dp(21),d.dp(21),Gravity.CENTER));
-        d.add(tools,d.click(favorite,()->{a.starred=!a.starred;a.offset=0;a.render(false);},"仅收藏"),46,46);
-        d.put(root,tools,10);
-        if(!app.testing){
-            LinearLayout advanced=d.row();
-            d.stretch(advanced,d.button("综合测速",false,()->prepare(false)),44);
-            d.gap(advanced,7);d.stretch(advanced,d.button("单项下载",false,()->prepare(true)),44);
-            Benchmark.Report report=app.lastReport();
-            if(report!=null&&report.profile.equals(app.state.activeId)){
-                d.gap(advanced,7);d.stretch(advanced,d.button("查看结果",false,()->dialogs.report(report,0)),44);
-            }
-            d.put(root,advanced,10);
-        }
-        LinearLayout caption=d.row();
-        count=d.stretch(caption,d.label("",12,d.sub,false),WRAP);
-        if(pinned)d.add(caption,d.button("恢复自动",false,()->app.task("正在恢复自动选择",
-            ()->app.choose(group.name,""),"已恢复自动选择")),100,42);
-        else d.add(caption,d.label(group.manual?"测速不切换节点":group.automatic?"点选可指定节点":"由订阅策略管理",12,d.muted,false),WRAP,WRAP);
-        d.put(root,caption,11);cards=d.put(root,d.col(),0);nodeList();
-    }
-    private void nodeList(){
-        filtered.clear();delay.clear();cards.removeAllViews();
-        Profile p=app.state.active();if(p==null)return;
-        String match=a.filter.trim().toLowerCase(Locale.ROOT);
-        for(String name:group.members){
-            Config.Node n=index.nodes.get(name);
-            if(a.starred&&!p.favorites.contains(index.storeKey(name)))continue;
-            if(!(name+" "+(n==null?"":n.type)).toLowerCase(Locale.ROOT).contains(match))continue;
-            filtered.add(name);
-        }
-        if(filtered.isEmpty()){
-            d.put(cards,d.body(group.members.isEmpty()?"连接后会载入远程节点集合。":"没有符合条件的节点。",d.muted),20);
-        }
-        int columns=a.bodyWidth>=914?3:a.bodyWidth>=615?2:1;
-        int step=columns*18;
-        if(a.offset>=filtered.size())a.offset=0;
-        for(int i=a.offset;i<Math.min(a.offset+step,filtered.size());i+=columns){
-            LinearLayout row=d.row();
-            for(int j=0;j<columns;j++){
-                if(j!=0)d.gap(row,10);
-                if(i+j>=filtered.size()){d.stretch(row,new Space(a),1);continue;}
-                String name=filtered.get(i+j);Config.Node node=index.nodes.get(name);
-                boolean active=name.equals(group.now),isGroup=node!=null&&node.group;
-                LinearLayout card=d.round(d.row(),active?d.mint:d.card,14,active?d.solid:d.line);d.pad(card,12,0,6,0);
-                FrameLayout check=d.round(new FrameLayout(a),active?d.solid:Color.TRANSPARENT,12,active?0:d.muted);
-                if(active)check.addView(d.symbol("check",d.white),new FrameLayout.LayoutParams(d.dp(14),d.dp(14),Gravity.CENTER));
-                d.add(card,check,18,18);d.gap(card,10);
-                LinearLayout desc=d.stretch(card,d.col(),WRAP);
-                d.put(desc,d.label(name,14,active?d.accent:d.ink,true),0);
-                String secondary=node==null?name:node.type+(isGroup&&!node.now.isEmpty()?"  ·  "+node.now:"");
-                d.put(desc,d.label(secondary,12,d.sub,false),3);d.gap(card,6);
-                if(isGroup){
-                    TextView next=d.chip("查看",d.accent,Color.TRANSPARENT);
-                    d.add(card,d.click(next,()->{a.group=name;a.filter="";a.starred=false;a.offset=0;a.render(false);},"查看 "+name),59,48);
-                }else if(!name.startsWith("REJECT")&&!name.startsWith("PASS")){
-                    TextView ms=d.label("测速",12,d.accent,true);ms.setGravity(Gravity.CENTER);delay.put(name,ms);
-                    d.add(card,d.click(ms,()->app.measure(Collections.singletonList(name)),"测速 "+name),62,50);
-                }
-                boolean star=p.favorites.contains(index.storeKey(name));
-                FrameLayout mark=new FrameLayout(a);
-                mark.addView(d.symbol(star?"starred":"star",star?d.accent:d.muted),new FrameLayout.LayoutParams(d.dp(18),d.dp(18),Gravity.CENTER));
-                d.add(card,d.click(mark,()->app.task("正在保存收藏",()->app.favorite(name),""),"收藏 "+name),38,52);
-                d.click(card,()->{
-                    if(!group.selectable()){a.notice("此分组由订阅策略管理，不支持手动指定节点");return;}
-                    boolean direct=index.directAlias(name);
-                    Runnable select=()->app.task("正在选择节点",()->app.choose(group.name,name,direct),"已选择 "+name);
-                    if(direct)dialogs.confirm("确认使用直连别名？","「"+name+"」将绕过代理直接连接，并为此组保存选择。","允许直连",select);
-                    else select.run();
-                },null);card.setSelected(active);
-                d.stretch(row,card,75);
-            }
-            d.put(cards,row,9);
-        }
-        pages(cards,a.offset,filtered.size(),step,start->{a.offset=start;nodeList();a.scroll.scrollTo(0,0);});tick();
-    }
-    void batch(){
-        if(app.testing){app.cancelMeasurements();a.notice("正在停止测速");return;}
-        List<String> list=targets();
-        if(!list.isEmpty())app.measure(list);
-    }
-    private List<String> targets(){
-        Set<String> list=new LinkedHashSet<>();
-        for(String n:filtered){
-            Config.Node item=index.nodes.get(n);
-            if(!Config.BUILT_INS.contains(n)&&item!=null&&!item.group)list.add(n);
-        }
-        if(list.isEmpty())a.notice("请进入有可测速节点的分组");
-        return new ArrayList<>(list);
-    }
-    private void prepare(boolean single){
-        List<String> list=targets();
-        if(list.isEmpty())return;
-        if(list.size()>256){a.notice("请先搜索或筛选收藏，将范围缩小至 256 项内");return;}
-        Profile profile=app.state.active();
-        if(single&&list.size()>1)dialogs.choose("选择下载节点",list,-1,i->
-            dialogs.benchmark(profile,Collections.singletonList(list.get(i)),true));
-        else dialogs.benchmark(profile,list,single);
     }
     private void profiles(){
         List<Profile> profiles=new ArrayList<>(app.state.profiles);
@@ -240,11 +154,12 @@ final class Pages {
         d.put(root,d.body("每份订阅独立保存节点选择、收藏和规则。连接中的订阅会先校验并暂存更新，当前连接不受影响。",d.muted),13);
     }
     Profile ruleOwner(){
-        Profile chosen=app.state.profile(a.owner);
+        Profile chosen=app.state.profile(a.nav.profile.ruleId);
         return chosen==null?app.state.active():chosen;
     }
     private void rules(){
         Profile p=ruleOwner();if(p==null)return;
+        rules=a.nav.rules();
         LinearLayout info=d.panel();
         d.pad(info,14,3,14,8);
         d.put(info,d.action(p.title,"仅编辑这份订阅",p.id.equals(app.state.activeId)?"使用中":"未启用",()->{
@@ -267,28 +182,29 @@ final class Pages {
                 d.put(root,v,8);
             }
         }
-        LinearLayout line=d.row();filter(line,"搜索订阅规则",a.rulesFilter,q->{a.rulesFilter=q;a.ruleOffset=0;ruleList(p);});
+        LinearLayout line=d.row();filter(line,"搜索订阅规则",rules.filter,q->{rules.filter=q;rules.top();ruleList(p);});
         d.put(root,line,14);cards=d.put(root,d.col(),0);ruleList(p);
     }
     private void ruleList(Profile p){
-        cards.removeAllViews();if(p.index==null)return;
-        List<String> matches=new ArrayList<>();String q=a.rulesFilter.toLowerCase(Locale.ROOT);
+        ruleRows.clear();cards.removeAllViews();if(p.index==null)return;
+        List<String> matches=new ArrayList<>();String q=rules.filter.toLowerCase(Locale.ROOT);
         for(String line:p.index.rules)if(line.toLowerCase(Locale.ROOT).contains(q))matches.add(line);
         d.put(cards,d.label("订阅规则  ·  "+matches.size()+" 条",13,d.sub,true),14);
-        if(a.ruleOffset>=matches.size())a.ruleOffset=0;
         int step=32;
+        rules.locate(matches,step);
         LinearLayout table=d.panel();d.pad(table,14,5,14,5);
-        for(int i=a.ruleOffset;i<Math.min(matches.size(),a.ruleOffset+step);i++){
+        for(int i=rules.offset;i<Math.min(matches.size(),rules.offset+step);i++){
             String rule=matches.get(i);int pos=rule.lastIndexOf(',');
             String target=pos<0?"":rule.substring(pos+1);
             if("no-resolve".equals(target)){pos=rule.lastIndexOf(',',pos-1);target=rule.substring(pos+1,rule.lastIndexOf(','));}
-            if(i>a.ruleOffset)d.divider(table);
+            if(i>rules.offset)d.divider(table);
             LinearLayout r=d.row();d.stretch(r,d.label(pos>0?rule.substring(0,pos):rule,13,d.ink,false),WRAP);
             TextView dest=d.label(target,12,d.accent,true);dest.setMaxWidth(d.dp(129));d.gap(r,9);d.add(r,dest,WRAP,WRAP);
-            d.add(table,d.click(r,()->dialogs.text("订阅规则",rule),null),MATCH,49);
+            d.add(table,d.click(r,()->dialogs.text("订阅规则",rule),rule),MATCH,49);
+            ruleRows.putIfAbsent(rule,r);
         }
         if(!matches.isEmpty())d.put(cards,table,8);
-        pages(cards,a.ruleOffset,matches.size(),step,start->{a.ruleOffset=start;ruleList(p);a.scroll.scrollTo(0,0);});
+        pages(cards,rules.offset,matches.size(),step,start->{rules.top();rules.offset=start;ruleList(p);a.scroll.scrollTo(0,0);});
     }
     private void settings(){
         Store.State s=app.state;

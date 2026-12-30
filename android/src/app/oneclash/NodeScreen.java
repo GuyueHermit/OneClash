@@ -1,0 +1,272 @@
+package app.oneclash;
+
+import android.graphics.*;
+import android.text.*;
+import android.view.*;
+import android.widget.*;
+import java.util.*;
+import java.util.List;
+import org.json.JSONObject;
+import static app.oneclash.Design.MATCH;
+import static app.oneclash.Design.WRAP;
+import static app.oneclash.Util.*;
+
+final class NodeScreen {
+    final MainActivity a;
+    final Design d;
+    final OneClash app;
+    final Dialogs dialogs;
+    final Config.Index index;
+    final Config.Node group;
+    final Navigation.Visit visit;
+    final Navigation.Position spot;
+    final Profile owner;
+    final long revision;
+    final LinearLayout root;
+    final Map<String,View> rows=new LinkedHashMap<>();
+    final Map<String,TextView> delay=new LinkedHashMap<>();
+    final List<String> filtered=new ArrayList<>(),targets=new ArrayList<>();
+    private static final String[] ORDER={"默认排序","延迟优先","名称排序"};
+    private LinearLayout cards;
+    private TextView count;
+    EditText search;
+    NodeScreen(MainActivity activity,LinearLayout panel){
+        a=activity;app=a.app;root=panel;d=a.ui;dialogs=a.dialogs;visit=a.nav.visit();spot=visit.here();
+        index=app.index();owner=app.state.active();revision=app.measurementRevision;
+        group=index==null?null:index.nodes.get(visit.group);
+    }
+    void capture(){a.pages.capture(spot,rows,search);}
+    boolean restore(){a.pages.restore(spot,rows,search);return true;}
+    private void groups(){
+        List<String> choices=new ArrayList<>();
+        for(String name:index.groups)if(Navigation.Visit.visible(index,name))choices.add(name);
+        dialogs.pick("选择分组",choices,group.name,key->a.openGroup(key,false));
+    }
+    void show(){
+        if(group==null){
+            d.put(root,d.body("分组目录尚未就绪。请检查订阅，或加载远程集合。",d.sub),8);
+            if(index!=null&&!index.providers.isEmpty()&&app.service==null)
+                d.put(root,d.button("加载节点",true,app::loadNodes),12);
+            d.put(root,d.button("查看订阅",false,()->a.go(2)),12);
+            return;
+        }
+        LinearLayout top=d.row();
+        if(visit.canReturn())d.add(top,icon("back","返回上一级",false,()->{
+            a.remember();
+            if(!visit.parents.isEmpty()){visit.group=visit.parents.pop();a.render(false);}
+            else a.go(visit.source);
+        }),48,48);
+        LinearLayout bar=d.round(d.row(),d.card,12,d.line);d.pad(bar,12,6,10,6);
+        bar.setMinimumHeight(d.dp(50));bar.setTag("nodes.group");
+        String saved=owner.selected.get(group.name);
+        boolean pinned=group.automatic&&saved!=null;
+        boolean held=index.held(group,owner.selected);
+        String kind=held?"需重选":group.manual?"手动选择":group.automatic?(pinned?"已指定":"自动选择"):"仅查看";
+        d.stretch(bar,middle(group.name,15,d.ink,true),WRAP);
+        d.gap(bar,6);d.add(bar,d.label(kind,13,held?d.bad:d.sub,true),WRAP,WRAP);
+        d.gap(bar,4);d.add(bar,d.symbol("next",d.sub),16,16);
+        d.stretch(top,d.click(bar,this::groups,"选择分组 · "+group.name+" · "+kind),WRAP);
+        d.put(root,top,0);
+        LinearLayout tools=d.row();
+        search=d.round(d.input("搜索名称、来源或协议",spot.filter,false),d.card,10,d.line);
+        search.setTag("nodes.search");search.setMinHeight(d.dp(48));
+        search.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int b,int n,int r){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){}
+            public void afterTextChanged(Editable value){
+                spot.filter=value.toString();spot.top();paint();a.scroll.scrollTo(0,0);
+            }
+        });
+        d.stretch(tools,search,WRAP);d.gap(tools,6);
+        View sort=icon("sort","排序 · "+ORDER[spot.order],spot.order!=0,()->
+            dialogs.choose("节点排序",Arrays.asList(ORDER),spot.order,i->{spot.order=i;spot.top();a.render(false);}));
+        sort.setTag("nodes.order");d.add(tools,sort,48,48);d.gap(tools,6);
+        View star=icon(spot.stars?"starred":"star",spot.stars?"显示全部节点":"只看收藏",spot.stars,
+            ()->{spot.stars=!spot.stars;spot.top();a.render(false);});
+        star.setTag("nodes.stars");d.add(tools,star,48,48);
+        d.put(root,tools,8);
+        if(!app.testing&&a.smallTitle())d.put(root,d.button("更多测速",false,this::measurements),8);
+        LinearLayout caption=d.row();
+        count=d.stretch(caption,d.body("",d.sub),WRAP);
+        if(pinned)d.add(caption,d.button("恢复自动",false,()->choose("",false)),WRAP,48);
+        else if(!index.providers.isEmpty()&&app.service==null&&!app.testing)
+            d.add(caption,d.button("加载节点",false,app::loadNodes),WRAP,48);
+        d.put(root,caption,10);
+        cards=d.put(root,d.col(),0);
+        paint();
+    }
+    private TextView middle(String name,float size,int color,boolean bold){
+        TextView label=d.label(name,size,color,bold);
+        label.setEllipsize(TextUtils.TruncateAt.MIDDLE);return label;
+    }
+    private FrameLayout icon(String key,String title,boolean selected,Runnable action){
+        FrameLayout button=d.round(new FrameLayout(a),selected?d.mint:d.card,10,0);
+        button.addView(d.symbol(key,selected?d.accent:d.sub),new FrameLayout.LayoutParams(d.dp(21),d.dp(21),Gravity.CENTER));
+        button.setSelected(selected);
+        return d.click(button,action,title);
+    }
+    private void paint(){
+        filtered.clear();delay.clear();rows.clear();targets.clear();cards.removeAllViews();
+        String term=spot.filter.trim().toLowerCase(Locale.ROOT);
+        for(String name:new LinkedHashSet<>(group.members)){
+            Config.Node node=index.nodes.get(name);
+            if(spot.stars&&!owner.favorites.contains(index.storeKey(name)))continue;
+            if(!term.isEmpty()&&!(name+" "+(node==null?"":node.type)).toLowerCase(Locale.ROOT).contains(term))continue;
+            filtered.add(name);
+            if(testable(node))targets.add(name);
+        }
+        if(spot.order==1){
+            Map<String,Integer> rank=new HashMap<>();
+            for(String key:filtered)rank.put(key,a.nav.rank(app,key));
+            filtered.sort(Comparator.comparingInt(rank::get));
+        }else if(spot.order==2)filtered.sort(String.CASE_INSENSITIVE_ORDER);
+        count.setText(filtered.size()+" 项 · "+targets.size()+" 项可测"+(spot.order==0?"":" · "+ORDER[spot.order])+(spot.stars?" · 收藏":""));
+        if(filtered.isEmpty()){
+            boolean empty=group.members.isEmpty();
+            String hint=empty?"此组还没有可用成员":spot.stars&&term.isEmpty()?"本组还没有收藏":"没有匹配的节点";
+            if(empty&&!index.providers.isEmpty())hint+="，请检查远程集合是否已载入";
+            d.put(cards,d.body(hint,d.sub),24);
+            if(!empty)d.put(cards,d.button("显示全部",false,()->{spot.reset();a.render(false);}),12);
+            else d.put(cards,d.button("查看订阅",false,()->a.go(2)),12);
+        }
+        int columns=a.layout.columns,step=columns*18;
+        int from=spot.locate(filtered,step);
+        for(int i=from;i<Math.min(from+step,filtered.size());i+=columns){
+            LinearLayout row=d.row();
+            for(int j=0;j<columns;j++){
+                if(j!=0)d.gap(row,10);
+                if(i+j>=filtered.size()){d.stretch(row,new Space(a),1);continue;}
+                String name=filtered.get(i+j);
+                d.stretch(row,member(name,i+j,(a.bodyWidth-10*(columns-1))/columns),WRAP);
+            }
+            d.put(cards,row,8);
+        }
+        a.pages.pages(cards,from,filtered.size(),step,start->{spot.top();spot.offset=start;paint();a.scroll.scrollTo(0,0);});
+        tick();
+    }
+    private static boolean testable(Config.Node node){
+        return node!=null&&!node.group&&!Config.BUILT_INS.contains(node.name);
+    }
+    private LinearLayout member(String name,int position,int width){
+        Config.Node node=index.nodes.get(name);
+        boolean selected=group.selectable()&&name.equals(group.now),child=node!=null&&node.group;
+        boolean stacked=d.c.getResources().getConfiguration().fontScale>1.3f||width<284;
+        LinearLayout card=d.round(d.box(!stacked),selected?d.mint:d.card,14,selected?d.accent:0);
+        LinearLayout body=d.row();d.pad(body,12,10,4,10);body.setMinimumHeight(d.dp(68));
+        if(group.selectable()){
+            FrameLayout check=d.round(new FrameLayout(a),selected?d.solid:Color.TRANSPARENT,12,selected?0:d.muted);
+            if(selected)check.addView(d.symbol("check",d.white),new FrameLayout.LayoutParams(d.dp(14),d.dp(14),Gravity.CENTER));
+            d.add(body,check,18,18);d.gap(body,8);
+        }
+        LinearLayout text=d.stretch(body,d.col(),WRAP);
+        d.put(text,middle(node!=null?node.raw():name,15,selected?d.accent:d.ink,true),0);
+        String secondary=node==null?"尚未载入":child?(group.selectable()?"选用这个组":"订阅分组"):node.type;
+        if(node!=null&&node.provider!=null)secondary+=" · "+node.provider;
+        if(selected)secondary="已选 · "+secondary;
+        d.put(text,middle(secondary,13,d.sub,false),3);
+        String action=group.selectable()?(child?"选用这个组":"选用节点"):"查看详情";
+        d.click(body,()->{
+            if(!group.selectable()||node==null){details(name);return;}
+            boolean direct=index.directAlias(name);
+            if(direct)dialogs.confirm("确认使用直连别名？","「"+name+"」将绕过代理直接连接，并为此组保存选择。",
+                "允许直连",()->choose(name,true));
+            else choose(name,false);
+        },action+" · "+name+" · "+secondary);
+        body.setSelected(selected);body.setTag("node.choose."+position);rows.put(name,body);
+        if(stacked)d.put(card,body,0);else d.stretch(card,body,WRAP);
+        LinearLayout tools=d.row();tools.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        if(child&&!node.hidden){
+            TextView enter=d.label("查看",14,d.accent,true);enter.setGravity(Gravity.CENTER);
+            enter.setTag("node.open."+position);
+            d.add(tools,d.click(enter,()->a.openGroup(name,true),"查看组内成员 · "+name),stacked?88:64,48);
+        }else if(testable(node)){
+            TextView ms=d.label("",13,d.accent,true);ms.setGravity(Gravity.CENTER);delay.put(name,ms);
+            ms.setTag("node.delay."+position);
+            d.add(tools,d.click(ms,()->run(Collections.singletonList(name)),"测延迟 · "+name),stacked?130:70,48);
+        }
+        boolean star=owner.favorites.contains(index.storeKey(name));
+        View favorite=icon(star?"starred":"star",(star?"已收藏，取消收藏":"收藏节点")+" · "+name,star,()->
+            app.task("正在保存收藏",()->{check();app.favorite(name);},""));
+        favorite.setBackground(iconBackground());favorite.setTag("node.star."+position);d.add(tools,favorite,48,48);
+        View more=icon("more","更多操作 · "+name,false,()->details(name));more.setBackground(iconBackground());more.setTag("node.more."+position);
+        d.add(tools,more,48,48);
+        if(stacked)d.put(card,tools,0);else d.add(card,tools,WRAP,WRAP);
+        return card;
+    }
+
+    private android.graphics.drawable.Drawable iconBackground(){
+        return new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x28069280),null,d.shape(d.white,12,0));
+    }
+    void tick(){
+        for(Map.Entry<String,TextView> entry:delay.entrySet()){
+            String name=entry.getKey();TextView v=entry.getValue();
+            if(v.length()>0&&!v.getGlobalVisibleRect(rect))continue;
+            Integer ms=app.delay(name);
+            String text=ms==null?"未测":ms>0?ms+" ms":ms<0?"超时":"失败";
+            if(!text.contentEquals(v.getText())){
+                v.setText(text);v.setTextColor(ms==null?d.sub:ms>0?d.accent:d.bad);
+                v.setContentDescription("测延迟 · "+name+" · "+text);
+            }
+            v.setEnabled(!app.testing);
+        }
+    }
+    private final Rect rect=new Rect();
+    private void check()throws Problem{
+        if(owner==null||revision!=app.measurementRevision||!owner.id.equals(app.state.activeId)||index!=app.index())
+            throw new Problem("订阅或来源已更新，请重新选择");
+    }
+    private void choose(String name,boolean grant){
+        long ticket=app.ticket();
+        app.task(name.isEmpty()?"正在恢复自动选择":"正在选择节点",()->{
+            check();
+            if(ticket!=app.ticket())throw new Problem("连接状态已变化，请重新选择");
+            app.choose(group.name,name,grant);
+        },name.isEmpty()?"已恢复自动选择":"已选择 "+name);
+    }
+    private void run(List<String> names){
+        if(app.testing){a.notice("已有测速任务正在进行");return;}
+        if(names.isEmpty()){a.notice("请进入有独立节点的分组，或调整筛选");return;}
+        try{check();a.nav.freeze(app);app.measure(new ArrayList<>(names));}
+        catch(Problem stale){a.notice(stale.getMessage());}
+    }
+    void batch(){run(targets);}
+    void measurements(){
+        List<String> names=new ArrayList<>(targets);
+        int total=filtered.size();
+        LinearLayout menu=d.col();
+        d.put(menu,d.body("当前筛选共 "+total+" 项，其中 "+names.size()+" 个独立节点可测。范围包括全部分页。",d.sub),0);
+        boolean allowed=!names.isEmpty()&&names.size()<=256&&!app.testing;
+        if(!allowed)d.put(menu,d.body(app.testing?"请先停止当前测速":names.size()>256?
+            "每批最多 256 个独立节点，请先筛选":"请选择包含独立节点的分组",d.bad),8);
+        d.put(menu,d.button("综合测速",false,()->dialogs.benchmark(owner,names,false,total)),12).setEnabled(allowed);
+        d.put(menu,d.button("下载测速",false,()->dialogs.benchmark(owner,names,true,total)),8).setEnabled(allowed);
+        if(names.size()>1)d.put(menu,d.button("单项下载",false,()->dialogs.choose("选择下载节点",names,-1,i->
+            dialogs.benchmark(owner,Collections.singletonList(names.get(i)),true))),8).setEnabled(!app.testing);
+        Benchmark.Report report=app.lastReport();
+        d.put(menu,d.button("上次结果",false,()->dialogs.report(report,0)),8).setEnabled(report!=null);
+        if(report==null)d.put(menu,d.body("此订阅还没有可用报告。",d.sub),8);
+        dialogs.sheet("更多测速",menu);
+        dialogs.reopen=next->{if(next.a.pages.nodes!=null)next.a.pages.nodes.measurements();};
+    }
+    void details(String name){
+        Config.Node node=index.nodes.get(name);
+        LinearLayout panel=d.col();
+        d.put(panel,d.body(name,d.ink),0);
+        if(node!=null){
+            d.put(panel,d.body(node.type+" · "+(node.provider==null?"订阅配置":node.provider),d.sub),6);
+            if(node.group&&!node.now.isEmpty())d.put(panel,d.body("当前选择 · "+node.now,d.sub),6);
+            Benchmark.Report report=app.lastReport();
+            if(report!=null)for(JSONObject row:report.rows)if(name.equals(row.optString("Name")))
+                d.put(panel,d.body("最近下载 · "+Benchmark.rate(row),d.sub),8);
+            if(testable(node)){
+                d.put(panel,d.button("测延迟",false,()->{dialogs.dismiss();run(Collections.singletonList(name));}),12).setEnabled(!app.testing);
+                d.put(panel,d.button("下载测速",false,()->dialogs.benchmark(owner,Collections.singletonList(name),true)),8).setEnabled(!app.testing);
+            }else if(node.group&&!node.hidden){
+                d.put(panel,d.button("查看组内成员",false,()->{dialogs.dismiss();a.openGroup(name,true);}),12);
+            }
+        }
+        dialogs.sheet("节点详情",panel);
+        dialogs.reopen=next->{if(next.a.pages.nodes!=null&&next.app.index()!=null&&next.app.index().nodes.containsKey(name))
+            next.a.pages.nodes.details(name);};
+    }
+}

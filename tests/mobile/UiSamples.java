@@ -15,6 +15,7 @@ import org.json.*;
 public final class UiSamples extends Activity {
     static final String TAG="OneClashUI";
     OneClash app;
+    Store.State initial;
     String scene;
     JSONObject data;
     long end;
@@ -40,7 +41,7 @@ public final class UiSamples extends Activity {
         try(InputStream in=getAssets().open("UiScenario.json")){
             ByteArrayOutputStream dst=new ByteArrayOutputStream();byte[] buf=new byte[4096];
             for(int n;(n=in.read(buf))>0;)dst.write(buf,0,n);
-            data=new JSONObject(dst.toString("UTF-8"));app.state=model();
+            initial=app.state;data=new JSONObject(dst.toString("UTF-8"));app.state=model();
         }catch(Exception e){throw new AssertionError(e);}
         if(live){
             if(android.net.VpnService.prepare(this)!=null)throw new AssertionError("run sandbox VPN checks first");
@@ -60,7 +61,7 @@ public final class UiSamples extends Activity {
         Config.Index index=new Config.Index();p.index=index;
         JSONArray nodes=data.getJSONArray("nodes"),names=new JSONArray();
         StringBuilder yaml=new StringBuilder("proxies:\n");
-        int count=scene.equals("perf")||scene.equals("large")?1000:nodes.length();
+        int count=scene.equals("perf")||scene.equals("large")||scene.equals("check-navigation")?1000:nodes.length();
         for(int i=0;i<count;i++){
             JSONArray row=nodes.optJSONArray(i);
             String name=row!=null?row.getString(0):String.format(Locale.ROOT,"线路 %04d",i+1);
@@ -95,6 +96,11 @@ public final class UiSamples extends Activity {
         MainActivity a=(MainActivity)app.screen;
         if(!a.root.isLaidOut()){retry(this::ready);return;}
         if(live)app.since=SystemClock.elapsedRealtime()-data.optInt("seconds")*1000L;
+        if(scene.equals("check-navigation")){new NavigationChecks(this).begin(a);return;}
+        if(scene.equals("back-stack")){
+            a.go(1);a.openGroup("GLOBAL",false);a.openGroup(app.index().primary(),true);
+            a.pages.nodes.search.setText("东京");a.pages.nodes.measurements();
+        }
         if(scene.equals("check-import")){new ImportChecks(app).start(a);return;}
         if(scene.equals("check-state")){
             try{UiChecks.state(a);}catch(Exception e){throw new AssertionError(e);}
@@ -119,7 +125,7 @@ public final class UiSamples extends Activity {
             tap(dialog(a),"粘贴配置");tap(dialog(a),"订阅链接");
             log("OBS retained link="+all(dialog(a),EditText.class).get(1).length());
             a.dialogs.dismiss();a.go(1);all(a.root,EditText.class).get(0).setText("东京");
-            a.go(4);a.go(1);log("OBS retained filter="+a.filter);
+            a.go(4);a.go(1);log("OBS retained filter="+a.nav.visit().here().filter);
         }
         afterFrame(a.root,()->log("READY "+scene+" width="+a.width+" body="+a.bodyWidth+" split="+a.split));
     }
