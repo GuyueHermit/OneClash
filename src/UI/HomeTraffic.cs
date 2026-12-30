@@ -63,7 +63,7 @@ internal sealed partial class MainShell
     Border HomeControls()
     {
         var prefs=C.Prefs;
-        var net=IBtn("adjust","网络设置",()=>SettingsTab("网络"),"Sub",32,18);
+        var net=IBtn("adjust","网络设置",()=>SettingsTab(SettingsGroup.Network,"access"),"Sub",32,18);
         var update=prefs.Transport==Transport.Tun&&!_preview&&TunService.InspectHost().UpdateAvailable
             ?Btn("更新服务",UpdateServiceDialog,style:"link",height:32,inset:5):null;
         var heading=Columns("* auto",T("接入方式",16,"Ink",true),HStack(update,net));

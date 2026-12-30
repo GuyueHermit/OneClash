@@ -24,7 +24,7 @@
     "Solid": ["006E67", "64E1CA"],
     "OnSolid": ["FFFFFF", "102026"]
   },
-  "actions": ["refresh","unfold","back","speed","copy","download","exit","star","power","check","stop","up","down","chevron","sort","more","folder","moon","sun","search","shield","add","close","trash","connections","terminal","list","info","network","link","wave","diagnostics","throughput"],
+  "actions": ["refresh","unfold","back","speed","copy","download","exit","star","power","check","stop","up","down","chevron","sort","more","folder","moon","sun","search","shield","add","close","trash","connections","terminal","list","info","network","link","wave","diagnostics","image","throughput"],
   "nodes": [
     ["东京 01", "hysteria2", 32, true],
     ["香港 02", "vless", 38, true],

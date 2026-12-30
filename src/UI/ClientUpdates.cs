@@ -7,6 +7,7 @@ internal sealed partial class MainShell
     CancellationTokenSource? _download;
     Task? _downloadTask;
     int _downloadPercent;
+    TextBlock? _downloadStatus;
     (ClientRelease Release,string File)? _readyPackage;
     ClientRelease? _offer;
     CancellationTokenSource? _recovery;
@@ -33,13 +34,19 @@ internal sealed partial class MainShell
 
     FrameworkElement? DownloadIndicator()
     {
+        _downloadStatus=null;
         if(_download is { } download)
         {
             bool checking=_downloadPercent<0;
-            return Btn(download.IsCancellationRequested?"正在取消":checking?"检查中  ×":$"下载中 {_downloadPercent}%  ×",()=>
+            _downloadStatus=T(download.IsCancellationRequested?"正在取消":checking?"检查中  ×":$"下载中 {_downloadPercent}%  ×",13,"Accent",true);
+            var label=HStack(Icon("download",17,"Accent"),_downloadStatus.M(left:7)).At(Horizontal.Center);
+            var stop=Identify(Click(Painted(label,"soft",Pad(10)),()=>
             {
-                if(download==_download){download.Cancel();Header();}
-            },"download","soft",31,11).Tip(checking?"取消检查更新":"取消下载更新").M(right:7);
+                if(download==_download&&!download.IsCancellationRequested){download.Cancel();Header();}
+            },height:34,tip:checking?"取消检查更新":"取消下载更新"),"update.cancel");
+            stop.Width=checking?112:148;
+            stop.IsEnabled=!download.IsCancellationRequested;
+            return stop.M(right:7);
         }
         if(_offer is {} release)
             return Btn("发现新版",()=>ShowUpdate(release),"download","soft",31,11).M(right:7);
@@ -120,7 +127,9 @@ internal sealed partial class MainShell
             var progress=new Progress<double>(p=>
             {
                 if(_download!=cancel||_exiting)return;
-                _downloadPercent=(int)p;Header();
+                _downloadPercent=(int)p;
+                if(!cancel.IsCancellationRequested&&_downloadStatus!=null)
+                    _downloadStatus.Text=$"下载中 {_downloadPercent}%  ×";
             });
             var file=await ClientUpdate.Download(release,C.Vault,progress,cancel.Token);
             if(_exiting)return;
@@ -134,7 +143,13 @@ internal sealed partial class MainShell
         catch(OperationCanceledException) when(cancel.IsCancellationRequested){Notify("更新下载已取消");}
         catch(OperationCanceledException){Notify("更新下载超时，请检查网络后重试。",true);}
         catch(Exception e){Report(e);}
-        finally { _download=null;if(!_exiting)Header(); }
+        finally
+        {
+            // A cancelled transfer can be retried from the existing verified
+            // offer without forcing another metadata request.
+            if(_readyPackage?.Release!=release)_offer=release;
+            _download=null;if(!_exiting)Header();
+        }
     }
 
     void ConfirmUpdate(ClientRelease release,string file)

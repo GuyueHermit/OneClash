@@ -13,25 +13,30 @@ internal static class TunHealth
     internal const string Device="OneClash";
     internal const string LegacyFailure="虚拟网卡未能启动，请确认有管理员权限并检查网卡冲突。";
     internal const string Busy="OneClash 网卡仍在使用。请先断开其他正在使用该网卡的连接，再重试。";
-    internal const string Missing="内核已启用虚拟网卡，但 Windows 仍未找到对应网卡。请在「设置 → 网络」修复服务。";
+    internal const string Missing="内核已启用虚拟网卡，但 Windows 仍未找到对应网卡。请在「设置 → 网络与恢复」修复服务。";
     internal const string Pending="Windows 已找到虚拟网卡，但网卡或 IP 地址还未就绪。请检查网络适配器状态后重试。";
     internal const string Unavailable="无法读取 Windows 网卡状态，请检查网络适配器后重试。";
-    internal const string Rejected="内核未能启用虚拟网卡。请在「设置 → 网络」修复服务，然后重试。";
-    internal const string Permission="Windows 拒绝创建虚拟网卡或修改路由。请在「设置 → 网络」修复服务，并检查系统权限。";
-    internal const string Driver="Windows 未能加载虚拟网卡驱动。请检查系统的设备安装限制，并在「设置 → 网络」修复服务。";
+    internal const string Rejected="内核未能启用虚拟网卡。请在「设置 → 网络与恢复」修复服务，然后重试。";
+    internal const string Permission="Windows 拒绝创建虚拟网卡或修改路由。请在「设置 → 网络与恢复」修复服务，并检查系统权限。";
+    internal const string Driver="Windows 未能加载虚拟网卡驱动。请检查系统的设备安装限制，并在「设置 → 网络与恢复」修复服务。";
     internal const string Routing="虚拟网卡的路由或地址设置失败。请检查其他 VPN 的路由和地址是否冲突。";
-    internal const string LegacyTip="旧版服务未能启用网卡。请在「设置 → 网络」点「修复」更新服务，再重新连接。";
-    internal const string Disabled="虚拟网卡服务已被 Windows 禁用，请在「设置 → 网络」修复服务。";
+    internal const string LegacyTip="旧版服务未能启用网卡。请在「设置 → 网络与恢复」点「修复」更新服务，再重新连接。";
+    internal const string Disabled="虚拟网卡服务已被 Windows 禁用，请在「设置 → 网络与恢复」修复服务。";
     internal const string ServiceBusy="虚拟网卡服务暂时无法接入。请检查是否有另一个 OneClash 实例正在连接。";
 
     // Allow only fixed explanations in the shareable diagnostics. Never pass
     // through device paths, addresses or provider-supplied log lines.
-    internal static string? Summary(string text)=>text switch
+    internal static string? Summary(string text)
     {
-        Busy or Missing or Pending or Unavailable or Rejected or Permission or Driver or Routing
-            or LegacyTip or Disabled or ServiceBusy=>text,
-        _=>null
-    };
+        // Previously shipped helpers still return the old menu label.
+        string current=text.Replace("设置 → 网络」","设置 → 网络与恢复」");
+        return current switch
+        {
+            Busy or Missing or Pending or Unavailable or Rejected or Permission or Driver or Routing
+                or LegacyTip or Disabled or ServiceBusy=>current,
+            _=>null
+        };
+    }
     internal static string? CoreFailure(string message)
     {
         const string marker="Start TUN listening error:";

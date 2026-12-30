@@ -55,6 +55,7 @@ final class Navigation {
         String ruleId="";
         int ruleSource=-1;
     }
+    final Position settings=new Position();
     final Map<String,ProfileView> byProfile=new HashMap<>();
     final Map<String,Position> byRule=new HashMap<>();
     ProfileView profile=new ProfileView();

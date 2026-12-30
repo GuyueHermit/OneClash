@@ -105,7 +105,7 @@ internal sealed class TunSession : IEngineSession
         try{return await TunHealth.Connect(OpenSession,log,ct).ConfigureAwait(false);}
         catch(UserError ex) when(OfflineGeo.DownloadFailed(ex.Message))
         {
-            throw new UserError("虚拟网卡服务未能获取规则库。请到「设置 → 网络」更新或修复服务以启用离线规则库。");
+            throw new UserError("虚拟网卡服务未能获取规则库。请到「设置 → 网络与恢复」更新或修复服务以启用离线规则库。");
         }
     }
     internal static async Task<TunSession> Start(NamedPipeClientStream pipe,Journal log,Profile p,Preferences settings,CancellationToken ct,

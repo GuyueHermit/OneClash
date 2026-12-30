@@ -258,8 +258,15 @@ internal sealed partial class MainShell
     }
     void CommandPalette()
     {
-        var filter=EditBox();
+        var filter=Identify(EditBox(),"palette.search");
         var results=VStack();Button? first=null;
+        var session=C.Runtime;var owner=C.Active?.Id;var version=C.StopVersion;
+        void WithSession(Action apply)
+        {
+            if(C.Runtime!=session||C.Active?.Id!=owner||version!=C.StopVersion)
+            {Notify("会话已变更，请重新打开快捷操作。",true);return;}
+            apply();
+        }
         var commands=new List<(string Name,string Icon,string Hint,Action Action)>{
             (AccessView.Read(C).Action,"power",Hint(ShortcutAction.Toggle),BindPower(AccessView.Read(C))),
             ("添加订阅","add",Hint(ShortcutAction.Add),()=>ProfileDialog()),("导入文件","folder",Hint(ShortcutAction.Import),PickLocal),
@@ -268,25 +275,50 @@ internal sealed partial class MainShell
             ("复制 HTTP 代理地址","copy",Hint(ShortcutAction.CopyAddress),()=>Copy("http://127.0.0.1:"+C.Prefs.Port)),
             ("复制终端代理命令","terminal","",CopyTerminal),
             ("切换明暗主题",Dark?"sun":"moon",Hint(ShortcutAction.Theme),()=>ChangeTheme(Dark?Appearance.Light:Appearance.Dark)),
-            ("键盘快捷键","command",Hint(ShortcutAction.EditKeys),Shortcuts)
+            ("键盘快捷键","command",Hint(ShortcutAction.EditKeys),Shortcuts),
+            ("虚拟网卡 · TUN 选项","shield","定位设置",()=>SettingsTab(SettingsGroup.Network,"tun")),
+            ("更新服务 · 虚拟网卡","shield","定位设置",()=>SettingsTab(SettingsGroup.Network,"service")),
+            ("运行诊断","diagnostics","本机检查",Diagnostics),
+            ("流量统计","wave","今日与本月",()=>UsageDialog()),
+            ("流量提醒","wave","定位设置",()=>SettingsTab(SettingsGroup.Measure,"usage")),
+            ("断线恢复与保护范围","shield","定位设置",()=>SettingsTab(SettingsGroup.Network,"recovery")),
+            ("DNS 服务器","nodes","定位设置",()=>SettingsTab(SettingsGroup.Network,"dns")),
+            ("测速选项","speed","定位设置",()=>SettingsTab(SettingsGroup.Measure,"test")),
+            ("检查软件更新","download","定位设置",()=>SettingsTab(SettingsGroup.Maintenance,"software")),
+            ("检查内核更新","refresh","定位设置",()=>SettingsTab(SettingsGroup.Maintenance,"core"))
         };
         commands.AddRange(Areas.Select(a=>("前往"+a.Label,a.Icon,NavigationHint(a.Key),(Action)(()=>Go(a.Key)))));
-        commands.AddRange(Modes.Select(m=>("切换到"+m.Label+"模式","rules",Hint(ShortcutMap.ForMode(m.Key)),(Action)(()=>SelectMode(m.Key)))));
-        commands.AddRange(Transports.Select(m=>("使用"+m.Label,"device",Hint(ShortcutMap.ForTransport(m.Key)),(Action)(()=>SelectTransport(m.Key)))));
+        commands.AddRange(Modes.Select(m=>("切换到"+m.Label+"模式","rules",Hint(ShortcutMap.ForMode(m.Key)),(Action)(()=>WithSession(()=>SelectMode(m.Key))))));
+        commands.AddRange(Transports.Select(m=>("使用"+m.Label,"device",Hint(ShortcutMap.ForTransport(m.Key)),(Action)(()=>WithSession(()=>SelectTransport(m.Key))))));
         void Draw()
         {
             string q=filter.Text.Trim();
             results.Children.Clear();first=null;
             var options=commands.Where(x=>x.Name.Contains(q,StringComparison.OrdinalIgnoreCase)).ToList();
             if(q.Length>0 && C.Catalog.PreferredGroup(C.Prefs.Mode) is {} group && C.Catalog.Nodes.TryGetValue(group,out var g)&&g.Selectable)
+            {
+                var scope=C.Samples;
                 options.AddRange(g.Members.Where(n=>n.Contains(q,StringComparison.OrdinalIgnoreCase)).Take(12)
-                    .Select(n=>(n,"nodes","切换节点",(Action)(()=>SelectNode(group,n)))));
-            foreach(var option in options.Take(30))
+                    .Select(n=>(n,"nodes","切换节点",(Action)(()=>WithSession(()=>
+                    {
+                        if(!scope.Matches(C,n)||group!=C.Catalog.PreferredGroup(C.Prefs.Mode))
+                        {Notify("策略组或节点已更改，请重新搜索。",true);return;}
+                        SelectNode(group,n);
+                    })))));
+            }
+            foreach(var option in options)
             {
                 var active=first==null;
                 var btn=Click(Columns("auto * auto",Icon(option.Icon,17,active?"Accent":"Muted").M(right:10),
                     T(option.Name,13.5,active?"Accent":"Ink"),T(option.Hint,12,"Muted")),
                     ()=>{Dismiss();option.Action();},active?"Selected":"Clear",height:38,padding:Pad(10));
+                Identify(btn,"palette.option."+results.Children.Count,option.Name+" · "+option.Hint);
+                btn.PreviewKeyDown+=(_,args)=>
+                {
+                    if(args.Key==Key.Up&&btn==first){args.Handled=filter.Focus();return;}
+                    if(args.Key is Key.Up or Key.Down)
+                        args.Handled=btn.MoveFocus(new TraversalRequest(args.Key==Key.Up?FocusNavigationDirection.Previous:FocusNavigationDirection.Next));
+                };
                 results.Children.Add(btn);first??=btn;
             }
             if(first==null)results.Children.Add(T("没有匹配的操作或节点",13,"Muted").M(10,14,0,14));
@@ -294,7 +326,8 @@ internal sealed partial class MainShell
         filter.TextChanged+=(_,_)=>Draw();
         filter.PreviewKeyDown+=(_,e)=>
         {
-            if(e.Key==Key.Enter && first!=null){first.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));e.Handled=true;}
+            if(_composing||e.Key is Key.ImeProcessed or Key.DeadCharProcessed)return;
+            if(e.Key==Key.Enter&&first!=null){if(!e.IsRepeat)first.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));e.Handled=true;}
             else if(e.Key==Key.Down){first?.Focus();e.Handled=true;}
         };
         Draw();

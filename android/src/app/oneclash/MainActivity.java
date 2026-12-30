@@ -191,13 +191,13 @@ public final class MainActivity extends Activity implements OneClash.Events {
     @Override public void ready(Updates.Pending update){
         if(!foreground||app.pending!=update)return;
         if(page!=4||dialogs.visible!=null&&dialogs.visible.isShowing()){notice("更新包已就绪，可在设置中继续安装");return;}
-        String tip=getPackageManager().canRequestPackageInstalls()?"":"首次授权安装时，部分系统会重启应用，返回设置可继续安装。";
+        String tip=canInstall()?"":"首次授权安装时，部分系统会重启应用，返回设置可继续安装。";
         dialogs.confirm("更新包已就绪","OneClash "+update.release.version+" 已通过文件、版本与签名校验。"+tip+
             "安装会暂时断开 VPN，系统会再次请你确认。","继续安装",()->install(update));
     }
     private void install(Updates.Pending update){
         if(app.pending!=update||app.download!=null||app.installing){notice("更新状态已改变，请返回设置查看");return;}
-        if(!getPackageManager().canRequestPackageInstalls()){
+        if(!canInstall()){
             try{
                 requestedPackage=update;requestedHash=update.release.hash;
                 startActivityForResult(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName())),14);
@@ -206,18 +206,29 @@ public final class MainActivity extends Activity implements OneClash.Events {
         }
         app.installUpdate(update);
     }
+    private boolean canInstall(){
+        try{return getPackageManager().canRequestPackageInstalls();}
+        catch(SecurityException restricted){return false;}
+    }
+    enum InstallNext { DENIED, CHANGED, CONFIRM, INSTALL }
+    static InstallNext installNext(boolean allowed,String hash,Updates.Pending requested,Updates.Pending current,boolean clear){
+        if(!allowed)return InstallNext.DENIED;
+        if(current==null||!hash.equals(current.release.hash))return InstallNext.CHANGED;
+        return requested==current&&clear?InstallNext.INSTALL:InstallNext.CONFIRM;
+    }
     private void continueInstall(){
         // The permission change can restart our process on Android 11.
         // Await local verification and the foreground before using the result.
         if(!resumed||requestedHash.isEmpty()||app.restoring||app.loading)return;
         Updates.Pending original=requestedPackage,update=app.pending;
         String hash=requestedHash;requestedHash="";requestedPackage=null;
-        if(!getPackageManager().canRequestPackageInstalls()){notice("未授权安装，已保留下载的更新");return;}
-        if(update==null||!hash.equals(update.release.hash)){notice("请重新检查软件更新");return;}
-        if(original!=update||page!=4||app.download!=null||dialogs.visible!=null&&dialogs.visible.isShowing()){
-            ready(update);return;
+        boolean clear=page==4&&app.download==null&&(dialogs.visible==null||!dialogs.visible.isShowing());
+        switch(installNext(canInstall(),hash,original,update,clear)){
+            case DENIED:notice("未授权安装，已保留下载的更新");return;
+            case CHANGED:notice("请重新检查软件更新");return;
+            case CONFIRM:ready(update);return;
+            case INSTALL:app.installUpdate(update);return;
         }
-        app.installUpdate(update);
     }
     void remember(){
         if(scroll==null||!scroll.isLaidOut()||pages==null)return;
@@ -429,18 +440,18 @@ public final class MainActivity extends Activity implements OneClash.Events {
         downloadInfo=null;
         if(transfer!=null){
             LinearLayout bar=ui.col();ui.pad(bar,margin,0,margin,10);
-            downloadInfo=ui.chip(app.downloadStatus(),ui.accent,ui.mint);
+            downloadInfo=ui.chip(app.downloadStatus(),ui.accent,ui.mint);downloadInfo.setMaxLines(4);
             ui.add(bar,ui.click(downloadInfo,()->app.stopUpdate(transfer),app.checkingUpdate?"取消检查更新":"取消下载更新"),MATCH,40);
             ui.put(content,bar,0);
         }else if(page==4&&offer!=null&&!app.installing&&!offer.matches(update)){
             LinearLayout bar=ui.col();ui.pad(bar,margin,0,margin,10);
             TextView view=ui.chip("发现新版  "+offer.version+"    ·    查看更新",ui.accent,ui.mint);
-            ui.add(bar,ui.click(view,()->checked(offer),"查看更新"),MATCH,40);
+            view.setMaxLines(3);ui.add(bar,ui.click(view,()->checked(offer),"查看更新"),MATCH,40);
             ui.put(content,bar,0);
         }else if(page==4&&update!=null&&!app.installing&&update.file.isFile()){
             LinearLayout bar=ui.col();ui.pad(bar,margin,0,margin,10);
             TextView resume=ui.chip("安装已下载的更新    ·    "+update.release.version,ui.accent,ui.mint);
-            ui.add(bar,ui.click(resume,()->ready(update),"安装已下载的更新"),MATCH,40);
+            resume.setMaxLines(3);ui.add(bar,ui.click(resume,()->ready(update),"安装已下载的更新"),MATCH,40);
             ui.put(content,bar,0);
         }
         testStatus=null;

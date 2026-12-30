@@ -19,6 +19,7 @@ final class Pages {
     private final Dialogs dialogs;
     private Home home;
     private ProfileScreen subscriptions;
+    private SettingsScreen settings;
     NodeScreen nodes;
     private LinearLayout cards;
     private EditText ruleSearch;
@@ -29,7 +30,7 @@ final class Pages {
     }
     void show(){
         if(a.page==0){home=new Home(a);home.draw(root);return;}
-        if(a.page==4){settings();return;}
+        if(a.page==4){settings=new SettingsScreen(a);settings.show(root);return;}
         if(app.state.active()==null){empty();return;}
         if(a.page==1){nodes=new NodeScreen(a,root);nodes.show();}
         else if(a.page==2){subscriptions=new ProfileScreen(a);subscriptions.show(root);}
@@ -41,11 +42,13 @@ final class Pages {
     }
     void capture(){
         if(nodes!=null)nodes.capture();
+        if(settings!=null)capture(a.nav.settings,settings.rows,null);
         if(subscriptions!=null)capture(subscriptions.position,subscriptions.rows,null);
         if(rules!=null)capture(rules,ruleRows,ruleSearch);
     }
     boolean restore(){
         if(nodes!=null)return nodes.restore();
+        if(settings!=null){restore(a.nav.settings,settings.rows,null);return true;}
         if(subscriptions!=null){restore(subscriptions.position,subscriptions.rows,null);return true;}
         if(rules!=null){restore(rules,ruleRows,ruleSearch);return true;}
         return false;
@@ -214,33 +217,5 @@ final class Pages {
         }
         d.put(cards,table,8);
         pages(cards,rules.offset,matches.size(),step,start->{rules.top();rules.offset=start;ruleList(p);a.scroll.scrollTo(0,0);});
-    }
-    private void settings(){
-        Store.State s=app.state;
-        LinearLayout prefs=d.panel();d.put(prefs,d.caption("外观",d.dark?"moon":"sun"),0);
-        String[] themes={"system","light","dark"};
-        d.put(prefs,d.segment(new String[]{"跟随系统","浅色","深色"},Arrays.asList(themes).indexOf(s.theme),
-            i->a.setPrefs(themes[i],s.test)),13);
-        d.put(prefs,d.action("显示首页插画","立即生效，紧凑屏和大字时自动收起",s.illustration?"已开启":"已关闭",
-            ()->app.task("正在保存外观",()->app.illustrate(!s.illustration),"")),8);
-        d.put(root,prefs,0);
-        LinearLayout network=d.panel();d.pad(network,16,4,16,4);
-        d.put(network,d.action("网络协议","根据网络使用 IPv4 或 IPv6，保留所选节点","自动",null,"network"),0);
-        d.divider(network);d.put(network,d.action("测速地址","单节点与批量测速共用",null,dialogs::testUrl,"speed"),0);
-        d.divider(network);d.put(network,d.action("快捷开关","从系统快捷设置连接或断开",QuickTile.added(a)?"已添加":"添加",()->QuickTile.add(a),"power"),0);
-        Tunnel owner=app.service;
-        String recovery=owner!=null&&owner.lockdown()?"系统已阻止绕过 VPN":owner!=null&&owner.alwaysOn()?
-            "系统常开 VPN":s.reconnect?"自动重连 · 系统保护设置":"普通恢复 · 系统保护设置";
-        d.divider(network);d.put(network,d.action("断线恢复与严格保护",recovery,null,dialogs::recovery,"power"),0);
-        d.divider(network);d.put(network,d.action("流量统计","今日、本月与本机流量提醒",null,dialogs::usage,"wave"),0);
-        d.divider(network);d.put(network,d.action("活动连接","查看流量与匹配规则",null,dialogs::flows,"connections"),0);
-        d.divider(network);d.put(network,d.action("运行诊断","检查 VPN 授权与系统限制",null,dialogs::diagnostics,"diagnostics"),0);
-        d.divider(network);d.put(network,d.action("运行日志","仅记录本机操作和状态",null,dialogs::logs,"terminal"),0);
-        d.put(root,network,14);
-        LinearLayout about=d.panel();d.pad(about,16,5,16,6);
-        d.put(about,d.action("检查软件更新","OneClash "+version(a)+"   ·   Android","检查",app::checkUpdate,"refresh"),0);
-        d.divider(about);d.put(about,d.action("开源组件","Mihomo "+Util.CORE_BUILD+" · SnakeYAML 2.7",null,dialogs::licenses,"list"),0);
-        d.divider(about);d.put(about,d.action("使用帮助",null,null,dialogs::help,"info"),0);
-        d.put(root,about,14);
     }
 }

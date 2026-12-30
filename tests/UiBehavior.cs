@@ -59,6 +59,8 @@ internal static partial class Program
         CheckDisplayState();
         await CheckNodeNavigation(vault);
         CheckTaskbar(s);
+        Expect(TunHealth.Summary(TunHealth.Missing.Replace("网络与恢复」","网络」"))==TunHealth.Missing&&
+            TunHealth.Summary(TunHealth.Missing+" host.invalid")==null,"A12 legacy service advice points to the new tab and still rejects appended details");
         var testTray=s.SetupTray(); // no real shell notification while testing
         var sleeping=testTray.Icon;
         Expect(!testTray.Visible&&sleeping!=null&&testTray.Text.Contains("未连接"),"hidden notification icon starts disconnected");
@@ -497,10 +499,13 @@ internal static partial class Program
         Expect(Has("检查中  ×")&&!checking.IsCompleted,"checking for updates does not take the foreground task lock");
         Expect(s.BeginUpdateCheck(_=>throw new Exception("duplicate request"))==checking,"duplicate update clicks reuse a running check");
         await CheckGlobalShortcuts(s,client,Until);
+        var oldCheck=ById("update.cancel");
         Press("检查中  ×");await checking.WaitAsync(TimeSpan.FromSeconds(2));Layout();
         Expect(!Has("检查中  ×")&&Has("已取消检查更新"),"cancel a stalled check after global connect and disconnect");
         var later=new TaskCompletionSource<ClientRelease>(TaskCreationOptions.RunContinuationsAsynchronously);
         var deferred=s.BeginUpdateCheck(token=>later.Task.WaitAsync(token));
+        oldCheck.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Expect(!deferred.IsCompleted&&ById("update.cancel").IsEnabled,"A12 delayed cancel for an old update never cancels its successor");
         s.WebImport(ImportLink.Parse("oneclash://install-config?url=https%3A%2F%2Fportal.invalid%2Fclash.yaml"));
         later.SetResult(new ClientRelease("2.0.1","test",new UpdateFile("unused",1000,""),[]));
         await deferred;Layout();
@@ -511,6 +516,7 @@ internal static partial class Program
         Expect(fake.Read()==original&&WindowsIntegration.PortAvailable(port),"background shortcut restores isolated test connection");
         s.Go(Section.Settings);Layout();
         Expect(Has("开机自启")&&Has("静默启动"),"startup controls live in general settings");
+        Press("网络与恢复");Layout();
         Expect(Has("普通恢复")&&Has("自动重连")&&Has("严格保护 · 保护不可用"),"recovery choices show the desktop boundary");
         Press("保护范围");Layout();
         Expect(Has("断线保护范围"),"transport-dependent protection guidance is reachable");
@@ -519,6 +525,7 @@ internal static partial class Program
         Expect(!vault.Load().Settings.Reconnect,"ordinary recovery persists without reconnecting");
         Press("自动重连");await Until(()=>client.Prefs.Reconnect&&!client.Changing);
         Expect(vault.Load().Settings.Reconnect&&!client.Connected,"automatic recovery does not start a stopped client");
+        Press("外观与快捷操作");Layout();
         Press("快捷键");Press("录入 · 快捷操作");
         s.HandleKey(new(Key.V,ModifierKeys.Alt));Layout();
         Expect(Texts().Any(t=>t.Text.Contains("已用于")),"reject conflicts in shortcut recorder");
@@ -548,14 +555,14 @@ internal static partial class Program
         Press("深色");await Until(()=>Ui.Dark);
         Expect(client.Prefs.Theme==Appearance.Dark,"theme button persists selection");
         Press("浅色");await Until(()=>!Ui.Dark);
-        Press("网络");Layout();Expect(Has("虚拟网卡服务"),"network settings provide tunnel service management");
+        Press("网络与恢复");Layout();Expect(Has("虚拟网卡服务"),"network settings provide tunnel service management");
         Expect(Buttons().Count(b=>AutomationProperties.GetName(b)=="本地端口，已选中")==1&&Has("虚拟网卡")&&Has("系统代理"),
             "network settings share the active home transport");
         Press("网卡选项");Layout();
         Expect(Has("虚拟网卡选项"),"TUN options open without modifying the network");
         Capture("33-tun-dialog");
         Press("取消");
-        s.Go(Section.Settings);Press("内核与关于");Layout();
+        s.Go(Section.Settings);Press("维护与关于");Layout();
         Expect(Has("检查软件更新")&&Has("检查内核更新"),"client and engine release checks have separate buttons");
         client.Log.Add("diagnostic-canary.example process-secret.exe");
         Press("运行检查");await Until(()=>Has("复制诊断摘要"));Layout();
@@ -578,6 +585,17 @@ internal static partial class Program
         Expect(Children<TextBox>(visual).Any(x=>x.Text.Contains("Permission is hereby granted")),"embedded MIT text is accessible in settings");
         Press(".NET · MIT");Layout();
         Expect(Children<TextBox>(visual).Any(x=>x.Text.Contains(".NET Foundation")&&x.Text.Length>80000),"runtime licenses and third-party notices are readable offline");
+        foreach(var (term,id) in new[]{("TUN","tun"),("虚拟网卡","tun"),("更新服务","service"),("流量提醒","usage"),("DNS 服务器","dns")})
+        {
+            s.Go(Section.Home);Press("快捷操作");Layout();
+            var search=Children<TextBox>(visual).Single(t=>AutomationProperties.GetAutomationId(t)=="palette.search");
+            search.Text=term;Layout();Activate("palette.option.0");Layout();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);Layout();Layout();
+            var item=Children<FrameworkElement>(visual).Single(t=>AutomationProperties.GetAutomationId(t)=="settings."+id);
+            var bounds=item.TransformToAncestor(visual).TransformBounds(new Rect(item.RenderSize));
+            Expect(Visible(item)&&bounds.Top>=90&&bounds.Bottom<=visual.ActualHeight+1&&!client.Connected&&fake.Read()==original,
+                "palette locates the visible "+id+" row without running the setting or requesting authorization");
+        }
         s.Go(Section.Home);Press("快捷操作");Layout();
         Expect(Has("前往设置"),"command palette lists navigation");
         Capture("34-commands");

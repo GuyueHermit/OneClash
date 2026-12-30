@@ -102,11 +102,11 @@ internal static partial class Program
         {
             shell.Go(area);Snapshot(shell,"10-"+area);
         }
-        foreach(var tab in new[]{"网络","测速与 DNS","关于"})
+        foreach(var tab in Enum.GetValues<SettingsGroup>())
         {
             shell.SettingsTab(tab);Snapshot(shell,"11-"+tab);
         }
-        shell.SettingsTab("常规");shell.Shortcuts();Snapshot(shell,"16-shortcuts");
+        shell.SettingsTab(SettingsGroup.Appearance);shell.Shortcuts();Snapshot(shell,"16-shortcuts");
         shell.OpenRules(demo.Profiles[1].Id);Snapshot(shell,"17-profile-rules");
         Ui.Palette(Appearance.Dark);
         var dark=Shell(demo with{Settings=prefs with{Theme=Appearance.Dark}});

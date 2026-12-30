@@ -119,6 +119,10 @@ public final class UiSamples extends Activity {
             a.go(1);a.openGroup("GLOBAL",false);a.openGroup(app.index().primary(),true);
             a.pages.nodes.search.setText("东京");a.pages.nodes.measurements();
         }
+        if(scene.equals("check-update")){
+            try{new UpdateUiChecks(this).run(a);}catch(IOException e){throw new AssertionError(e);}
+            return;
+        }
         if(scene.equals("check-report")){
             app.record("canary.example demo.exe https://secret.invalid/token");
             a.dialogs.logs();EditText query=dialog(a).findViewWithTag("logs.search");query.setText("canary");
@@ -163,7 +167,12 @@ public final class UiSamples extends Activity {
             if(scene.equals("profiles-more"))tap(a.root,"更多");
         }
         else if(scene.equals("rules"))a.go(3);
-        else if(scene.equals("settings"))a.go(4);
+        else if(scene.startsWith("settings")){
+            a.go(4);
+            for(String key:new String[]{"diagnostics","flows","logs","recovery","background","speed","usage","art","quick","update","licenses","help"})
+                if(a.root.findViewWithTag("settings."+key)==null)throw new AssertionError("missing setting "+key);
+            if(scene.equals("settings-end"))a.scroll.post(()->a.scroll.fullScroll(View.FOCUS_DOWN));
+        }
         else if(scene.equals("import-error")){
             a.dialogs.addProfile(0);
             View root=dialog(a);
