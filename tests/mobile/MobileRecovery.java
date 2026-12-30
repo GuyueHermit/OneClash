@@ -59,6 +59,7 @@ final class MobileRecovery {
             screen.go(4);screen.dialogs.recovery();
             android.view.View view=MobileMetrics.dialog(screen);
             lab.check(MobileMetrics.find(view,"保护不可用")!=null&&MobileMetrics.find(view,"打开系统 VPN 设置")!=null&&
+                MobileMetrics.find(view,"开启前请确认代理可用")!=null&&MobileMetrics.find(view,"严格保护已开启")==null&&
                 MobileMetrics.click(view,"普通恢复"),"Android recovery controls distinguish protection from retries");
         });
         lab.check(lab.waitFor(()->!app.state.reconnect,3000)&&!app.store.load().reconnect,"ordinary mode survives reload");

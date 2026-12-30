@@ -33,6 +33,9 @@ final class ProtectionChecks {
             View dialog=MobileMetrics.dialog(screen);
             require(MobileMetrics.find(dialog,"重新连接")!=null&&MobileMetrics.find(dialog,"退出严格保护 · 打开系统设置")!=null,
                 "retry or exit missing");
+            require(MobileMetrics.find(dialog,"严格保护已开启")!=null&&MobileMetrics.find(dialog,"先关闭「阻止未使用 VPN 的连接」")!=null&&
+                MobileMetrics.find(dialog,"开启前")==null&&MobileMetrics.find(dialog,"常开 VPN")==null&&
+                MobileMetrics.find(dialog,"断开并恢复网络")==null,"managed recovery should show one status and safe exit steps");
             screen.dialogs.dismiss();
         });
         long ticket=app.ticket();

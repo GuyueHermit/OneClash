@@ -301,9 +301,10 @@ final class Dialogs {
     void recovery(){
         Design d=a.ui;LinearLayout v=d.col();
         Tunnel owner=app.service;
-        boolean always=owner!=null&&owner.alwaysOn(),strict=owner!=null&&owner.lockdown();
-        if(owner!=null&&owner.blocked()){
-            d.put(v,d.body("已阻止流量。内核未能恢复，VPN 设备仍保留。请检查订阅后重试。",d.sub),0);
+        boolean strict=owner!=null&&owner.lockdown(),always=strict||(owner!=null&&owner.alwaysOn());
+        boolean blocked=owner!=null&&owner.blocked();
+        if(blocked){
+            d.put(v,d.body("已阻止流量。内核恢复失败，请检查订阅后重试。",d.sub),0);
             d.put(v,d.button("重新连接",true,()->{dismiss();owner.retry();}),10);
             if(!always)d.put(v,d.button("断开并恢复网络",false,()->{dismiss();owner.requestStop();}),10);
         }
@@ -311,14 +312,18 @@ final class Dialogs {
             d.put(v,d.segment(new String[]{"普通恢复","自动重连"},app.state.reconnect?1:0,i->{
                 dismiss();app.task("正在保存设置",()->app.recovery(i==1),"");
             }),8);
-            d.put(v,d.body("普通恢复会在内核异常后断开，等待你重新连接。自动重连最多尝试三次。主动断开会取消重试。",d.sub),12);
-        }else d.put(v,d.body("系统正在管理常开 VPN。要手动断开，请先在系统设置中退出常开。",d.sub),10);
-        d.divider(v);
-        String detail=strict?"系统已开启常开 VPN 和阻止绕过。":owner==null?
-            "保护不可用 · 当前未连接，无法核实系统状态。":"保护不可用 · 系统未开启阻止绕过。";
+            d.put(v,d.body("普通恢复需手动连接。自动重连最多尝试 3 次，主动断开即停止。",d.sub),12);
+        }
+        if(!always||blocked)d.divider(v);
+        String detail=strict?"严格保护已开启":owner==null?
+            "保护不可用 · 未连接，无法核实系统状态":always?
+            "常开 VPN 已开启 · 未阻止绕过":"保护不可用 · 未开启阻止绕过";
         d.put(v,d.body(detail,d.ink),8);
-        d.put(v,d.body("严格保护由 Android 管理。受保护应用在 VPN 外的连接将被阻止。VPN 内明确的直连和局域网规则仍生效。OneClash 自身需在 VPN 外建立连接。",d.sub),10);
-        d.put(v,d.body("仅在 Android 16 模拟器核验。开启前先确认代理可用。若网络不可用，点下方入口，关闭「阻止未使用 VPN 的连接」和「始终开启」。",d.muted),10);
+        d.put(v,d.body((strict?"":"启用后，")+"受保护应用只能通过 VPN 联网。直连与局域网规则仍生效，OneClash 自身需在 VPN 外连接。",d.sub),10);
+        String exit="先关闭「阻止未使用 VPN 的连接」，再关闭「始终开启」。";
+        d.put(v,d.body(strict?"如需断开，"+exit:always?
+            "断开前请关闭「始终开启」。启用严格保护前请确认代理可用。":
+            "开启前请确认代理可用。若无法联网，"+exit,d.muted),10);
         d.put(v,d.button(strict?"退出严格保护 · 打开系统设置":"打开系统 VPN 设置",false,
             ()->system(android.provider.Settings.ACTION_VPN_SETTINGS,false)),14);
         dialog("断线恢复与严格保护",v,null,null);
@@ -330,15 +335,14 @@ final class Dialogs {
         boolean always=service!=null&&service.alwaysOn();
         android.os.PowerManager pm=a.getSystemService(android.os.PowerManager.class);
         boolean free=pm.isIgnoringBatteryOptimizations(a.getPackageName());
-        d.put(v,d.body("连接后切换应用或锁屏时会尝试保持 VPN。设备的后台限制可能影响连接，内核意外退出后是否重试取决于断线恢复设置。",d.sub),0);
-        d.put(v,d.action("始终开启的 VPN",always?"系统正管理连接。如需断开，请先在系统设置中关闭常开。":"在系统 VPN 设置中点击 OneClash 旁的齿轮，可让系统在开机时启动 VPN。",
+        d.put(v,d.action("始终开启的 VPN",always?"断开前请先关闭常开。":"点 OneClash 旁的齿轮，设置开机自动连接。",
             always?"已开启":"设置",()->system(android.provider.Settings.ACTION_VPN_SETTINGS,false)),0);d.divider(v);
-        d.put(v,d.action("电池优化","若锁屏后断线，可在系统设置中将 OneClash 设为不优化。",free?"已豁免":"查看",
+        d.put(v,d.action("电池优化",free?null:"若锁屏后断线，可将 OneClash 设为不优化。",free?"已豁免":"查看",
             ()->system(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS,false)),0);d.divider(v);
-        d.put(v,d.action("应用信息","查看通知权限和后台耗电设置。",null,()->system(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,true)),0);
-        TextView tip=d.round(d.body("华为手机与平板\n设置中搜索「应用启动管理」，找到 OneClash，关闭自动管理并允许后台活动。菜单名称因系统版本而异。",d.sub),d.mint,12,0);
+        d.put(v,d.action("应用信息","通知权限与后台耗电",null,()->system(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,true)),0);
+        TextView tip=d.round(d.body("华为手机与平板\n在「应用启动管理」中关闭 OneClash 的自动管理，允许后台活动。",d.sub),d.mint,12,0);
         d.pad(tip,13,12,13,12);d.put(v,tip,5);
-        d.put(v,d.body("强行停止、撤销 VPN 授权或系统限制可能中断连接。开启「阻止非 VPN 连接」前，请先确认订阅可用。",d.muted),13);
+        d.put(v,d.body("强行停止或撤销 VPN 授权会中断连接。",d.muted),13);
         dialog("断线排查",v,null,null);
         reopen=Dialogs::background;
     }
