@@ -15,6 +15,7 @@ import static app.oneclash.Util.*;
 final class MobileRegression {
     final Activity screen;
     final OneClash app;
+    final List<Profile> generated=new ArrayList<>();
     final String origin="http://127.0.0.1:18899/";
     MobileRegression(Activity s,OneClash a){screen=s;app=a;}
     void log(String text){Log.i("OneClashQA",text);}
@@ -39,7 +40,9 @@ final class MobileRegression {
         try{return text(read(h.getInputStream(),8192));}finally{h.disconnect();}
     }
     Profile profile(String title,String yaml)throws Exception{
-        Profile p=new Profile();p.title=title;p.body=yaml;p.hours=0;p.index=Config.index(p);return p;
+        Profile p=new Profile();p.title=title;p.body=yaml;p.hours=0;p.index=Config.index(p);
+        generated.add(p);
+        return p;
     }
     void serial(OneClash.Task action)throws Exception{app.onControl(action);}
     void start()throws Exception{
@@ -253,7 +256,33 @@ final class MobileRegression {
             large();
             new MobileGuardWindow(this).run();
             new MobileRecovery(this).check();
-        }finally{stop();serial(()->app.save(before));}
+        }finally{
+            stop();
+            serial(()->{
+                app.save(before);
+                releaseFixtures(before);
+            });
+        }
+    }
+    // Only the UUIDs allocated by this regression run. Never enumerate the
+    // private store or discard a cache referenced by the restored profiles.
+    private void releaseFixtures(Store.State before)throws Exception{
+        if(!"app.oneclash.sandbox".equals(app.getPackageName())||
+            (app.getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_TEST_ONLY)==0||
+            app.testing||app.connected!=null||app.service!=null)throw new AssertionError("sandbox still in use");
+        Store.State saved=app.store.load();
+        int removed=0;
+        for(Profile p:generated){
+            if(before.profile(p.id)!=null||app.state.profile(p.id)!=null||saved.profile(p.id)!=null)
+                throw new AssertionError("retained profile still owns this directory");
+            File home=app.store.profileDir(p);
+            if(!home.exists())continue;
+            app.store.clearCache(p);
+            if(home.exists())throw new AssertionError("temporary engine files survived cleanup");
+            removed++;
+        }
+        check(removed>0,"removed "+removed+" temporary regression engine directories after restoring sandbox");
+        generated.clear();
     }
     static Object field(Engine probe,String name)throws Exception{
         java.lang.reflect.Field f=Engine.class.getDeclaredField(name);f.setAccessible(true);return f.get(probe);
