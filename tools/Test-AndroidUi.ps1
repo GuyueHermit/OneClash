@@ -6,7 +6,7 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^emulator-\d+$')][string]$Serial,
     [ValidateRange(1024,65535)][int]$AdbPort=5037,
     [string]$Adb='adb.exe',
-    [ValidateSet('Check','Access','Matrix','Perf','Stability')][string]$Suite='Check'
+    [ValidateSet('Check','Access','Back','Matrix','Perf','Stability')][string]$Suite='Check'
 )
 $ErrorActionPreference='Stop'
 $package='app.oneclash.sandbox'
@@ -64,29 +64,37 @@ function Invoke-UiScene([string]$Name) {
 }
 # The optional Matrix suite temporarily resizes only the disposable emulator
 # checked above. Preserve even an explicit override equal to the physical size.
-function Get-UiOverride([string]$Field,[string]$Format){
+function Get-UiDisplayValue([string]$Field,[string]$Format,[switch]$Effective){
     $value=(Invoke-UiDevice shell wm $Field) -join [Environment]::NewLine
     if($value -notmatch "(?m)^Physical $Field\s*:\s*($Format)\s*$"){
         throw "Cannot verify physical $Field before running the matrix."
     }
+    $physical=$Matches[1]
     if($value -match "(?m)^Override $Field\s*:\s*($Format)\s*$"){return $Matches[1]}
     if($value -match 'Override'){throw "Unknown $Field override."}
+    if($Effective){return $physical}
     return 'reset'
 }
 function Invoke-UiMatrix {
-    $oldSize=Get-UiOverride 'size' '\d+x\d+'
-    $oldDensity=Get-UiOverride 'density' '\d+'
+    $oldSize=Get-UiDisplayValue 'size' '\d+x\d+'
+    $oldDensity=Get-UiDisplayValue 'density' '\d+'
     $oldFont=(Invoke-UiDevice shell settings get system font_scale).Trim()
     if($oldFont -cnotmatch '^(null|\d+(\.\d+)?)$'){throw 'Unrecognized font scale.'}
     $cases=0
     try{
-        Invoke-UiDevice shell wm density 320
+        # Some AOSP builds cap overrides at twice the panel's physical
+        # width. Use one pixel per dp when the widest xhdpi size is clamped.
+        Invoke-UiDevice shell wm size 2048x1480
+        $actual=Get-UiDisplayValue 'size' '\d+x\d+' -Effective
+        $scale=if($actual -ceq '2048x1480'){2}else{1}
+        "MATRIX maximum size readback=$actual density=$($scale*160)"
+        Invoke-UiDevice shell wm density ($scale*160)
         foreach($font in '1.0','1.3','2.0'){
             Invoke-UiDevice shell settings put system font_scale $font
             foreach($width in 320,360,412,600,719,720,759,760,879,880,959,960,1024){
                 $height=if($width -ge 720){740}elseif($width -eq 320){700}else{800}
                 "MATRIX width=$width height=$height font=$font"
-                Invoke-UiDevice shell wm size "$($width*2)x$($height*2)"
+                Invoke-UiDevice shell wm size "$($width*$scale)x$($height*$scale)"
                 Start-Sleep -Milliseconds 850
                 $report=@(Invoke-UiScene 'check-access')
                 $report
@@ -101,12 +109,62 @@ function Invoke-UiMatrix {
         finally{
             try{Invoke-UiDevice shell wm density $oldDensity}
             finally{
-                if($oldFont -ceq 'null'){Invoke-UiDevice shell settings delete system font_scale}
-                else{Invoke-UiDevice shell settings put system font_scale $oldFont}
+                if($oldFont -ceq 'null'){
+                    # API 30 persists 1.0 during an asynchronous configuration
+                    # change. Let it settle before restoring an absent key.
+                    Invoke-UiDevice shell settings put system font_scale 1.0
+                    Start-Sleep -Milliseconds 1200
+                    Invoke-UiDevice shell settings delete system font_scale | Out-Null
+                }else{Invoke-UiDevice shell settings put system font_scale $oldFont}
+                Start-Sleep -Milliseconds 700
+                if((Get-UiDisplayValue 'size' '\d+x\d+') -cne $oldSize -or
+                   (Get-UiDisplayValue 'density' '\d+') -cne $oldDensity -or
+                   (Invoke-UiDevice shell settings get system font_scale).Trim() -cne $oldFont){
+                    throw 'The emulator did not restore its original size, density and font scale.'
+                }
+                "PASS restored original emulator display settings"
             }
         }
     }
     "PASS $cases Android layout and accessibility cases"
+}
+# Exercise the OS callback, including the hand-off at the root. Only send
+# a key when the sandbox's own MainActivity (or its dialog) has focus.
+function Assert-UiFocus {
+    if(!(Invoke-UiDevice shell dumpsys window | Select-String 'mCurrentFocus=.*app\.oneclash\.sandbox/app\.oneclash\.MainActivity\b')){
+        throw 'The test Activity lost focus. No key was sent.'
+    }
+}
+function Invoke-UiBack {
+    Invoke-UiScene 'back-stack'
+    $steps=@(
+        @('menu','综合测速'),
+        @('search','1 项 · 1 项可测','综合测速'),
+        @('clear','8 项 · 8 项可测','1 项 · 1 项可测'),
+        @('parent','GLOBAL'),
+        @('home','流量统计')
+    )
+    foreach($step in $steps){
+        Start-Sleep -Milliseconds 500
+        Assert-UiFocus
+        $raw=(Invoke-UiDevice exec-out uiautomator dump /dev/tty) -join ''
+        $end=$raw.IndexOf('</hierarchy>',[StringComparison]::Ordinal)
+        if($end -lt 0){throw "Cannot read the UI tree for $($step[0])."}
+        $tree=[xml]$raw.Substring(0,$end+12)
+        $labels=($tree.SelectNodes("//node[@package='$package']") | ForEach-Object { $_.text; $_.'content-desc' }) -join ' '
+        if(!$labels.Contains($step[1]) -or ($step.Count -eq 3 -and $labels.Contains($step[2]))){
+            throw "Unexpected Back destination at $($step[0]). Use the default phone size and font scale."
+        }
+        "PASS A08 system Back $($step[0])"
+        Assert-UiFocus
+        Invoke-UiDevice shell input keyevent KEYCODE_BACK
+    }
+    Start-Sleep -Milliseconds 750
+    $top=(Invoke-UiDevice shell dumpsys activity activities | Select-String 'topResumedActivity=|mResumedActivity:|ResumedActivity:' | Select-Object -First 2) -join ' '
+    if(!$top -or $top.Contains('app.oneclash.MainActivity') -or !$top.Contains('app.oneclash.UiSamples')){
+        throw 'Back did not return control to the test launcher.'
+    }
+    "PASS A08 system Back root"
 }
 $scenes=switch($Suite){
     'Check' { 'check-state','check-repair','check-home','check-access','check-navigation','check-usage','check-report',
@@ -117,6 +175,7 @@ $scenes=switch($Suite){
 }
 try{
     if($Suite -eq 'Matrix'){Invoke-UiMatrix}
+    elseif($Suite -eq 'Back'){Invoke-UiBack}
     else{foreach($scene in $scenes){Invoke-UiScene $scene}}
     "PASS Android UI $Suite"
 }finally{
