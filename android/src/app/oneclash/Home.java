@@ -94,7 +94,7 @@ final class Home {
         hero.setClipToOutline(true);hero.setTag("home.hero");
         int size=large?72:a.bodyWidth<312?48:54;
         int margin=large?24:14,gap=large?16:10;
-        TextView title=d.label(access.title,large?26:24,d.ink,true);
+        TextView title=d.heading(access.title,large?26:24,d.ink);
         title.setTag("home.status");title.setMaxLines(3);title.setAccessibilityHeading(true);
         title.setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED);
         // Don't repeat the mode, the VPN type or the power action in the banner.
@@ -221,12 +221,14 @@ final class Home {
             LinearLayout item=d.box(!column),label=d.row();
             d.add(label,d.symbol(icon,color),16,16);d.gap(label,4);
             TextView text=d.label(key,13,color,true);text.setMaxLines(2);d.add(label,text,WRAP,WRAP);
+            LinearLayout value=d.row();
+            value.setBaselineAligned(true);value.setGravity(Gravity.TOP);
+            d.add(value,number,WRAP,WRAP);d.gap(value,4);d.add(value,unit,WRAP,WRAP);
             if(column){
                 d.stretch(container,item,WRAP);
-                d.put(item,label,0);d.put(item,number,1);d.put(item,unit,0);
+                d.put(item,label,0);d.put(item,value,2);
             }else{
-                d.put(container,item,2);d.stretch(item,label,WRAP);
-                d.add(item,number,WRAP,WRAP);d.gap(item,6);d.add(item,unit,WRAP,WRAP);
+                d.put(container,item,2);d.stretch(item,label,WRAP);d.add(item,value,WRAP,WRAP);
             }
         }
         void show(boolean known,long amount,boolean speed){
@@ -248,6 +250,12 @@ final class Home {
         }else{
             TextView label=d.label("实时流量",16,d.ink,true);label.setMaxLines(2);
             d.stretch(title,label,WRAP);d.add(title,stats,WRAP,WRAP);d.put(graph,title,0);
+            // Reserve enough room for the widest value in each fixed cell.
+            // Stack the three metrics, never split a number from its unit.
+            int width=(a.split?(a.bodyWidth-16)/2:a.bodyWidth)-28;
+            float worst=d.label("",21,d.ink,true).getPaint().measureText("1024")+
+                d.label("",13,d.sub,false).getPaint().measureText("MiB/s")+d.dp(9);
+            columns=columns&&d.dp(width)>=3*worst;
             LinearLayout metrics=d.box(columns);d.put(graph,metrics,2);
             download=new Value(metrics,"下载","down",d.accent,columns);
             upload=new Value(metrics,"上传","up",d.pink,columns);

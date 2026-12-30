@@ -48,6 +48,10 @@ final class SettingsScreen {
         d.put(appearance,d.segment(new String[]{"跟随系统","浅色","深色"},Arrays.asList(themes).indexOf(s.theme),
             i->a.setPrefs(themes[i],s.test)),12);
         d.space(appearance,8);
+        row(appearance,"headings","标题字体",s.systemHeadings?"系统":"圆润",
+            ()->dialogs.choose("标题字体",Arrays.asList("系统","圆润"),s.systemHeadings?0:1,i->{
+                if((i==0)!=app.state.systemHeadings)app.task("正在保存外观",()->app.headings(i==0),"");
+            }),"type");
         row(appearance,"art","显示首页插画",s.illustration?"已开启":"已关闭",
             ()->app.task("正在保存外观",()->app.illustrate(!s.illustration),""),"image");
         String tile=ConnectionView.read(app).action==ConnectionView.Action.MANAGE?"，点按可管理系统 VPN":"";

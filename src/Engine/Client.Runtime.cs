@@ -2,9 +2,10 @@ namespace OneClash.Engine;
 
 internal sealed partial class Client
 {
-    public Task Display(bool? cards=null,bool? illustration=null)=>Exclusive(_=>Save(State with
+    public Task Display(bool? cards=null,bool? illustration=null,bool? systemHeadings=null)=>Exclusive(_=>Save(State with
     {
-        NodeCards=cards??State.NodeCards,ShowIllustration=illustration??State.ShowIllustration
+        NodeCards=cards??State.NodeCards,ShowIllustration=illustration??State.ShowIllustration,
+        SystemHeadings=systemHeadings??State.SystemHeadings
     }));
     public Task SetShortcuts(IReadOnlyDictionary<string,ShortcutKey> changes,CancellationToken ct=default)
         =>Exclusive(_=>Save(State with{Shortcuts=new Dictionary<string,ShortcutKey>(changes)}),ct);

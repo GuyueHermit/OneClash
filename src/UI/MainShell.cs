@@ -264,8 +264,7 @@ internal sealed partial class MainShell : Window
     {
         bool rail=_side.Width<120,compact=_side.Width<160;
         var mark=ConnectionMark(34);
-        var brand=T("OneClash",compact?17:21,"Ink",true);
-        brand.FontWeight=FontWeights.Bold;
+        var brand=Heading("OneClash",compact?17:22);
         var heading=Box(HStack(mark.M(right:rail?0:compact?5:9),rail?null:brand).At(Horizontal.Center),"Clear",0);
         heading.ToolTip="OneClash";
         DragArea(heading);
@@ -306,9 +305,8 @@ internal sealed partial class MainShell : Window
     void Header()
     {
         _headerRun=C.TestHandle;
-        var h=T(Areas[(int)_current].Label,22,"Ink",true);
-        h.FontWeight=FontWeights.Bold;
-        var title=Box(HStack(Painted(h,"marker"),Sticker("spark",17).M(8,0,0,5)),"Clear",0); DragArea(title);
+        var h=Heading(Areas[(int)_current].Label,22);
+        var title=Box(Painted(h,"marker").At(Horizontal.Left),"Clear",0); DragArea(title);
         var quick=Identify(IBtn("search","快捷操作",CommandPalette,iconSize:20),"palette.open");
         var cover=Identify(IBtn("privacy","开启临时遮罩",Cover,iconSize:19),"privacy.enter");
         quick.ToolTip=WithHint("快捷操作",ShortcutAction.Palette);

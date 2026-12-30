@@ -137,6 +137,11 @@ internal static partial class Program
                 Console.WriteLine($"PASS {passed} WPF stability checks");
                 return 0;
             }
+            if(args is ["--keyboard"])
+            {
+                RunWpfChecks(vault,root,false,keyboard:true);
+                Console.WriteLine($"PASS {passed} keyboard checks");return 0;
+            }
             if(args.Length>0 && args[0]=="--ui")
             {
                 RunWpfChecks(vault,$"artifacts/{ProductInfo.Version}/screens",args.Contains("--load"));
@@ -151,7 +156,9 @@ internal static partial class Program
             }
             if(args is ["--ui-samples",string output,..])
             {
-                UiSamples(vault,output,args.Contains("--perf"),args.Contains("--matrix"));return 0;
+                string? Comparison(string key)=>Array.IndexOf(args,key) is var index&&index>=2?args[index+1]:null;
+                UiSamples(vault,output,args.Contains("--perf"),args.Contains("--matrix"),
+                    args.Contains("--system-headings"),Comparison("--image"),Comparison("--font"));return 0;
             }
             if(args.Length>0 && args[0]=="--render")
             {

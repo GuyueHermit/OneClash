@@ -115,6 +115,15 @@ final class Design {
         v.setLineSpacing(dp(2),1.08f);return v;
     }
     TextView header(String title){return label(title,17,ink,true);}
+    TextView heading(String text,float size,int color){
+        TextView v=label(text,size,color,true);
+        if(c.app.state.systemHeadings)return v;
+        try{
+            Typeface face=c.getResources().getFont(text.equals("OneClash")?R.font.brand:R.font.title);
+            if(face!=null)v.setTypeface(face);
+        }catch(RuntimeException absent){/* keep the normal system typeface */}
+        return v;
+    }
     TextView chip(String text,int fg,int fill){
         TextView l=round(label(text,12,fg,true),fill,9,0);l.setGravity(Gravity.CENTER);pad(l,9,4,9,4);return l;
     }
@@ -243,13 +252,16 @@ final class Design {
             paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(Math.max(1,density*.8f));paint.setColor(dark?0x25ffffff:0xb0ffffff);
             for(int i=0;i<9;i++){float r=w*(.18f+i*.11f);canvas.drawOval(w*.75f-r,h*.84f-r*.56f,w*.75f+r,h*.84f+r*.56f,paint);}
             paint.setStyle(Paint.Style.FILL);paint.setAlpha(255);
-            if(artWidth<=0)return;
-            Bitmap art=c.art;
-            float height=Math.min(h*1.08f,artWidth*1.12f),width=height*art.getWidth()/art.getHeight();
-            float x=w-artWidth*.48f-width*.59f,y=Math.max(dp(5),h-height);
+            if(artWidth<=0||c.app.loading||!c.app.state.illustration||!isAttachedToWindow())return;
+            // Shoulder crop for phones. Keep eyes and raised hand entirely
+            // inside the opaque part of the image, even at the narrow limit.
+            float height=Math.min(h*(c.split?1.08f:1.28f),artWidth*1.03f);
+            Bitmap art=c.app.artwork.request(this,dark,Math.round(height));
+            if(art==null)return;
+            float width=height*art.getWidth()/art.getHeight();
+            float x=w-artWidth*.53f-width*.54f,y=Math.max(dp(3),h-height);
             int clip=canvas.saveLayer(w-artWidth,0,w,h,null);
             canvas.clipRect(w-artWidth,0,w,h);
-            paint.setAlpha(dark?200:255);
             canvas.drawBitmap(art,null,new RectF(x,y,x+width,y+height),paint);
             paint.setAlpha(255);
             paint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));

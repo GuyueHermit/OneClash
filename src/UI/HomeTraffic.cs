@@ -11,6 +11,7 @@ internal sealed partial class MainShell
         internal readonly FrameworkElement Element;
         internal HomeMetric(string label,string icon,string color)
         {
+            _value.Typography.NumeralAlignment=FontNumeralAlignment.Tabular;
             var number=new Viewbox{Stretch=Stretch.Uniform,StretchDirection=StretchDirection.DownOnly,
                 HorizontalAlignment=Horizontal.Left,Child=HStack(_value,_unit.M(5,6))};
             Element=VStack(HStack(Icon(icon,16,color).M(right:4),T(label,14,color)),number.M(top:4,right:6));
@@ -110,13 +111,12 @@ internal sealed partial class MainShell
         Button menu=null!;
         menu=Identify(IBtn("more","选择复制格式",()=>Popup(menu,new[]{"HTTP","SOCKS5","主机和端口"}
             .Select(x=>("复制 "+x,false,(Action)(()=>CopyAddress(x))))),size:32,iconSize:17),"home.port.format");
-        var body=Rows("auto auto * auto auto * auto auto",
-            heading,AccessSwitch(40).M(top:6),null,
+        var body=Rows("* auto auto * auto auto * auto auto *",
+            null,heading,AccessSwitch(40).M(top:6),null,
             T("代理模式",16,"Ink",true).M(top:10),Segment(Modes,prefs.Mode,SelectMode,40).M(top:7),
-            null,Line().M(top:10),Columns("* auto",copy,menu.M(left:2)).M(top:4));
-        body.RowDefinitions[2].MaxHeight=14;
-        body.RowDefinitions[5].MaxHeight=14;
-        body.VerticalAlignment=Vertical.Center;
+            null,Line().M(top:10),Columns("* auto",copy,menu.M(left:2)).M(top:4),null);
+        body.RowDefinitions[3].MaxHeight=14;
+        body.RowDefinitions[6].MaxHeight=14;
         return Card(body,new(17,12,14,8));
     }
 }

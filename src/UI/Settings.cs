@@ -130,7 +130,11 @@ internal sealed partial class MainShell
                 var appearance=Segment(ThemeOptions,prefs.Theme,ChangeTheme,38);appearance.Width=245;
                 var cards=Segment(new[]{("列表",false),("卡片",true)},C.State.NodeCards,v=>Run(_=>C.Display(cards:v)),38);
                 cards.Width=176;
+                var headings=Segment(new[]{("系统",true),("圆润",false)},C.State.SystemHeadings,
+                    value=>Run(async _=>{await C.Display(systemHeadings:value);RenderFrame();}),38);
+                headings.Width=176;
                 Add(Row("theme",Setting("界面外观","",appearance)),
+                    Row("headings",Setting("标题字体","",headings)),
                     Row("art",Setting("显示首页插画","",
                         Switch(C.State.ShowIllustration,v=>Run(_=>C.Display(illustration:v)),"显示首页插画"))),
                     Setting("节点布局","",cards));
@@ -139,7 +143,7 @@ internal sealed partial class MainShell
             case SettingsGroup.Maintenance:
                 var mark=new Image{Source=Bitmap("mark.png"),Width=48,Height=48};
                 RenderOptions.SetBitmapScalingMode(mark,BitmapScalingMode.HighQuality);
-                var name=VStack(T("OneClash",21,"Ink",true),T($"版本 {ProductInfo.Version}   ·   Windows {ProductInfo.Platform}",13,"Sub").M(top:4));
+                var name=VStack(Heading("OneClash",22),T($"版本 {ProductInfo.Version}   ·   Windows {ProductInfo.Platform}",13,"Sub").M(top:4));
                 content.Children.Add(Card(Columns("auto * auto",mark.M(right:15),name.At(Horizontal.Stretch),Badge(C.Connected?"运行中":"待机",C.Connected?"Good":"Muted",C.Connected?"Mint":"Well"))).M(0,0,2,15));
                 Add(Row("software",Setting("软件更新","OneClash "+ClientUpdate.Label+" · 稳定版",Btn("检查软件更新",CheckClientUpdates,"download","primary"))),
                     Row("core",Setting("Mihomo  "+C.Package.Version,$"桌面内核 · Windows {ProductInfo.Platform} · 校验后切换，需先断开。",Btn("检查内核更新",CheckUpdates,"refresh"))),
@@ -203,14 +207,15 @@ internal sealed partial class MainShell
     {
         var body=Identify(EditBox(CorePackage.License(component),true,370),"settings.field.license","开源许可");
         body.FontFamily=Mono;body.IsReadOnly=true;body.FontSize=12.5;
-        var tabs=Segment(new[]{("Mihomo · GPL-3.0","MihomoLicense"),("gVisor 许可","GVisorLicense"),("GEO 数据","GeoNotices"),("YamlDotNet · MIT","YamlLicense"),(".NET · MIT","Runtime")},component,ShowLicense).M(bottom:15);
-        Modal("开源许可",VStack(tabs,body),width:680);
+        var tabs=Segment(new[]{("Mihomo · GPL-3.0","MihomoLicense"),("gVisor 许可","GVisorLicense"),("GEO 数据","GeoNotices"),("YamlDotNet · MIT","YamlLicense"),(".NET · MIT","Runtime"),("字体 · OFL","Fonts")},component,ShowLicense).M(bottom:15);
+        Modal("开源许可",VStack(tabs,body),width:794);
     }
     static int Number(TextBox input)=>int.TryParse(input.Text.Trim(),out int value)?value:-1;
     void PortDialog()
     {
         var opened=C.Prefs;
         var input=Identify(EditBox(C.Prefs.Port.ToString()),"settings.field.port","混合端口，1024 至 65535");
+        input.FontFamily=Mono;
         var random=Btn("查找可用端口",()=>
         {
             try{input.Text=WindowsIntegration.FreePort(C.Prefs.AllowLan).ToString();}

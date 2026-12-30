@@ -42,7 +42,7 @@ internal sealed class Breeze : FrameworkElement
             d.PushTransform(new TranslateTransform(w-ArtWidth(w,h)-45,h*.25));
             d.PushTransform(new ScaleTransform(.59,.59));d.DrawDrawing(Stamp("spark"));d.Pop();d.Pop();
         }
-        var art=Bitmap(Mini?"mascot.png":"breeze.png");
+        var art=Bitmap(Mini?"mascot.png":Dark?"night.png":"morning.png");
         if(Mini)
         {
             double size=Compact?Math.Min(w*.31,h*.94):Math.Min(h*1.22,w*.47);
@@ -51,12 +51,15 @@ internal sealed class Breeze : FrameworkElement
         }
         else
         {
-            double width=ArtWidth(w,h), height=width*art.PixelHeight/art.PixelWidth;
-            double left=w-width,top=Math.Max(5,h-height*.9);
+            double reserve=ArtWidth(w,h);
+            // Eye centre (55%, 38%), raised hand inside x=75%. Only the
+            // outer locks may be clipped by the right half of a narrow card.
+            double height=Math.Min(h*1.03,reserve*.69),width=height*art.PixelWidth/art.PixelHeight;
+            double left=w-reserve*.46-width*.54,top=Math.Max(4,h-height);
+            d.PushClip(new RectangleGeometry(new Rect(w-reserve,0,reserve,h)));
             var fade=new LinearGradientBrush(Colors.Transparent,Colors.White,0d);
             fade.GradientStops.Add(new(Colors.White,.18));
             d.PushOpacityMask(fade);
-            d.PushOpacity(Dark?.8:1);
             d.DrawImage(art,new(left,top,width,height));d.Pop();d.Pop();
         }
         d.Pop();

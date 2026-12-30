@@ -24,10 +24,11 @@ internal sealed partial class MainShell
         bool online=view.Mark==LinkState.Online,configured=C.Active!=null;
         bool hasArt=C.State.ShowIllustration;
         var art=new Breeze{Illustration=hasArt,Radius=20};
-        var status=Identify(T(view.Title,28,"Title",true),"home.status");
-        status.FontWeight=FontWeights.Bold;
+        var status=Identify(Heading(view.Title,28,"Title"),"home.status");
+        status.TextWrapping=TextWrapping.Wrap;
         AutomationProperties.SetHelpText(status,view.Scope);
         var elapsed=Identify(T("",15,"HeroSub"),"home.detail");
+        elapsed.Typography.NumeralAlignment=FontNumeralAlignment.Tabular;
         // Ordinary states need only a title and the live timer. Keep a second
         // line for progress, cancellation or the reason a command is disabled.
         string progress=view.Mark==LinkState.Linking?view.Scope+" · "+view.Action:
@@ -101,7 +102,7 @@ internal sealed partial class MainShell
             bool inline=!illustrated&&w>=696;
             double gap=compact?10:16;
             bool shortView=h<500;
-            double heroHeight=illustrated?(shortView?158:compact?176:Math.Clamp(h*.33,208,232)):inline?120:166;
+            double heroHeight=illustrated?(shortView?158:compact?176:Math.Clamp(h*.37,208,288)):inline?120:166;
             power.Width=power.Height=compact?62:74;
             choose.Height=compact?60:70;
             hero.Height=heroHeight;
@@ -174,7 +175,7 @@ internal sealed partial class MainShell
     FrameworkElement Empty(string icon,string title,string subtitle,string? action=null,Action? execute=null)
     {
         var image=Tile(icon,"Accent","Selected",58,27).M(bottom:16);
-        var heading=T(title,17,"Ink",true).At(Horizontal.Center);
+        var heading=Heading(title,19).At(Horizontal.Center);
         var desc=P(subtitle,13.5,"Muted").M(0,8,0,0);
         if(subtitle.Length==0)desc.Visibility=Visibility.Collapsed;
         desc.TextAlignment=TextAlignment.Center;desc.MaxWidth=410;

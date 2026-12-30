@@ -209,6 +209,8 @@ internal sealed record ClientState
     // An absent entry follows the default, while Key.None explicitly disables it.
     public bool NodeCards { get; init; }
     public bool ShowIllustration { get; init; }=true;
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SystemHeadings { get; init; }
     public Dictionary<string,ShortcutKey> Shortcuts { get; init; }=[];
     public string? ActiveId { get; init; }
     public List<Profile> Profiles { get; init; } = [];

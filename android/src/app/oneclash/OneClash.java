@@ -10,6 +10,12 @@ import static app.oneclash.Util.*;
 import app.oneclash.ConnectionView.Phase;
 
 public final class OneClash extends Application {
+    final CoverArt artwork=new CoverArt();
+    @Override public void onTrimMemory(int level){
+        super.onTrimMemory(level);
+        if(level>=TRIM_MEMORY_RUNNING_LOW)artwork.clear();
+    }
+    @Override public void onLowMemory(){super.onLowMemory();artwork.clear();}
     interface Task {void run()throws Exception;}
     interface Events {
         void changed();void tick();void notice(String text);void checked(Updates.Release r);void ready(Updates.Pending update);
@@ -367,6 +373,7 @@ public final class OneClash extends Application {
             else renewSamples();
         }
         batches.retire(state,next);
+        if(state.illustration&&!next.illustration)main.post(artwork::clear);
         state=next;
         if(changed){results=batches.lastAttempt();lastLatency=null;}
     }
@@ -616,6 +623,9 @@ public final class OneClash extends Application {
         liveChange(next,e,()->e.mode(mode),()->e.mode(prior));
         Tunnel owner=service;
         if(owner!=null&&e!=null&&connected==e)owner.syncNotice();
+    }
+    void headings(boolean system)throws Exception{
+        Store.State next=new Store.State(state);next.systemHeadings=system;save(next);
     }
     void illustrate(boolean show)throws Exception{
         Store.State next=new Store.State(state);next.illustration=show;save(next);

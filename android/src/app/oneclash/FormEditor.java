@@ -133,6 +133,7 @@ final class FormEditor {
         watch(first,v->draft.title=v);
         if(!draft.base.remote())return;
         link=d.input("订阅地址",draft.url,false);link.setTag("form.url");
+        link.setTypeface(android.graphics.Typeface.MONOSPACE);
         link.setTransformationMethod(PasswordTransformationMethod.getInstance());
         link.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING|EditorInfo.IME_ACTION_DONE);
         link.setContentDescription("订阅地址");d.put(body,link,10);
@@ -162,8 +163,18 @@ final class FormEditor {
                 boolean selected=pos==spinner.getSelectedItemPosition();
                 TextView v=d.label(items.get(pos)+(popup?(selected?"  ✓":""):"    ▾"),14,selected?d.accent:d.ink,selected);
                 d.pad(v,14,10,14,10);v.setMinHeight(d.dp(48));v.setMaxLines(4);
-                v.setGravity(Gravity.CENTER_VERTICAL);v.setSelected(selected);
-                if(popup)v.setBackgroundColor(selected?d.mint:d.card);
+                v.setGravity(Gravity.CENTER_VERTICAL);
+                if(popup){
+                    // The check stays on the saved item. ListView moves
+                    // state_selected independently on keyboard navigation.
+                    int fill=selected?d.mint:d.card;
+                    android.graphics.drawable.StateListDrawable states=new android.graphics.drawable.StateListDrawable();
+                    states.addState(new int[]{android.R.attr.state_pressed},d.shape(d.well,0,d.focus));
+                    states.addState(new int[]{android.R.attr.state_selected},d.shape(fill,0,d.focus));
+                    states.addState(new int[]{android.R.attr.state_focused},d.shape(fill,0,d.focus));
+                    states.addState(new int[]{},new android.graphics.drawable.ColorDrawable(fill));
+                    v.setBackground(states);
+                }
                 return v;
             }
             @Override public View getView(int pos,View old,ViewGroup parent){return item(pos,false);}
@@ -182,7 +193,8 @@ final class FormEditor {
         types=spinner(RuleInput.LABELS,draft.type,"规则类型","form.type");
         targets=spinner(outputs,outputs.indexOf(draft.target),"处理方式","form.target");
         d.add(body,types,MATCH,WRAP,0,10);
-        first=d.input("",draft.value,false);first.setTag("form.match");first.setContentDescription("匹配内容");
+        first=d.input("",draft.value,false);first.setTypeface(android.graphics.Typeface.MONOSPACE);
+        first.setTag("form.match");first.setContentDescription("匹配内容");
         d.put(body,first,10);
         d.put(body,d.label("处理方式",14,d.ink,true),14);d.add(body,targets,MATCH,WRAP,0,6);
         hint=d.body("",d.warn);hint.setTag("form.hint");

@@ -9,7 +9,8 @@ internal sealed class CorePackage(Vault vault)
     public static string License(string name)
     {
         if(name=="Runtime")return ".NET 10\r\n\r\n"+License("RuntimeLicense")+"\r\nWindows Desktop\r\n\r\n"+License("DesktopLicense")+"\r\n"+License("RuntimeNotices");
-        if(name is not ("MihomoLicense" or "GVisorLicense" or "GeoNotices" or "YamlLicense" or "RuntimeLicense" or "DesktopLicense" or "RuntimeNotices"))
+        if(name=="Fonts")return "Resource Han Rounded CN\r\n"+License("RoundLicense")+"\r\n\r\nNunito\r\n"+License("LabelLicense");
+        if(name is not ("RoundLicense" or "LabelLicense" or "MihomoLicense" or "GVisorLicense" or "GeoNotices" or "YamlLicense" or "RuntimeLicense" or "DesktopLicense" or "RuntimeNotices"))
             throw new UserError("无效的许可文件。");
         using var file=typeof(CorePackage).Assembly.GetManifestResourceStream("OneClash."+name);
         if(file==null)throw new UserError("无法读取许可文件。");

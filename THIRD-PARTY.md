@@ -2,14 +2,15 @@
 
 ## Mihomo v1.19.36
 
-OneClash 1.6.0 在 Windows 和 Android 上均从 MetaCubeX 的 v1.19.36 源码构建随附内核，标识为 `OneClash-Route3`。Mihomo 作为独立子进程运行。OneClash 通过标准输入传递配置，使用回环地址的 [REST API](https://wiki.metacubex.one/api/) 管理进程。Windows 用户手动更新桌面内核时下载的是上游发布的版本，虚拟网卡服务仍使用随附版本。
+OneClash 在 Windows 和 Android 上均从 MetaCubeX 的 v1.19.36 源码构建随附内核，标识为 `OneClash-Route4`。Mihomo 作为独立子进程运行。OneClash 通过标准输入传递配置，使用回环地址的 [REST API](https://wiki.metacubex.one/api/) 管理进程。Windows 用户手动更新桌面内核时下载的是上游发布的版本，虚拟网卡服务仍使用随附版本。
 
 - [官方发布页](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.36) · [上游代码](https://github.com/MetaCubeX/mihomo/tree/v1.19.36) · [GPL 第 3 版全文](vendor/LICENSE-mihomo.txt)
 - 本版附带未修改的 [Mihomo 源码存档](https://github.com/GuyueHermit/OneClash/releases/download/v1.6.0/mihomo-v1.19.36-source.zip)，依赖见其中的 `go.mod` 和 `go.sum`。也可从[上游下载](https://codeload.github.com/MetaCubeX/mihomo/zip/refs/tags/v1.19.36)。
-- 修改随 [OneClash 源码包](https://github.com/GuyueHermit/OneClash/releases/download/v1.6.0/OneClash-1.6.0-source.zip) 分发，包括[构建脚本](tools/Build-Mihomo.ps1)、[选线补丁](tools/Build-Guard.ps1)、[Go 源码](tools/mihomo/)与[内核测试](tests/mihomo/udp_test.go)。所有对 Mihomo 的修改与内核一同按 GPL 第 3 版分发。许可也包含在应用内。
+- 修改随本仓库源码分发，包括[构建脚本](tools/Build-Mihomo.ps1)、[选线补丁](tools/Build-Guard.ps1)、[Go 源码](tools/mihomo/)与[内核测试](tests/mihomo/udp_test.go)。所有对 Mihomo 的修改与内核一同按 GPL 第 3 版分发。许可也包含在应用内。
 
 ### 随附版本的修改
 
+- Route4 为[目录成员](tools/mihomo/identity.go)生成同一客户端进程内可比对的来源标记。[测速](tools/mihomo/measure.go)派发前复核动态成员的标记，避免代理集合中同名节点已换源时误测。标记不进入用户配置、日志或订阅。
 - Route3 修复 gVisor 接收短连接时，旧连接进入 TIME_WAIT 后相同端口的新连接超时。修改仅用于由转发器接收的连接。沿用原来的序列号检查、监听端口优先级和超时计时器，额外核对时间戳和旧响应占用的序列空间。见[构建补丁](tools/Build-Forwarder.ps1)、[转发条件](tools/mihomo/reopen.go)和[双栈回归](tests/mihomo/tcp_test.go)。
 - [MetaCubeX/gVisor](https://github.com/MetaCubeX/gvisor/tree/e2cbcd6e7400) 版本 v0.0.0-20260922041103-e2cbcd6e7400 来自 Mihomo 锁定的 Go 模块。上游[许可与声明](vendor/LICENSE-gVisor.txt)随两端应用提供。构建时校验 Go 模块摘要和 ZIP 的 SHA-256，以独立临时副本应用修改。原存档和模块缓存保持原样。
 - Route2 增加 [独立测速](tools/mihomo/measure.go)和[流量汇总](tools/mihomo/usage.go)。前者仅在独立探测子进程开启，复用同一出站适配器和全批预算。后者按连接绑定节点、集合与可识别进程，随内核统计快照返回累计字节。两者都使用鉴权控制器。
@@ -24,11 +25,11 @@ OneClash 1.6.0 在 Windows 和 Android 上均从 MetaCubeX 的 v1.19.36 源码�
 | --- | --- |
 | 上游源码 ZIP | `fad45cd58fb5f1633daada332d7441a2f8235f7ae0183261ca80acadd2297f1c` |
 | gVisor 依赖 ZIP | `6679b838ea3de94250bd6c29ecf3008029992e54ca7a6bb3f762dd1d8276b680` |
-| Windows x64 内核 | `34c0f94d17e4fd54a030bc0ec8396e1612b6d2c77be9d42f9af708d6351685bd` |
-| Windows ARM64 内核 | `3893a11434aba17e41483164cc34345c1b3efbb27ad74e116a2f439e05fcb41a` |
-| Android arm64-v8a 内核 | `da559588e4b13a3807c66e958f001ddb324a33fd3ad5fbea16509e96d003a4e0` |
-| Android armeabi-v7a 内核 | `4ffe3ad01b7a42b0a808e6b80fc590277d8430665b153155c51b09401fff94d0` |
-| Android x86_64 内核 | `fb74c48e26d9bd08bd4ca69aca4d8fd9f98b95ec718e54ddcbedd5a4af700c5c` |
+| Windows x64 内核 | `d57f3db13d685e5998c75d48ab2eb9a0cee66247610e2a759d46c5b0dcaeec50` |
+| Windows ARM64 内核 | `94bc6f24101d15f4fb94bc56a2185c2756a0f5d64e0d2fa2b761f021eedf4ac7` |
+| Android arm64-v8a 内核 | `c4f459887b4d4ee78e20f9894b06c251af528384b994a194b25ca9358f699387` |
+| Android armeabi-v7a 内核 | `1710fa10783cef1c69b0cd163e2a85719128ac8b7e4b63569eb8208cbe3d2987` |
+| Android x86_64 内核 | `5e98b763b385268655ac85a922fe1409f64d0795c11a758f674f186d6e118b35` |
 
 ## GeoIP、GeoSite 与 ASN 数据
 
@@ -56,6 +57,12 @@ YAML 解析与序列化使用 [YamlDotNet](https://www.nuget.org/packages/YamlDo
 
 使用 [NSIS 3.13](https://nsis.sourceforge.io/Download/) 和 Modern UI 2 生成每用户安装程序。编译器 ZIP 的 SHA-256 为 `ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8`。NSIS 及其 LZMA 压缩组件的版权和许可见 [NSIS 许可全文](vendor/LICENSE-NSIS.txt)。[上游源码](https://sourceforge.net/projects/nsis/files/NSIS%203/3.13/)和[安装脚本](tools/Setup/OneClash.nsi)可供查阅。
 
+## 界面字体
+
+标题使用 [Resource Han Rounded CN 0.990](https://github.com/CyanoHao/Resource-Han-Rounded/releases/tag/v0.990) 地区版静态 Bold。字标用 [Nunito](https://github.com/google/fonts/tree/main/ofl/nunito) 3.602 正体变量字库的 800 字重。两者均按 SIL Open Font License 1.1 分发。随包提供[资源圆体的原许可](assets/fonts/OFL-Rounded.txt)与 [Nunito 原许可](assets/fonts/OFL-Nunito.txt)，可在开源许可页查看。
+
+仅针对界面内固定标题和字标制作了子集，分别改名为 OneClash Round、OneClash Label。字标只含 OneClash 八个字形，微调了 C 后的间距。原文件摘要与构建方法见 [Subset-Fonts.py](tools/Subset-Fonts.py)。日常编译直接使用仓库中的成品。需要重制时将对应版本的 `ResourceHanRoundedCN-Bold.ttf` 和 `Nunito.ttf` 放入同一输入目录，使用 fontTools 4.69.1（[MIT 许可](https://github.com/fonttools/fonttools/blob/main/LICENSE)）运行 `python tools/Subset-Fonts.py 输入目录`。工具本身没有打包到客户端。对照中另试用了[猫啃网糖圆体](https://www.maoken.com/tangyuan)，未随安装包分发。
+
 ## 界面图像
 
-图标、宽幅插图和小头像来自本项目委托人提供的图片，保存在 `assets` 中。上述开源组件的许可证不包含这些图片。素材版权归各自权利人所有，继续使用或分发时请自行确认授权范围。
+桌面图标、早期宽幅原图与小头像来自本项目委托人提供的素材，保存在 `assets`。新版静态立绘以这些图像为参考，使用内置图像工具制作，选用委托人确认的彩铅稿和对应的夜间配色。详见[插画记录](docs/illustration.md)。上述开源组件的许可证不包含图像。素材版权归各自权利人所有，继续使用或分发时请自行确认授权范围。

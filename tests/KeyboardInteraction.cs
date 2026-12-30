@@ -48,13 +48,48 @@ internal static partial class Program
         string Id()=>Current() is {} f?AutomationProperties.GetAutomationId(f):"(none)";
         FrameworkElement? Find(string id)=>Children<FrameworkElement>(shell.Root).FirstOrDefault(v=>
             v.IsVisible&&AutomationProperties.GetAutomationId(v)==id);
-        void Press(Key key)
+        bool Press(Key key)
         {
             var input=InputManager.Current;
             var source=PresentationSource.FromVisual(shell)!;
+            var target=key==Key.Space?Current() as ButtonBase:null;
+            bool pressed=false,clicked=false;
+            void Activated(object sender,RoutedEventArgs e)=>clicked=true;
+            if(target!=null)target.Click+=Activated;
             foreach(var step in new[]{Keyboard.PreviewKeyDownEvent,Keyboard.PreviewKeyUpEvent})
+            {
                 input.ProcessInput(new KeyEventArgs(Keyboard.PrimaryDevice,source,Environment.TickCount,key){RoutedEvent=step});
+                pressed|=target?.IsPressed==true;
+            }
+            if(target!=null)
+            {
+                target.Click-=Activated;
+                if(!clicked&&pressed&&target.IsMouseCaptured&&Mouse.LeftButton==MouseButtonState.Pressed)
+                {
+                    // A physical pointer press landed between our two events.
+                    // Cancel only this off-screen button's pending capture.
+                    target.ReleaseMouseCapture();
+                    return false;
+                }
+                if(!clicked)throw new Exception($"Space did not activate {AutomationProperties.GetAutomationId(target)}, "+
+                    $"pressed {pressed}, focus {Id()}, enabled {target.IsEnabled}, modifiers {Keyboard.Modifiers}, pointer {Mouse.LeftButton}, captured {target.IsMouseCaptured}");
+            }
             Layout();
+            return true;
+        }
+        async Task PressSpace()
+        {
+            // ButtonBase treats Space-up with a held primary button as a
+            // pointer drag. Do not overlap this synthetic input with a drag.
+            var origin=Current();
+            for(int attempt=0;attempt<3;attempt++)
+            {
+                bool Free()=>Mouse.LeftButton==MouseButtonState.Released&&Keyboard.Modifiers==ModifierKeys.None;
+                if(!Free()||attempt>0)await WaitFor(Free);
+                if(origin!=Current())throw new Exception("Space target changed while a pointer gesture finished");
+                if(Press(Key.Space))return;
+            }
+            throw new Exception("Pointer gesture prevented isolated Space input");
         }
         void TabTo(string id,bool modal=false)
         {
@@ -67,7 +102,10 @@ internal static partial class Program
                 if(seen.Count<25)seen.Add(Id());
                 Press(Key.Tab);
             }
-            throw new Exception("Cannot Tab to "+id+" from "+string.Join(" > ",seen));
+            var target=Find(id);
+            throw new Exception($"Cannot Tab to {id} (found {target!=null}, enabled {target?.IsEnabled}, " +
+                $"modifiers {Keyboard.Modifiers}, tab stop {target!=null&&KeyboardNavigation.GetIsTabStop(target)}) from "+
+                string.Join(" > ",seen));
         }
         async Task WaitFor(Func<bool> done)
         {
@@ -102,7 +140,7 @@ internal static partial class Program
             shell.Show();Layout();
             shell.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));Layout();
             Audit("home");
-            TabTo("home.add");Press(Key.Space);
+            TabTo("home.add");await PressSpace();
             Expect(Id()=="import.url","A11 keyboard opens import on its address field");
             Audit("import");
             var url=(TextBox)Current()!;
@@ -123,24 +161,24 @@ internal static partial class Program
             Press(Key.Enter);
             TabTo("page.Nodes");Press(Key.Enter);
             TabTo("node.choose.1");Audit("nodes");
-            Press(Key.Space);
+            await PressSpace();
             await WaitFor(()=>client.Active!.Selection.GetValueOrDefault("Test")=="Keyboard B"&&!client.Changing);
             Expect(!client.Connected,"A11 keyboard selects a member without connecting");
             TabTo("nodes.measure");Press(Key.Enter);TabTo("dialog.close",true);
             Press(Key.Tab);TabTo("dialog.close",true);
             Press(Key.Escape);
             Expect(Id()=="nodes.measure","A08 focus cycles inside a menu and Escape returns to its trigger");
-            TabTo("nodes.delay");Press(Key.Space);
+            TabTo("nodes.delay");await PressSpace();
             await WaitFor(()=>client.Testing&&Find("nodes.stop")!=null);
             TabTo("nodes.stop");Press(Key.Enter);
             await WaitFor(()=>!client.Testing&&!client.Changing);
             Expect(client.Active!.Selection["Test"]=="Keyboard B"&&!client.Connected,"A11 keyboard starts and cancels offline measurements without switching");
-            TabTo("page.Home");Press(Key.Space);TabTo("home.diagnostics");Press(Key.Enter);
+            TabTo("page.Home");await PressSpace();TabTo("home.diagnostics");Press(Key.Enter);
             await WaitFor(()=>Find("dialog.close")!=null);Audit("diagnostics");Press(Key.Escape);
             Expect(Id()=="home.diagnostics"&&fake.Read()==snapshot,"A11 diagnostics returns keyboard focus and preserves the isolated adapter");
             foreach(var page in new[]{"Profiles","Flows","Rules","Logs","Settings"})
             {
-                TabTo("page."+page);Press(Key.Space);Audit(page);
+                TabTo("page."+page);await PressSpace();Audit(page);
             }
             TabTo("settings.tab.Common");
             foreach(var tab in new[]{"Network","Measure","Appearance","Maintenance"})
@@ -148,6 +186,9 @@ internal static partial class Program
                 Press(Key.Right);
                 if(Id()!="settings.tab."+tab)throw new Exception("Arrow focus mismatch "+Id());
                 Press(Key.Enter);
+                // The settings content and its tab bar are reconstructed on
+                // activation. Restoration runs after WPF's Loaded pass.
+                await WaitFor(()=>Id()=="settings.tab."+tab&&AutomationProperties.GetItemStatus(Current()!)=="已选中");
                 Expect(Id()=="settings.tab."+tab&&AutomationProperties.GetItemStatus(Current()!)=="已选中",
                     "A11 arrow, Enter and restored selection on "+tab);
                 Audit("settings."+tab);

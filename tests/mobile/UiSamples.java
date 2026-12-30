@@ -68,7 +68,8 @@ public final class UiSamples extends Activity {
         });
     }
     Store.State model()throws Exception{
-        Store.State s=new Store.State();s.illustration=!scene.equals("plain");s.theme=scene.contains("dark")?"dark":"light";
+        Store.State s=new Store.State();s.illustration=!scene.equals("plain")&&!scene.startsWith("check-plain");
+        s.systemHeadings=getIntent().getBooleanExtra("system",false);s.theme=scene.contains("dark")?"dark":"light";
         if(scene.equals("empty")||scene.equals("import-error")||scene.equals("check-import"))return s;
         boolean reject=scene.equals("reject")||scene.equals("check-repair"),held=reject||scene.equals("held");
         Profile p=new Profile();p.title=data.getString("title");p.hours=0;p.url="https://source.invalid";
@@ -107,6 +108,10 @@ public final class UiSamples extends Activity {
             second.index=Config.index(second);second.refreshed=p.refreshed;s.put(second,false);
             p.staged=true;p.alternate=p.body+"\n";p.hours=6;
             p.refreshed=System.currentTimeMillis()-60000;
+        }
+        if(scene.equals("check-access")||scene.startsWith("pending")){
+            p.title="上海 · 繁體 日本語 🇭🇰 東京 02 · Example 线路组后缀 1234567890";
+            p.staged=true;p.alternate=p.body+"\\n";
         }
         s.put(p,true);return s;
     }
@@ -148,6 +153,15 @@ public final class UiSamples extends Activity {
         if(scene.startsWith("controls")){new ControlSamples(a,scene);return;}
         if(scene.equals("check-soak")){new UiStability(a).check();return;}
         if(scene.equals("check-access")){new AccessChecks(a).run();return;}
+        if(scene.startsWith("check-art")||scene.startsWith("check-plain")){
+            new StyleChecks(a).begin(scene);return;
+        }
+        if(scene.startsWith("spinner")){
+            a.go(3);a.dialogs.rule(app.state.active(),-1);
+            View field=dialog(a).findViewWithTag("form.type");
+            afterFrame(field,()->{field.requestFocus();field.performClick();log("READY "+scene);});
+            return;
+        }
         if(scene.equals("check-navigation")){new NavigationChecks(this).begin(a);return;}
         if(scene.equals("busy")){
             app.testing=true;app.total=8;app.tested=3;

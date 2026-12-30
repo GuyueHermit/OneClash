@@ -23,7 +23,7 @@ internal sealed partial class MainShell
         _toastTimer.Stop();_message.Visibility=Visibility.Collapsed;
         Root.Children.Clear();
         var leave=Identify(Btn("关闭遮罩",Uncover,"privacy","outline"),"privacy.leave");
-        var title=HStack(ConnectionMark(32).M(right:12),T("OneClash",21,"Ink",true),Badge("临时遮罩已开启","Accent","Selected").M(left:16));
+        var title=HStack(ConnectionMark(32).M(right:12),Heading("OneClash",22),Badge("临时遮罩已开启","Accent","Selected").M(left:16));
         var head=Box(title,"Clear",0);DragArea(head);
         var bar=Columns("* auto auto auto auto",head,leave,IBtn("min","最小化",()=>WindowState=WindowState.Minimized).M(left:14),
             IBtn("max","最大化 / 还原",Maximize),IBtn("close",C.Prefs.KeepInTray?"隐藏到托盘":"退出",Close));

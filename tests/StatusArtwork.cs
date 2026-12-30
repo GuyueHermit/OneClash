@@ -73,6 +73,34 @@ internal static partial class Program
             StatusArt.Resolve(true,false,true)==LinkState.Online,"retry, connect and online states have deterministic precedence");
         Expect(shell.Status==LinkState.Idle&&shell.Icon==StatusArt.WindowIcon(LinkState.Idle)&&
             shell.TaskbarItemInfo.Overlay==StatusArt.Badge(LinkState.Idle),"disconnected shell uses the sleeping mark and moon");
+        foreach(int side in new[]{16,20,24,32})
+        {
+            // Compare luminance only in the face/eyes, independent of the
+            // hair colour. Check actual HICONs on light and dark taskbars.
+            int[] Eyes(LinkState state,int background)
+            {
+                using var icon=StatusArt.TrayIcon(state,side);
+                var raster=new FormatConvertedBitmap(SnapshotIcon(icon.Handle),PixelFormats.Bgra32,null,0);
+                var pixels=new byte[side*side*4];
+                raster.CopyPixels(pixels,side*4,0);
+                var gray=new List<int>();
+                for(int y=side*53/100;y<side*81/100;y++)
+                for(int x=side/4;x<side-side/4;x++)
+                {
+                    int i=(y*side+x)*4,a=pixels[i+3];
+                    int luma=(pixels[i]*72+pixels[i+1]*715+pixels[i+2]*213)/1000;
+                    gray.Add((luma*a+background*(255-a))/255);
+                }
+                return gray.ToArray();
+            }
+            foreach(int background in new[]{32,245})
+            {
+                var marks=Enum.GetValues<LinkState>().Select(x=>Eyes(x,background)).ToList();
+                int min=marks.SelectMany((left,i)=>marks.Skip(i+1).Select(right=>
+                    left.Zip(right).Count(pair=>Math.Abs(pair.First-pair.Second)>=35))).Min();
+                Expect(min>=side/8,$"V07 grayscale eyes differ on {background} at {side}px ({min} distinct pixels)");
+            }
+        }
         var sizes=new[]{16,20,24,28,30,32,36,40,42,48,56,60,64,72,80,96,128,256};
         foreach(var state in Enum.GetValues<LinkState>())
         {

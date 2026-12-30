@@ -41,7 +41,12 @@
     <Resource Include="..\assets\Idle.ico" Link="Art\Idle.ico" />
     <Resource Include="..\assets\Linking.ico" Link="Art\Linking.ico" />
     <Resource Include="..\assets\mark.png" Link="Art\mark.png" />
-    <Resource Include="..\assets\breeze.png" Link="Art\breeze.png" />
+    <Resource Include="..\assets\morning.png" Link="Art\morning.png" />
+    <Resource Include="..\assets\night.png" Link="Art\night.png" />
+    <Resource Include="..\assets\fonts\brand.ttf" Link="Art\fonts\brand.ttf" />
+    <Resource Include="..\assets\fonts\title.ttf" Link="Art\fonts\title.ttf" />
+    <EmbeddedResource Include="..\assets\fonts\OFL-Rounded.txt" LogicalName="OneClash.RoundLicense" />
+    <EmbeddedResource Include="..\assets\fonts\OFL-Nunito.txt" LogicalName="OneClash.LabelLicense" />
     <Resource Include="..\assets\mascot.png" Link="Art\mascot.png" />
     <EmbeddedResource Include="..\assets\Sketches.xml" LogicalName="OneClash.Sketches" />
     <EmbeddedResource Include="..\vendor\update-key.txt" LogicalName="OneClash.UpdateKey" />

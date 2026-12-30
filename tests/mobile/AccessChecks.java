@@ -82,6 +82,7 @@ final class AccessChecks {
         a.go(n);
         afterFrame(a.root,()->{
             if(n==0){
+                StyleChecks.status(a);
                 View mode=a.root.findViewWithTag("home.mode"),traffic=a.root.findViewWithTag("home.traffic");
                 if(mode==null||traffic==null||!mode.isShown()||!traffic.isShown()||
                     mode.getHeight()<a.ui.dp(72)||traffic.getHeight()<a.ui.dp(72)||
@@ -103,9 +104,13 @@ final class AccessChecks {
             if(n==3){
                 View owner=a.root.findViewWithTag("rules.owner");
                 TextView label=all(owner,TextView.class).get(0);
-                if(!label.getText().toString().contains(a.app.state.active().title)||label.getLineCount()==0||
-                    label.getLayout().getEllipsisCount(label.getLineCount()-1)>0)
-                    throw new AssertionError("rule owner truncated at "+a.width+" dp");
+                String title=a.app.state.active().title,drawn=label.getText().toString();
+                boolean whole=drawn.contains(title);
+                boolean preservesBoth=drawn.contains("上海")&&drawn.contains("…")&&drawn.endsWith("890")&&
+                    label.getPaint().measureText(title)>a.ui.dp(a.bodyWidth-58);
+                if(!owner.getContentDescription().toString().contains(title)||!whole&&!preservesBoth||
+                    label.getLineCount()==0||label.getLayout().getEllipsisCount(label.getLineCount()-1)>0)
+                    throw new AssertionError("rule owner truncated at "+a.width+" dp: "+drawn);
             }
             inspect(a.labels[n],a.root,true);
             next.run();

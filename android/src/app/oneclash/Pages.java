@@ -128,7 +128,7 @@ final class Pages {
     }
     void empty(){
         LinearLayout box=d.panel();box.setGravity(Gravity.CENTER_HORIZONTAL);d.pad(box,22,31,22,28);
-        d.add(box,d.mark(),64,64);d.space(box,17);d.add(box,d.header("先添加一份订阅"),WRAP,WRAP);
+        d.add(box,d.mark(),64,64);d.space(box,17);d.add(box,d.heading("先添加一份订阅",19,d.ink),WRAP,WRAP);
         d.space(box,20);
         d.add(box,d.button("添加订阅",true,"add",()->dialogs.addProfile(0)),187,46);
         d.space(box,10);d.add(box,d.button("导入文件",false,"folder",a::pick),187,46);
@@ -156,6 +156,19 @@ final class Pages {
         Profile chosen=app.state.profile(a.nav.profile.ruleId);
         return chosen==null?app.state.active():chosen;
     }
+    private static TextView ownerLabel(MainActivity a,String label,String title,boolean editing){
+        Design d=a.ui;
+        TextView item=d.label(label+"   "+title,editing?15:13,editing?d.accent:d.sub,editing);
+        item.setMaxLines(2);
+        // The header is pinned above a ScrollView. Keep both contexts
+        // bounded and reserve the suffix that distinguishes similar sources.
+        int room=d.dp(a.bodyWidth-58);
+        if(item.getPaint().measureText(item.getText().toString())>room){
+            CharSequence name=TextUtils.ellipsize(title,item.getPaint(),room,TextUtils.TruncateAt.MIDDLE);
+            item.setText(label+"\n"+name);
+        }
+        return item;
+    }
     static void ruleHeader(MainActivity a,LinearLayout content){
         Profile chosen=a.app.state.profile(a.nav.profile.ruleId),active=a.app.state.active();
         if(chosen==null||active==null)return;
@@ -163,8 +176,7 @@ final class Pages {
         LinearLayout owner=d.round(d.row(),d.card,14,d.line);
         d.pad(owner,14,8,12,8);
         LinearLayout pair=d.stretch(owner,d.col(),WRAP);
-        TextView first=d.label("正在编辑   "+chosen.title,15,d.accent,true);
-        first.setMaxLines(2);
+        TextView first=ownerLabel(a,"正在编辑",chosen.title,true);
         d.put(pair,first,0);
         boolean current=chosen.id.equals(active.id);
         if(current){
@@ -175,8 +187,7 @@ final class Pages {
             if(text+chip>d.dp(a.bodyWidth-58))d.add(pair,badge,WRAP,WRAP,0,4);
             else{d.gap(owner,8);d.add(owner,badge,WRAP,WRAP);}
         }else{
-            TextView second=d.label("当前使用   "+active.title,13,d.sub,false);
-            second.setMaxLines(2);
+            TextView second=ownerLabel(a,"当前使用",active.title,false);
             d.put(pair,second,2);
         }
         d.gap(owner,6);d.add(owner,d.symbol("unfold",d.sub),18,18);

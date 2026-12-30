@@ -6,7 +6,7 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^emulator-\d+$')][string]$Serial,
     [ValidateRange(1024,65535)][int]$AdbPort=5037,
     [string]$Adb='adb.exe',
-    [ValidateSet('Check','Forms','Data','Access','Back','Matrix','Perf','Stability')][string]$Suite='Check'
+    [ValidateSet('Check','Forms','Data','Access','Back','Matrix','Perf','Stability','Artwork')][string]$Suite='Check'
 )
 $ErrorActionPreference='Stop'
 $package='app.oneclash.sandbox'
@@ -37,10 +37,17 @@ function Invoke-UiScene([string]$Name) {
     $last=$null
     do{
         Start-Sleep -Milliseconds $(if($seen -and $soak){3000}else{400})
-        $active=@(((Invoke-UiDevice shell pidof $package) -join ' ') -split '\s+' | Where-Object { $_ -cmatch '^[1-9]\d*$' })
+        # pidof returns 1 when the process is gone. Collect its diagnostics
+        # before treating that case as a generic ADB error.
+        $pids=& $Adb -P $AdbPort -s $Serial shell pidof $package
+        if($LASTEXITCODE -notin 0,1){throw "Cannot query $package on $Serial."}
+        $active=@(($pids -join ' ') -split '\s+' | Where-Object { $_ -cmatch '^[1-9]\d*$' })
         if(!$processId -and $active.Count -eq 1){$processId=$active[0]}
         if(!$processId){continue}
-        if($processId -notin $active){throw "$Name restarted."}
+        if($processId -notin $active){
+            $trace=Invoke-UiDevice logcat -d "--pid=$processId" -s OneClashUI:I AndroidRuntime:E | Select-Object -Last 24
+            throw "$Name exited or restarted. $($trace -join [Environment]::NewLine)"
+        }
         # Require this run's marker as well as the PID. Logcat may still contain
         # older tests after a PID is recycled. Leave other logs untouched.
         $lines=@(Invoke-UiDevice logcat -d "--pid=$processId" -s OneClashUI:I AndroidRuntime:E)
@@ -89,7 +96,7 @@ function Invoke-UiMatrix {
         $scale=if($actual -ceq '2048x1480'){2}else{1}
         "MATRIX maximum size readback=$actual density=$($scale*160)"
         Invoke-UiDevice shell wm density ($scale*160)
-        foreach($font in '1.0','1.3','2.0'){
+        foreach($font in '1.0','1.3','1.5','2.0'){
             Invoke-UiDevice shell settings put system font_scale $font
             foreach($width in 320,360,412,600,719,720,759,760,879,880,959,960,1024){
                 $height=if($width -ge 720){740}elseif($width -eq 320){700}else{800}
@@ -172,6 +179,7 @@ $scenes=switch($Suite){
     'Forms' { 'check-forms' }
     'Data' { 'check-data' }
     'Access' { 'check-access' }
+    'Artwork' { 'check-plain','check-art' }
     'Perf' { 'perf' }
     'Stability' { 'check-soak' }
 }

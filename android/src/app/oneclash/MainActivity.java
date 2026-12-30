@@ -32,7 +32,6 @@ public final class MainActivity extends Activity implements OneClash.Events {
     }
     OneClash app;
     Design ui;
-    Bitmap art;
     Pages pages;
     FeedbackScreen feedback;
     Toast currentNotice;
@@ -65,7 +64,6 @@ public final class MainActivity extends Activity implements OneClash.Events {
         if(memory==null)memory=new Memory();
         nav=memory.nav;
         if(Build.VERSION.SDK_INT>=33)back=new BackNavigation(this);
-        art=BitmapFactory.decodeResource(getResources(),R.drawable.breeze);
         root=new FrameLayout(this);
         if(saved!=null){
             vpnRequest=saved.getLong("vpnRequest");
@@ -477,7 +475,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
     }
     private LinearLayout brand(){
         LinearLayout brand=ui.row();ui.add(brand,ui.mark(),34,34);ui.gap(brand,9);
-        ui.add(brand,ui.label("OneClash",21,ui.ink,true),WRAP,WRAP);return brand;
+        ui.add(brand,ui.heading("OneClash",22,ui.ink),WRAP,WRAP);return brand;
     }
     private LinearLayout navigation(){
         LinearLayout nav=ui.box(!wide);nav.setBackgroundColor(ui.card);nav.setGravity(Gravity.CENTER_VERTICAL);
@@ -528,9 +526,8 @@ public final class MainActivity extends Activity implements OneClash.Events {
         LinearLayout top=ui.row();ui.pad(top,wide?24:18,0,wide?18:12,0);
         if(!wide&&page==0)ui.add(top,brand(),WRAP,WRAP);
         else {
-            TextView title=ui.label(titles[page],wide?22:21,ui.ink,true);
+            TextView title=ui.heading(titles[page],wide?22:21,ui.ink);
             title.setBackground(new InkPaper(ui,InkPaper.MARK));ui.add(top,title,WRAP,WRAP);
-            ui.gap(top,7);ui.add(top,ui.sticker("spark"),17,17);
         }
         ui.stretch(top,new Space(this),1);
         if(page==0){

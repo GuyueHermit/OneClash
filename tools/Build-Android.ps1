@@ -147,7 +147,14 @@ try{
     }
     Copy-Item -Path "$root\res\*" -Destination "$build\res" -Recurse -Force
     Export-OneClashSketches "$project\assets\Sketches.xml" $build
-    foreach($file in @('mark.png','mark_idle.png','mark_linking.png','breeze.png')){Copy-Item -LiteralPath "$project\assets\$file" -Destination "$build\res\drawable-nodpi"}
+    foreach($file in @('mark.png','mark_idle.png','mark_linking.png','morning.png','night.png')){Copy-Item -LiteralPath "$project\assets\$file" -Destination "$build\res\drawable-nodpi"}
+    [void][IO.Directory]::CreateDirectory("$build\res\font")
+    foreach($file in 'brand.ttf','title.ttf'){
+        Copy-Item -LiteralPath "$project\assets\fonts\$file" -Destination "$build\res\font"
+    }
+    foreach($file in 'OFL-Rounded.txt','OFL-Nunito.txt'){
+        Copy-Item -LiteralPath "$project\assets\fonts\$file" -Destination "$build\common"
+    }
     & (Join-Path $PSScriptRoot 'GeoData.ps1')
     foreach($name in 'geoip.metadb','GeoIP.dat','GeoSite.dat','ASN.mmdb'){
         Copy-Item -LiteralPath "$project\vendor\geodata\$name" -Destination "$build\common"

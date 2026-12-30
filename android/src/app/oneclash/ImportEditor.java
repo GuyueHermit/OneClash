@@ -95,6 +95,7 @@ final class ImportEditor {
             }),0);
             name=d.input("订阅名称（可选）",draft.names[tab],false);
             body=d.input(tab==0?"https://…":tab==1?"粘贴 YAML 或节点链接":"选择本地配置文件",draft.values[tab],tab!=0);
+            body.setTypeface(android.graphics.Typeface.MONOSPACE);
             if(tab==0){
                 body.setTransformationMethod(PasswordTransformationMethod.getInstance());
                 body.addTextChangedListener(new android.text.TextWatcher(){

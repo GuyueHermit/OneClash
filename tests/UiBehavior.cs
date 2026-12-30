@@ -22,7 +22,7 @@ internal static partial class Program
         for(int i=0;i<VisualTreeHelper.GetChildrenCount(obj);i++)
             foreach(var c in Children<T>(VisualTreeHelper.GetChild(obj,i)))yield return c;
     }
-    static void RunWpfChecks(Vault vault,string outputs,bool load,int stability=0)
+    static void RunWpfChecks(Vault vault,string outputs,bool load,int stability=0,bool keyboard=false)
     {
         Directory.CreateDirectory(outputs);
         var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
@@ -36,7 +36,8 @@ internal static partial class Program
         {
             try
             {
-                if(stability!=0)await UiStability(vault,stability);
+                if(keyboard){Ui.Palette(Appearance.Light);await CheckKeyboard(vault);}
+                else if(stability!=0)await UiStability(vault,stability);
                 else await Simulate(vault,outputs,errors,load);
             }
             catch(Exception ex){failure=ex;}
@@ -624,6 +625,12 @@ internal static partial class Program
             "new bindings default to global and persist scope");
         Press("快捷键");Press("全部恢复默认");Press("保存");
         await Until(()=>client.State.Shortcuts.Count==0&&!Has("全部恢复默认"));
+        Press("系统");await Until(()=>client.State.SystemHeadings);
+        Expect(vault.Load().SystemHeadings&&Texts().Any(t=>t.Text=="设置"&&t.FontSize==22&&t.FontFamily==Ui.Font),
+            "V03 system headings persist and restore actual title typeface");
+        Press("圆润");await Until(()=>!client.State.SystemHeadings);
+        Expect(!vault.Load().SystemHeadings&&Texts().Any(t=>t.Text=="设置"&&t.FontSize==22&&
+            t.FontFamily.Source.Contains("OneClash Round")),"V03 title-only local typeface is back");
         Press("深色");await Until(()=>Ui.Dark);
         Expect(client.Prefs.Theme==Appearance.Dark,"theme button persists selection");
         Press("浅色");await Until(()=>!Ui.Dark);

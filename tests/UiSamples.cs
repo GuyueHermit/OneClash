@@ -47,7 +47,8 @@ internal static partial class Program
         public Task<bool> Healthy(int port,CancellationToken ct)=>throw new NotSupportedException();
     }
 
-    static void UiSamples(Vault vault,string output,bool perf,bool matrix)
+    static void UiSamples(Vault vault,string output,bool perf,bool matrix,bool system=false,
+        string? trialArt=null,string? trialFace=null)
     {
         var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
         app.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("pack://application:,,,/OneClash;component/UI/Styles.xaml")});
@@ -57,6 +58,21 @@ internal static partial class Program
         var sample=doc.RootElement;
         string Text(string key)=>sample.GetProperty(key).GetString()!;
         int Number(string key)=>sample.GetProperty(key).GetInt32();
+        // Review only: exercise the real layout with a local alternative
+        // cutout or font without bundling candidate media in the application.
+        if(trialArt!=null)
+        {
+            var art=new BitmapImage(new Uri(Path.GetFullPath(trialArt)));
+            var images=(Dictionary<string,BitmapImage>)typeof(Ui).GetField("Images",BindingFlags.NonPublic|BindingFlags.Static)!.GetValue(null)!;
+            images["morning.png"]=images["night.png"]=art;
+        }
+        FontFamily? alternative=null;
+        if(trialFace!=null)
+        {
+            var fontUri=new Uri(Path.GetFullPath(trialFace));
+            var face=new GlyphTypeface(fontUri);
+            alternative=new FontFamily(fontUri,"./"+Path.GetFileName(trialFace)+"#"+face.FamilyNames.Values.First());
+        }
         var members=sample.GetProperty("nodes").EnumerateArray().ToArray();
         string main=Text("group"),side=Text("other");
         var now=new DateTimeOffset(new DateTime(2026,12,30,12,0,0,DateTimeKind.Local));
@@ -64,7 +80,7 @@ internal static partial class Program
         {
             var prefs=new Preferences {Theme=Ui.Dark?Appearance.Dark:Appearance.Light,Mode=Routing.Rule,Transport=Transport.SystemProxy};
             var catalog=Catalog.Empty;
-            var model=new ClientState{Settings=prefs,ShowIllustration=art};
+            var model=new ClientState{Settings=prefs,ShowIllustration=art,SystemHeadings=system};
             if(count>0)
             {
                 var selected=reject?"REJECT":Text("selected");
@@ -148,7 +164,28 @@ internal static partial class Program
         }
         void Capture(MainShell shell,string name,int w=1140,int h=744,double scale=1)
         {
-            Layout(shell,w,h); Layout(shell,w,h);Save(shell.Root,name,scale);
+            Layout(shell,w,h);
+            if(alternative!=null)
+            {
+                foreach(var label in Children<TextBlock>(shell.Root).Where(t=>t.FontFamily.Source.Contains("#OneClash Round")))
+                    label.FontFamily=alternative;
+            }
+            Layout(shell,w,h);Save(shell.Root,name,scale);
+            if(name=="home")
+            {
+                foreach(string key in new[]{"OneClash","系统代理已开启"})
+                {
+                    var label=Children<TextBlock>(shell.Root).First(t=>Visible(t)&&t.Text==key);
+                    var tf=new Typeface(label.FontFamily,label.FontStyle,label.FontWeight,label.FontStretch);
+                    GlyphTypeface? glyph=null;
+                    bool resolved=tf.TryGetGlyphTypeface(out glyph);
+                    Console.WriteLine($"FONT {key} {glyph?.FontUri} width={label.ActualWidth} size={label.FontSize}");
+                    if(!system&&(!resolved||glyph==null||key.Any(ch=>!glyph.CharacterToGlyphMap.ContainsKey(ch))||
+                        key=="OneClash"&&!glyph.FontUri.ToString().EndsWith("brand.ttf")||
+                        key!="OneClash"&&!(alternative!=null?glyph.FontUri.IsFile:glyph.FontUri.ToString().EndsWith("title.ttf"))))
+                        throw new InvalidOperationException("Title subset did not load: "+key);
+                }
+            }
         }
         void Panel(MainShell shell,string name,int page=0)
         {
