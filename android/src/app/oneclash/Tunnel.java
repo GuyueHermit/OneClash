@@ -42,27 +42,32 @@ public final class Tunnel extends VpnService {
     @Override public void onCreate(){super.onCreate();app=(OneClash)getApplication();}
     private PendingIntent mainIntent(){
         return PendingIntent.getActivity(this,1,new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+            PendingIntent.FLAG_IMMUTABLE);
     }
-    private Notification build(String text){
-        if(app.covered)text=ConnectionView.read(app).title+" · 临时遮罩已开启";
+    Notification build(String text){
+        long token=app.ticket();
+        ConnectionView view=ConnectionView.read(app);
+        boolean managed=view.action==ConnectionView.Action.MANAGE;
+        if(app.covered)text=view.title+" · 临时遮罩已开启";
+        else if(text==null)text=view.title+" · "+view.scope;
         NotificationManager manager=getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(CHANNEL,"VPN 连接",NotificationManager.IMPORTANCE_LOW));
-        long token=app.ticket();
-        Intent stopIntent=disconnect(this,token);
-        PendingIntent stop=PendingIntent.getService(this,(int)token,stopIntent,PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent open=managed?PendingIntent.getActivity(this,(int)token,MainActivity.vpnControls(this,token),
+            PendingIntent.FLAG_IMMUTABLE):mainIntent();
         Notification.Builder builder=new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.status).setContentTitle("OneClash")
-            .setLargeIcon(android.graphics.drawable.Icon.createWithResource(this,app.statusMark()))
-            .setContentText(text).setContentIntent(mainIntent()).setOngoing(true).setOnlyAlertOnce(true)
+            .setLargeIcon(android.graphics.drawable.Icon.createWithResource(this,view.mark))
+            .setContentText(text).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_SERVICE).setColor(0xff00a69c);
-        if(!alwaysOn()&&!closing&&app.service==this)
-            builder.addAction(new Notification.Action.Builder(null,ConnectionView.read(app).button,stop).build());
+        if(!closing&&app.service==this&&app.ticket()==token){
+            if(managed)builder.addAction(new Notification.Action.Builder(null,view.button,open).build());
+            else if(view.action==ConnectionView.Action.STOP||view.action==ConnectionView.Action.CANCEL){
+                PendingIntent stop=PendingIntent.getService(this,(int)token,disconnect(this,token),PendingIntent.FLAG_IMMUTABLE);
+                builder.addAction(new Notification.Action.Builder(null,view.button,stop).build());
+            }
+        }
         return builder.build();
     }
-    void updateNotice(){
-        ConnectionView view=ConnectionView.read(app);
-        updateNotice(view.title+" · "+view.scope);
-    }
+    void updateNotice(){updateNotice(null);}
     void updateNotice(String text){
         // A vendor notification failure must not roll back a saved profile
         // or interrupt a healthy foreground VPN.
@@ -75,6 +80,7 @@ public final class Tunnel extends VpnService {
             if(app.service!=this){stopSelfResult(id);return START_NOT_STICKY;}
             if(intent.getLongExtra("ticket",0)!=app.ticket())return restartPolicy();
             if(alwaysOn())return START_STICKY;
+            if(blocked())return restartPolicy();
             requestStop();return START_NOT_STICKY;
         }
         if(app.service==this)return closing?START_NOT_STICKY:restartPolicy();
@@ -186,7 +192,7 @@ public final class Tunnel extends VpnService {
         if(!auto()||recoveryAttempts>=3){giveUp();return;}
         int delay=1<<recoveryAttempts++;
         app.phase=Phase.RETRY;app.record("内核中断，正在重试 "+recoveryAttempts+" / 3");app.change();
-        updateNotice("正在恢复 VPN · "+recoveryAttempts+" / 3");
+        updateNotice();
         app.watch.schedule(()->app.serial.execute(()->{
             if(closing||generation!=request||app.service!=this)return;
             if(prepare(this)!=null||!auto()){stopEngine();return;}

@@ -104,8 +104,27 @@ public final class MainActivity extends Activity implements OneClash.Events {
         }
     }
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);incoming(intent);}
+    // A managed VPN action is navigation only. Never replace an editor or
+    // turn a delayed notification into a start, stop or permission request.
+    private static final String VIEW_VPN="app.oneclash.VIEW_VPN";
+    static Intent vpnControls(Context context,long ticket){
+        return new Intent(context,MainActivity.class).setAction(VIEW_VPN)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("ticket",ticket);
+    }
     void incoming(Intent intent){
-        if(intent==null||!Intent.ACTION_VIEW.equals(intent.getAction()))return;
+        if(intent==null)return;
+        if(VIEW_VPN.equals(intent.getAction())){
+            long token=intent.getLongExtra("ticket",0);
+            root.post(()->{
+                if(isFinishing()||isDestroyed()||app.screen!=this||token==0||token!=app.ticket()||
+                    ConnectionView.read(app).action!=ConnectionView.Action.MANAGE)return;
+                if(app.covered){notice("遮罩已开启");return;}
+                if(dialogs.visible!=null&&dialogs.visible.isShowing()){notice("请先完成当前操作");return;}
+                dialogs.recovery();
+            });
+            return;
+        }
+        if(!Intent.ACTION_VIEW.equals(intent.getAction()))return;
         if(app.covered){notice("遮罩已开启");return;}
         Uri u=intent.getData();
         try{

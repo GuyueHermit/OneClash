@@ -78,26 +78,36 @@ public final class QuickTile extends TileService {
         Tunnel service=app.service;
         if(app.pendingStart()){app.cancelStart(ticket);return;}
         if(service!=null){
-            if(service.alwaysOn()||service.blocked()){open(MainActivity.class);return;}
+            if(service.alwaysOn()||service.blocked()){open(MainActivity.vpnControls(this,ticket),ticket);return;}
             if(!service.stopping())service.requestStop();
             return;
         }
-        if(app.loading){open(TileConnect.class);return;}
-        if(app.failed||app.state.active()==null){open(MainActivity.class);return;}
-        if(!app.working.isEmpty()||app.testing){open(MainActivity.class);return;}
+        if(app.loading){open(TileConnect.class,ticket);return;}
+        if(app.failed||app.state.active()==null){open(MainActivity.class,ticket);return;}
+        if(!app.working.isEmpty()||app.testing){open(MainActivity.class,ticket);return;}
         long issued=0;
         try{
-            if(VpnService.prepare(this)!=null){open(TileConnect.class);return;}
+            if(VpnService.prepare(this)!=null){open(TileConnect.class,ticket);return;}
             issued=app.beginStart();if(issued==0)return;
             startForegroundService(Tunnel.connect(this,issued));
-        }catch(RuntimeException unavailable){if(issued!=0)app.cancelStart(issued);open(TileConnect.class);}
+        }catch(RuntimeException unavailable){
+            if(issued!=0){
+                if(!app.validStart(issued))return;
+                app.cancelStart(issued);ticket=app.ticket();
+            }
+            open(TileConnect.class,ticket);
+        }
     }
-    private void open(Class<?> type){
-        Intent intent=new Intent(this,type).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        if(type==TileConnect.class)intent.putExtra("ticket",((OneClash)getApplication()).ticket());
+    private void open(Class<?> type,long ticket){
+        Intent intent=new Intent(this,type);
+        if(type==TileConnect.class)intent.putExtra("ticket",ticket);
+        open(intent,ticket);
+    }
+    private void open(Intent intent,long ticket){
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_SINGLE_TOP);
         try{
-            if(Build.VERSION.SDK_INT>=34)startActivityAndCollapse(PendingIntent.getActivity(this,17,intent,
-                PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT));
+            if(Build.VERSION.SDK_INT>=34)startActivityAndCollapse(PendingIntent.getActivity(this,(int)ticket,intent,
+                PendingIntent.FLAG_IMMUTABLE));
             else startActivityAndCollapse(intent);
         }catch(RuntimeException e){
             Toast.makeText(this,"请打开 OneClash 完成 VPN 授权",Toast.LENGTH_SHORT).show();

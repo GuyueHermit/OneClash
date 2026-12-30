@@ -22,17 +22,48 @@ final class ProtectionChecks {
         MainActivity screen=(MainActivity)app.screen;
         helper.ui(()->{
             screen.go(0);
-            View prompt=MobileMetrics.find(screen.root,"点此重试或退出保护");
-            require(prompt!=null,"missing retry prompt");
+            android.widget.TextView state=screen.root.findViewWithTag("home.status");
+            require(state!=null&&"已阻止流量".contentEquals(state.getText()),"missing blocked status");
+            View prompt=state;
             while(!prompt.isClickable()&&prompt.getParent() instanceof View)
                 prompt=(View)prompt.getParent();
-            require(prompt.isClickable()&&prompt.performClick(),"retry prompt is not clickable");
+            require(prompt.isClickable()&&prompt.isEnabled()&&prompt.getContentDescription()!=null&&
+                prompt.getContentDescription().toString().contains("管理系统 VPN")&&prompt.performClick(),
+                "blocked status must open VPN management");
             View dialog=MobileMetrics.dialog(screen);
-            require(MobileMetrics.find(dialog,"重新连接")!=null&&MobileMetrics.find(dialog,"退出严格保护")!=null,
+            require(MobileMetrics.find(dialog,"重新连接")!=null&&MobileMetrics.find(dialog,"退出严格保护 · 打开系统设置")!=null,
                 "retry or exit missing");
             screen.dialogs.dismiss();
         });
-        require(owner.blocked()&&app.connected==null,"opening the dialog must not reconnect");
+        long ticket=app.ticket();
+        android.app.Notification paused=owner.build(null);
+        require(paused.actions!=null&&paused.actions.length==1&&"管理系统 VPN".contentEquals(paused.actions[0].title)&&
+            paused.actions[0].actionIntent.isActivity()&&paused.contentIntent.equals(paused.actions[0].actionIntent),
+            "managed notification must navigate without a disconnect service intent");
+        helper.ui(()->{
+            screen.go(4);
+            screen.incoming(MainActivity.vpnControls(screen,ticket-1));
+        });
+        helper.ui(()->{
+            require(screen.dialogs.visible==null,"old action opened controls for a later connection");
+            screen.dialogs.addProfile(0);
+            screen.dialogs.editor.body.setText("fixture");
+            screen.incoming(MainActivity.vpnControls(screen,ticket));
+        });
+        helper.ui(()->{
+            require(screen.dialogs.editor!=null&&"fixture".contentEquals(screen.dialogs.editor.body.getText()),
+                "management notification replaced an editor");
+            screen.dialogs.editor.dispose();
+            screen.startActivity(MainActivity.vpnControls(screen,ticket));
+        });
+        require(lab.waitFor(()->screen.dialogs.visible!=null,3000),"management did not open over Settings");
+        helper.ui(()->{
+            require(screen.page==4&&MobileMetrics.find(MobileMetrics.dialog(screen),"重新连接")!=null,
+                "notification did not reach blocked controls");
+            screen.dialogs.dismiss();
+        });
+        require(owner.blocked()&&app.connected==null&&app.ticket()==ticket,"opening the dialog must not reconnect");
+        lab.log("PROTECTION paused home, notification, stale action and editor READY");
     }
     void execute(String step)throws Exception{
         require(Build.VERSION.SDK_INT==36&&"app.oneclash.sandbox".equals(app.getPackageName())&&

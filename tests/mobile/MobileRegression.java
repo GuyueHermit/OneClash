@@ -158,6 +158,11 @@ final class MobileRegression {
             check("DIRECT".equals(call("vpn/explicit")),"P0 deliberate DIRECT reaches host loopback");
             new MobileMetrics(this).controls(main);
             long stopToken=app.ticket();
+            Notification ready=app.service.build(null);
+            check(ready.actions!=null&&ready.actions.length==1&&"断开连接".contentEquals(ready.actions[0].title)&&
+                (Build.VERSION.SDK_INT<31||ready.actions[0].actionIntent.isService()&&ready.contentIntent.isActivity())&&
+                ready.extras.getCharSequence(Notification.EXTRA_TEXT).toString().startsWith("VPN 已连接"),
+                "A05 ordinary notification offers a session-bound disconnect and opens the app");
             screen.runOnUiThread(()->screen.startService(Tunnel.disconnect(app,stopToken-1)));
             Thread.sleep(300);
             check(app.online()&&app.ticket()==stopToken,"A05 stale notification cannot stop this session");
