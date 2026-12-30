@@ -41,9 +41,10 @@ internal sealed partial class MainShell
         if(!can)list.Children.Add(P(reason,13,"Warn").M(top:10));
         Modal("更多测速",list,width:448);
     }
-    void BenchmarkDialog(IEnumerable<Node> source,bool download,BenchmarkPlan? repeat=null)
+    void BenchmarkDialog(IEnumerable<Node> source,bool download,LastMeasurement? retry=null)
     {
         if(C.Active is not {} owner)return;
+        var repeat=retry?.Plan;
         if(C.Testing){Notify("已有测速任务正在进行。");return;}
         var scope=C.Samples;
         var rows=source.ToList();
@@ -70,6 +71,15 @@ internal sealed partial class MainShell
         var total=Choice(new[]{2,5,10,20,50,100}.Select(v=>($"{v} MiB",v)),budget,v=>{budget=v;Estimate();},selfUpdate:true);
         var layout=VStack(summary,Columns("* 14 *",VStack(Label("单节点上限"),caps),null,
             VStack(Label("全批共享上限"),total)).M(top:16),Label("下载测试文件").M(top:16,bottom:6),address);
+        if(retry!=null)
+        {
+            var preview=P(string.Join("、",names),13,"Ink").M(top:7);
+            if(names.Length>4||preview.Text.Length>100)
+                AddDisclosure(layout,preview,"benchmark.targets","重测名单",false,_=>{});
+            else if(!single)layout.Children.Add(preview);
+            if(retry.Report.Skipped>0)
+                layout.Children.Add(P($"含预算跳过 {retry.Report.Skipped} 项，本次重新计算预算。",13,"Sub").M(top:5));
+        }
         var responses=VStack(Label("响应目标 · 空闲与负载共用").M(bottom:6),target,
             P($"响应超时 {Math.Min(C.Prefs.Timeout,15000)} 毫秒 · 每阶段最多 3 次 HEAD 请求",12.5,"Muted").M(top:7));
         if(!compare)responses.Visibility=Visibility.Collapsed;
@@ -84,7 +94,7 @@ internal sealed partial class MainShell
             layout.Children.Add(P("虚拟网卡正在运行，系统路由可能影响结果。",12.5,"Warn").M(top:7));
         async void Start()
         {
-            if(C.Testing||names.Any(n=>!scope.Matches(C,n)))
+            if(C.Testing||retry!=null&&!retry.Current(C)||names.Any(n=>!scope.Matches(C,n)))
             {Notify("订阅、节点或测速状态已变化，请重新选择。",true);return;}
             var plan=new BenchmarkPlan(names,address.Text.Trim(),target.Text.Trim(),cap*BenchmarkPlan.MiB,
                 budget*BenchmarkPlan.MiB,Math.Min(C.Prefs.Timeout,15000),!compare,download&&compare);
@@ -118,9 +128,11 @@ internal sealed partial class MainShell
     {
         var last=C.LastAttempt?.Report==report?C.LastAttempt:C.LastMeasurement;
         if(last==null||last.Report!=report){Dismiss();Notify("报告已过期，请重新测速。",true);return;}
-        int remaining=Math.Max(0,plan.Names.Length-report.Rows.Count-report.Skipped);
+        // The scheduler starts in plan order. Only its final frame reports a
+        // skipped suffix. An interrupted attempt may have other absent rows.
+        var skipped=plan.Names.TakeLast(report.Skipped).ToHashSet(StringComparer.Ordinal);
         var list=VStack(T($"{BinaryBytes(report.Used)} / {BinaryBytes(plan.Budget)}",23,"Accent",true),
-            P((last.Reason.Length>0?last.Reason+" · ":"")+$"已测 {report.Rows.Count} 项，预算跳过 {report.Skipped} 项，未完成 {remaining} 项。",13,"Sub").M(top:6),
+            P((last.Reason.Length>0?last.Reason+" · ":"")+$"完成 {last.Completed} · 失败 {last.Failed} · 预算跳过 {report.Skipped} · 未执行 {last.NotRun}",13,"Sub").M(top:6),
             P($"{last.Started.LocalDateTime:MM-dd HH:mm} · {last.Path} · 随附 {ProductInfo.CoreBuild} · 超时 {plan.Timeout} 毫秒",12.5,"Muted").M(top:5));
         if(last.Historical)list.Children.Add(P("历史报告 · 来源或测试条件已变化",13,"Warn").M(top:6));
         if(last.Unsettled>0)list.Children.Add(P($"未结算正文最多 {BinaryBytes(last.Unsettled)}，包含在全批上限内。",13,"Warn").M(top:6));
@@ -141,7 +153,7 @@ internal sealed partial class MainShell
         {
             if(!byName.TryGetValue(name,out var row))
             {
-                list.Children.Add(P(name+(report.Skipped>0?" · 预算不足":" · 未完成"),13,"Sub").M(top:9));
+                list.Children.Add(P(name+(skipped.Contains(name)?" · 预算跳过":" · 未执行"),13,"Sub").M(top:9));
                 continue;
             }
             string speed=row.Mbps is {} value?$"{value:0.00} Mbps   ·   {row.MiBs:0.00} MiB/s":row.Message;
@@ -162,12 +174,13 @@ internal sealed partial class MainShell
         }
         var retry=last.RetryNames().ToArray();
         var scope=C.Samples;
-        var again=retry.Length==0||last.Historical?null:Btn($"仅重测未完成项 · {retry.Length}",()=>
+        var again=retry.Length==0?null:Identify(Btn($"重测失败和未测项 · {retry.Length}",()=>
         {
-            if(C.Testing||retry.Any(n=>!scope.Matches(C,n)||!C.Catalog.Nodes.ContainsKey(n)))
+            if(C.Testing||!last.Current(C)||retry.Any(n=>!scope.Matches(C,n)||
+                !C.Catalog.Nodes.TryGetValue(n,out var node)||!Independent(node)))
             {Notify("来源已变化，请重新选择。",true);return;}
-            BenchmarkDialog(retry.Select(n=>C.Catalog.Nodes[n]),single,plan);
-        },"refresh","soft");
+            BenchmarkDialog(retry.Select(n=>C.Catalog.Nodes[n]),single,last);
+        },"refresh","soft"),"benchmark.retry");
         Modal((plan.DownloadOnly||plan.CompareDownload?"下载测速":"综合测速")+"结果",list,width:550,
             subtitle:plan.CompareDownload?"含响应对比":null,leftFooter:again);
     }

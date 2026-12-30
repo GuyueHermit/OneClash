@@ -36,7 +36,7 @@ internal static partial class Program
         {
             try
             {
-                if(nodes){Ui.Palette(Appearance.Light);await CheckNodeNavigation(vault);}
+                if(nodes){Ui.Palette(Appearance.Light);await CheckNodeNavigation(vault);await CheckReportViews(vault);}
                 else if(editors){Ui.Palette(Appearance.Light);await CheckEditors(vault);}
                 else if(keyboard){Ui.Palette(Appearance.Light);await CheckKeyboard(vault);}
                 else if(stability!=0)await UiStability(vault,stability);
@@ -64,7 +64,7 @@ internal static partial class Program
         var s=new MainShell(client,true);
         CheckVisualContract();
         CheckDisplayState();
-        await CheckNodeNavigation(vault);
+        await CheckNodeNavigation(vault);await CheckReportViews(vault);
         await CheckKeyboard(vault);
         await CheckEditors(vault);
         CheckTaskbar(s);

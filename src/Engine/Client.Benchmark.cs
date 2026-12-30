@@ -4,12 +4,13 @@ internal sealed record ResponseSamples(double? Median,double? Jitter,int Valid,i
 internal sealed record BenchmarkRow(string Name,ResponseSamples Idle,ResponseSamples Loaded,double? Delta,
     long Bytes,long Limit,double Elapsed,double? Mbps,double? MiBs,string Status)
 {
+    public bool Completed=>Status is "ok" or "short";
     public int Valid=>Idle.Valid+Loaded.Valid;
     public int Attempts=>Idle.Attempts+Loaded.Attempts;
     public int Timeouts=>Idle.Timeouts+Loaded.Timeouts;
     public string Message=>Status switch
     {
-        "ok"=>"完成","short"=>"数据不足","html"=>"返回网页","missing"=>"来源失效或非代理节点",
+        "ok"=>"完成","short"=>"短样本 · 不估算速率","html"=>"返回网页","missing"=>"来源失效或非代理节点",
         "timeout"=>"下载超时","range"=>"分段响应不符","incomplete"=>"下载未完成",
         var text when text.StartsWith("HTTP ",StringComparison.Ordinal)=>text,
         _=>"请求失败"

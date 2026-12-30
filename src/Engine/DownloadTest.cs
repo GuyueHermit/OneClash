@@ -36,7 +36,7 @@ internal static class DownloadTest
         var report=await Execute(package,settings,profile,new BenchmarkPlan([node.RouteKey],address,settings.TestUrl,
             cap,cap,Math.Min(settings.Timeout,15000),!compare),null,token);
         var row=report.Rows.Single();
-        if(row.Status is not ("ok" or "short"))throw new UserError(row.Message);
+        if(!row.Completed)throw new UserError(row.Message);
         static int? Rounded(double? value)=>value.HasValue?Math.Max(1,(int)Math.Round(value.Value)):null;
         ResponseComparison? comparison=compare?new(Rounded(row.Idle.Median),Rounded(row.Loaded.Median),
             row.Loaded.Valid,row.Loaded.Attempts):null;

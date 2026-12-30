@@ -3,8 +3,12 @@ namespace OneClash.Engine;
 internal sealed record LastMeasurement(BenchmarkPlan Plan,BenchmarkReport Report,bool Cancelled,
     DateTimeOffset Started,string Path,string Reason,long Unsettled,bool Historical=false)
 {
-    internal IEnumerable<string> RetryNames()=>Plan.Names.Except(Report.Rows
-        .Where(r=>r.Status is "ok" or "short").Select(r=>r.Name),StringComparer.Ordinal);
+    internal int Completed=>Report.Rows.Count(r=>r.Completed);
+    internal int Failed=>Report.Rows.Count-Completed;
+    internal int NotRun=>Plan.Names.Length-Report.Rows.Count-Report.Skipped;
+    internal bool Current(Client c)=>!Historical&&(ReferenceEquals(this,c.LastAttempt)||ReferenceEquals(this,c.LastMeasurement));
+    internal IEnumerable<string> RetryNames()=>Historical?[]:Plan.Names.Except(Report.Rows
+        .Where(r=>r.Completed).Select(r=>r.Name),StringComparer.Ordinal);
     internal string Kind=>Plan.DownloadOnly?"下载测速":Plan.CompareDownload?"下载测速 · 响应对比":"综合测速";
 }
 
@@ -88,7 +92,11 @@ internal sealed partial class Client
                 foreach(string name in Latencies.Keys.Where(Invalid).ToArray()){Latencies.Remove(name);_delayTimes.Remove(name);}
                 foreach(string name in _previousDelays.Keys.Where(Invalid).ToArray())_previousDelays.Remove(name);
                 foreach(string name in _rates.Keys.Where(Invalid).ToArray())_rates.Remove(name);
-                if(LastMeasurement?.Plan.Names.Any(Invalid)==true)MarkReportsHistorical();
+                // A failed attempt can cover different names than the last usable report.
+                if(LastMeasurement is {Historical:false} report&&report.Plan.Names.Any(Invalid))
+                    LastMeasurement=report with{Historical=true};
+                if(LastAttempt is {Historical:false} attempt&&attempt.Plan.Names.Any(Invalid))
+                    LastAttempt=attempt with{Historical=true};
                 _catalog=value;
             }
         }
@@ -132,7 +140,7 @@ internal sealed partial class Client
                 scope.Directory.Nodes.GetValueOrDefault(name)?.Provider!=null&&scope.Directory.Proof(name)==null);
             if(changed||run.Report.Rows.Any(row=>row.Status=="missing"))run=run with{Historical=true};
             LastAttempt=run;
-            if(run.Report.Rows.Any(r=>r.Status is "ok" or "short"||r.Valid>0))LastMeasurement=run;
+            if(run.Report.Rows.Any(r=>r.Completed||r.Valid>0))LastMeasurement=run;
         }
     }
 }

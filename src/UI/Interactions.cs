@@ -149,6 +149,7 @@ internal sealed partial class MainShell
             actions=Columns("* auto",leftFooter,HStack(dismiss.M(right:8),ok)).M(top:22);
             focus??=dismiss;
         }
+        else if(leftFooter!=null)actions=Columns("*",leftFooter).M(top:14);
         var body=Scroll(contents);
         body.Focusable=false;
         body.ScrollChanged+=(_,e)=>

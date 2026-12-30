@@ -63,6 +63,8 @@ internal static partial class Program
             Console.WriteLine($"{row.Name} · {row.Status} bytes={row.Bytes} time={row.Elapsed:0.0} ms Mbps={row.Mbps:0.00} idle={row.Idle} loaded={row.Loaded}");
         Expect(report.Rows.Count==2&&report.Skipped==1&&report.Used==mb*3/2&&updates.Count==3&&updates[^1].End&&
             updates.All(u=>u.Used+u.Reserved<=plan.Budget),"two lanes share a strict payload budget, no third allocation");
+        Expect(client.LastAttempt is {Completed:2,Failed:0,NotRun:0} complete&&complete.RetryNames().SequenceEqual(["HK"]),
+            "W03 the sole skipped live exit is retryable");
         Expect(report.Rows.All(row=>row is {Status:"ok",Idle:{Valid:3,Jitter:not null},Loaded:{Valid:3,Jitter:not null},
             Attempts:6,Timeouts:0,Mbps:>0,MiBs:>0}&&row.Delta==row.Loaded.Median-row.Idle.Median&&
             Math.Abs(row.Mbps.Value/row.MiBs.Value-8.388608)<1e-6&&Math.Abs(row.Mbps.Value-row.Bytes*8/(row.Elapsed*1000))<1e-6),
@@ -73,6 +75,8 @@ internal static partial class Program
         Expect(shortRun.Rows.Count==3&&shortRun.Used==3*4096&&shortRun.Rows.All(row=>
             row is {Status:"short",Mbps:null,Delta:null,Idle:{Failed:3,Timeouts:0}}),
             "refund unused reservations, flag short bodies and reject response redirects without inventing packet loss");
+        Expect(client.LastAttempt is {Completed:3,Failed:0,NotRun:0} shorts&&!shorts.RetryNames().Any(),
+            "W03 short downloads count as completed without estimating a rate");
         var single=plan with{Names=[one],Target=c.Url+"/slow",Timeout=230};
         var fail=await client.Benchmark(p.Id,single with{Address=c.Url+"/redirect-page"},null);
         Expect(fail.Rows.Single() is {Status:"HTTP 302",Bytes:0,Timeouts:3,Idle:{Valid:0,Jitter:null}},
@@ -94,6 +98,8 @@ internal static partial class Program
         client.CancelTests();
         try { await pending;throw new Exception("cancel ignored"); }catch(OperationCanceledException){}
         Expect(started.ElapsedMilliseconds<2500&&!client.Testing,"cancel closes the isolated child and clears test state");
+        Expect(client.LastAttempt is {Cancelled:true,Completed:0,Failed:0,NotRun:1} cancelled&&
+            cancelled.RetryNames().SequenceEqual([one]),"W03 interrupted transfer is unreported and retryable");
         var again=await client.Benchmark(p.Id,plan with{Names=["HK"],Address=c.Url+"/chunk/2048",DownloadOnly=true},null);
         Expect(again.Used==2048&&c.LastRequest!.Contains("/chunk/2048"),"immediate retry uses the static homonym");
         await RouteRequest(prefs.Port,c,"after");
