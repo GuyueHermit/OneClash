@@ -2,7 +2,8 @@ namespace OneClash.Engine;
 
 // Only an accepted run owns this cancellation handle. Holding on to a stop
 // command after its button disappeared cannot affect a later run.
-internal enum SampleStatus { Waiting, Response, Timeout, Failed, Missing, Changed, Cancelled }
+internal enum SampleStatus { Waiting, Response, Timeout, Failed, Missing, Changed, Cancelled, Unverified }
+internal readonly record struct ProbeProgress(int Received,int Verified,int Pending,int Unavailable,int Total);
 internal sealed record LatencyBatch(DateTimeOffset Started,string Path,int Timeout,Dictionary<string,SampleStatus> Items)
 {
     public int Responses=>Items.Values.Count(x=>x==SampleStatus.Response);
@@ -15,6 +16,15 @@ internal sealed partial class Client
     bool _newParameters;
     internal CancellationTokenSource? TestHandle=>Volatile.Read(ref _test);
     internal LatencyBatch? LastLatency {get;private set;}
+    bool _latency;
+    int _received,_pending;
+    internal ProbeProgress? Probes
+    {
+        get
+        {
+            lock(_samples)return _latency&&Testing?new(_received,Tested,_pending,Unavailable,TestCount):null;
+        }
+    }
     readonly Dictionary<string,DateTimeOffset> _delayTimes=new(StringComparer.Ordinal);
     internal long TestBytes {get;private set;}
     internal long TestAllowance {get;private set;}
@@ -22,7 +32,7 @@ internal sealed partial class Client
     internal string SamplePath=>Connected?Describe(Prefs.Transport):"离线";
     internal bool ChangingTestPath=>Testing&&!Connected&&Prefs.Transport==Transport.Tun;
 
-    CancellationTokenSource BeginTest(int count,CancellationToken ct)
+    CancellationTokenSource BeginTest(int count,CancellationToken ct,bool latency=false)
     {
         ct.ThrowIfCancellationRequested();
         lock(_samples)
@@ -32,6 +42,7 @@ internal sealed partial class Client
             if(_stopping||Changing||Disconnecting||Connecting||Recovering)
                 throw new UserError("连接状态正在变化，请稍后测速。");
             var handle=CancellationTokenSource.CreateLinkedTokenSource(ct,_close.Token);
+            _latency=latency;_received=_pending=0;
             Tested=Unavailable=0;TestCount=count;
             TestBytes=TestAllowance=0;TestEndReason=null;
             _testDone=new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -95,7 +106,7 @@ internal sealed partial class Client
         var subject=Samples;
         var profile=Active??throw new UserError("请先导入一份配置。");
         var prefs=Prefs;
-        using var test=BeginTest(requested.Length,ct);
+        using var test=BeginTest(requested.Length,ct,latency:true);
         var token=test.Token;
         var batch=new LatencyBatch(DateTimeOffset.Now,SamplePath,prefs.Timeout,
             requested.ToDictionary(n=>n,_=>SampleStatus.Waiting,StringComparer.Ordinal));
@@ -139,12 +150,14 @@ internal sealed partial class Client
                 {batch.Items[name]=SampleStatus.Changed;Unavailable++;}
                 else queue.Enqueue(node);
             }
+            if(Unavailable!=0)TestProgress?.Invoke();
+            bool dynamicSources=queue.Any(n=>n.Provider!=null||n.Group);
             async Task Worker()
             {
                 while(!token.IsCancellationRequested)
                 {
                     Node? n;
-                    lock(queue){if(!queue.TryDequeue(out n))return;}
+                    lock(queue){if(token.IsCancellationRequested||!queue.TryDequeue(out n))return;}
                     var value=await session.Test(n,prefs,token);
                     token.ThrowIfCancellationRequested();
                     lock(_samples)
@@ -152,25 +165,63 @@ internal sealed partial class Client
                         if(test.IsCancellationRequested||_test!=test||!subject.Matches(this))return;
                         // Re-read changing provider directories after sampling.
                         // A lookup by name alone could have reached a successor.
-                        if(n.Provider!=null||n.Group)staged[n.Name]=value;
+                        _received++;
+                        if(n.Provider!=null||n.Group)
+                        {
+                            staged[n.Name]=value;_pending++;
+                            batch.Items[n.Name]=SampleStatus.Unverified;
+                        }
                         else Commit(n.Name,value,true);
                     }
                     TestProgress?.Invoke();
                 }
             }
-            await Task.WhenAll(Enumerable.Range(0,Math.Min(prefs.Parallelism,queue.Count)).Select(_=>Worker()));
-            token.ThrowIfCancellationRequested();
-            if(staged.Count>0)
+            async Task Verify()
             {
-                var after=await session.Nodes(token);
+                // Only include arrivals preceding this directory read. Replies
+                // received during it need their own, later source check.
+                KeyValuePair<string,int>[] ready;
+                lock(_samples)
+                {
+                    if(staged.Count==0)return;
+                    ready=staged.ToArray();staged.Clear();
+                }
+                token.ThrowIfCancellationRequested();
+                var after=await session.Observe(token);
                 lock(_samples)
                 {
                     token.ThrowIfCancellationRequested();
-                    foreach(var (name,value) in staged)
+                    if(_test!=test||!subject.Matches(this))throw new OperationCanceledException();
+                    foreach(var (name,value) in ready)
                         Commit(name,value,SampleScope.SameMember(origin,after,name)&&SampleScope.SameGeneration(origin,after,name));
+                    _pending-=ready.Length;
                 }
                 TestProgress?.Invoke();
             }
+            var workers=Task.WhenAll(Enumerable.Range(0,Math.Min(prefs.Parallelism,queue.Count)).Select(_=>Worker()));
+            if(dynamicSources)
+            {
+                try
+                {
+                    // Bound controller traffic even on a large, fast provider.
+                    // A slow final request cannot hold up the rest of the batch.
+                    while(!workers.IsCompleted)
+                    {
+                        await Task.WhenAny(workers,Task.Delay(200,token));
+                        token.ThrowIfCancellationRequested();
+                        if(!workers.IsCompleted)await Verify();
+                    }
+                }
+                catch
+                {
+                    if(!workers.IsCompleted)test.Cancel();
+                    try{await workers;}catch{ /* Preserve the verification failure. */ }
+                    throw;
+                }
+            }
+            await workers;
+            token.ThrowIfCancellationRequested();
+            if(dynamicSources)await Verify();
             await CheckMeasurementPath(force:true);
             token.ThrowIfCancellationRequested();
             Log.Add($"延迟测试完成 · {batch.Responses} / {requested.Length} 项收到响应。");

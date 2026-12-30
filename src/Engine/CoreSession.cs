@@ -472,7 +472,8 @@ internal sealed partial class CoreSession : IEngineSession
         var prior=Catalog;
         int query=Interlocked.Increment(ref _nodeQuery);
         var data=await DirectorySnapshot(false,ct);
-        if(query!=Volatile.Read(ref _nodeQuery)||_epoch!=data.Num("epoch"))return Catalog;
+        if(query!=Volatile.Read(ref _nodeQuery))return Catalog;
+        if(_epoch!=data.Num("epoch"))return _probe?await Nodes(ct):Catalog;
         if(data.Get("versions").GetRawText()!=_versions)return await Nodes(ct);
         Dictionary<string,Node>? changed=null;
         foreach(var item in data.Get("nodes").Fields())

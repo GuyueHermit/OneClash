@@ -250,14 +250,22 @@ internal sealed partial class MainShell
         {
             if(!interactive){Notify("测速进行中，已暂缓开启虚拟网卡。");return;}
             BringBack();
-            var amount=C.TestBytes>0||C.TestAllowance>0?$" 已结算 {BinaryBytes(C.TestBytes)}，在途上限 {BinaryBytes(C.TestAllowance)}。":"";
-            Modal("虚拟网卡会改变测速路径",P($"已完成 {C.Tested+C.Unavailable}/{C.TestCount} 项，结果将保留。"+amount,14,"Sub"),()=>
+            var details=P("",14,"Sub");
+            void Update()
+            {
+                if(conflict!=C.TestHandle)return;
+                details.Text=C.Probes is {} probes?ProbeText(probes,stopping:true):
+                    $"已测 {C.Tested}/{C.TestCount} 项 · 已结算 {BinaryBytes(C.TestBytes)}，在途上限 {BinaryBytes(C.TestAllowance)}。";
+            }
+            Update();
+            Modal("虚拟网卡会改变测速路径",details,()=>
             {
                 Dismiss();
                 if(C.Testing&&C.TestHandle!=conflict){Notify("测速批次已变化，请重新确认。");return;}
                 if(C.NeedsTunnelSetup)ServiceDialog(false,Start);
                 else Run(Start,"正在准备连接");
-            },"停止测速并连接",446,cancel:"继续测速");
+            },"停止测速并连接",446,cancel:"继续测速",closing:()=>_testDetails=null);
+            _testDetails=Update;
             return;
         }
         if(C.Prefs.Transport==Transport.Tun&&C.NeedsTunnelSetup)

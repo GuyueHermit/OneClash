@@ -244,6 +244,30 @@ internal static partial class Program
             Expect(replacement.IsCanceled&&client.LastAttempt is {Cancelled:true}&&client.TestBytes==0&&
                 !client.Connected&&fake.Read()==snapshot,"C01 authorized stop settles before service denial without a retry");
             client.BeforeProbe=null;
+
+            // The second transfer waits at a real loopback proxy. The first
+            // policy-group sample can be verified while confirmation stays open.
+            await client.Customize(client.Prefs with{Parallelism=1,UnifiedDelay=false,TestUrl=server.Url+"/delay"});
+            var tail=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            int requests=0;
+            server.BeforeReply=_=>Interlocked.Increment(ref requests)==1?Task.CompletedTask:tail.Task.WaitAsync(deadline.Token);
+            var progress=client.TestNodes(["Test","Keyboard B"],deadline.Token);
+            try
+            {
+                await WaitFor(()=>Find("home.power") is {IsEnabled:true});
+                Find("home.power")!.Focus();Press(Key.Enter);
+                await WaitFor(()=>Find("dialog.cancel")!=null&&client.Probes is {Verified:1,Received:1});
+                await Task.Delay(140);shell.ReadTick();Layout();
+                Expect(Children<TextBlock>(shell.Root).Any(t=>t.IsVisible&&t.Text.Contains("已探测 1/2")&&
+                    t.Text.Contains("已核验 1 项可保留"))&&Id()=="dialog.cancel","W05 the TUN confirmation tracks verified rows live");
+                Press(Key.Enter);
+                Expect(!progress.IsCompleted&&attempts==1,"W05 continue never starts a tunnel");
+            }
+            finally
+            {
+                client.CancelTests();tail.TrySetResult();server.BeforeReply=null;
+                try{await progress;}catch(OperationCanceledException){}
+            }
         }
         finally
         {

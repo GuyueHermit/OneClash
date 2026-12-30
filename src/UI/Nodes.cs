@@ -10,7 +10,16 @@ internal sealed partial class MainShell
     long _lastPaint;
     List<Node> _visibleNodes=[];
     static readonly (string,string)[] SortOptions=[("默认排序","默认排序"),("延迟优先","延迟优先"),("名称排序","名称排序")];
-    string ProgressText()=>$"测速 {C.Tested+C.Unavailable} / {C.TestCount}";
+    Action? _testDetails;
+    internal static string ProbeText(ProbeProgress probes,bool stopping=false)
+    {
+        var status=$"已探测 {probes.Received}/{probes.Total}";
+        if(stopping)status+=$" · 已核验 {probes.Verified} 项可保留";
+        if(probes.Pending>0)status+=$" · {probes.Pending} 项待核验";
+        if(probes.Unavailable>0)status+=$" · {probes.Unavailable} 项不可比";
+        return status;
+    }
+    string ProgressText()=>C.Probes is {} probes?ProbeText(probes):$"测速 {C.Tested} / {C.TestCount}";
     void FinishMeasurement()
     {
         if(_exiting)return;
@@ -27,6 +36,7 @@ internal sealed partial class MainShell
         long now=Environment.TickCount64;
         if(now-_lastPaint<100&&C.Tested!=C.TestCount)return;
         _lastPaint=now;
+        _testDetails?.Invoke();
         if(_headerProgress!=null)_headerProgress.Text=ProgressText();
         _nodeProgress?.Invoke();
     }
@@ -538,7 +548,19 @@ internal sealed partial class MainShell
             string missing=batch.Missing>0?$"，{batch.Missing} 项来源不可用":"";
             Notify($"延迟测试完成 · {count} / {names.Count} 项收到响应{missing}，未切换节点",count==0);
         }
-        catch(OperationCanceledException){Notify((C.TestEndReason??"测速已停止")+" · 已保留完成的结果");}
+        catch(OperationCanceledException)
+        {
+            string result=C.TestEndReason??"测速已停止";
+            if(scope.Matches(C)&&C.LastLatency is {} stopped)
+            {
+                int kept=stopped.Items.Values.Count(v=>v is SampleStatus.Response or SampleStatus.Timeout or SampleStatus.Failed);
+                int pending=stopped.Items.Values.Count(v=>v==SampleStatus.Unverified);
+                result+=$" · 已保留 {kept} 项";
+                if(pending>0)result+=$" · {pending} 项未核验";
+                if(stopped.Missing>0)result+=$" · {stopped.Missing} 项不可比";
+            }
+            Notify(result);
+        }
         catch(Exception ex){Report(ex);}
         finally{FinishMeasurement();}
     }

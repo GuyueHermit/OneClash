@@ -50,6 +50,7 @@ internal static partial class Program
         Expect(SubscriptionSource.ParseQuota("garbage=4; expire=-1")==null&&
             MainShell.QuotaLabel(new Quota(1,3,45)).Contains("时间未知"),"P09 invalid headers and older profiles never manufacture a date");
         await CheckPorts(root,profile,ct);
+        await CheckLatencyProgress(root);
         feed.Body=profile.Body;
         var previous=profile with {Quota=complete,ETag="\"valid\""};
         foreach(string path in new[]{"/subscription/bare","/notmodified"})

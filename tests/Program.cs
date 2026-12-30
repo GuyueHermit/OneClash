@@ -67,6 +67,11 @@ internal static partial class Program
                 CheckOverlap(vault).GetAwaiter().GetResult();
                 Console.WriteLine($"PASS {passed} overlap checks");return 0;
             }
+            if(args is ["--latency"])
+            {
+                CheckLatencyProgress(vault).GetAwaiter().GetResult();
+                Console.WriteLine($"PASS {passed} latency progress checks");return 0;
+            }
             if(args is ["--audit"])
             {
                 CheckAudit(vault).GetAwaiter().GetResult();

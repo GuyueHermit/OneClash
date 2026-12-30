@@ -187,7 +187,11 @@ internal sealed partial class MainShell : Window
     internal void StartWatching(){_timer.Start();_maintenance.Start();}
     internal void ReadTick()
     {
-        if(_preview||IsVisible&&WindowState!=WindowState.Minimized)(_feedbackTick??_tick)?.Invoke();
+        if(_preview||IsVisible&&WindowState!=WindowState.Minimized)
+        {
+            if(C.Testing)TestChanged();
+            (_feedbackTick??_tick)?.Invoke();
+        }
     }
     void AfterRelease()
     {
