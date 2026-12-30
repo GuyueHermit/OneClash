@@ -1,0 +1,153 @@
+using System.Windows.Automation;
+using static OneClash.UI.Ui;
+
+namespace OneClash.UI;
+
+internal sealed partial class MainShell
+{
+    string _flowFilter="",_flowSort="流量",_protocol="全部";
+    int _flowPage;
+    readonly ReadingPosition _flowPlace=new();
+    static string Destination(Flow f)
+    {
+        var host=string.IsNullOrEmpty(f.Host)?f.Ip:f.Host;
+        if(host.Length==0)return "目标未知";
+        if(host.Contains(':'))host="["+host+"]";
+        return f.Port.Length==0?host:host+":"+f.Port;
+    }
+    FrameworkElement FlowsView()
+    {
+        if(!C.Connected||C.Runtime is not {} session)
+        {
+            var view=AccessView.Read(C);
+            return Empty("connections","当前没有活动连接","连接后可查看每项请求实际命中的规则、进程和代理链。",
+                view.Action,BindPower(view));
+        }
+        var batch=new FlowTarget(session,C.Active?.Id,null);
+        var search=Identify(EditBox(_flowFilter,false,37),"flows.search");
+        var rows=VStack();
+        var scroller=Identify(Scroll(rows),"flows.list");
+        var anchors=new Dictionary<string,FrameworkElement>();
+        var footer=T("",12.5,"Sub");
+        var notice=T("",13,"Sub");
+        var pages=new Border();
+        var visible=new List<(Flow Original,Action<Flow?> Update)>();
+        Traffic? fixedList=null,prior=null;
+        bool refreshing=false;
+        var clear=Identify(Btn("清空筛选",()=>
+        {
+            _protocol="全部";_flowFilter="";_flowPage=0;_flowPlace.Top();Page(false);
+        },style:"ghost",inset:8),"flows.clear");
+        var kill=Identify(Btn("关闭全部",()=>Ask("关闭全部连接？",
+            "将中断当前会话的全部请求，包括筛选以外的请求。应用仍可建立新连接。","确认关闭全部",
+            ()=>DropFlow(batch),true),"close","danger",34,10),"flows.closeAll");
+        var protocol=Choice(new[]{("全部协议","全部"),("TCP","TCP"),("UDP","UDP")},_protocol,t=>{_protocol=t;Reset();},110,true);
+        var sort=Choice(new[]{("流量排序","流量"),("最新连接","最新"),("进程排序","进程")},_flowSort,t=>{_flowSort=t;Reset();},112,true);
+        var refresh=Identify(IBtn("refresh","刷新连接列表",()=>{Draw(true);refreshing=true;_=C.Poll(true);}),"flows.refresh");
+        var controls=Columns("* auto auto auto auto",InputWithHint(search,"搜索目标、进程、规则或节点",true),
+            clear.M(left:4),protocol.M(left:4),sort.M(left:8),refresh.M(left:8));
+        const string widths="2.2* 1.55* 1* .85* 36";
+        var labels=Box(Columns(widths,T("目标 / 进程",12.5,"Sub"),T("代理链 / 规则",12.5,"Sub"),T("下载 / 上传",12.5,"Sub"),
+            T("协议 / 时长",12.5,"Sub"),null),"Well",10,Pad(13,10));
+        void Reset()
+        {
+            _flowPage=0;_flowPlace.Top();scroller.ScrollToTop();Draw(true);
+        }
+        void Draw(bool rebuild=false)
+        {
+            if(!batch.Current(C)||_dialog.Visibility==Visibility.Visible||!rebuild&&HoldingInput)return;
+            var latest=C.FlowDetails;
+            string filter=_flowFilter.Trim();
+            bool filtering=filter.Length!=0||_protocol!="全部";
+            bool freeze=filtering||scroller.IsKeyboardFocusWithin||scroller.IsMouseOver||_flowPage!=0;
+            clear.IsEnabled=filtering||search.Text.Length!=0;
+            kill.IsEnabled=latest is {Count:>0}&&!C.TrafficReadFailed;
+            string stamp=C.FlowTime?.ToLocalTime().ToString("HH:mm:ss")??"";
+            notice.Text=C.TrafficReadFailed?(latest==null?"读取失败，请刷新或运行诊断":"读取失败 · 上次更新 "+stamp+" · 请重试"):
+                latest==null?"正在获取连接明细…":(freeze?"已固定顺序 · 刷新可重新排列":"按实际命中显示代理链")+"   ·   "+stamp;
+            notice.Foreground=B(C.TrafficReadFailed?"Bad":"Sub");
+            if(!rebuild&&latest==prior&&visible.Count>0)return;
+            if(refreshing&&latest!=prior){refreshing=false;rebuild=true;}
+            prior=latest;
+            if(!rebuild&&freeze&&fixedList!=null&&latest!=null)
+            {
+                var live=new Dictionary<string,Flow>();
+                foreach(var f in latest.Flows)live.TryAdd(f.Id,f);
+                foreach(var (original,update) in visible)
+                    update(live.TryGetValue(original.Id,out var item)&&FlowTarget.Same(original,item)?item:null);
+                return;
+            }
+            fixedList=latest;
+            var choices=(latest?.Flows??[]).Where(f=>(_protocol=="全部"||f.Network==_protocol)&&
+                (filter.Length==0||string.Join(' ',f.Host,f.Ip,f.Application,f.Port,f.Chain,f.Rule).Contains(filter,StringComparison.OrdinalIgnoreCase)));
+            var data=(_flowSort switch{
+                "进程"=>choices.OrderBy(x=>x.Application),"最新"=>choices.OrderByDescending(x=>x.Start),_=>choices.OrderByDescending(x=>x.Up+x.Down)
+            }).ToList();
+            const int size=25;
+            int count=Math.Max(1,(data.Count+size-1)/size);
+            _flowPage=Math.Clamp(_flowPage,0,count-1);
+            footer.Text=latest==null?"尚未取得明细":$"显示 {data.Count:N0} / {latest.Count:N0} 条连接"+
+                (latest.Memory>0?"    ·    内核内存 "+BinaryBytes(latest.Memory):"");
+            pages.Child=count==1?null:Pager(_flowPage,count,i=>{_flowPage=i;Draw(true);scroller.ScrollToTop();});
+            if(!rebuild&&visible.Count>0&&visible.Select(x=>x.Original).Zip(data.Skip(_flowPage*size),FlowTarget.Same).All(b=>b)&&
+                visible.Count==Math.Min(size,data.Count-_flowPage*size))
+            {
+                for(int i=0;i<visible.Count;i++)visible[i].Update(data[_flowPage*size+i]);
+                return;
+            }
+            rows.Children.Clear();anchors.Clear();visible.Clear();
+            foreach(var f in data.Skip(_flowPage*size).Take(size))
+            {
+                string destination=Destination(f),process=f.Application.Length==0?"未知进程":f.Application;
+                string description=destination+" · "+process+" · "+f.Network+" · 第 "+(visible.Count+1)+" 项";
+                Flow current=f;
+                var body=VStack(T(destination,13.5,"Ink",true),T(process,12.5,"Sub").M(top:3));
+                var target=Identify(Click(body.At(Horizontal.Stretch),()=>FlowDialog(batch with{Item=current}),tip:destination+" · 查看详情"),
+                    "flows.detail."+f.Id,"查看详情 · "+description);
+                string chain=f.Chain.Length==0?"代理链未知":f.Chain,rule=f.Rule.Length==0?"规则未知":f.Rule;
+                var route=VStack(T(chain,13.2).Tip(chain),T(rule,12.5,"Sub").M(top:3).Tip(rule));
+                var down=T("",12.5,"Down");var up=T("",12.5,"Up");
+                var duration=T("",12.5,"Sub");
+                var protocolBox=VStack(T(f.Network.Length==0?"未知":f.Network,12.5,"Sub",true),duration.M(top:3));
+                var action=Identify(IBtn("close","关闭连接",()=>DropFlow(batch with{Item=f}),size:34,iconSize:16),
+                    "flows.close."+f.Id,"关闭连接 · "+description);
+                void Update(Flow? item)
+                {
+                    if(item!=null)current=item;
+                    down.Text=BinaryBytes(current.Down);up.Text=BinaryBytes(current.Up);
+                    duration.Text=item==null?"已结束":current.Start==default?"未知":Duration(DateTimeOffset.Now-current.Start);
+                    action.IsEnabled=item!=null&&f.Id.Length>0;
+                    AutomationProperties.SetHelpText(action,action.IsEnabled?"":"原连接已结束或缺少标识，请刷新。");
+                }
+                Update(f);visible.Add((f,Update));
+                var row=Columns(widths,target.M(right:12),route.At(Horizontal.Stretch).M(right:11),
+                    VStack(down,up.M(top:3)).At(Horizontal.Stretch),protocolBox.At(Horizontal.Stretch),action);
+                rows.Children.Add(row.M(13,10,8,10));rows.Children.Add(Line().M(12,0,12));anchors[f.Id]=row;
+            }
+            if(data.Count==0)
+            {
+                string next=latest==null?"可刷新重试，或打开运行诊断。":filtering?"没有匹配项，请清空筛选或刷新。":"等待应用发起新的网络请求。";
+                rows.Children.Add(VStack(Tile("connections","Muted","Well",44,22),P(next,14,"Sub").At(Horizontal.Center).M(top:10),
+                    latest==null&&C.TrafficReadFailed?Btn("运行诊断",Diagnostics,"diagnostics").At(Horizontal.Center).M(top:12):null).M(top:54));
+            }
+        }
+        search.TextChanged+=(_,_)=>{_flowFilter=search.Text;Reset();};
+        _tick=()=>Draw();
+        if(!_preview)_=C.Poll(true);
+        KeepPlace(_flowPlace,scroller,anchors,search);
+        var list=Card(Rows("auto * auto",labels,scroller,Columns("* auto",footer,pages).M(6,7,0)),new Thickness(11,11,11,7));
+        return Rows("auto auto *",controls,Columns("* auto",notice,kill).M(4,9,0,9),list);
+    }
+    void DropFlow(FlowTarget target)=>Run(ct=>C.CloseFlow(target,ct),"正在关闭连接",target.Item==null?"已关闭全部连接":"已关闭连接");
+    void FlowDialog(FlowTarget target)
+    {
+        var f=target.Item!;
+        Grid Property(string label,string value)=>Columns("80 *",T(label,13,"Sub"),P(value.Length>0?value:"未知",13,"Ink")).M(bottom:9);
+        var items=VStack(Property("目标",Destination(f)),Property("地址",f.Ip),Property("进程",f.Application),Property("协议",f.Network),
+            Property("命中规则",f.Rule),Property("代理链",f.Chain),Property("开始时间",f.Start==default?"":f.Start.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")),
+            Property("已传输","↓ "+BinaryBytes(f.Down)+"    ↑ "+BinaryBytes(f.Up)),P("以上为打开时的快照。关闭前会再次核对这条连接。",13,"Sub"));
+        var tools=HStack(Btn("复制目标",()=>Copy(f.Host),"copy","soft"),Btn("创建规则",()=>{Dismiss();RuleDialog(initial:f.Host);},"rules","soft").M(left:8));
+        tools.IsEnabled=f.Host.Length>0;
+        Modal("连接详情",items,()=>{Dismiss();DropFlow(target);},"关闭连接",550,danger:true,leftFooter:tools);
+    }
+}

@@ -107,7 +107,9 @@ internal static partial class Program
             do
             {
                 await Task.Delay(30);Layout();
-                if(ready() && !client.Changing) return;
+                // The gate can be released one dispatcher turn before the UI
+                // restores its controls. Wait for the actual interactive shell.
+                if(ready()&&!client.Changing&&visual.Children[0].IsEnabled)return;
             }while(elapsed.Elapsed.TotalSeconds<14);
             throw new TimeoutException("Visible: "+string.Join(" / ",Texts().TakeLast(35).Select(t=>t.Text))+"  Logs: "+string.Join(" | ",client.Log.Read().TakeLast(8).Select(t=>t.Message)));
         }
@@ -408,8 +410,30 @@ internal static partial class Program
         Expect(Has("test-flow.invalid:80"),"flow table displays an actual local test connection");
         Expect(client.Traffic.Memory>0,"live process working set in flow table");
         Capture("31-live-flow");
+        var originalFlow=client.Traffic.Flows.First(f=>f.Host=="test-flow.invalid");
+        var frozen=new FlowTarget(client.Runtime!,client.Active?.Id,originalFlow);
+        TextBox FlowSearch()=>Children<TextBox>(visual).Single(t=>AutomationProperties.GetAutomationId(t)=="flows.search");
+        FlowSearch().Text="test-flow";Layout();
+        var identity=ById("flows.detail."+originalFlow.Id);
+        await client.Poll(true);Layout();
+        Expect(ReferenceEquals(identity,ById("flows.detail."+originalFlow.Id))&&ById("flows.clear").IsEnabled,
+            "filtered flow rows keep the same target and button through refresh");
+        Activate("flows.closeAll");Layout();
+        Expect(Has("确认关闭全部")&&Texts().Any(t=>t.Text.Contains("筛选以外")),"closing all includes unfiltered requests and requires its own confirmation");
+        Press("取消");Activate("flows.clear");Layout();
+        Expect(FlowSearch().Text==""&&Has("test-flow.invalid:80"),"clearing the filter and cancelling close-all do not interrupt a live request");
+        foreach(var stale in new[]{frozen with{Owner="former"},frozen with{Item=originalFlow with{Id=""}},
+            frozen with{Item=originalFlow with{Start=originalFlow.Start.AddSeconds(-1)}}})
+        {
+            bool rejected=false;
+            try{await client.CloseFlow(stale);}catch(UserError){rejected=true;}
+            Expect(rejected,"close guards stale owner, empty ID and altered start time");
+        }
+        await client.Poll(true);Layout();
+        Expect(client.Traffic.Flows.Any(f=>FlowTarget.Same(originalFlow,f)),"stale attempts cannot close the original request");
         Press("test-flow.invalid:80");Layout();Expect(Has("连接详情"),"clicking a flow opens its details");
-        Press("关闭连接");await Until(()=>!client.Changing);
+        Press("关闭连接");await Until(()=>!client.Changing&&client.FlowDetails!=null&&client.FlowDetails.Flows.All(f=>!FlowTarget.Same(originalFlow,f)));
+        Expect(client.Connected,"single request closes without interrupting the proxy");
         server.Hold.TrySetResult(true);
         try{using var rsp=await pending;}catch(HttpRequestException){}
         s.Go(Section.Logs);Layout();Expect(Has("暂停"),"log panel exposes pause and filter");

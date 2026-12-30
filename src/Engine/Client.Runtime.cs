@@ -341,7 +341,8 @@ internal sealed partial class Client
             var seconds=Math.Max(.25,(now-_lastStats).TotalSeconds);
             var down=Math.Max(0,snapshot.Down-Traffic.Down)/seconds;var up=Math.Max(0,snapshot.Up-Traffic.Up)/seconds;
             if(seconds>20){down=up=0;}
-            _lastStats=now;Traffic=snapshot;
+            _lastStats=now;Traffic=snapshot;TrafficReadFailed=false;
+            if(details){FlowDetails=snapshot;FlowTime=now;}
             ObserveUsage(session,snapshot,now);
             History.Add(new(down,up,now));
             while(History.Count>905) History.RemoveAt(0);
@@ -362,7 +363,12 @@ internal sealed partial class Client
         }
         catch(Exception e) when(e is OperationCanceledException or ObjectDisposedException or HttpRequestException or UserError or IOException or JsonException)
         {
-            if(!Stale()&&readingStats)_checks.Suspect(Environment.TickCount64);
+            if(!Stale()&&readingStats)
+            {
+                TrafficReadFailed=true;
+                _checks.Suspect(Environment.TickCount64);
+                Tick?.Invoke();
+            }
             if(!Stale()&&e is not OperationCanceledException)Log.Add("状态读取失败 · "+Journal.Friendly(e),"warning");
         }
         finally { _polling=false; }

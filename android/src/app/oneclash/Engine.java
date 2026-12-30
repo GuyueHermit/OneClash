@@ -344,7 +344,11 @@ final class Engine implements AutoCloseable {
         catch(Exception error){return false;}
     }
     JSONObject stats()throws Exception{return get("/connections",3000);}
-    void closeConnection(String id)throws Exception{request("DELETE","/connections"+(id.isEmpty()?"":"/"+Uri.encode(id)),null,4000);}
+    void closeConnection(String id)throws Exception{
+        if(id.trim().isEmpty()||id.equals(".")||id.equals(".."))throw new Util.Problem("缺少连接标识，请刷新后重试");
+        request("DELETE","/connections/"+Uri.encode(id),null,4000);
+    }
+    void closeAllConnections()throws Exception{request("DELETE","/connections",null,4000);}
     @Override public void close(){
         if(reap(15)==-2){
             for(int i=0;i<35;i++){

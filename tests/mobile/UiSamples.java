@@ -119,6 +119,9 @@ public final class UiSamples extends Activity {
             a.go(1);a.openGroup("GLOBAL",false);a.openGroup(app.index().primary(),true);
             a.pages.nodes.search.setText("东京");a.pages.nodes.measurements();
         }
+        if(scene.equals("check-flows")){
+            try{checkFlows(a);}catch(Exception ex){throw new AssertionError(ex);}
+        }
         if(scene.equals("usage"))a.dialogs.usage();
         if(scene.equals("check-usage")){
             long before=app.usage.limit(),total=app.usage.read(java.time.LocalDate.now(),true).total.sum();
@@ -162,6 +165,39 @@ public final class UiSamples extends Activity {
             a.go(4);a.go(1);log("OBS retained filter="+a.nav.visit().here().filter);
         }
         afterFrame(a.root,()->log("READY "+scene+" width="+a.width+" body="+a.bodyWidth+" split="+a.split));
+    }
+    void checkFlows(MainActivity a)throws Exception{
+        if(!app.online())throw new AssertionError("needs the disposable VPN fixture");
+        Engine original=app.connected;
+        long now=System.currentTimeMillis();
+        JSONObject target=new JSONObject().put("id","first").put("start",java.time.Instant.ofEpochMilli(now-37000).toString())
+            .put("metadata",new JSONObject().put("network","tcp").put("host","demo.example").put("destinationIP","192.0.2.2")
+                .put("destinationPort","443")).put("chains",new JSONArray().put("Tokyo").put("Main"))
+            .put("rule","DomainSuffix").put("rulePayload","example").put("download",1048576).put("upload",0);
+        JSONObject second=new JSONObject(target.toString()).put("id","second");
+        second.getJSONObject("metadata").put("host","other.example");
+        synchronized(app){app.flows=new JSONArray().put(target).put(second);app.flowsAt=now;app.sampleFailed=false;}
+        FlowSnapshot.Item item=new FlowSnapshot.Item(target);
+        UiChecks.check(FlowSnapshot.contains(app.flows,item)&&!FlowSnapshot.contains(new JSONArray().put(second),item)&&
+            !FlowSnapshot.contains(new JSONArray().put(new JSONObject(target.toString()).put("start","later")),item)&&
+            !FlowSnapshot.contains(new JSONArray().put(new JSONObject()),new FlowSnapshot.Item(new JSONObject())),
+            "flow identity requires a nonempty ID, original host and start instant");
+        a.dialogs.flows();View root=dialog(a);EditText search=root.findViewWithTag("flows.search");
+        search.setText("demo");
+        View row=root.findViewWithTag("flows.item.first");
+        app.flows=new JSONArray().put(second);
+        UiChecks.check(row!=null&&root.findViewWithTag("flows.item.second")==null,"flow filter freezes the original target");
+        tap(root,"关闭全部连接");
+        UiChecks.check(all(dialog(a),TextView.class).stream().anyMatch(t->t.getText().toString().contains("筛选以外")),
+            "all connections confirmation includes hidden rows");
+        tap(dialog(a),"取消");tap(dialog(a),"清空筛选");
+        UiChecks.check(dialog(a).findViewWithTag("flows.item.second")!=null&&app.connected==original,
+            "clearing filter and cancelling close-all leave engine unchanged");
+        dialog(a).findViewWithTag("flows.item.first").performClick();
+        tap(dialog(a),"关闭此连接");tap(dialog(a),"取消");
+        UiChecks.check(all(dialog(a),TextView.class).stream().anyMatch(t->"demo.example:443".contentEquals(t.getText()))&&
+            "00:00:37".equals(item.duration(now))&&"Main  ›  Tokyo".equals(item.chain)&&app.connected==original,
+            "single detail and cancel retain the intended target, duration, route and original tunnel");
     }
     void afterUsage(MainActivity old,long before,long total){
         if(!(app.screen instanceof MainActivity)||old==app.screen){retry(()->afterUsage(old,before,total));return;}

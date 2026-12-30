@@ -132,6 +132,7 @@ internal sealed partial class Client : IAsyncDisposable
     }
     void ResetStats()
     {
+        FlowDetails=null;FlowTime=null;TrafficReadFailed=false;
         Traffic=Traffic.Zero;History.Clear();_lastStats=DateTimeOffset.Now;_lastCatalog=_lastProxyCheck=default;
         _checks.Restart(Environment.TickCount64);
         LinkReloads=0;SkippedLinkReload=false;

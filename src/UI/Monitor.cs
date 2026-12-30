@@ -5,74 +5,9 @@ namespace OneClash.UI;
 
 internal sealed partial class MainShell
 {
-    string _flowFilter="",_logFilter="",_flowSort="流量",_logLevel="所有级别",_protocol="全部";
-    int _flowPage;
+    string _logFilter="",_logLevel="所有级别";
     int _logPage;
     JournalEntry[]? _paused;
-    FrameworkElement FlowsView()
-    {
-        if(!C.Connected)
-            return Empty("connections","当前没有连接","启动代理后，可以在这里查看每个请求的进程、分流规则和节点链路。",C.Active==null?"添加订阅":"开始连接",ToggleConnection);
-        var search=EditBox(_flowFilter,false,37);
-        var protocol=Choice(new[]{("全部协议","全部"),("TCP","TCP"),("UDP","UDP")},_protocol,t=>{_protocol=t;_flowPage=0;Page(false);},113);
-        var sort=Choice(new[]{("流量排序","流量"),("最新连接","最新"),("进程排序","进程")},_flowSort,t=>{_flowSort=t;_flowPage=0;Page(false);},115);
-        var kill=Btn("关闭全部",()=>Ask("关闭全部连接？","当前网络请求将被中断。应用仍可建立新连接。","关闭全部",
-            ()=>Run(async ct=>{if(C.Runtime is {} s)await s.Drop(null,ct);await C.Poll(true);},"正在关闭连接","已关闭全部连接"),true),"close","danger");
-        var controls=Columns("* auto auto auto",InputWithHint(search,"搜索域名、IP、进程、规则或节点",true),protocol.M(left:10),sort.M(left:10),kill.M(left:10));
-        var rows=VStack();
-        var scroller=Scroll(rows);
-        var footer=T("",12.5,"Muted");
-        var pages=new Border();
-        const string widths="2.3* 1.5* 1* .9* 36";
-        var labels=Box(Columns(widths,T("目标 / 进程",12.5,"Muted"),T("节点 / 规则",12.5,"Muted"),T("下载 / 上传",12.5,"Muted"),
-            T("协议 / 时长",12.5,"Muted"),null),"Well",10,Pad(13,11));
-        void Draw()
-        {
-            if(_dialog.IsVisible)return;
-            var filter=_flowFilter.Trim();
-            var choices=C.Traffic.Flows.Where(f=>(_protocol=="全部"||f.Network==_protocol)
-                &&(filter.Length==0||string.Join(' ',f.Host,f.Ip,f.Application,f.Port,f.Chain,f.Rule).Contains(filter,StringComparison.OrdinalIgnoreCase)));
-            var data=(_flowSort switch{
-                "进程"=>choices.OrderBy(x=>x.Application),"最新"=>choices.OrderByDescending(x=>x.Start),_=>choices.OrderByDescending(x=>x.Up+x.Down)
-            }).ToList();
-            int count=Math.Max(1,(data.Count+24)/25);
-            _flowPage=Math.Clamp(_flowPage,0,count-1);
-            footer.Text=$"显示 {data.Count:N0} / {C.Traffic.Count:N0} 条连接"+(C.Traffic.Memory>0?"     ·     内核内存 "+Size(C.Traffic.Memory):"");
-            pages.Child=Pager(_flowPage,count,i=>{_flowPage=i;Draw();scroller.ScrollToTop();});
-            rows.Children.Clear();
-            foreach(var f in data.Skip(_flowPage*25).Take(25))
-            {
-                string destination=f.Host+":"+f.Port;
-                var body=VStack(T(destination,13.3,"Ink",true),T(string.IsNullOrEmpty(f.Application)?f.Ip:f.Application,12,"Muted").M(top:3));
-                var target=Click(body.At(Horizontal.Stretch),()=>FlowDialog(f),tip:destination+" · 查看详情");
-                var route=VStack(T(f.Chain,13.2).Tip(f.Chain),T(f.Rule,12,"Muted").M(top:3).Tip(f.Rule));
-                var speed=VStack(T(Size(f.Down),12.5,"Down"),T(Size(f.Up),12.5,"Up").M(top:3));
-                var protocolBox=VStack(T(f.Network,12.5,"Sub",true),T(Duration(DateTimeOffset.Now-f.Start),12.2,"Muted").M(top:3));
-                var action=IBtn("close","关闭连接",()=>DropFlow(f),size:31,iconSize:15);
-                var row=Columns(widths,target.M(right:12),route.At(Horizontal.Stretch).M(right:11),
-                    speed.At(Horizontal.Stretch),protocolBox.At(Horizontal.Stretch),action);
-                rows.Children.Add(row.M(13,10,8,10));rows.Children.Add(Line().M(12,0,12));
-            }
-            if(data.Count==0)
-                rows.Children.Add(VStack(Tile("connections","Muted","Well",44,22),T(filter.Length>0?"没有匹配的连接":"等待新的网络请求",14,"Muted").At(Horizontal.Center).M(top:10)).M(top:70));
-        }
-        search.TextChanged+=(_,_)=>{_flowFilter=search.Text;_flowPage=0;Draw();};
-        _tick=Draw;
-        if(!_preview)_=C.Poll(true);
-        var list=Card(Rows("auto * auto",labels,scroller,Columns("* auto",footer,pages).M(6,7,0)),new Thickness(11,11,11,7));
-        return Rows("auto 17 *",controls,null,list);
-    }
-    void DropFlow(Flow f)=>Run(async token=>{if(C.Runtime is {} s)await s.Drop(f.Id,token);await C.Poll(true);},"正在关闭连接","已关闭连接");
-    void FlowDialog(Flow f)
-    {
-        Grid Property(string label,string value)=>Columns("80 *",T(label,13,"Muted"),P(value.Length>0?value:"—",13,"Ink")).M(bottom:9);
-        var items=VStack(Property("目标",f.Host+":"+f.Port),Property("地址",f.Ip),Property("进程",f.Application),Property("协议",f.Network),
-            Property("规则",f.Rule),Property("节点链路",f.Chain),Property("开始时间",f.Start.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")),
-            Property("已传输","↓ "+Size(f.Down)+"    ↑ "+Size(f.Up)));
-        var tools=HStack(Btn("复制目标",()=>Copy(f.Host),"copy","soft"),Btn("创建规则",()=>{Dismiss();RuleDialog(initial:f.Host);},"rules","soft").M(left:8));
-        Modal("连接详情",items,()=>{Dismiss();DropFlow(f);},"关闭连接",520,danger:true,leftFooter:tools);
-    }
-
     FrameworkElement LogsView()
     {
         var search=EditBox(_logFilter,false,37);

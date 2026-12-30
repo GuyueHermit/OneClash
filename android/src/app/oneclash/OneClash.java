@@ -98,6 +98,8 @@ public final class OneClash extends Application {
     volatile long since,down,up,rx,tx,lastSample;
     private long baseDown,baseUp;
     volatile JSONArray flows=new JSONArray();
+    volatile boolean sampleFailed;
+    volatile long flowsAt;
     volatile boolean failed,loading=true;
     QuickTile listening;
     volatile Updates.Pending pending;
@@ -555,13 +557,13 @@ public final class OneClash extends Application {
     }
     synchronized void resetTraffic(){
         since=SystemClock.elapsedRealtime();lastSample=since;baseDown=baseUp=down=up=rx=tx=0;
-        history.clear();flows=new JSONArray();
+        history.clear();flows=new JSONArray();flowsAt=0;sampleFailed=false;
     }
     synchronized void continueTraffic(Engine next){
         // A new Mihomo child reports counters from zero, even if the VPN
         // descriptor and the connection timer have never stopped.
         baseDown=down;baseUp=up;lastSample=SystemClock.elapsedRealtime();
-        rx=tx=0;history.clear();flows=new JSONArray();loaded=null;connected=next;pruneSamples();
+        rx=tx=0;history.clear();flows=new JSONArray();flowsAt=0;sampleFailed=false;loaded=null;connected=next;pruneSamples();
     }
     synchronized boolean sampled(){return !history.isEmpty();}
     synchronized List<long[]> samples(){return new ArrayList<>(history);}
@@ -688,11 +690,13 @@ public final class OneClash extends Application {
                 down=Math.max(d,down);up=Math.max(u,up);lastSample=now;
                 observeUsage(e,data);
                 flows=data.optJSONArray("connections");if(flows==null)flows=new JSONArray();
+                flowsAt=System.currentTimeMillis();sampleFailed=false;
                 if(elapsed>4500){history.clear();rx=tx=0;}
                 else{history.addLast(new long[]{rx,tx});if(history.size()>60)history.removeFirst();}
             }
             flushUsage(false);tick();
         }catch(Exception ignored){
+            if(connected==e&&!sampleFailed){sampleFailed=true;tick();}
             if(connected==e&&readiness.failures==0)
                 readiness.next=Math.min(readiness.next,SystemClock.elapsedRealtime()+2000);
         }

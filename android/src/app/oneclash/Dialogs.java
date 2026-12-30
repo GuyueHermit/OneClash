@@ -356,24 +356,7 @@ final class Dialogs {
     void logs(){
         List<String> items=new ArrayList<>(app.log);Collections.reverse(items);text("运行日志",items.isEmpty()?"暂无记录":TextUtils.join("\n\n",items));
     }
-    void flows(){
-        Design d=a.ui;LinearLayout v=d.col();
-        JSONArray list=app.flows;
-        if(list.length()==0)d.put(v,d.body("当前没有活动连接。",d.sub),0);
-        for(int i=0;i<Math.min(list.length(),150);i++){
-            JSONObject f=list.optJSONObject(i);if(f==null)continue;JSONObject meta=f.optJSONObject("metadata");if(meta==null)continue;
-            String id=f.optString("id"),host=meta.optString("host");
-            if(host.isEmpty())host=meta.optString("destinationIP");
-            String label=host+":"+meta.optString("destinationPort");
-            String info=f.optString("rule")+"  ·  "+size(f.optLong("download")+f.optLong("upload"));
-            if(i!=0)d.divider(v);
-            d.put(v,d.action(label,info,"关闭",()->confirm("关闭连接",label,"断开连接",()->{
-                app.task("正在关闭连接",()->{if(app.connected!=null)app.connected.closeConnection(id);},"已关闭");
-            })),0);
-        }
-        dialog("活动连接 · "+list.length(),v,null,null);
-        reopen=Dialogs::flows;
-    }
+    void flows(){FlowPanel.open(this,new FlowPanel.Visit(app));}
     void licenses(){
         List<String> titles=Arrays.asList("Mihomo · GPL-3.0","gVisor 许可","SnakeYAML · Apache-2.0","GEO 数据来源与许可");
         String[] files={"LICENSE-mihomo.txt","LICENSE-gVisor.txt","LICENSE-SnakeYAML.txt","NOTICES-geodata.txt"};
