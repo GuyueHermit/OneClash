@@ -507,7 +507,7 @@ public final class MobileChecks extends Activity {
             ok(launcher.getForeground()!=null&&launcher.getBackground()!=null&&
                 (Build.VERSION.SDK_INT<33||launcher.getMonochrome()!=null),"adaptive launcher includes the themed icon on Android 13+");
             int[] files={R.drawable.mark_idle,R.drawable.mark_linking,R.drawable.mark};
-            int[] hair={0xffa6afe3,0xfffeca32,0xff38efdb};
+            int[] hair={0xffabb1ec,0xffffce48,0xff50e7d1};
             for(int i=0;i<files.length;i++){
                 android.graphics.Bitmap mark=android.graphics.BitmapFactory.decodeResource(app.getResources(),files[i]);
                 ok(mark.getWidth()==256&&mark.getHeight()==256&&mark.getPixel(0,0)==0&&mark.getPixel(128,85)==hair[i],
@@ -519,6 +519,14 @@ public final class MobileChecks extends Activity {
                         "inward chevrons stay clear of the bangs on the linking mark");
                     ok(ink(mark,115,191)&&ink(mark,128,191)&&ink(mark,141,191)&&!ink(mark,128,197)
                         &&ink(mark,110,198)&&ink(mark,146,198),"wide three-crest mouth with lowered corners");
+                }
+                if(i==2){
+                    int smile=mark.getPixel(128,194);
+                    ok(mark.getPixel(93,163)==0xffffffff&&mark.getPixel(162,163)==0xffffffff&&
+                        mark.getPixel(93,177)==0xff18ecdb&&mark.getPixel(162,177)==0xff18ecdb&&
+                        android.graphics.Color.alpha(smile)>245&&android.graphics.Color.red(smile)>235&&
+                        android.graphics.Color.green(smile)<200&&android.graphics.Color.blue(smile)<185,
+                        "connected face has bright eyes with a turquoise iris and an open smile");
                 }
                 mark.recycle();
             }
