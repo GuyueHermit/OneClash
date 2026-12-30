@@ -21,7 +21,6 @@ internal sealed partial class MainShell
             var banner=new Grid{Height=210};
             banner.Children.Add(new Breeze{Mini=true});
             var greeting=VStack(T("添加第一份配置",24,"Ink",true),
-                P("导入订阅后，就可以查看节点、\n测试延迟和管理分流规则。",14,"HeroSub").M(top:10),
                 Btn("添加订阅",()=>ProfileDialog(),"link","primary",41,19).At().M(top:19));
             banner.Children.Add(greeting.At().M(left:29));
             UIElement Option(string icon,string label,string detail,Action act)
@@ -33,8 +32,7 @@ internal sealed partial class MainShell
             }
             var choices=Columns("* 14 *",Option("folder","导入文件","选择或拖入 YAML 配置文件",PickLocal),null,
                 Option("clipboard","粘贴配置","支持 YAML、Base64 和分享链接",()=>ProfileDialog(initial:2)));
-            return Scroll(VStack(banner,choices.M(top:15),
-                HStack(Icon("lock",15,"Muted").M(right:7),T("请妥善保管订阅地址和节点凭据",12.8,"Muted")).At(Horizontal.Center).M(top:20)));
+            return Scroll(VStack(banner,choices.M(top:15)));
         }
         var list=VStack();
         var rows=new Dictionary<string,FrameworkElement>();
@@ -44,8 +42,6 @@ internal sealed partial class MainShell
             var card=ProfileCard(p).M(bottom:12);
             rows[p.Id]=card;list.Children.Add(card);
         }
-        list.Children.Add(Columns("auto *",Icon("lock",16,"Sub").M(2,0,8),
-            P("订阅与本地配置使用当前 Windows 账户加密保存。",13,"Sub")));
         KeepPlace(_profileReading,viewer,rows);
         var current=C.Active is {} active?ProfileCard(active).M(bottom:12):null;
         return Rows("auto auto *",top,current,viewer);
@@ -64,7 +60,7 @@ internal sealed partial class MainShell
             failed?Badge("更新失败","Bad","Rose").M(left:8):null);
         string kind=p.Remote?"远程订阅":"本地配置";
         string nodes=C.Counts.TryGetValue(p.Id,out int n)&&n>0?$"   ·   {n} 个节点":"";
-        var subtitle=T(kind+nodes+"   ·   最近成功  "+TimeAgo(p.Updated),13,"Sub").M(top:4);
+        var subtitle=T(kind+nodes+(p.Remote?"   ·   最近成功  ":"   ·   保存时间  ")+TimeAgo(p.Updated),13,"Sub").M(top:4);
         var mini=VStack(line,subtitle);
         var actions=HStack();
         if(!active)
@@ -109,11 +105,15 @@ internal sealed partial class MainShell
             string when=refreshing?"正在更新订阅":p.NextUpdate==null?"仅手动更新":
                 (failed?"下次重试  ":"下次更新  ")+p.NextUpdate.Value.ToLocalTime().ToString("MM-dd HH:mm");
             var dates=HStack(Icon("timer",16,"Sub").M(right:6),T(when,13,"Sub"));
-            string quantity=q.Total>0?$"服务商额度   {Size(q.Used)} / {Size(q.Total)}":"额度   服务商未提供";
-            var quota=T(quantity,13,q.Total>0&&q.Used>=q.Total?"Bad":"Sub");
+            string quantity=q.Total>0?$"服务商额度   {Size(q.Used)} / {Size(q.Total)}":"";
+            var quota=q.Total>0?T(quantity,13,q.Used>=q.Total?"Bad":"Sub"):null;
             var expire=q.Expires<=0?null:T(DateTimeOffset.FromUnixTimeSeconds(q.Expires).ToLocalTime().ToString("yyyy-MM-dd")+
-                (q.Expired?" 已过期":" 到期"),13,q.Expired?"Bad":"Sub").M(left:12);
-            block.Children.Add(Columns("* auto",HStack(quota,expire),dates).M(top:16));
+                (q.Expired?" 已过期":" 到期"),13,q.Expired?"Bad":"Sub");
+            var facts=new WrapPanel();
+            if(quota!=null)facts.Children.Add(quota.M(right:12));
+            if(expire!=null)facts.Children.Add(expire.M(right:12));
+            if(active&&C.Connected)facts.Children.Add(T("内容变更即重载",13,"Sub").M(right:12));
+            block.Children.Add(Columns("* auto",facts,dates).M(top:12));
             if(q.Total>0)
             {
                 var bar=new ProgressBar{Value=Math.Clamp(100d*q.Used/q.Total,0,100),Maximum=100,Height=5,
@@ -127,8 +127,6 @@ internal sealed partial class MainShell
             var note=T("保留上次可用配置 · "+reason,13,"Bad").Tip(reason);
             block.Children.Add(Columns("auto *",Icon("info",17,"Bad").M(right:6),note).M(top:12));
         }
-        if(active&&p.Remote&&C.Connected)
-            block.Children.Add(P("更新后如有内容变化，将立即重新载入当前连接。",13,"Sub").M(top:10));
         var card=Identify(Card(block,new(18,16,16,16)),key+"card");
         if(active)card.BorderBrush=B("Accent");
         return card;
@@ -202,13 +200,14 @@ internal sealed partial class MainShell
             void Update()
             {
                 title.Text=Use?"添加并切换":"仅添加，继续使用当前订阅";
-                detail.Text=Use?"正在使用的连接可能短暂中断。":"开启右侧选项可添加并切换，连接可能短暂中断。";
+                detail.Text=Use&&client.Connected?"切换可能短暂断开连接":"";
+                detail.Visibility=detail.Text.Length==0?Visibility.Collapsed:Visibility.Visible;
             }
             Update();
             var toggle=Identify(Switch(Use,value=>{Target=client.NewTarget();Use=value;Explicit=true;Update();},"添加并切换"),
                 "import.switch");
             Available(toggle,!client.Recovering&&!client.Connecting&&!client.Disconnecting,"连接正在变化，本次仅添加");
-            if(!toggle.IsEnabled)detail.Text="连接正在变化，本次仅添加。";
+            if(!toggle.IsEnabled){detail.Text="连接正在变化，本次仅添加。";detail.Visibility=Visibility.Visible;}
             return Columns("* auto",VStack(title,detail.M(top:4)).M(right:12),toggle).M(top:16);
         }
     }
@@ -224,7 +223,7 @@ internal sealed partial class MainShell
             Notify("已添加「"+saved.Title+"」 · "+count+(current?" · 已切换":" · 保留当前订阅"));return;
         }
         var start=BindPower(AccessView.Read(C));
-        Modal("导入成功",P("「"+saved.Title+"」 · "+count+"\n仅在你确认后连接。",15,"Sub"),
+        Modal("导入成功",P("「"+saved.Title+"」 · "+count,15,"Sub"),
             ()=>{Dismiss();start();},"立即连接",430,cancel:"稍后");
     }
     static void FormError(TextBlock error,Exception failure)
@@ -395,8 +394,7 @@ internal sealed partial class MainShell
             }
         }
         Build();
-        var field=VStack(tabs,urlSection,Label("配置名称（选填）"),title,remote,pasteSection,fileSection,edit?null:request.Control(),
-            P("仅导入可信来源的配置，保存前由 Mihomo 校验。",13,"Muted").M(top:14),confirm,error);
+        var field=VStack(tabs,urlSection,Label("配置名称（选填）"),title,remote,pasteSection,fileSection,edit?null:request.Control(),confirm,error);
         void Clear()
         {
             foreach(var box in names.Append(link).Append(ua).Append(paste).Append(local))box.Clear();

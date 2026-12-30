@@ -100,20 +100,22 @@ final class ImportEditor {
             d.put(panel,name,12);
             if(tab==2)d.put(panel,d.button("选择文件",false,this::pick),8);
             d.put(panel,body,8);
-            d.put(panel,d.body(tab==0?"仅限可信 HTTPS 链接。默认每 6 小时检查更新。":"保存前由 Mihomo 校验。",d.sub),8);
+            if(tab==0)d.put(panel,d.body("HTTPS · 每 6 小时更新",d.sub),8);
         }
         if(!draft.target.owner.isEmpty()){
             TextView toggle=d.button("",false,()->{});
+            TextView interruption=d.body("切换可能短暂断开连接",d.sub);
             Runnable label=()->{
                 String text=draft.activate?"添加并切换":"仅添加，继续使用当前订阅";
                 toggle.setText(text);toggle.setContentDescription(text+"，点按更改");toggle.setSelected(draft.activate);
+                interruption.setVisibility(draft.activate&&app.online()?View.VISIBLE:View.GONE);
             };
             toggle.setOnClickListener(v->{
                 if(draft.working)return;
                 draft.manual=true;draft.target=new OneClash.ImportTarget(app);draft.activate=!draft.activate;label.run();
             });
             label.run();
-            toggle.setTag("import.switch");d.put(panel,toggle,12);d.put(panel,d.body("切换订阅可能短暂中断当前连接。",d.sub),6);
+            toggle.setTag("import.switch");d.put(panel,toggle,12);d.put(panel,interruption,6);
         }
         feedback=d.body(draft.error,d.bad);
         feedback.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE);
@@ -142,7 +144,7 @@ final class ImportEditor {
             boolean active=saved.id.equals(app.state.activeId);
             if(first&&active&&ConnectionView.read(app).action==ConnectionView.Action.START){
                 Runnable action=a.power(ConnectionView.read(app));
-                a.dialogs.dialog("导入成功",d.body(result+"\n仅在你确认后连接。",d.sub),"立即连接",
+                a.dialogs.dialog("导入成功",d.body(result,d.sub),"立即连接",
                     ()->{a.dialogs.dismiss();action.run();},"稍后");
             }else a.notice(result+(active?" · 已切换":" · 保留当前订阅"));
             return;

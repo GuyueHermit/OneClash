@@ -1,6 +1,5 @@
 package app.oneclash;
 
-import android.text.TextUtils;
 import android.view.*;
 import android.widget.*;
 import java.util.*;
@@ -21,10 +20,13 @@ final class ProfileScreen {
         Design d=a.ui;Profile p=a.app.state.active();
         if(p==null||a.app.state.profiles.size()<2)return;
         LinearLayout pin=d.row();d.pad(pin,a.layout.margin,0,a.layout.margin,8);
-        TextView current=d.label("使用中   "+p.title,15,d.accent,true);
-        current.setCompoundDrawables(d.drawing("bow",22),null,d.actionIcon("up",18,d.accent),null);
+        TextView current=d.label("使用中  "+p.title,15,d.accent,true);
+        float width=current.getPaint().measureText(current.getText().toString());
+        boolean icon=width<=d.dp(a.bodyWidth-88);
+        current.setCompoundDrawables(icon?d.drawing("bow",22):null,null,d.actionIcon("up",18,d.accent),null);
         current.setCompoundDrawablePadding(d.dp(10));current.setTooltipText(p.title);
-        current.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        if(width>d.dp(a.bodyWidth-56))current.setMaxLines(2);
+        current.setTag("profiles.current");
         d.pad(current,14,6,14,6);d.round(current,d.mint,10,0);
         d.stretch(pin,d.click(current,()->a.scroll.smoothScrollTo(0,0),"回到使用中的订阅 · "+p.title),WRAP);
         d.put(content,pin,0);
@@ -34,7 +36,6 @@ final class ProfileScreen {
         if(active!=null)card(root,active,true);
         for(Profile p:app.state.profiles)if(p!=active)card(root,p,false);
         d.put(root,d.button("从文件导入",false,"folder",a::pick),0);
-        d.put(root,d.body("订阅各自保留节点选择、收藏和规则。更新使用中的订阅时，先校验并暂存新内容。",d.sub),12);
     }
     private void card(LinearLayout root,Profile p,boolean active){
         LinearLayout item=d.panel(),head=d.row();
@@ -66,12 +67,14 @@ final class ProfileScreen {
         d.put(item,d.body((p.remote()?"最近成功   ":"保存时间   ")+since(p.refreshed),d.sub),4);
         if(p.remote()){
             String next=p.next()==0?"仅手动更新":(p.issue.isEmpty()?"下次更新   ":"下次重试   ")+since(p.next());
-            if(p.hours>0)next+=" · 每 "+p.hours+" 小时检查";
             d.put(item,d.body(next,d.sub),4);
             quota(item,p);
         }
         if(p.staged){
-            d.put(item,d.body("有新配置 · 下次连接生效。\n自动重连仍使用当前版本。",d.accent),8);
+            TextView update=d.body("有新配置 · 下次主动连接生效",d.accent);
+            if(update.getPaint().measureText(update.getText().toString())>d.dp(a.bodyWidth-32))
+                update.setText("有新配置\n下次主动连接生效");
+            d.put(item,update,8);
             if(!p.alternate.isEmpty()){
                 TextView apply=d.button("立即应用",true,()->swap(a.dialogs,p));
                 apply.setContentDescription("立即应用新配置 · "+p.title);d.put(item,apply,8);
@@ -97,10 +100,11 @@ final class ProfileScreen {
         d.put(root,item,0);d.space(root,12);
     }
     private void quota(LinearLayout item,Profile p){
-        String details=p.total>0?"服务商额度   "+size(p.used)+" / "+size(p.total):"额度   服务商未提供";
+        if(p.total<=0&&p.expires<=0)return;
+        String details=p.total>0?"服务商额度   "+size(p.used)+" / "+size(p.total):"";
         if(p.expires>0){
             String date=new java.text.SimpleDateFormat("yyyy-MM-dd",Locale.CHINA).format(new Date(p.expires*1000));
-            details+=" · "+date+(p.expired()?" 已过期":" 到期");
+            details+=(details.isEmpty()?"":" · ")+date+(p.expired()?" 已过期":" 到期");
         }
         d.put(item,d.body(details,p.expired()||p.exhausted()?d.bad:d.sub),6);
         if(p.total<=0)return;
@@ -113,7 +117,7 @@ final class ProfileScreen {
     private static void more(Dialogs dialogs,Profile p){
         Design d=dialogs.a.ui;LinearLayout list=d.col();
         d.put(list,d.body(p.title,d.sub),0);
-        d.put(list,d.action("编辑订阅",p.remote()?"名称、来源与更新间隔":"修改本地配置名称",null,()->dialogs.edit(p)),4);
+        d.put(list,d.action("编辑订阅",null,null,()->dialogs.edit(p)),4);
         if(!p.staged&&!p.alternate.isEmpty()){
             d.divider(list);
             d.put(list,d.action("恢复上一版","先校验，保留本机规则与选择",null,()->swap(dialogs,p),"refresh"),0);
