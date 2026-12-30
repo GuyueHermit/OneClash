@@ -93,7 +93,8 @@ final class Subscriptions {
         return !call.stopped()&&original.sameSource(p)&&(!automatic||p.due());
     }
 
-    void swap(Profile expected)throws Exception{
+    void swap(Profile expected)throws Exception{swap(expected,new ApplyIntent(app));}
+    void swap(Profile expected,ApplyIntent intent)throws Exception{
         Profile p=app.copy(expected.id);
         if(!expected.sameSource(p)||p.alternate.isEmpty())throw new Problem("订阅已变化，请重新选择版本");
         p.swap();
@@ -101,6 +102,7 @@ final class Subscriptions {
         app.onControl(()->{
             Profile live=app.state.profile(expected.id);
             if(!expected.sameSource(live)||!live.rules.equals(p.rules))throw new Problem("订阅已变化，请重新选择版本");
+            intent.check(app,p.id,false);
             Profile fresh=new Profile(live);fresh.swap();fresh.index=Config.index(fresh);
             Store.State next=new Store.State(app.state);next.put(fresh,false);
             app.commit(next,fresh.id.equals(next.activeId));

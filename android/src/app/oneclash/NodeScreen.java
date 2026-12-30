@@ -201,7 +201,7 @@ final class NodeScreen {
         }
         boolean star=owner.favorites.contains(index.storeKey(name));
         View favorite=icon(star?"starred":"star",(star?"已收藏，取消收藏":"收藏节点")+" · "+name,star,()->
-            app.task("正在保存收藏",()->{check();app.favorite(name);},""));
+            app.task("star/"+app.state.activeId+"/"+name,"正在保存收藏",()->{check();app.favorite(name);},""));
         favorite.setBackground(iconBackground());favorite.setTag("node.star."+position);d.add(tools,favorite,48,48);
         View more=icon("more","更多操作 · "+name,false,()->details(name));more.setBackground(iconBackground());more.setTag("node.more."+position);
         d.add(tools,more,48,48);
@@ -232,7 +232,7 @@ final class NodeScreen {
     }
     private void choose(String name,boolean grant){
         long ticket=app.ticket();
-        app.task(name.isEmpty()?"正在恢复自动选择":"正在选择节点",()->{
+        app.task("select/"+app.state.activeId+"/"+group.name,name.isEmpty()?"正在恢复自动选择":"正在选择节点",()->{
             check();
             if(ticket!=app.ticket())throw new Problem("连接状态已变化，请重新选择");
             app.choose(group.name,name,grant);

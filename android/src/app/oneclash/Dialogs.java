@@ -5,9 +5,7 @@ import android.content.*;
 import android.graphics.*;
 import android.graphics.drawable.ColorDrawable;
 import android.text.*;
-import android.text.method.PasswordTransformationMethod;
 import android.view.*;
-import android.view.inputmethod.EditorInfo;
 import android.widget.*;
 import java.util.*;
 import java.util.function.*;
@@ -29,13 +27,21 @@ final class Dialogs {
     Dialogs(MainActivity owner){a=owner;app=a.app;}
     void dismiss(){
         if(visible!=null){visible.dismiss();visible=null;}
-        reopen=null;area=null;
+        reopen=null;area=null;form=null;
     }
     ImportEditor editor;
+    FormEditor form;
+    void requestDismiss(){if(form!=null)form.close();else dismiss();}
     void dialog(String title,View content,String ok,Runnable fn){dialog(title,content,ok,fn,"取消");}
     void dialog(String title,View content,String ok,Runnable fn,String cancel){
         dismiss();Design d=a.ui;
-        Dialog window=new Dialog(a,android.R.style.Theme_Material_Light_Dialog_NoActionBar);
+        Dialog window=new Dialog(a,d.dark?android.R.style.Theme_Material_Dialog_NoActionBar:
+                android.R.style.Theme_Material_Light_Dialog_NoActionBar){
+            @Override public void cancel(){
+                if(visible==this&&form!=null)requestDismiss();
+                else super.cancel();
+            }
+        };
         visible=window;window.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout panel=d.round(d.col(),d.card,21,0);d.pad(panel,20,19,20,19);
         LinearLayout heading=d.row();
@@ -47,7 +53,7 @@ final class Dialogs {
             d.add(heading,d.click(mask,()->FeedbackScreen.enter(a),"遮盖当前弹窗和主界面"),48,48);
         }
         TextView close=d.label("×",24,d.muted,false);close.setGravity(Gravity.CENTER);
-        d.add(heading,d.click(close,this::dismiss,"关闭"),36,36);d.put(panel,heading,0);d.space(panel,11);
+        d.add(heading,d.click(close,this::requestDismiss,"关闭"),48,48);d.put(panel,heading,0);d.space(panel,11);
         area=new ScrollView(a){
             @Override protected void onMeasure(int w,int h){
                 int limit=(int)(a.getResources().getDisplayMetrics().heightPixels*.66f);
@@ -60,12 +66,12 @@ final class Dialogs {
         area.addView(content,new FrameLayout.LayoutParams(MATCH,WRAP));
         d.add(panel,area,MATCH,WRAP,1,0);
         if(fn!=null){
-            LinearLayout buttons=d.row();
-            d.stretch(buttons,d.button(cancel,false,this::dismiss),WRAP);d.gap(buttons,10);
+            LinearLayout buttons=d.row();buttons.setTag("dialog.actions");
+            d.stretch(buttons,d.button(cancel,false,this::requestDismiss),WRAP).setTag("dialog.cancel");d.gap(buttons,10);
             d.stretch(buttons,d.button(ok,true,fn),WRAP).setTag("dialog.ok");d.put(panel,buttons,12);
         }
         window.setContentView(panel);window.setCanceledOnTouchOutside(true);
-        window.setOnDismissListener(unused->{if(visible==window){visible=null;area=null;reopen=null;}});
+        window.setOnDismissListener(unused->{if(visible==window){visible=null;area=null;reopen=null;form=null;}});
         Window w=window.getWindow();w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));w.setDimAmount(.34f);
         w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);window.show();
         w.setLayout(d.dp(Math.min(490,a.width-32)),WindowManager.LayoutParams.WRAP_CONTENT);
@@ -93,110 +99,12 @@ final class Dialogs {
     void pick(String title,List<String> list,String selected,Consumer<String> action){
         choose(title,list,list.indexOf(selected),i->action.accept(list.get(i)));
     }
-    private EditText secret(EditText edit){
-        edit.setTransformationMethod(PasswordTransformationMethod.getInstance());
-        edit.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING|EditorInfo.IME_ACTION_DONE);
-        return edit;
-    }
     void addProfile(int tab){ImportEditor.open(a,tab);}
-    void edit(Profile p){
-        Design d=a.ui;LinearLayout panel=d.col();
-        EditText name=d.input("订阅名称",p.title,false),link=secret(d.input("订阅地址",p.url,false));d.put(panel,name,0);
-        Integer[] hours={0,1,6,12,24};int[] selection={p.hours};
-        if(p.remote()){
-            d.put(panel,link,10);d.put(panel,d.label("自动更新",14,d.ink,true),16);
-            d.put(panel,d.segment(new String[]{"关闭","1h","6h","12h","24h"},Arrays.asList(hours).indexOf(p.hours),i->{
-                selection[0]=hours[i];((LinearLayout)panel.getChildAt(3)).post(()->{
-                    LinearLayout group=(LinearLayout)panel.getChildAt(3);
-                    for(int j=0;j<group.getChildCount();j++){
-                        TextView v=(TextView)group.getChildAt(j);v.setBackground(d.shape(i==j?d.card:Color.TRANSPARENT,9,0));
-                        v.setTextColor(i==j?d.accent:d.sub);v.setElevation(i==j?d.dp(1):0);v.setSelected(i==j);
-                    }
-                });
-            }),7);
-        }
-        LinearLayout replace=d.col();d.put(panel,replace,8);
-        dialog("管理订阅",panel,"保存",()->{
-            String title=name.getText().toString(),url=link.getText().toString();
-            Runnable save=()->{
-                if(!url.contentEquals(link.getText())||!title.contentEquals(name.getText())){
-                    replace.removeAllViews();a.notice("内容有变化，请重新确认");return;
-                }
-                if(!p.sameSource(app.state.profile(p.id))){a.notice("配置已更新，请重新打开编辑器");return;}
-                if(app.remote("正在保存订阅",()->app.edit(p.id,title,url,selection[0]),"已保存"))dismiss();
-            };
-            if(p.remote()&&!url.trim().equals(p.url)){
-                replace.removeAllViews();
-                d.put(replace,d.body("替换来源将清除旧额度与回退版本。切换使用中的订阅可能短暂中断连接。",d.bad),0);
-                d.put(replace,d.button("确认替换",false,save),8);
-                replace.post(()->replace.requestRectangleOnScreen(new Rect(0,0,replace.getWidth(),replace.getHeight())));
-            }else save.run();
-        });
-        reopen=next->{if(next.app.state.profile(p.id)==p)next.edit(p);};
-    }
-    void rule(Profile p,int edit){
+    void edit(Profile p){new FormEditor.Draft(p).open(this);}
+    void rule(Profile p,int index){
         if(p==null||p.index==null){a.notice("请先导入有效配置");return;}
-        Design d=a.ui;LinearLayout panel=d.col();
-        d.put(panel,d.body("仅对「"+p.title+"」生效，自定义规则优先匹配。",d.sub),0);
-        List<String> labels=Arrays.asList("域名后缀","完整域名","域名关键词","目标 IPv4 网段","目标 IPv6 网段","目标端口");
-        List<String> keys=Arrays.asList("DOMAIN-SUFFIX","DOMAIN","DOMAIN-KEYWORD","IP-CIDR","IP-CIDR6","DST-PORT");
-        List<String> outputs=new ArrayList<>(Arrays.asList("DIRECT","REJECT"));
-        for(String s:p.index.groups)if(!s.equals("GLOBAL")&&!s.contains(","))outputs.add(s);
-        String[] parts=edit<0?new String[]{keys.get(0),"","DIRECT"}:p.rules.get(edit).split(",",3);
-        if(!outputs.contains(parts[2]))outputs.add(parts[2]);
-        Spinner types=spinner(labels,keys.indexOf(parts[0])),target=spinner(outputs,outputs.indexOf(parts[2]));
-        d.add(panel,types,MATCH,WRAP,0,12);EditText match=d.input("例如 example.com",parts[1],false);d.put(panel,match,10);
-        match.setContentDescription("匹配内容");types.setContentDescription("规则类型");target.setContentDescription("处理方式");
-        TextView duplicate=d.body("",d.warn);d.put(panel,duplicate,6);
-        Runnable check=()->{
-            String value=match.getText().toString().trim();
-            int index=types.getSelectedItemPosition();
-            String prefix=index<0?"":keys.get(index)+","+value+",";
-            String warning="";
-            for(int i=0;i<p.rules.size();i++)
-                if(i!=edit&&!prefix.isEmpty()&&p.rules.get(i).startsWith(prefix)){
-                    warning="与第 "+(i+1)+" 条个人规则条件相同，采用第一条命中的规则。";break;
-                }
-            duplicate.setText(warning);duplicate.setVisibility(warning.isEmpty()?View.GONE:View.VISIBLE);
-        };
-        match.addTextChangedListener(new TextWatcher(){
-            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
-            public void onTextChanged(CharSequence s,int start,int before,int count){}
-            public void afterTextChanged(Editable s){check.run();}
-        });
-        types.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
-            public void onItemSelected(AdapterView<?> parent,View item,int position,long id){check.run();}
-            public void onNothingSelected(AdapterView<?> parent){}
-        });
-        check.run();
-        d.put(panel,d.label("处理方式",14,d.ink,true),16);d.add(panel,target,MATCH,WRAP,0,6);
-        if(edit>=0)d.put(panel,d.button("删除此规则",false,()->{
-            List<String> rules=new ArrayList<>(p.rules);rules.remove(edit);
-            confirm("删除这条个人规则？","仅从「"+p.title+"」移除这条规则，其他规则保持顺序。","删除",
-                ()->app.task("正在校验规则",()->app.rules(p,rules),"已删除"));
-        }),15);
-        dialog(edit<0?"添加规则":"编辑规则",panel,"保存规则",()->{
-            String value=match.getText().toString().trim();
-            if(value.isEmpty()||value.length()>240||value.matches("(?s).*[\\r\\n,].*")){match.setError("请填写一个匹配值");return;}
-            String rule=keys.get(types.getSelectedItemPosition())+","+value+","+outputs.get(target.getSelectedItemPosition());
-            List<String> rules=new ArrayList<>(p.rules);
-            if(edit<0)rules.add(0,rule);else rules.set(edit,rule);
-            if(app.task("正在校验规则",()->app.rules(p,rules),"规则已保存"))dismiss();
-        });
-        reopen=next->{
-            Profile live=next.app.state.profile(p.id);
-            if(live!=null&&live.url.equals(p.url)&&live.rules.equals(p.rules))next.rule(p,edit);
-            else next.text("规则已更新","来源或个人规则已变化，请重新选择编辑对象。");
-        };
-    }
-    Spinner spinner(List<String> labels,int selected){
-        Design d=a.ui;Spinner spinner=new Spinner(a,Spinner.MODE_DIALOG);
-        spinner.setAdapter(new ArrayAdapter<String>(a,android.R.layout.simple_spinner_dropdown_item,labels){
-            public View getView(int pos,View convert,ViewGroup parent){
-                TextView v=d.label(labels.get(pos)+"    ▾",14,d.ink,true);d.pad(v,12,6,12,6);v.setMinHeight(d.dp(48));v.setMaxLines(3);return v;
-            }
-        });
-        d.round(spinner,d.well,12,0);spinner.setSelection(Math.max(0,selected));return spinner;
+        if(index>=p.rules.size()){a.notice("规则已更新，请重新选择");return;}
+        new FormEditor.Draft(p,index).open(this);
     }
     void usage(){UsagePanel.open(this);}
     private EditText number(String value){
@@ -357,7 +265,7 @@ final class Dialogs {
         }
         if(!always){
             d.put(v,d.segment(new String[]{"普通恢复","自动重连"},app.state.reconnect?1:0,i->{
-                dismiss();app.task("正在保存设置",()->app.recovery(i==1),"");
+                dismiss();app.task("recovery","正在保存设置",()->app.recovery(i==1),"");
             }),8);
             d.put(v,d.body("普通恢复需手动连接。自动重连最多尝试 3 次，主动断开即停止。",d.sub),12);
         }

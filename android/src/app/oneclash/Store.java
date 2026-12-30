@@ -17,6 +17,7 @@ import static app.oneclash.Util.*;
 final class Store {
     static final class State {
         final ArrayList<Profile> profiles=new ArrayList<>();
+        Capacity capacity;
         String activeId="",mode="rule",test=TEST_URL,theme="system";
         boolean reconnect=true,illustration=true,invalidTest;
         State(){}
@@ -31,6 +32,9 @@ final class Store {
         JSONObject json(){
             JSONArray list=new JSONArray();
             for(Profile p:profiles)list.put(p.encode());
+            return header(list);
+        }
+        JSONObject header(JSONArray list){
             return object("profiles",list,"active",activeId,"mode",mode,"test",test,"theme",theme,"reconnect",reconnect,"illustration",illustration);
         }
     }
@@ -74,7 +78,7 @@ final class Store {
         cipher.init(Cipher.DECRYPT_MODE,key(false),new GCMParameterSpec(128,raw,0,12));
         if(target==usage)cipher.updateAAD(bytes("OneClash.usage.v1"));
         byte[] packed=cipher.doFinal(raw,12,raw.length-12);
-        return new JSONObject(text(read(new GZIPInputStream(new ByteArrayInputStream(packed)),28*1024*1024)));
+        return new JSONObject(text(read(new GZIPInputStream(new ByteArrayInputStream(packed)),Capacity.LIMIT)));
     }
     synchronized JSONObject openUsage()throws Exception{return open(usage);}
     synchronized void saveUsage(JSONObject data)throws Exception{seal(usage,bytes(data.toString()));}
@@ -94,16 +98,40 @@ final class Store {
             try{p.index=Config.index(p);}catch(Exception ignored){}
             state.profiles.add(p);
         }
+        state.capacity=Capacity.measure(state);
         return state;
     }
     synchronized void save(State s)throws Exception{
         Benchmark.checkUrl(s.test,"响应地址");
-        seal(file,bytes(s.json().toString()));
+        Capacity space=Capacity.measure(s);space.check();
+        // Never build a second 28 MiB UTF-16 document and UTF-8 copy at once.
+        // Keep the existing JSONObject schema and authenticated vault format.
+        ByteArrayOutputStream buf=new ByteArrayOutputStream();
+        try(GZIPOutputStream zip=new GZIPOutputStream(buf)){
+            JSONObject meta=s.header(null);meta.remove("profiles");
+            byte[] start=bytes("{\"profiles\":[");
+            byte[] end=bytes("],"+meta.toString().substring(1));
+            long count=start.length+end.length;
+            zip.write(start);
+            boolean first=true;
+            for(Profile p:s.profiles){
+                if(!first){zip.write(',');count++;}
+                byte[] row=bytes(p.encode().toString());
+                zip.write(row);count+=row.length;first=false;
+            }
+            zip.write(end);
+            if(count!=space.total)throw new Problem("配置容量复核不一致，已保留原配置");
+        }
+        write(file,buf);
+        s.capacity=space;
     }
     private void seal(AtomicFile target,byte[] plain)throws Exception{
-        if(plain.length>28*1024*1024)throw new Problem("本机配置总量过大，请先移除不用的订阅");
+        if(plain.length>Capacity.LIMIT)throw new Problem("统计记录过大，请检查本机存储");
         ByteArrayOutputStream buf=new ByteArrayOutputStream();
         try(GZIPOutputStream zip=new GZIPOutputStream(buf)){zip.write(plain);}
+        write(target,buf);
+    }
+    private void write(AtomicFile target,ByteArrayOutputStream buf)throws Exception{
         Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE,key(true));
         if(target==usage)cipher.updateAAD(bytes("OneClash.usage.v1"));

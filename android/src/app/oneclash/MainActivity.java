@@ -175,7 +175,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
     }
     private void updateBack(){if(back!=null)back.enable(foreground&&!app.covered&&page!=0);}
     boolean returnInside(){
-        if(dialogs.visible!=null&&dialogs.visible.isShowing()){dialogs.dismiss();return true;}
+        if(dialogs.visible!=null&&dialogs.visible.isShowing()){dialogs.requestDismiss();return true;}
         remember();
         if(app.covered)return false;
         int target=nav.back(page);
@@ -489,7 +489,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
         }
         return top;
     }
-    void setPrefs(String theme,String test){app.task("正在保存设置",()->app.prefs(theme,test),"");}
+    void setPrefs(String theme,String test){app.task(!theme.equals(app.state.theme)?"theme":"test-url","正在保存设置",()->app.prefs(theme,test),"");}
     void render(boolean keep){
         if(isFinishing()||isDestroyed())return;
         if(keep)remember();
@@ -575,6 +575,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
         current.post(()->{if(scroll==current&&!pages.restore()&&y>0)current.scrollTo(0,y);});
         tick();
         if(dialogs.editor!=null)dialogs.editor.refresh();
+        if(dialogs.form!=null)dialogs.form.refresh();
         announceResult();
     }
 }

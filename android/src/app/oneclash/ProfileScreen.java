@@ -33,6 +33,10 @@ final class ProfileScreen {
     }
     void show(LinearLayout root){
         Profile active=app.state.active();
+        Capacity space=app.state.capacity;
+        if(space!=null&&space.near()){
+            d.put(root,d.button(space.brief(),false,()->capacity(a.dialogs)),0);d.space(root,10);
+        }
         if(active!=null)card(root,active,true);
         for(Profile p:app.state.profiles)if(p!=active)card(root,p,false);
         d.put(root,d.button("从文件导入",false,"folder",a::pick),0);
@@ -46,14 +50,7 @@ final class ProfileScreen {
         d.stretch(head,name,WRAP);d.gap(head,8);
         if(active)d.add(head,d.chip("使用中",d.accent,d.mint),WRAP,WRAP);
         else{
-            String prior=app.state.activeId;long ticket=app.ticket();
-            Runnable use=()->{
-                if(ticket!=app.ticket()||!prior.equals(app.state.activeId)||!p.sameSource(app.state.profile(p.id))){
-                    a.notice("配置或连接已变化，请重新选择");return;
-                }
-                app.task("正在切换订阅",()->app.use(p.id),"已切换订阅");
-            };
-            TextView select=d.button("使用",false,use);
+            TextView select=d.button("使用",false,()->use(a.dialogs,p));
             select.setContentDescription("使用订阅 · "+p.title);d.add(head,select,WRAP,WRAP);
         }
         boolean pinned=active&&app.state.profiles.size()>1;
@@ -114,10 +111,22 @@ final class ProfileScreen {
         if(fraction<1)d.add(track,new Space(a),0,MATCH,1-fraction,0);
         d.add(item,track,MATCH,5,0,8);
     }
+    private static void use(Dialogs dialogs,Profile p){
+        OneClash app=dialogs.app;
+        ApplyIntent shown=new ApplyIntent(app);
+        Runnable apply=()->app.task("switch/"+p.id,"正在切换订阅",()->app.use(p,shown),"已切换订阅");
+        if(!shown.online){apply.run();return;}
+        dialogs.confirm("切换到「"+p.title+"」？","将重启内核，正在传输的连接会中断。","切换订阅",apply);
+        dialogs.reopen=next->{if(next.app.online())use(next,p);else next.text("连接已变化","请重新选择订阅。");};
+    }
     private static void more(Dialogs dialogs,Profile p){
         Design d=dialogs.a.ui;LinearLayout list=d.col();
         d.put(list,d.body(p.title,d.sub),0);
         d.put(list,d.action("编辑订阅",null,null,()->dialogs.edit(p)),4);
+        if(dialogs.app.state.capacity!=null){
+            d.divider(list);
+            d.put(list,d.action("配置空间",null,null,()->capacity(dialogs)),0);
+        }
         if(!p.staged&&!p.alternate.isEmpty()){
             d.divider(list);
             d.put(list,d.action("恢复上一版","先校验，保留本机规则与选择",null,()->swap(dialogs,p),"refresh"),0);
@@ -128,6 +137,29 @@ final class ProfileScreen {
         dialogs.sheet("更多操作",list);
         dialogs.reopen=next->{if(next.app.state.profile(p.id)==p)more(next,p);};
     }
+    static void capacity(Dialogs dialogs){
+        OneClash app=dialogs.app;
+        Capacity space=app.state.capacity;
+        if(space==null)return;
+        Design d=dialogs.a.ui;
+        LinearLayout list=d.col();
+        d.put(list,d.body(space.brief()+" · 剩余 "+size(Capacity.LIMIT-space.total),space.near()?d.warn:d.ink),0);
+        d.put(list,d.body(space.breakdown(),d.sub),8);
+        d.put(list,d.body(space.candidates.isEmpty()?"没有可清理的回退版本":"可清理的回退版本",d.ink),16);
+        for(Map.Entry<String,Long> entry:space.candidates.entrySet()){
+            Profile row=app.state.profile(entry.getKey());
+            if(row==null||row.staged||row.alternate.isEmpty())continue;
+            d.put(list,d.action(row.title,size(entry.getValue()),"清理",()->forget(dialogs,row)),6);
+        }
+        dialogs.dialog("配置空间",list,null,null);
+        dialogs.reopen=ProfileScreen::capacity;
+    }
+    private static void forget(Dialogs dialogs,Profile p){
+        OneClash app=dialogs.app;
+        dialogs.confirm("清理回退版本？","「"+p.title+"」将无法恢复到上一版。当前配置、规则、选择和收藏保留。","清理回退版本",
+            ()->app.task("forget/"+p.id,"正在清理",()->app.forgetRollback(p),"回退版本已清理"));
+        dialogs.reopen=next->forget(next,p);
+    }
     private static void remove(Dialogs dialogs,Profile p){
         OneClash app=dialogs.app;boolean active=p.id.equals(app.state.activeId);
         if(active&&(app.service!=null||app.pendingStart())){
@@ -135,7 +167,7 @@ final class ProfileScreen {
         }
         String effect=active?(app.state.profiles.size()==1?"移除后需要重新添加订阅。":"将选中剩余列表的第一项，不会主动连接。"):"当前订阅与连接保持不变。";
         dialogs.confirm("移除订阅？","「"+p.title+"」及本机保存的规则、节点选择与收藏将一并移除。"+effect,"确认移除",()->
-            app.task("正在移除订阅",()->{
+            app.task("remove/"+p.id,"正在移除订阅",()->{
                 if(app.state.profile(p.id)!=p||active!=p.id.equals(app.state.activeId))
                     throw new Problem("配置已变化，请重新确认");
                 app.remove(p.id);
@@ -145,9 +177,10 @@ final class ProfileScreen {
     private static void swap(Dialogs dialogs,Profile p){
         OneClash app=dialogs.app;boolean active=p.id.equals(app.state.activeId);
         String act=p.staged?"立即应用":"恢复上一版";
-        dialogs.confirm(act,(p.staged?"使用已下载的新配置。":"恢复上次可用内容。下次更新时仍会与服务商同步。")+
+        ApplyIntent shown=new ApplyIntent(app);
+        dialogs.confirm(act+" · "+p.title,(p.staged?"使用已下载的新配置。":"恢复上次可用内容。下次更新时仍会与服务商同步。")+
             (active&&app.service!=null?"当前连接可能短暂中断。":"")+"保留个人规则与节点偏好。",
-            act,()->app.remote("正在校验配置",()->app.subscriptions.swap(p),"配置已保存"));
+            act,()->app.submit(app.network,"swap/"+p.id,"正在校验配置",()->app.subscriptions.swap(p,shown),"配置已保存",null));
         dialogs.reopen=next->{if(next.app.state.profile(p.id)==p)swap(next,p);};
     }
 }

@@ -144,7 +144,20 @@ final class ImportChecks {
             a.dialogs.addProfile(0);ImportEditor e=a.dialogs.editor;
             e.body.setText(source+"a");e.submit();
             check(e.confirm.isShown()&&app.state.profiles.size()==5,"A02 duplicate requires confirmation");
-            e.dispose();rules(a);return;
+            e.dispose();
+            a.go(2);tap(a.root,"使用");
+            check(all(dialog(a),TextView.class).stream().anyMatch(t->t.getText().toString().contains("中断"))&&
+                app.connected==engine,"C10 switching a live subscription needs confirmation");
+            tap(dialog(a),"取消");
+            a.dialogs.rule(app.state.active(),-1);
+            ((EditText)dialog(a).findViewWithTag("form.match")).setText("current.example");
+            tap(dialog(a),"保存规则");
+            check(dialog(a).findViewWithTag("form.confirm")!=null&&app.connected==engine&&app.state.active().rules.isEmpty(),
+                "C10 active rule announces restart; no effect before confirmation");
+            tap(dialog(a),"继续编辑");
+            tap(dialog(a),"取消");tap(dialog(a),"放弃修改");
+            check(app.connected==engine&&app.online(),"C10 cancelled active change retains engine and active subscription");
+            rules(a);return;
         }
         if(i==0){
             a.dialogs.addProfile(0);a.dialogs.editor.body.setText(source+"b");

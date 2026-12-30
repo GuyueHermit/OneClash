@@ -42,11 +42,14 @@ final class PanelState {
             View field=fields.get(i);
             if(field instanceof Spinner){
                 Spinner spinner=(Spinner)field;
-                if(s<picks.size()&&picks.get(s)<spinner.getCount())spinner.setSelection(picks.get(s));
+                if(dialogs.form==null&&s<picks.size()&&picks.get(s)<spinner.getCount())spinner.setSelection(picks.get(s));
                 s++;
             }else if(t<values.size()){
                 EditText text=(EditText)field;
-                text.setText(values.get(t++));
+                // FormEditor owns its business fields, including a changed
+                // period or target. Only restore focus and selection for it.
+                if(dialogs.form==null)text.setText(values.get(t));
+                t++;
                 if(i==focus){
                     text.requestFocus();
                     text.setSelection(Math.min(Math.max(start,0),text.length()),Math.min(Math.max(end,0),text.length()));

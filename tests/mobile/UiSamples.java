@@ -216,6 +216,7 @@ public final class UiSamples extends Activity {
             afterFrame(root,()->{a.recreate();retry(()->afterUsage(a,before,total));});return;
         }
         if(scene.equals("check-import")){new ImportChecks(app).start(a);return;}
+        if(scene.equals("check-forms")){new FormChecks(a).start();return;}
         if(scene.equals("check-state")){
             try{UiChecks.visuals(a,data);UiChecks.state(a);}catch(Exception e){throw new AssertionError(e);}
         }

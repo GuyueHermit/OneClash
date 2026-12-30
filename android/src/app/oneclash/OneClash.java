@@ -52,6 +52,7 @@ public final class OneClash extends Application {
     volatile Usage usage;
     private volatile boolean usageWarning;
     volatile Engine connected;
+    volatile long session;
     volatile Tunnel service;
     // Each permission prompt and foreground-service command belongs to this
     // process and to the current stop generation. Never replay old consent.
@@ -217,13 +218,28 @@ public final class OneClash extends Application {
     void tick(){main.post(()->{if(screen!=null)screen.tick();});}
     boolean task(String title,Task t,String success){return submit(serial,title,t,success);}
     boolean remote(String title,Task t,String success){return submit(network,title,t,success);}
-    private synchronized boolean submit(Executor executor,String title,Task t,String success){
+    private boolean submit(Executor executor,String title,Task t,String success){
+        return submit(executor,title,title,t,success,null);
+    }
+    boolean task(String key,String title,Task work,String success){
+        return submit(serial,key,title,work,success,null);
+    }
+    synchronized boolean submit(Executor executor,String key,String title,Task task,String success,
+            java.util.function.Consumer<String> complete){
         if(failed||!working.isEmpty()){notice(failed?error:"正在处理上一项操作");return false;}
+        Attention.Attempt attempt=attention.begin(key);
         working=title;change();
         executor.execute(()->{
-            try{t.run();notice(success);}
-            catch(Exception e){attention.show(Attention.Source.OPERATION,problem(e));}
-            finally{working="";change();}
+            try{
+                String failure="";
+                try{task.run();}
+                catch(Exception e){failure=problem(e);}
+                String result=failure;
+                // Queue only a model callback. A rotation can replace every View.
+                if(complete!=null)main.post(()->complete.accept(result));
+                attention.finish(attempt,result);
+                if(result.isEmpty())notice(success);
+            }finally{working="";change();}
         });
         return true;
     }
@@ -288,6 +304,9 @@ public final class OneClash extends Application {
             p.index.preserveSources(previous,p);
         }
         boolean swap=restart&&connected!=null;
+        // Do not take down a working VPN or an accepted probe for an edit
+        // that cannot fit. Save checks again after binding live source pins.
+        if(swap||restart&&testing)Capacity.measure(next).check();
         if(restart&&testing)cancelMeasurements("已应用新配置");
         if(swap){
             if(next.active()==null||service==null)throw new Problem("请先断开 VPN");
@@ -340,7 +359,7 @@ public final class OneClash extends Application {
         if(state.profiles.size()>=40)throw new Problem("最多可保存 40 份订阅");
         Profile p=new Profile();p.url=link.trim();p.hours=hours;checkUnique(p);
         p.title=title.trim().isEmpty()?(p.remote()?secure(p.url).getHost():"本地配置 "+(state.profiles.size()+1)):title.trim();
-        if(p.title.length()>70)throw new Problem("名称过长");
+        if(!titleError(p.title).isEmpty())throw new Problem(titleError(p.title));
         p.body=p.remote()?subscription(p,false,request):yaml.trim();p.refreshed=System.currentTimeMillis();
         Engine.preflight(this,p,state,request);
         onControl(()->{
@@ -354,32 +373,52 @@ public final class OneClash extends Application {
         });
         return p;
     }
+    static String titleError(String title){
+        String value=title.trim();
+        return value.isEmpty()?"请填写订阅名称":value.codePointCount(0,value.length())>70?"名称不能超过 70 个字":"";
+    }
     void edit(String id,String title,String link,int hours)throws Exception{
-        Profile original=copy(id);
-        if(title.trim().isEmpty()||title.length()>70)throw new Problem("请填写订阅名称");
+        edit(copy(id),title,link,hours,new ApplyIntent(this));
+    }
+    void edit(Profile original,String title,String link,int hours,ApplyIntent intent)throws Exception{
+        String id=original.id,invalid=titleError(title);
+        if(!invalid.isEmpty())throw new Problem(invalid);
         Profile p=new Profile(original);
         boolean changed=p.remote()&&!p.url.equals(link.trim());
         if(changed){
-            p.url=link.trim();checkUnique(p);p.clearQuota();
+            if(!original.sameSource(state.profile(id)))throw new Problem("订阅已变化，请确认新版本");
+            p.url=link.trim();secure(p.url);checkUnique(p);p.clearQuota();
+            p.etag="";p.modified="";
             p.body=subscription(p,false,new Request());p.refreshed=System.currentTimeMillis();
             p.staged=false;p.alternate="";p.issue="";p.failures=0;p.lastAttempt=p.refreshed;
             Engine.preflight(this,p,state,new Request());
         }
         onControl(()->{
             Profile live=copy(id);
-            if(changed&&(!original.sameSource(live)||!p.rules.equals(live.rules)))throw new Problem("编辑期间订阅已更新，请重新打开");
+            if(!original.sameSource(live)||changed&&!p.rules.equals(live.rules)||
+                !original.title.equals(title.trim())&&!original.title.equals(live.title)&&!title.trim().equals(live.title)||
+                original.hours!=hours&&original.hours!=live.hours&&hours!=live.hours)
+                throw new Problem("编辑期间订阅已变化，请确认新版本");
             Profile fresh=changed?p:live;
             if(changed){
-                checkUnique(fresh);
+                intent.check(this,id,false);checkUnique(fresh);
                 fresh.selected.clear();fresh.selected.putAll(live.selected);
                 fresh.favorites.clear();fresh.favorites.addAll(live.favorites);
                 fresh.index=Config.index(fresh);
             }
-            fresh.title=title.trim();fresh.hours=hours;
+            fresh.title=original.title.equals(title.trim())?live.title:title.trim();
+            fresh.hours=original.hours==hours?live.hours:hours;
             Store.State next=new Store.State(state);next.put(fresh,false);commit(next,changed&&id.equals(state.activeId));
         });
     }
-    void use(String id)throws Exception{
+    void use(Profile chosen,ApplyIntent intent)throws Exception{
+        Profile live=state.profile(chosen.id);
+        if(!chosen.sameSource(live)||!chosen.rules.equals(live.rules))throw new Problem("配置已更新，请重新选择");
+        intent.check(this,chosen.id,true);
+        use(chosen.id,intent);
+    }
+    void use(String id)throws Exception{use(id,null);}
+    private void use(String id,ApplyIntent intent)throws Exception{
         if(id.equals(state.activeId))return;
         Store.State next=new Store.State(state);Profile p=copy(id);
         if(p.staged){
@@ -389,12 +428,21 @@ public final class OneClash extends Application {
                 // Rules may have changed after staging. A successful fallback
                 // keeps the new body, the working body and the personal rules.
                 Engine.validate(this,p,next);
+                if(intent!=null)intent.check(this,id,true);
                 next.put(p,true);commit(next,true);
                 notice("暂存版与当前配置或规则不兼容，已使用上次有效版本。可在订阅中修正规则后重新应用");
                 return;
             }
         }else Engine.validate(this,p,next);
+        if(intent!=null)intent.check(this,id,true);
         next.put(p,true);commit(next,true);
+    }
+    void forgetRollback(Profile expected)throws Exception{
+        Profile current=copy(expected.id);
+        if(current.staged||current.alternate.isEmpty()||!expected.sameSource(current))
+            throw new Problem("保留的版本已变化，请重新查看");
+        current.alternate="";
+        Store.State next=new Store.State(state);next.put(current,false);save(next);
     }
     void remove(String id)throws Exception{
         if(testing)throw new Problem("请等测速结束后再移除");
@@ -405,11 +453,20 @@ public final class OneClash extends Application {
         if(active)next.activeId=next.profiles.isEmpty()?"":next.profiles.get(0).id;
         commit(next,active);store.clearCache(p);
     }
-    void rules(Profile expected,List<String> customs)throws Exception{
-        Profile live=state.profile(expected.id);
-        if(live==null||!expected.url.equals(live.url)||!expected.rules.equals(live.rules))
-            throw new Problem("订阅来源或个人规则已变化，请重新打开编辑器");
-        rules(expected.id,customs);
+    void rules(Profile expected,List<String> customs,ApplyIntent intent)throws Exception{
+        if(customs.equals(expected.rules))return;
+        Profile probe=new Profile(expected);probe.rules.clear();probe.rules.addAll(customs);
+        Engine.preflight(this,probe,state,new Request());
+        onControl(()->{
+            Profile live=state.profile(expected.id);
+            if(!expected.sameSource(live)||!expected.rules.equals(live.rules))
+                throw new Problem("订阅或规则已更新，请重新确认");
+            intent.check(this,expected.id,false);
+            Profile p=new Profile(live);
+            p.rules.clear();p.rules.addAll(customs);
+            p.index=Config.index(p);
+            Store.State next=new Store.State(state);next.put(p,false);commit(next,p.id.equals(next.activeId));
+        });
     }
     void rules(String id,List<String> customs)throws Exception{
         Profile p=copy(id);p.rules.clear();p.rules.addAll(customs);
@@ -514,7 +571,7 @@ public final class OneClash extends Application {
         // A new Mihomo child reports counters from zero, even if the VPN
         // descriptor and the connection timer have never stopped.
         baseDown=down;baseUp=up;lastSample=SystemClock.elapsedRealtime();
-        rx=tx=0;history.clear();flows=new JSONArray();flowsAt=0;sampleFailed=false;loaded=null;connected=next;pruneSamples();
+        rx=tx=0;history.clear();flows=new JSONArray();flowsAt=0;sampleFailed=false;loaded=null;session++;connected=next;pruneSamples();
     }
     synchronized boolean sampled(){return !history.isEmpty();}
     synchronized List<long[]> samples(){return new ArrayList<>(history);}
