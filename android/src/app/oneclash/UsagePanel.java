@@ -47,11 +47,11 @@ final class UsagePanel {
         d.put(body,d.body("计费以服务商账单为准。",d.sub),8);
         d.put(body,details,14);
         d.space(body,16);d.divider(body);
-        TextView label=d.header("每月流量提醒 · MiB");
+        TextView label=d.header("每月流量提醒 · MiB（0 关闭）");
         amount=d.input("每月提醒阈值",Long.toString(ledger.limit()),false);
         amount.setId(View.generateViewId());label.setLabelFor(amount.getId());amount.setTag("usage.threshold");
         amount.setInputType(InputType.TYPE_CLASS_NUMBER);amount.setFilters(new InputFilter[]{new InputFilter.LengthFilter(8)});
-        d.put(body,label,16);d.put(body,d.body("每月提醒一次，填 0 关闭。",d.sub),3);
+        d.put(body,label,16);
         d.put(body,amount,8);
         problem=d.body("",d.bad);problem.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         problem.setVisibility(View.GONE);d.put(body,problem,6);

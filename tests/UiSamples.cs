@@ -307,6 +307,12 @@ internal static partial class Program
                 {
                     var item=Children<Button>(target.Root).Single(v=>Visible(v)&&AutomationProperties.GetAutomationId(v)==id);
                     var bounds=item.TransformToAncestor(target.Root).TransformBounds(new Rect(item.RenderSize));
+                    if(id is "home.route" or "home.profile")
+                    {
+                        if(Children<TextBlock>(item).Any(t=>Visible(t)&&(t.Text.StartsWith("主策略组")||t.Text is "当前订阅" or "当前配置"))||
+                            !AutomationProperties.GetName(item).Contains(id=="home.route"?"主策略组":"当前订阅"))
+                            throw new InvalidOperationException("Full route and source belong in accessible labels, not extra captions");
+                    }
                     if(bounds.Width<32||bounds.Height<32||bounds.X<0||bounds.Y<0||bounds.Right>w+1||bounds.Bottom>h+1)
                         throw new Exception($"Unreachable {id} at {w}×{h}: {bounds}");
                 }
@@ -349,6 +355,11 @@ internal static partial class Program
 
             var dns=Scene();
             dns.SettingsTab(SettingsGroup.Network);Layout(dns);
+            if(Labels(dns).Any(t=>t.Contains("保存后热重载")||t.Contains("下次连接生效")||t.Contains("共享需认证"))||
+                !Labels(dns).Any(t=>t.Contains("可能直连"))||
+                !Children<CheckBox>(dns.Root).Any(c=>AutomationProperties.GetHelpText(c).Contains("多个 IP")))
+                throw new InvalidOperationException("Network page should retain an actionable risk and expose optional help on demand");
+            Capture(dns,"network");
             Find(dns,"查询").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Layout(dns);
             var fieldName=Children<TextBox>(dns.Root).Single(t=>AutomationProperties.GetAutomationId(t)=="dns.query");
             var result=Children<TextBlock>(dns.Root).Single(t=>AutomationProperties.GetAutomationId(t)=="dns.result");

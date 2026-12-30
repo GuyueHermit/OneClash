@@ -153,12 +153,10 @@ final class Home {
             d.pad(icon,7,7,7,7);d.add(node,icon,36,36);d.gap(node,12);
         }
         LinearLayout left=d.stretch(node,d.col(),WRAP);
-        TextView label=d.label(route.label,13,d.sub,false);
-        label.setMaxLines(2);d.put(left,label,0);
-        TextView name=d.label(route.choice,16,d.ink,true);
+        TextView name=d.label(route.choice,17,d.ink,true);
         if(route.choice.length()>16)name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         else name.setMaxLines(2);
-        d.put(left,name,2);
+        d.put(left,name,0);
         lastDelay=d.label("",14,d.sub,true);lastDelay.setTag("home.delay");
         d.add(node,lastDelay,WRAP,WRAP);
         d.gap(node,8);d.add(node,d.symbol("chevron",d.sub),18,18);
@@ -172,11 +170,11 @@ final class Home {
         LinearLayout sub=d.row();d.pad(sub,14,8,12,8);
         if(scale<=1.3f){d.add(sub,d.sticker("bow"),22,22);d.gap(sub,10);}
         LinearLayout names=d.stretch(sub,d.box(!a.split&&scale<=1.3f),WRAP);
-        TextView caption=d.label(profile.url.isEmpty()?"当前配置":"当前订阅",13,d.sub,false);
+        String caption=profile.url.isEmpty()?"当前配置":"当前订阅";
         TextView active=d.label(profile.title,15,d.ink,true);
         active.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-        if(names.getOrientation()==LinearLayout.VERTICAL){d.put(names,caption,0);d.put(names,active,2);}
-        else{d.add(names,caption,WRAP,WRAP);d.gap(names,10);d.stretch(names,active,WRAP);}
+        if(names.getOrientation()==LinearLayout.VERTICAL)d.put(names,active,0);
+        else d.stretch(names,active,WRAP);
         String info=profile.staged?"待生效":index!=null&&index.count>0?index.count+" 个节点":"";
         if(profile.staged){
             TextView pending=d.label(info,13,d.warn,true);pending.setTag("home.pending");
@@ -185,8 +183,9 @@ final class Home {
             else {d.gap(sub,6);d.add(sub,pending,WRAP,WRAP);}
         }else if(!info.isEmpty()&&scale<=1.3f){d.gap(sub,6);d.add(sub,d.label(info,13,d.sub,false),WRAP,WRAP);}
         d.gap(sub,8);d.add(sub,d.symbol("chevron",d.sub),18,18);
-        d.click(sub,()->a.go(2),caption.getText()+" · "+profile.title+" · "+info);sub.setTag("home.profile");
-        sub.setTooltipText(profile.title);
+        String profileInfo=caption+" · "+profile.title+(info.isEmpty()?"":" · "+info);
+        d.click(sub,()->a.go(2),profileInfo);sub.setTag("home.profile");
+        sub.setTooltipText(profileInfo);
         if(a.split){
             d.stretch(panel,node,WRAP);View rule=new View(a);rule.setBackgroundColor(d.line);
             d.add(panel,rule,1,38);d.stretch(panel,sub,WRAP);

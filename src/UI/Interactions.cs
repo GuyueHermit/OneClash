@@ -5,6 +5,31 @@ namespace OneClash.UI;
 
 internal sealed partial class MainShell
 {
+    void AddDisclosure(Panel data,FrameworkElement details,string id,string title,bool expanded,Action<bool> changed)
+    {
+        var turn=new RotateTransform();
+        var arrow=Icon("chevron",17,"Accent");
+        arrow.RenderTransformOrigin=new Point(.5,.5);arrow.RenderTransform=turn;
+        var label=T("",14,"Accent",true);
+        Button fold=null!;
+        fold=Identify(Click(HStack(arrow.M(right:6),label).At(Horizontal.Center),
+            ()=>Expand(!expanded,true),height:38,padding:Pad(6)).At(),id);
+        void Expand(bool open,bool animate)
+        {
+            expanded=open;changed(open);details.Visibility=open?Visibility.Visible:Visibility.Collapsed;
+            label.Text=open?"收起"+title:title=="详情"?"展开详情":title;
+            System.Windows.Automation.AutomationProperties.SetName(fold,label.Text);
+            System.Windows.Automation.AutomationProperties.SetItemStatus(fold,open?"已展开":"已收起");
+            double from=turn.Angle;
+            turn.BeginAnimation(RotateTransform.AngleProperty,null);
+            turn.Angle=open?90:0;
+            if(animate&&!_preview&&IsVisible&&WindowState!=WindowState.Minimized&&SystemParameters.ClientAreaAnimation)
+                turn.BeginAnimation(RotateTransform.AngleProperty,new System.Windows.Media.Animation.DoubleAnimation(
+                    from,turn.Angle,TimeSpan.FromMilliseconds(180)){FillBehavior=System.Windows.Media.Animation.FillBehavior.Stop});
+        }
+        data.Children.Add(fold.M(top:8));data.Children.Add(details);Expand(expanded,false);
+    }
+
     internal void Report(Exception error)
     {
         if(_exiting)return;

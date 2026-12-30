@@ -32,8 +32,7 @@ internal sealed partial class MainShell
     {
         var issues=result.Items.Where(r=>r.Passed==false).ToList();
         bool problem=issues.Count!=0;
-        var data=VStack(T(problem?$"{issues.Count} 项需要检查":"本机检查未发现明确异常",16,problem?"Warn":"Accent",true),
-            P("检查仅反映本机状态，无法据此判断全部网站是否可达。",13,"Sub").M(top:4));
+        var data=VStack(T(problem?$"{issues.Count} 项需要检查":"本机检查未发现明确异常",16,problem?"Warn":"Accent",true));
         foreach(var group in issues.GroupBy(r=>r.Topic))
         {
             var (impact,next)=Advice(group.Key);
@@ -47,7 +46,7 @@ internal sealed partial class MainShell
             block.Children.Add(P("下一步 · "+next,13,"Accent").M(top:3));
             data.Children.Add(Box(block,"Well",11,Pad(13,10)).M(top:11));
         }
-        var details=VStack();
+        var details=VStack(P("仅检查本机状态，无法判断所有网站是否可达。",13,"Sub").M(bottom:5));
         foreach(var row in result.Items)
         {
             var mark=row.Passed switch
@@ -59,27 +58,7 @@ internal sealed partial class MainShell
             details.Children.Add(Columns("auto 110 *",mark.M(right:10),T(row.Test,13,"Ink",true),
                 P(row.Detail,13,"Sub")).M(0,5,0,5));
         }
-        var turn=new RotateTransform();
-        var arrow=Icon("chevron",17,"Accent");
-        arrow.RenderTransformOrigin=new Point(.5,.5);arrow.RenderTransform=turn;
-        var label=T("",14,"Accent",true);
-        Button fold=null!;
-        fold=Identify(Click(HStack(arrow.M(right:6),label).At(Horizontal.Center),
-            ()=>Expand(!expanded,true),height:38,padding:Pad(6)).At(),"diagnostics.expand");
-        void Expand(bool open,bool animate)
-        {
-            expanded=open;details.Visibility=open?Visibility.Visible:Visibility.Collapsed;
-            label.Text=open?"收起详情":"展开详情";
-            System.Windows.Automation.AutomationProperties.SetName(fold,label.Text);
-            System.Windows.Automation.AutomationProperties.SetItemStatus(fold,open?"已展开":"已收起");
-            double from=turn.Angle;
-            turn.BeginAnimation(RotateTransform.AngleProperty,null);
-            turn.Angle=open?90:0;
-            if(animate&&!_preview&&IsVisible&&WindowState!=WindowState.Minimized&&SystemParameters.ClientAreaAnimation)
-                turn.BeginAnimation(RotateTransform.AngleProperty,new System.Windows.Media.Animation.DoubleAnimation(
-                    from,turn.Angle,TimeSpan.FromMilliseconds(180)){FillBehavior=System.Windows.Media.Animation.FillBehavior.Stop});
-        }
-        data.Children.Add(fold.M(top:8));data.Children.Add(details);Expand(expanded,false);
+        AddDisclosure(data,details,"diagnostics.expand","详情",expanded,v=>expanded=v);
         var host=TunService.InspectHost();
         bool repair=C.Runtime is not TunSession&&TunService.Installed&&!TunService.Conflict&&
             (C.LastTunnelIssue!=null||C.Prefs.Transport==Transport.Tun&&(!host.Supported||host.Disabled));

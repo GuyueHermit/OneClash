@@ -26,9 +26,9 @@ internal sealed partial class MainShell
             UIElement Option(string icon,string label,string detail,Action act)
             {
                 var row=Columns("auto * auto",Tile(icon,"Accent","Selected",40,21).M(right:14),
-                    VStack(T(label,15,"Ink",true),P(detail,12.8,"Sub").M(top:4)).At(Horizontal.Stretch).M(right:10),
+                    T(label,15,"Ink",true).At(Horizontal.Stretch).M(right:10),
                     Icon("chevron",16,"Muted"));
-                return Click(row,act,"Card","Edge",15,padding:Pad(19,18),tip:label);
+                return Click(row,act,"Card","Edge",15,padding:Pad(19,18),tip:label+" · "+detail);
             }
             var choices=Columns("* 14 *",Option("folder","导入文件","选择或拖入 YAML 配置文件",PickLocal),null,
                 Option("clipboard","粘贴配置","支持 YAML、Base64 和分享链接",()=>ProfileDialog(initial:2)));
@@ -140,7 +140,6 @@ internal sealed partial class MainShell
             var facts=new WrapPanel();
             if(quota!=null)facts.Children.Add(quota.M(right:12));
             if(expire!=null)facts.Children.Add(expire.M(right:12));
-            if(active&&C.Connected)facts.Children.Add(T("内容变更即重载",13,"Sub").M(right:12));
             block.Children.Add(Columns("* auto",facts,dates).M(top:12));
             if(q.HasUsed&&q.Total>0)
             {
@@ -236,7 +235,7 @@ internal sealed partial class MainShell
             var detail=P("",13,"Sub");
             void Update()
             {
-                title.Text=Use?"添加并切换":"仅添加，继续使用当前订阅";
+                title.Text=Use?"添加并切换":"仅添加";
                 detail.Text=Use&&client.Connected?"切换可能短暂断开连接":"";
                 detail.Visibility=detail.Text.Length==0?Visibility.Collapsed:Visibility.Visible;
             }

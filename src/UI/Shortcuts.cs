@@ -32,8 +32,8 @@ internal sealed partial class MainShell
     {
         if(_shortcutWarning!=null)return _shortcutWarning;
         var toggle=ShortcutMap.Lookup(C.State.Shortcuts,ShortcutAction.Toggle);
-        if(toggle.Key==Key.None)return "设置全局或应用内快捷键。";
-        return ShortcutMap.Label(toggle)+(toggle.Global?"  ·  全局连接或断开，托盘中也可用。":"  ·  在 OneClash 窗口内连接或断开。");
+        if(toggle.Key==Key.None)return "";
+        return ShortcutMap.Label(toggle)+(toggle.Global?" · 全局连接或断开":" · 窗口内连接或断开");
     }
     string PageHint(ShortcutAction action)
     {

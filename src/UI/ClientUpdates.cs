@@ -130,7 +130,7 @@ internal sealed partial class MainShell
         var info=VStack(
             HStack(Badge("签名已验证","Good","Mint"),T($"Windows {ProductInfo.Platform}  ·  "+ClientUpdate.Label+"  ·  "+Size(release.Asset.Size),13,"Sub").M(left:12)),
             Scroll(P(release.Notes,14,"Ink")).M(top:17),
-            P("安装包已含运行库。可在后台下载，网络短暂中断时会尝试续传。安装前会再次确认。",12.8,"Muted").M(top:14));
+            P("可后台下载，安装前会再次确认。",12.8,"Muted").M(top:14));
         Modal("发现 OneClash "+release.Version,info,()=>
         {
             Dismiss();

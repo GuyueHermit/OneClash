@@ -152,7 +152,10 @@ internal static partial class Program
         Press("清零");Layout();Press("取消清零");Layout();
         Expect(ReferenceEquals(threshold,Threshold())&&threshold.Text=="123"&&client.Usage.LimitMiB==0,
             "cancel reset without dismissing the usage panel or applying the draft");
-        Expect(Texts().Any(t=>t.Text.Contains("未知"))&&Has("保存提醒"),"application attribution limitation and opt-in local reminder");
+        var appsButton=Buttons().Single(b=>AutomationProperties.GetName(b).StartsWith("按应用"));
+        Expect(AutomationProperties.GetHelpText(appsButton).Contains("未知")&&appsButton.ToolTip is string tip&&tip.Contains("未知")&&
+            !Texts().Any(t=>t.Text.Contains("未识别的应用"))&&Has("保存提醒")&&Texts().Any(t=>t.Text.Contains("0 关闭")),
+            "application attribution via hover and screen reader, opt-in reminder with zero to disable");
         Press("清零");Layout();Press("取消");Layout();
         Expect(client.Usage.LimitMiB==0,"cancelling reset keeps reminders disabled");
         Expect(Has("今日")&&Has("本月")&&Has("流量统计")&&!Has("实时流量")&&!Has("本次总流量")&&
@@ -347,7 +350,7 @@ internal static partial class Program
         s.ProfileDialog();Layout();
         var extraLink=Children<TextBox>(visual).First(Visible);
         extraLink.Text=server.Url+"/subscription/manual";
-        Expect(Has("仅添加，继续使用当前订阅"),"A02 online manual import is add-only by default");
+        Expect(Has("仅添加")&&!Has("切换可能短暂断开连接"),"A02 online manual import is add-only by default");
         Press("导入");await Added("manual link");
         s.ProfileDialog(initial:2);Layout();Children<TextBox>(visual).Single(x=>Visible(x)&&x.AcceptsReturn).Text=server.Body;
         Press("导入");await Added("paste");

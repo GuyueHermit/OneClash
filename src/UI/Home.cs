@@ -47,11 +47,10 @@ internal sealed partial class MainShell
         }
         var words=VStack(status,elapsed.M(top:4)).At(Horizontal.Stretch);
         var heading=Columns("auto *",view.Power==PowerAction.Add?null:power.M(right:18),words);
-        var picked=LineName("",16,"Ink",true);
-        var detail=LineName("",13,"Sub");
+        var picked=LineName("",17,"Ink",true);
         var delay=Identify(T("",14,"Accent",true),"home.delay");
         var nodeRow=Columns("auto * auto auto",Tile("nodes",size:36,iconSize:21).M(right:12),
-            VStack(detail,picked.M(top:3)).At(Horizontal.Stretch),delay.M(left:8),Icon("chevron",17,"Sub").M(left:10));
+            picked.At(Horizontal.Stretch),delay.M(left:8),Icon("chevron",17,"Sub").M(left:10));
         var choose=Identify(Click(nodeRow,GoNodes,"Card","Line",14,70,Pad(14),"切换节点"),"home.route");
         var actions=Columns("* 8 * 8 *",Identify(Btn("添加订阅",()=>ProfileDialog(),"add","primary",44,6),"home.add"),null,
             Identify(Btn("导入文件",PickLocal,"folder","white",44,6),"home.file"),null,
@@ -80,13 +79,12 @@ internal sealed partial class MainShell
         var controls=HomeControls();
         var lower=Columns("1.5* 16 *",graph,null,controls);
         lower.RowDefinitions.Add(new());lower.RowDefinitions.Add(new());
-        var title=LineName(C.Active?.Title??"",14,"Ink",true);
+        var title=LineName(C.Active?.Title??"订阅管理",14,"Ink",true);
         var count=T("",13,"Sub");
-        var profile=Identify(Click(Columns("auto auto * auto auto",Sticker("bow",22).M(right:10),
-            T(C.Active==null?"订阅管理":C.Active.Remote?"当前订阅":"当前配置",13,"Sub").M(right:12),
+        var profile=Identify(Click(Columns("auto * auto auto",Sticker("bow",22).M(right:10),
             title,count.M(left:8),Icon("chevron",16,"Sub").M(left:10)),()=>Go(Section.Profiles),
             height:40,padding:Pad(6),tip:"查看订阅管理"),"home.profile");
-        if(configured)profile.Tip("查看订阅管理 · "+title.Text);
+        if(configured)profile.Tip((C.Active!.Remote?"当前订阅":"当前配置")+" · "+C.Active.Title+" · 查看订阅管理");
         var summary=T("",15,"Ink",true);
         var flows=Identify(Click(HStack(Icon("connections",19,"Sub"),T("活动连接",14,"Ink").M(left:8),summary.M(left:8),
             Icon("chevron",16,"Sub").M(left:8)),()=>Go(Section.Flows),height:40,padding:Pad(8),tip:"查看活动连接"),"home.flows");
@@ -145,7 +143,6 @@ internal sealed partial class MainShell
             {
                 var route=Route();
                 SetLineName(picked,route.Choice);
-                SetLineName(detail,route.Label);
                 choose.Tip(route.Label+" · "+route.Choice+" · 查看节点");
                 issue.Text=route.Warning(online,actionInTitle:true);
                 warning.Visibility=route.Affected.Count>0?Visibility.Visible:Visibility.Collapsed;

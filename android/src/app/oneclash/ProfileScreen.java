@@ -129,7 +129,7 @@ final class ProfileScreen {
         }
         if(!p.staged&&!p.alternate.isEmpty()){
             d.divider(list);
-            d.put(list,d.action("恢复上一版","先校验，保留本机规则与选择",null,()->swap(dialogs,p),"refresh"),0);
+            d.put(list,d.action("恢复上一版",null,null,()->swap(dialogs,p),"refresh"),0);
         }
         d.divider(list);
         TextView remove=d.button("移除这份订阅",false,"trash",()->remove(dialogs,p));

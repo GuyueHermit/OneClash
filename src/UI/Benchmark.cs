@@ -75,7 +75,7 @@ internal sealed partial class MainShell
         if(!compare)responses.Visibility=Visibility.Collapsed;
         if(single)
         {
-            layout.Children.Add(Setting("对比下载时的响应","额外记录下载前和下载中收到响应头的时间。",
+            layout.Children.Add(Setting("对比下载时的响应","",
                 Switch(compare,v=>{compare=v;responses.Visibility=v?Visibility.Visible:Visibility.Collapsed;},"对比下载时的响应")));
         }
         layout.Children.Add(responses.M(top:12));
@@ -114,7 +114,7 @@ internal sealed partial class MainShell
     }
 
     static string Milliseconds(double? value)=>value is {} v?$"{v:0.#} ms":"数据不足";
-    void BenchmarkResults(BenchmarkReport report,BenchmarkPlan plan,bool single,int page=0)
+    void BenchmarkResults(BenchmarkReport report,BenchmarkPlan plan,bool single,int page=0,bool expanded=false)
     {
         var last=C.LastAttempt?.Report==report?C.LastAttempt:C.LastMeasurement;
         if(last==null||last.Report!=report){Dismiss();Notify("报告已过期，请重新测速。",true);return;}
@@ -124,15 +124,16 @@ internal sealed partial class MainShell
             P($"{last.Started.LocalDateTime:MM-dd HH:mm} · {last.Path} · 随附 {ProductInfo.CoreBuild} · 超时 {plan.Timeout} 毫秒",12.5,"Muted").M(top:5));
         if(last.Historical)list.Children.Add(P("历史报告 · 来源或测试条件已变化",13,"Warn").M(top:6));
         if(last.Unsettled>0)list.Children.Add(P($"未结算正文最多 {BinaryBytes(last.Unsettled)}，包含在全批上限内。",13,"Warn").M(top:6));
-        if(!plan.DownloadOnly)
-            list.Children.Add(P("响应取成功样本中位数。波动为连续成功样本的相邻绝对差中位数。两阶段各至少 2 次成功才计算差值。",12.5,"Muted").M(top:7));
+        var method=VStack(plan.DownloadOnly?null:P("响应取成功样本的中位数，波动取相邻成功样本绝对差的中位数。两阶段各成功至少 2 次才计算差值。").M(top:6),
+            P("Mbps 按十进制换算。不足 128 KiB 或 250 毫秒不估算速率。用量只含下载正文，协议和在途开销另计。").M(top:6));
+        AddDisclosure(list,method,"benchmark.method","统计口径",expanded,v=>expanded=v);
         const int pageSize=8;
         var byName=report.Rows.ToDictionary(row=>row.Name);
         int pages=(plan.Names.Length+pageSize-1)/pageSize;
         if(pages>1)
         {
-            var prior=Btn("上一页",()=>BenchmarkResults(report,plan,single,page-1),style:"ghost",height:30);
-            var next=Btn("下一页",()=>BenchmarkResults(report,plan,single,page+1),style:"ghost",height:30);
+            var prior=Btn("上一页",()=>BenchmarkResults(report,plan,single,page-1,expanded),style:"ghost",height:30);
+            var next=Btn("下一页",()=>BenchmarkResults(report,plan,single,page+1,expanded),style:"ghost",height:30);
             Available(prior,page>0,"已在第一页");Available(next,page+1<pages,"已在最后一页");
             list.Children.Add(HStack(prior,T($"{page+1} / {pages}",12,"Muted"),next).At(Horizontal.Center));
         }
@@ -159,7 +160,6 @@ internal sealed partial class MainShell
             }
             list.Children.Add(Card(item,new Thickness(15),12).M(top:12));
         }
-        list.Children.Add(P("Mbps 按十进制换算。不足 128 KiB 或 250 毫秒不估算吞吐量。此处统计下载正文，实际线路另有协议开销与在途数据。",12,"Muted").M(top:12));
         var retry=last.RetryNames().ToArray();
         var scope=C.Samples;
         var again=retry.Length==0||last.Historical?null:Btn($"仅重测未完成项 · {retry.Length}",()=>

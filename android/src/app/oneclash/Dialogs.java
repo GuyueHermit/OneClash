@@ -215,15 +215,43 @@ final class Dialogs {
         dialog("延迟测试结果",v,null,null);
         reopen=next->next.latencies(report,offset);
     }
-    void report(Benchmark.Report result,int offset){
+    void disclosure(LinearLayout content,View details,String tag,String title,boolean expanded,Consumer<Boolean> changed){
+        Design d=a.ui;
+        LinearLayout fold=d.round(d.row(),d.mint,10,0);d.pad(fold,12,6,12,6);
+        ImageView arrow=d.symbol("chevron",d.accent);
+        TextView label=d.label("",15,d.accent,true);
+        d.add(fold,arrow,18,18);d.gap(fold,6);d.stretch(fold,label,Design.WRAP);
+        class Details {
+            void set(boolean open,boolean animate){
+                details.setVisibility(open?View.VISIBLE:View.GONE);
+                label.setText(open?"收起"+title:"详情".equals(title)?"展开详情":title);fold.setContentDescription(label.getText());fold.setSelected(open);
+                if(android.os.Build.VERSION.SDK_INT>=30)fold.setStateDescription(open?"已展开":"已收起");
+                arrow.animate().cancel();
+                float angle=open?90f:0f;
+                if(animate&&arrow.isShown()&&android.animation.ValueAnimator.areAnimatorsEnabled())
+                    arrow.animate().rotation(angle).setDuration(180).start();
+                else arrow.setRotation(angle);
+                if(animate)changed.accept(open);
+            }
+        }
+        Details state=new Details();
+        d.click(fold,()->state.set(!fold.isSelected(),true),title);fold.setTag(tag);
+        d.put(content,fold,3);d.put(content,details,0);
+        state.set(expanded,false);
+    }
+    void report(Benchmark.Report result,int offset){report(result,offset,false);}
+    private void report(Benchmark.Report result,int offset,boolean expanded){
         if(result==null||result!=app.lastReport()&&result!=app.results||!result.profile.equals(app.state.activeId)){
             dismiss();a.notice("结果已过期，请重新测速");return;
         }
         Design d=a.ui;LinearLayout v=d.col();
         d.put(v,d.body(result.summary(),d.accent),0);
         d.put(v,d.body(result.context(),d.sub),6);
-        if(!result.plan.download)d.put(v,d.body("响应取中位数。波动取连续成功样本相邻绝对差的中位数。两组各至少 2 个有效样本才计算差值。",d.sub),7);
-        d.put(v,d.body("Mbps 按十进制换算。不足 128 KiB 或 250 ms 时不估算速率。用量只含下载正文。",d.sub),6);
+        LinearLayout method=d.col();
+        if(!result.plan.download)d.put(method,d.body("响应取成功样本的中位数，波动取相邻成功样本绝对差的中位数。两阶段各成功至少 2 次才计算差值。",d.sub),7);
+        d.put(method,d.body("Mbps 按十进制换算。不足 128 KiB 或 250 ms 时不估算速率。用量只含下载正文。",d.sub),6);
+        disclosure(v,method,"benchmark.method","统计口径",expanded,
+            open->reopen=next->next.report(result,offset,open));
         int stop=Math.min(result.plan.names.size(),offset+12);
         for(int i=offset;i<stop;i++){
             String name=result.plan.names.get(i);
@@ -235,7 +263,7 @@ final class Dialogs {
             d.put(v,d.body(status,result.completed(name)?current?d.accent:d.sub:d.bad),4);
             if(row!=null)d.put(v,d.body(Benchmark.detail(row,result.plan.download),d.sub),5);
         }
-        a.pages.pages(v,offset,result.plan.names.size(),12,start->report(result,start));
+        a.pages.pages(v,offset,result.plan.names.size(),12,start->report(result,start,method.getVisibility()==View.VISIBLE));
         List<String> pending=result.retry();
         if(!pending.isEmpty())d.put(v,d.button("仅重测未完成项 · "+pending.size(),false,()->{
             if(!result.profile.equals(app.state.activeId)||app.testing||app.index()==null||result.scope==null){
@@ -247,13 +275,13 @@ final class Dialogs {
             benchmark(app.state.active(),pending,result.plan.download,count,result.plan);
         }),12);
         dialog(result.plan.download?"下载结果":"综合测速结果",v,null,null);
-        reopen=next->next.report(result,offset);
+        reopen=next->next.report(result,offset,expanded);
     }
     void testUrl(){
         Design d=a.ui;LinearLayout v=d.col();
         EditText link=d.input("HTTPS 地址",app.state.test,false);d.put(v,link,0);
         d.put(v,d.button("恢复默认",false,()->link.setText(TEST_URL)),10);
-        d.put(v,d.body("延迟与综合测速超时均为 6 秒。新地址下批生效，旧报告保留。",d.muted),12);
+        d.put(v,d.body("延迟与综合测速超时 6 秒 · 新地址下批生效",d.muted),12);
         dialog("测速地址",v,"保存",()->{
             String value=link.getText().toString().trim();
             try{Benchmark.checkUrl(value,"响应地址");}catch(Exception e){link.setError(problem(e));return;}
@@ -320,7 +348,7 @@ final class Dialogs {
     void logs(){ReportPanel.logs(this);}
     void flows(){FlowPanel.open(this,new FlowPanel.Visit(app));}
     void licenses(){
-        List<String> titles=Arrays.asList("Mihomo · GPL-3.0","gVisor 许可","SnakeYAML · Apache-2.0","GEO 数据来源与许可","资源圆体 · OFL","Nunito · OFL");
+        List<String> titles=Arrays.asList("Mihomo "+CORE_BUILD+" · GPL-3.0","gVisor 许可","SnakeYAML 2.7 · Apache-2.0","GEO 数据来源与许可","资源圆体 · OFL","Nunito · OFL");
         String[] files={"LICENSE-mihomo.txt","LICENSE-gVisor.txt","LICENSE-SnakeYAML.txt","NOTICES-geodata.txt","OFL-Rounded.txt","OFL-Nunito.txt"};
         choose("开源组件",titles,-1,i->{
             try{text(titles.get(i),asset(a,files[i]));}

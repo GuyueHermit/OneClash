@@ -122,7 +122,7 @@ final class ImportEditor {
             TextView toggle=d.button("",false,()->{});
             TextView interruption=d.body("切换可能短暂断开连接",d.sub);
             Runnable label=()->{
-                String text=draft.activate?"添加并切换":"仅添加，继续使用当前订阅";
+                String text=draft.activate?"添加并切换":"仅添加";
                 toggle.setText(text);toggle.setContentDescription(text+"，点按更改");toggle.setSelected(draft.activate);
                 interruption.setVisibility(draft.activate&&app.online()?View.VISIBLE:View.GONE);
             };

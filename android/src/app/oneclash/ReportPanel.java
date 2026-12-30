@@ -14,7 +14,7 @@ final class ReportPanel {
         int count=0;for(LocalReport.Finding row:report.results)if(row.impact!=null)count++;
         d.put(content,d.label(count==0?"本机检查未发现明确异常":count+" 项需要检查",16,count==0?d.accent:d.bad,true),0);
         String time=new java.text.SimpleDateFormat("HH:mm:ss",Locale.ROOT).format(new Date(report.checked));
-        d.put(content,d.body(time+"  ·  仅反映本机状态，无法据此判断全部网站是否可达。",d.sub),5);
+        d.put(details,d.body(time+"  ·  仅检查本机状态，无法判断所有网站是否可达。",d.sub),5);
         for(LocalReport.Finding row:report.results){
             if(row.impact!=null){
                 LinearLayout tip=d.round(d.col(),d.well,12,0);d.pad(tip,13,12,13,12);
@@ -27,29 +27,11 @@ final class ReportPanel {
             d.put(details,d.label(row.name,13,d.sub,true),10);
             d.put(details,d.body(row.value,d.ink),2);
         }
-        d.put(content,d.action("断线排查","检查系统 VPN 和后台限制",null,owner::background,"info"),5);
-        LinearLayout fold=d.round(d.row(),d.mint,10,0);d.pad(fold,12,6,12,6);
-        ImageView arrow=d.symbol("chevron",d.accent);
-        TextView label=d.label("",15,d.accent,true);
-        d.add(fold,arrow,18,18);d.gap(fold,6);d.stretch(fold,label,Design.WRAP);
-        class Details {
-            void set(boolean open,boolean animate){
-                details.setVisibility(open?View.VISIBLE:View.GONE);
-                label.setText(open?"收起详情":"展开详情");fold.setContentDescription(label.getText());fold.setSelected(open);
-                if(android.os.Build.VERSION.SDK_INT>=30)fold.setStateDescription(open?"已展开":"已收起");
-                arrow.animate().cancel();
-                float angle=open?90f:0f;
-                if(animate&&arrow.isShown()&&android.animation.ValueAnimator.areAnimatorsEnabled())
-                    arrow.animate().rotation(angle).setDuration(180).start();
-                else arrow.setRotation(angle);
-                owner.reopen=next->show(next,report,open);
-            }
-        }
-        Details state=new Details();
-        d.click(fold,()->state.set(!fold.isSelected(),true),"展开详情");fold.setTag("diagnostics.expand");
-        d.put(content,fold,3);d.put(content,details,0);
+        d.put(content,d.action("断线排查",null,null,owner::background,"info"),5);
+        owner.disclosure(content,details,"diagnostics.expand","详情",expanded,
+            open->owner.reopen=next->show(next,report,open));
         owner.dialog("运行诊断",content,"复制诊断摘要",()->preview(owner,report,details.getVisibility()==View.VISIBLE));
-        state.set(expanded,false);
+        owner.reopen=next->show(next,report,expanded);
     }
     static void preview(Dialogs owner,LocalReport report,boolean expanded){
         Design d=owner.a.ui;LinearLayout panel=d.col();

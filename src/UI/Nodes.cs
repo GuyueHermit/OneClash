@@ -269,7 +269,7 @@ internal sealed partial class MainShell
             if(_visibleNodes.Count==0)
             {
                 bool materialize=catalog.Providers.Count>0&&!C.Connected&&!C.Probing&&!spot.Stars&&term.Length==0;
-                holder.Child=materialize?Empty("nodes","需要加载代理集合","只读取节点，不会接管系统流量。","加载节点",LoadNodes)
+                holder.Child=materialize?Empty("nodes","需要加载代理集合","","加载节点",LoadNodes)
                     :Empty("search",spot.Stars&&term.Length==0?"本组还没有收藏":"没有匹配的节点",
                         "","显示全部",()=>
                         {RememberPage();spot.Filter="";spot.Stars=false;spot.Top();Page(false);});

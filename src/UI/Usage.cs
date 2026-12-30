@@ -20,7 +20,7 @@ internal sealed partial class MainShell
         amount.Width=118;
         var problem=P("",13,"Bad").M(top:8);problem.Visibility=Visibility.Collapsed;
         var confirm=new Border{Visibility=Visibility.Collapsed};
-        var form=VStack(T("本月流量提醒 · MiB",14,"Ink",true),P("0 表示关闭，每月最多提醒一次。",13,"Sub").M(top:3));
+        var form=T("每月流量提醒 · MiB（0 关闭）",14,"Ink",true);
         var body=VStack(header,
             unreadable?P("历史统计读取失败，原文件已保留。以下仅有临时观测值。清零会覆盖旧文件。",13,"Bad").M(top:10):null,
             pickers.M(top:16,bottom:10),breakdown,
@@ -35,15 +35,21 @@ internal sealed partial class MainShell
                 .ThenBy(x=>x.Key,StringComparer.Ordinal).ToList();
             var periodPicker=Segment(new[]{("今日",false),("本月",true)},month,v=>{month=v;page=0;Display(0);},38);
             var dimension=Segment(new[]{("按节点",false),("按应用",true)},apps,v=>{apps=v;page=0;Display(1);},38);
+            const string attribution="未识别的应用归入「未知」。";
+            if(dimension.Children[1] is Grid group&&group.Children[1] is Button applications)
+            {
+                applications.ToolTip=attribution;
+                System.Windows.Automation.AutomationProperties.SetHelpText(applications,attribution);
+            }
             pickers.Child=Columns("* 12 *",periodPicker,null,dimension);
-            var list=VStack(apps?P("未识别的应用归入「未知」。",13,"Sub"):null);
+            var list=VStack();
             if(rows.Count==0)list.Children.Add(P(period.Total.Sum==0?"这段时间尚未观测到流量。":"暂未取得明细，以上为已观测总量。",13,"Sub").M(top:8));
             const int size=8;
             int pages=Math.Max(1,(rows.Count+size-1)/size);
             page=Math.Clamp(page,0,pages-1);
             foreach(var (key,bytes) in rows.Skip(page*size).Take(size))
             {
-                var name=T(key,14,"Ink",true).Tip(key);
+                var name=T(key,14,"Ink",true).Tip(apps&&key=="未知"?attribution:key);
                 var bar=new ProgressBar{Height=4,Maximum=100,Value=100d*bytes.Sum/Math.Max(1,period.Total.Sum),
                     Foreground=B("Solid"),Background=B("Selected"),BorderThickness=new(0)};
                 list.Children.Add(VStack(Columns("* auto",name,T(BinaryBytes(bytes.Sum),14,"Ink",true)),

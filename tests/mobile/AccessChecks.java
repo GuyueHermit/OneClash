@@ -90,6 +90,13 @@ final class AccessChecks {
                     throw new AssertionError("offline mode and usage panels collapsed or overlapping");
                 View hero=a.root.findViewWithTag("home.hero");
                 View route=a.root.findViewWithTag("home.route");
+                View source=a.root.findViewWithTag("home.profile");
+                for(View row:new View[]{route,source}){
+                    if(all(row,TextView.class).stream().anyMatch(t->t.isShown()&&t.getText().toString().matches("主策略组.*|当前配置|当前订阅"))||
+                        row.getContentDescription()==null||row.getTooltipText()==null||
+                        !row.getContentDescription().toString().matches(row==route?"主策略组.*":"当前(订阅|配置).*"))
+                        throw new AssertionError("Home should expose context on demand without duplicate small captions");
+                }
                 if(hero.getHeight()>a.ui.dp(240)||hero.getHeight()!=all(hero,Design.Banner.class).get(0).getHeight()||
                     a.getResources().getConfiguration().screenHeightDp>=700&&!route.getGlobalVisibleRect(new Rect()))
                     throw new AssertionError("hero size or hidden primary route "+hero.getHeight());

@@ -40,7 +40,7 @@ final class SettingsScreen {
         row(measure,"speed","测速地址",TEST_URL.equals(s.test)?"默认地址":"自定义地址",dialogs::testUrl,"speed");
         Usage ledger=app.usage;
         String limit=ledger==null?"正在读取本机统计":ledger.unreadable()?"历史统计无法读取，原文件已保留":
-            ledger.limit()==0?"每月提醒已关闭":"每月提醒 "+ledger.limit()+" MiB";
+            ledger.limit()==0?null:"每月提醒 "+ledger.limit()+" MiB";
         row(measure,"usage","流量统计",limit,dialogs::usage,"wave");
 
         LinearLayout appearance=section(last,"外观与快捷操作","appearance");
@@ -59,7 +59,7 @@ final class SettingsScreen {
 
         LinearLayout about=section(last,"维护与关于","about");
         row(about,"update","检查软件更新",null,app::checkUpdate,"refresh");
-        row(about,"licenses","开源组件","Mihomo "+CORE_BUILD+" · SnakeYAML 2.7",dialogs::licenses,"list");
+        row(about,"licenses","开源组件",null,dialogs::licenses,"list");
         row(about,"help","使用帮助",null,dialogs::help,"info");
     }
     LinearLayout section(LinearLayout parent,String name,String id){
