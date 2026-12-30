@@ -22,7 +22,7 @@ internal static partial class Program
         for(int i=0;i<VisualTreeHelper.GetChildrenCount(obj);i++)
             foreach(var c in Children<T>(VisualTreeHelper.GetChild(obj,i)))yield return c;
     }
-    static void RunWpfChecks(Vault vault,string outputs,bool load,int stability=0,bool keyboard=false,bool editors=false,bool nodes=false)
+    static void RunWpfChecks(Vault vault,string outputs,bool load,int stability=0,bool keyboard=false,bool editors=false,bool nodes=false,bool flows=false)
     {
         Directory.CreateDirectory(outputs);
         var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
@@ -36,7 +36,8 @@ internal static partial class Program
         {
             try
             {
-                if(nodes){Ui.Palette(Appearance.Light);await CheckNodeNavigation(vault);await CheckReportViews(vault);}
+                if(flows){Ui.Palette(Appearance.Light);await CheckFlowViews(vault);}
+                else if(nodes){Ui.Palette(Appearance.Light);await CheckNodeNavigation(vault);await CheckReportViews(vault);}
                 else if(editors){Ui.Palette(Appearance.Light);await CheckEditors(vault);}
                 else if(keyboard){Ui.Palette(Appearance.Light);await CheckKeyboard(vault);}
                 else if(stability!=0)await UiStability(vault,stability);
@@ -64,7 +65,7 @@ internal static partial class Program
         var s=new MainShell(client,true);
         CheckVisualContract();
         CheckDisplayState();
-        await CheckNodeNavigation(vault);await CheckReportViews(vault);
+        await CheckNodeNavigation(vault);await CheckReportViews(vault);await CheckFlowViews(vault);
         await CheckKeyboard(vault);
         await CheckEditors(vault);
         CheckTaskbar(s);

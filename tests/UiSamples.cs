@@ -17,7 +17,7 @@ internal static partial class Program
 {
     // Rendering fixture only. Deliberately unable to contact a controller, alter a
     // proxy or make a choice. Real forwarding tests live in Simulate and MobileChecks.
-    sealed class DisplaySession(Catalog catalog) : IEngineSession
+    class DisplaySession(Catalog catalog) : IEngineSession
     {
         public Catalog Catalog=>catalog;
         public int ProcessId=>0;

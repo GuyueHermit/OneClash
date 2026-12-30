@@ -357,6 +357,7 @@ internal sealed partial class MainShell : Window
     {
         RememberPage();
         _tick=null;_nodeProgress=null;_nodeSearch=null;_refreshNodes=null;
+        if(_flowMatches?.Scope.Current(C)==false)_flowMatches=null;
         FrameworkElement panel=_current switch
         {
             Section.Home=>HomeView(),Section.Nodes=>NodesView(),Section.Profiles=>ProfilesView(),Section.Rules=>RulesView(),
