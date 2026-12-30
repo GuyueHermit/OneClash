@@ -102,8 +102,43 @@ internal static partial class Program
             shell.Go(Section.Settings);Layout();Click("draft.discard");
             Expect(file.Text==""&&name.Text==""&&Find<Button>("dialog.close")==null,"P04 discard clears sensitive fields before navigating");
 
+            void Escape()
+            {
+                if(!shell.HandleKey(new(Key.Escape)))throw new Exception("W07 Esc was ignored");
+                Layout();
+            }
+            shell.EditContent(c.Active!,false);Layout();Escape();
+            Expect(Find<Button>("draft.keep")==null&&Find<Button>("dialog.close")==null,"W07 clean close needs no prompt");
+            var protectedDraft=true;
+            foreach(var action in new[]{"escape","dialog.close","dialog.cancel"})
+            {
+                shell.EditContent(c.Active!,false);Layout();
+                var field=Part<TextBox>("profile.body");
+                string changed=field.Text+"\n# unsaved\n# second line";field.Text=changed;
+                field.Focus();field.Select(changed.IndexOf("Static-0400",StringComparison.Ordinal),11);
+                field.ScrollToLine(395);Layout();
+                double offset=field.VerticalOffset;
+                if(action=="escape")Escape();else {Part<Button>(action).Focus();Click(action);}
+                bool ask=Find<Button>("draft.keep")!=null;
+                Console.WriteLine($"W07 {action} prompt={ask} cleared={field.Text.Length==0}");
+                if(!ask){protectedDraft=false;continue;}
+                Expect(Text("继续编辑")&&Text("放弃修改"),"W07 explicit choices "+action);
+                if(action=="escape")Escape();else Click("draft.keep");
+                Expect(Part<TextBox>("profile.body")==field&&field.Text==changed&&field.SelectedText=="Static-0400"&&
+                    offset>0&&Math.Abs(offset-field.VerticalOffset)<1,"W07 resume selection and scroll "+action);
+                Click("dialog.close");Click("draft.discard");
+                Expect(field.Text==""&&c.Active!.Body==p.Body,"W07 only explicit discard releases the draft "+action);
+            }
+            Expect(protectedDraft,"W07 Esc, X and Cancel must request confirmation");
             shell.EditContent(c.Active!,false);Layout();
+            var renamed=Part<TextBox>("profile.name");
+            renamed.Text="unsaved name";renamed.Focus();renamed.Select(2,5);Escape();Click("draft.keep");
+            Expect(renamed.Text=="unsaved name"&&renamed.SelectedText=="saved","W07 title alone protects the draft");
             var body=Part<TextBox>("profile.body");
+            body.Text="proxies: [";Click("dialog.accept");
+            await Wait(()=>Part<Button>("dialog.close").IsEnabled&&Text("配置"),"validation");
+            Escape();Escape();
+            Expect(body.Text=="proxies: ["&&renamed.Text=="unsaved name","W07 invalid body survives validation and Esc twice");
             body.Text="";Click("profile.restore");
             Expect(body.Text==p.Body,"P10 restore is in-memory and exact");
             string draft=body.Text+"\n# my draft";body.Text=draft;
@@ -113,13 +148,18 @@ internal static partial class Program
             Press("查看当前版本");
             Expect(Part<TextBox>("profile.latest").Text==newer&&Part<TextBox>("profile.latest").IsReadOnly,
                 "P05 conflict offers a read-only current revision");
+            var latest=Part<TextBox>("profile.latest");latest.Focus();latest.Select(1,4);Escape();Escape();
+            Expect(Part<TextBox>("profile.latest")==latest&&latest.SelectionLength==4&&body.Text==draft,
+                "W07 comparison can resume before returning to the draft");
             Press("返回草稿");Expect(body.Text==draft,"P05 comparing never replaces the user's draft");
             Click("profile.saveCopy");await Wait(()=>c.State.Profiles.Count==2,"save copy");
             Expect(c.Active!.Body==newer&&c.State.Profiles.Any(x=>!x.Remote&&x.Body==draft)&&body.Text=="",
                 "P05 save as local keeps the refreshed source active and clears the editor");
 
             shell.OpenRules(p.Id);Layout();Click("rules.new");
-            Part<TextBox>("rule.match").Text="example.invalid";
+            var pattern=Part<TextBox>("rule.match");pattern.Text="example.invalid";pattern.Focus();pattern.Select(2,3);
+            Click("dialog.cancel");Escape();
+            Expect(Part<TextBox>("rule.match")==pattern&&pattern.SelectedText=="amp","W07 rule cancellation restores the input");
             Click("rule.target");
             Expect(Children<Button>(root).Count(x=>AutomationProperties.GetAutomationId(x).StartsWith("rule.option."))<=8,
                 "R01 large static target list creates at most eight item buttons");

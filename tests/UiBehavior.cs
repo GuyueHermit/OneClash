@@ -365,7 +365,7 @@ internal static partial class Program
         Press("确认导入");await Added("web");
         s.ProfileDialog();Layout();Children<TextBox>(visual).First(Visible).Text=client.Active!.Url;Press("导入");Layout();
         Expect(Has("确认更新")&&KeptSession()&&client.State.Profiles.Count==1,"A02 duplicate link only offers an update");
-        Press("取消");s.Go(Section.Home);Layout();
+        Press("取消");Layout();Press("放弃修改");s.Go(Section.Home);Layout();
         await client.TestNodes(["回环测试 A","回环测试 B"]);
         Expect(s.Status==LinkState.Online&&!linking&&testTray.Icon==online&&client.Runtime==activeSession&&
             client.Catalog.CurrentNode(Routing.Rule)=="回环测试 B","online probes reuse the current session, node and notification icon");
@@ -387,6 +387,8 @@ internal static partial class Program
             Texts().Any(t=>t.Text.Contains("切换失败，已恢复原设置"))&&staged.Text.Contains("回环测试 A"),
             "A02 failed save after switching restores the original live choice and keeps the editor actionable");
         Press("取消");Layout();
+        Expect(Has("继续编辑")&&staged.Text.Contains("回环测试 A"),"W07 failed import requires an explicit discard");
+        Press("放弃修改");Layout();
         s.Go(Section.Home);Layout();
         if(!TunService.Conflict)
         {
@@ -442,7 +444,8 @@ internal static partial class Program
         Press("添加规则");Layout();Children<TextBox>(visual).Last(Visible).Text="other.example";Layout();
         Expect(Texts().Any(t=>t.Text.Contains("匹配条件相同")),"A09 only an identical personal predicate is flagged");
         s.HandleKey(new(Key.Escape));Layout();
-        s.Go(Section.Home);
+        Expect(Has("继续编辑")&&Has("放弃修改"),"W07 duplicate rule is still an unsaved edit");
+        Press("放弃修改");Layout();s.Go(Section.Home);
         using var http=new HttpClient(new HttpClientHandler{Proxy=new WebProxy("http://127.0.0.1:"+port,false),UseProxy=true});
         var pending=http.GetAsync("http://test-flow.invalid/hold");
         await Task.Delay(100);
@@ -733,7 +736,8 @@ internal static partial class Program
         Activate("issue.dialog.dismiss");Layout();
         Expect(!Texts().Any(t=>t.Text.Contains("canary.example · confidential"))&&sensitive.Text==expected,
             "A11 dismissing a problem leaves the editor and pending action intact");
-        Press("取消");Layout();
+        Press("取消");Layout();Press("放弃修改");Layout();
+        Expect(sensitive.Text.Length==0,"W07 sensitive import fields are cleared after discard");
         s.Go(Section.Home);Press("快捷操作");Layout();
         Expect(Has("前往设置"),"command palette lists navigation");
         Capture("34-commands");

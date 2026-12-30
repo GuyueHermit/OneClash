@@ -9,7 +9,7 @@ internal sealed partial class MainShell
     UIElement? _editorFocus;
     // The original controls stay in memory while the owner chooses. In particular
     // a tray window or a global shortcut must not clear a sensitive editor.
-    bool AskToLeave(Action proceed)
+    bool AskToLeave(Action? proceed=null)
     {
         if(_resumeEditor!=null)return true;
         if(_dirtyEditor?.Invoke()!=true||_dialog.Visibility!=Visibility.Visible)return false;
@@ -36,11 +36,11 @@ internal sealed partial class MainShell
         void Discard()
         {
             if(_dialogNumber!=id||_resumeEditor==null||Covered||_operation!=null)return;
-            Dismiss();proceed();
+            Dismiss();proceed?.Invoke();
         }
         _resumeEditor=Return;_dialogDefault=Return;
-        var keep=Identify(Btn("返回编辑",Return,style:"soft"),"draft.keep");
-        var discard=Identify(Btn("放弃草稿",Discard,style:"danger"),"draft.discard");
+        var keep=Identify(Btn("继续编辑",Return,style:"soft"),"draft.keep");
+        var discard=Identify(Btn("放弃修改",Discard,style:"danger"),"draft.discard");
         var frame=Card(VStack(T("放弃未保存的修改？",17,"Ink",true),
             HStack(keep.M(right:10),discard).At(Horizontal.Right).M(top:21)),new Thickness(24),18).At(Horizontal.Center);
         frame.Width=376;
@@ -52,7 +52,8 @@ internal sealed partial class MainShell
     }
     void CancelDialog()
     {
-        if(_resumeEditor is {} resume)resume();else Dismiss();
+        if(_resumeEditor is {} resume)resume();
+        else if(!AskToLeave())Dismiss();
     }
 
     internal string? DroppedFile(string[]? files,out string reason)

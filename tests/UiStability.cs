@@ -62,7 +62,12 @@ internal static partial class Program
             shell.ProfileDialog();Layout();
             var input=Children<TextBox>(shell.Root).Last(v=>v.IsVisible);
             drafts.Add(new(input));input.Text="sample-"+i;
-            if(!shell.HandleKey(new(Key.Escape)))throw new Exception("editor did not close");
+            if(!shell.HandleKey(new(Key.Escape)))throw new Exception("draft guard did not handle Esc");
+            Layout();
+            var discard=Children<Button>(shell.Root).Single(x=>x.IsVisible&&
+                System.Windows.Automation.AutomationProperties.GetAutomationId(x)=="draft.discard");
+            discard.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(input.Text.Length!=0)throw new Exception("discard did not clear the draft");
             shell.Go(Section.Home);Layout();
         }
         var watch=new Stopwatch();

@@ -134,7 +134,7 @@ internal sealed partial class MainShell
             "添加订阅" or "编辑订阅"=>"bow","键盘快捷键"=>"keys","添加规则" or "编辑规则"=>"score",
             "节点测速" or "下载测速"=>"gauge",_=>null
         }:null;
-        var close=Identify(IBtn("close","关闭",Dismiss),"dialog.close");
+        var close=Identify(IBtn("close","关闭",CancelDialog),"dialog.close");
         var mask=Identify(IBtn("privacy","遮盖当前弹窗和主窗口",Cover),"privacy.dialog");
         var heading=Columns("auto * auto auto",motif==null?null:Sticker(motif,23).M(right:9),
             T(title,18,"Ink",true),mask.M(right:3),close.M(right:-6));
@@ -144,7 +144,7 @@ internal sealed partial class MainShell
         Grid? actions=null;
         if(submit!=null)
         {
-            var dismiss=Identify(Btn(cancel,Dismiss,style:"ghost",inset:18),"dialog.cancel");
+            var dismiss=Identify(Btn(cancel,CancelDialog,style:"ghost",inset:18),"dialog.cancel");
             var ok=Identify(Btn(accept,submit,style:danger?"danger":"primary",inset:20),"dialog.accept");
             actions=Columns("* auto",leftFooter,HStack(dismiss.M(right:8),ok)).M(top:22);
             focus??=dismiss;
@@ -162,7 +162,9 @@ internal sealed partial class MainShell
         frame.MaxHeight=Math.Max(340,(ActualHeight>0?ActualHeight:Height)-58);
         frame.Effect=Shadow();
         _dialog.Children.Add(frame);
-        if(dirty!=null)frame.GotKeyboardFocus+=(_,e)=>_editorFocus=e.NewFocus as UIElement;
+        // Title-bar and footer buttons take focus on mouse-down. Remember
+        // the last field in the editor itself for the return path.
+        if(dirty!=null)contents.GotKeyboardFocus+=(_,e)=>_editorFocus=e.NewFocus as UIElement;
         KeyboardNavigation.SetTabNavigation(frame,KeyboardNavigationMode.Cycle);
         KeyboardNavigation.SetControlTabNavigation(frame,KeyboardNavigationMode.Cycle);
         _shell.IsHitTestVisible=false;
