@@ -9,16 +9,20 @@ final class MeasurementScope {
     final long revision,started=System.currentTimeMillis(),path;
     final Object session;
     final Map<String,String> kinds=new HashMap<>(),sources=new HashMap<>(),proofs=new HashMap<>();
+    private final Map<String,byte[]> definitions=new HashMap<>();
     final Map<String,Long> versions;
     MeasurementScope(OneClash app,Collection<String> names){
         Config.Index index=app.index();Engine child=app.connected;
         owner=app.state.activeId;revision=app.measurementRevision;path=app.pathRevision;
         session=child==null&&index!=null?index.versions:child==null?null:child.meter;
         versions=index==null?Collections.emptyMap():index.versions;
+        Profile profile=app.state.active();
         if(index!=null)for(String name:names){
             Config.Node n=index.nodes.get(name);
             if(n!=null&&!n.group){kinds.put(name,Config.Node.kind(n.type));sources.put(name,n.provider);
-                if(n.proof!=null)proofs.put(name,n.proof);}
+                if(n.proof!=null)proofs.put(name,n.proof);
+                else if(n.provider==null)definitions.put(name,definition(profile,name));
+            }
         }
     }
     boolean current(OneClash app){
@@ -28,6 +32,18 @@ final class MeasurementScope {
         Config.Node n=index==null?null:index.nodes.get(key);
         if(n==null||n.group||!Config.Node.kind(n.type).equals(kinds.get(key))||!Objects.equals(n.provider,sources.get(key)))return false;
         return n.provider==null||n.proof!=null&&n.proof.equals(proofs.get(key));
+    }
+    private static byte[] definition(Profile profile,String key){
+        Config.Node source=profile==null||profile.index==null?null:profile.index.nodes.get(key);
+        return source==null?null:source.definition;
+    }
+    // History can survive a network change or an edit to an unrelated node.
+    // Across revisions a bare static name and protocol never authorize a retry.
+    boolean canRetry(OneClash app,String key){
+        if(!owner.equals(app.state.activeId)||!sameMember(app.index(),key))return false;
+        if(sources.get(key)!=null||revision==app.measurementRevision)return true;
+        byte[] prior=definitions.get(key);
+        return prior!=null&&Arrays.equals(prior,definition(app.state.active(),key));
     }
     boolean matches(OneClash app,String key){
         return path==app.pathRevision&&belongs(app,key);

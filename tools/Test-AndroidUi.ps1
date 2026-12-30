@@ -6,7 +6,7 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^emulator-\d+$')][string]$Serial,
     [ValidateRange(1024,65535)][int]$AdbPort=5037,
     [string]$Adb='adb.exe',
-    [ValidateSet('Check','Forms','Data','Access','Back','Matrix','Perf','Stability','Artwork')][string]$Suite='Check'
+    [ValidateSet('Check','Retry','Forms','Data','Access','Back','Matrix','Perf','Stability','Artwork')][string]$Suite='Check'
 )
 $ErrorActionPreference='Stop'
 $package='app.oneclash.sandbox'
@@ -27,7 +27,7 @@ function Invoke-UiScene([string]$Name) {
     $live=if($Name -in 'check-flows','check-soak','check-data'){'true'}else{'false'}
     $soak=$Name -eq 'check-soak'
     $timeout=if($soak){700}else{100}
-    if($Name -in 'check-import','check-forms'){
+    if($Name -in 'check-import','check-forms','check-retry'){
         Invoke-UiDevice shell am start -W -n app.oneclash.fixture/.Fixture | Out-Null
     }
     Invoke-UiDevice shell am start -S -n "$package/app.oneclash.UiSamples" --es scene $Name --ez live $live --es run $run | Out-Null
@@ -175,7 +175,8 @@ function Invoke-UiBack {
 }
 $scenes=switch($Suite){
     'Check' { 'check-state','check-repair','check-home','check-access','check-navigation','check-usage','check-report',
-              'check-errors','check-update','check-privacy','check-flows','check-import','check-forms','check-data' }
+              'check-errors','check-update','check-privacy','check-flows','check-import','check-forms','check-retry','check-data' }
+    'Retry' { 'check-retry' }
     'Forms' { 'check-forms' }
     'Data' { 'check-data' }
     'Access' { 'check-access' }

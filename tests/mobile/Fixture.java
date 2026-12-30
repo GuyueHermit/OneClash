@@ -272,6 +272,11 @@ public class Fixture extends Activity {
                         if(uri.startsWith("/vpn/"))Log.i(LABEL,"route "+port+" "+uri);
                         if(port>=18901){
                             probes[port-18901].incrementAndGet();
+                            if(uri.endsWith("/retry/payload")&&port==18902)Thread.sleep(27000);
+                            if(uri.endsWith("/partial/payload")&&port>=18902){
+                                client.getOutputStream().write("HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".getBytes());
+                                return;
+                            }
                             if(delay&&port==failPort.get())return;
                             if(delay)Thread.sleep(port==slowPort.get()?350:20);
                         }

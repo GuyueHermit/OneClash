@@ -125,6 +125,12 @@ final class Benchmark {
             for(String name:plan.names)if(!completed(name))failed.add(name);
             return failed;
         }
+        List<String> retryable(OneClash app){
+            if(scope==null||this!=app.lastReport()&&this!=app.results)return Collections.emptyList();
+            List<String> pending=retry();
+            pending.removeIf(name->invalid.contains(name)||!scope.canRetry(app,name));
+            return pending;
+        }
         String status(String name){
             JSONObject row=byName.get(name);
             if(invalid.contains(name))return "来源变化 · 仅供回顾";

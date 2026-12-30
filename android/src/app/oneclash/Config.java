@@ -13,6 +13,7 @@ final class Config {
         final boolean group,manual,automatic,hidden;
         volatile String now;
         String proof; // transient, only from the authenticated local directory
+        byte[] definition; // static declaration, never persisted or displayed
         Node(String n,String t,JSONArray list,String choice,boolean hide) {
             this(n,t,list,choice,hide,null);
         }
@@ -332,6 +333,8 @@ final class Config {
         result.sets.addAll(names(data.optJSONObject("rule-providers")));
         result.providers.addAll(names(data.optJSONObject("proxy-providers")));
         result.rules.addAll(strings(data.optJSONArray("rules")));
+        java.security.MessageDigest digest=java.security.MessageDigest.getInstance("SHA-256");
+        byte[] resolver=digest.digest(bytes(new JSONArray().put(data.opt("hosts")).put(data.opt("dns")).toString()));
         for(String key:Arrays.asList("proxy-groups","proxies")){
             JSONArray a=data.optJSONArray(key);
             if(a==null)continue;
@@ -345,7 +348,13 @@ final class Config {
                 String selected=p.selected.get(name);
                 if(selected!=null&&selected.startsWith(Index.GRANT))selected=selected.substring(Index.GRANT.length());
                 if(selected!=null&&selected.startsWith("⟦⟧ "))selected=selected.substring("⟦⟧ ".length());
-                result.put(new Node(name,v.getString("type"),list,selected,v.optBoolean("hidden")));
+                Node node=new Node(name,v.getString("type"),list,selected,v.optBoolean("hidden"));
+                // A chained exit cannot be pinned by this declaration alone.
+                if(!node.group&&names(v).stream().noneMatch(k->"dialer-proxy".equalsIgnoreCase(k))){
+                    digest.update(resolver);
+                    node.definition=digest.digest(bytes(v.toString()));
+                }
+                result.put(node);
             }
         }
         if(!result.nodes.containsKey("GLOBAL"))result.put(new Node("GLOBAL","select",globalMembers(data),null,false));

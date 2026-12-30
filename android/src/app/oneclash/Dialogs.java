@@ -144,14 +144,22 @@ final class Dialogs {
     void benchmark(Profile profile,List<String> names,boolean download,int matched){
         benchmark(profile,names,download,matched,null);
     }
-    private void benchmark(Profile profile,List<String> names,boolean download,int matched,Benchmark retry){
-        MeasurementScope scope=new MeasurementScope(app,names);
+    private void benchmark(Profile profile,List<String> names,boolean download,int matched,Benchmark.Report history){
+        MeasurementScope scope;
+        synchronized(app){
+            if(history!=null&&!names.equals(history.retryable(app))){
+                a.notice("节点来源已变化，请重新选择");return;
+            }
+            scope=new MeasurementScope(app,names);
+        }
+        Benchmark retry=history==null?null:history.plan;
         Design d=a.ui;LinearLayout v=d.col();
         String target=app.state.test;
-        String range=matched==names.size()?"":"筛选 "+matched+" 项 · ";
-        String count=names.size()==1&&matched==1?names.get(0):range+names.size()+" 项可测";
+        String range=matched==names.size()||retry!=null?"":"筛选 "+matched+" 项 · ";
+        String count=names.size()==1?names.get(0):range+names.size()+" 项可测";
         d.put(v,d.body(count+(names.size()>1?" · 最多并行 2 项":""),d.ink),0);
-        if(matched>names.size())d.put(v,d.body("跳过 "+(matched-names.size())+" 项分组、内置策略或不可测成员",d.sub),5);
+        if(matched>names.size())d.put(v,d.body("跳过 "+(matched-names.size())+
+            (retry==null?" 项分组、内置策略或不可测成员":" 项来源已变化的节点"),d.sub),5);
         if(names.size()>1)d.put(v,d.body("按列表顺序 · 从 "+names.get(0)+" 开始",d.sub),5);
         TextView estimate=d.body("",d.accent);d.put(v,estimate,7);
         d.put(v,d.body("移动网络可能额外收费。探测、协议和重传开销另计。",d.bad),7);
@@ -180,12 +188,16 @@ final class Dialogs {
             try{
                 Benchmark plan=new Benchmark(names,file.getText().toString().trim(),target,
                     limit(cap,32)*Benchmark.MIB,limit(batch,128)*Benchmark.MIB,6000,download);
-                if(!scope.matchesAll(app)||!download&&!target.equals(app.state.test))throw new Problem("来源或测速条件已变化，请重新选择");
-                a.nav.freeze(app);app.benchmark(profile,plan);dismiss();
+                synchronized(app){
+                    if(!scope.matchesAll(app)||!download&&!target.equals(app.state.test)||
+                        history!=null&&!names.equals(history.retryable(app)))throw new Problem("来源或测速条件已变化，请重新选择");
+                    a.nav.freeze(app);app.benchmark(profile,plan);
+                }
+                dismiss();
             }catch(Exception e){a.notice(problem(e));}
         });
         reopen=next->{
-            if(scope.matchesAll(next.app))next.benchmark(profile,names,download,matched,retry);
+            if(scope.matchesAll(next.app))next.benchmark(profile,names,download,matched,history);
             else next.a.notice("订阅或节点来源已变化，请重新选择");
         };
     }
@@ -209,7 +221,7 @@ final class Dialogs {
             if(report!=app.lastLatency||app.testing||app.index()==null||!report.scope.owner.equals(app.state.activeId)){
                 a.notice("测速环境已变化，请重新选择");return;
             }
-            pending.removeIf(name->!report.scope.sameMember(app.index(),name));
+            pending.removeIf(name->!report.scope.canRetry(app,name));
             if(pending.isEmpty()){a.notice("原节点来源已变化，请重新选择");return;}
             dismiss();a.nav.freeze(app);app.measure(pending);
         }),12);
@@ -265,16 +277,15 @@ final class Dialogs {
             if(row!=null)d.put(v,d.body(Benchmark.detail(row,result.plan.download),d.sub),5);
         }
         a.pages.pages(v,offset,result.plan.names.size(),12,start->report(result,start,method.getVisibility()==View.VISIBLE));
-        List<String> pending=result.retry();
+        int count=result.retry().size();
+        List<String> pending;
+        synchronized(app){pending=result.retryable(app);}
+        if(count>pending.size())d.put(v,d.body("来源已变化，已跳过 "+(count-pending.size())+" 项",d.sub),10);
         if(!pending.isEmpty())d.put(v,d.button("仅重测未完成项 · "+pending.size(),false,()->{
-            if(!result.profile.equals(app.state.activeId)||app.testing||app.index()==null||result.scope==null){
-                a.notice("测速环境已变化，请重新选择");return;
-            }
-            int count=pending.size();
-            pending.removeIf(name->!result.scope.sameMember(app.index(),name));
-            if(pending.isEmpty()){a.notice("原节点来源已变化，请重新选择");return;}
-            benchmark(app.state.active(),pending,result.plan.download,count,result.plan);
+            if(app.testing){a.notice("已有测速任务正在进行");return;}
+            benchmark(app.state.active(),pending,result.plan.download,count,result);
         }),12);
+        else if(count>0)d.put(v,d.button("重新选择节点",false,()->{dismiss();a.go(1);}),12);
         dialog(result.plan.download?"下载结果":"综合测速结果",v,null,null);
         reopen=next->next.report(result,offset,expanded);
     }
