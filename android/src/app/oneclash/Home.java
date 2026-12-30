@@ -21,7 +21,9 @@ final class Home {
     private final ConnectionView access;
     private final float scale;
     private final boolean large;
-    private TextView time,today,month,connections,waiting;
+    private TextView time,today,month,connections,waiting,lastDelay;
+    private LinearLayout routeRow;
+    private String leaf,summary;
     private LinearLayout chart,flows;
     private Design.Plot plot;
     private Value download,upload,total;
@@ -157,13 +159,10 @@ final class Home {
         if(route.choice.length()>16)name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         else name.setMaxLines(2);
         d.put(left,name,2);
-        Integer delay=app.delay(route.leaf);
-        String rate=delay==null?"":delay>0?delay+" ms":delay<0?"超时":"失败";
-        if(delay!=null&&scale<=1.3f){
-            d.gap(node,6);d.add(node,d.label(rate,14,delay>0?d.accent:d.bad,true),WRAP,WRAP);
-        }
+        lastDelay=d.label("",14,d.sub,true);lastDelay.setTag("home.delay");
+        d.add(node,lastDelay,WRAP,WRAP);
         d.gap(node,8);d.add(node,d.symbol("chevron",d.sub),18,18);
-        String summary=route.label+" · "+route.choice+(rate.isEmpty()?"":" · "+rate);
+        routeRow=node;leaf=route.leaf;summary=route.label+" · "+route.choice;
         d.click(node,()->{
             if(!profile.id.equals(app.state.activeId))return;
             ConnectionView.Route live=a.route();
@@ -179,7 +178,12 @@ final class Home {
         if(names.getOrientation()==LinearLayout.VERTICAL){d.put(names,caption,0);d.put(names,active,2);}
         else{d.add(names,caption,WRAP,WRAP);d.gap(names,10);d.stretch(names,active,WRAP);}
         String info=profile.staged?"待生效":index!=null&&index.count>0?index.count+" 个节点":"";
-        if(!info.isEmpty()&&scale<=1.3f){d.gap(sub,6);d.add(sub,d.label(info,13,profile.staged?d.warn:d.sub,false),WRAP,WRAP);}
+        if(profile.staged){
+            TextView pending=d.label(info,13,d.warn,true);pending.setTag("home.pending");
+            pending.setMaxLines(2);
+            if(names.getOrientation()==LinearLayout.VERTICAL)d.put(names,pending,2);
+            else {d.gap(sub,6);d.add(sub,pending,WRAP,WRAP);}
+        }else if(!info.isEmpty()&&scale<=1.3f){d.gap(sub,6);d.add(sub,d.label(info,13,d.sub,false),WRAP,WRAP);}
         d.gap(sub,8);d.add(sub,d.symbol("chevron",d.sub),18,18);
         d.click(sub,()->a.go(2),caption.getText()+" · "+profile.title+" · "+info);sub.setTag("home.profile");
         sub.setTooltipText(profile.title);
@@ -264,7 +268,24 @@ final class Home {
         if(a.split&&!access.online)graph.setGravity(Gravity.CENTER_VERTICAL);
         return graph;
     }
+    private void updateDelay(){
+        if(lastDelay==null)return;
+        OneClash.Delay sample=leaf.isEmpty()?null:app.previousDelay(leaf);
+        boolean old=sample!=null&&sample.historical(app,System.currentTimeMillis());
+        String rate=sample==null?"":(old?"上次 ":"")+sample.value();
+        if(!rate.contentEquals(lastDelay.getText())||rate.isEmpty()&&lastDelay.getVisibility()!=View.GONE){
+            lastDelay.setText(rate);
+            lastDelay.setTextColor(sample==null||old?d.sub:sample.ms>0?d.accent:d.bad);
+            int rowWidth=a.split?(a.bodyWidth-1)/2:a.bodyWidth;
+            boolean fits=scale<=1.3f&&rowWidth>=190+lastDelay.getPaint().measureText(rate)/d.density;
+            lastDelay.setVisibility(!rate.isEmpty()&&fits?View.VISIBLE:View.GONE);
+            String spoken=summary+(rate.isEmpty()?"":" · "+rate);
+            routeRow.setContentDescription(spoken+" · 查看节点");
+            routeRow.setTooltipText(spoken);
+        }
+    }
     void tick(){
+        updateDelay();
         String detail=access.online&&app.online()?clock(Math.max(0,SystemClock.elapsedRealtime()-app.since)/1000):
             access.action==ConnectionView.Action.MANAGE||access.action==ConnectionView.Action.CANCEL?access.button:"";
         time.setVisibility(detail.isEmpty()?View.GONE:View.VISIBLE);time.setText(detail);

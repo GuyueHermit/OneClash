@@ -48,7 +48,7 @@ internal sealed partial class MainShell
         var heading=Columns("auto *",view.Power==PowerAction.Add?null:power.M(right:18),words);
         var picked=LineName("",16,"Ink",true);
         var detail=LineName("",13,"Sub");
-        var delay=T("",14,"Accent",true);
+        var delay=Identify(T("",14,"Accent",true),"home.delay");
         var nodeRow=Columns("auto * auto auto",Tile("nodes",size:36,iconSize:21).M(right:12),
             VStack(detail,picked.M(top:3)).At(Horizontal.Stretch),delay.M(left:8),Icon("chevron",17,"Sub").M(left:10));
         var choose=Identify(Click(nodeRow,GoNodes,"Card","Line",14,70,Pad(14),"切换节点"),"home.route");
@@ -149,9 +149,12 @@ internal sealed partial class MainShell
                 issue.Text=route.Warning(online,actionInTitle:true);
                 warning.Visibility=route.Affected.Count>0?Visibility.Visible:Visibility.Collapsed;
                 if(route.Affected.Count>0)warning.Tip(route.Warning(online)+" · 重选节点");
-                var ms=route.Leaf==null?null:C.Delay(route.Leaf);
-                delay.Text=ms.HasValue?Ping(ms):"";
-                delay.Foreground=B(PingColor(ms));
+                var sample=C.PreviousDelay(route.Leaf);
+                bool old=sample?.Historical(online,DisplayNow)??false;
+                delay.Text=sample is {} read?(old?"上次 ":"")+Ping(read.Value):"";
+                delay.Foreground=B(old?"Sub":PingColor(sample?.Value));
+                AutomationProperties.SetName(choose,string.Join(" · ",new[]{route.Label,route.Choice,delay.Text,"查看节点"}
+                    .Where(x=>x.Length>0)));
                 count.Text=C.Catalog.Count>0?C.Catalog.Count+" 个节点":"";
             }
             else warning.Visibility=Visibility.Collapsed;

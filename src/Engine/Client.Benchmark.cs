@@ -59,6 +59,7 @@ internal sealed partial class Client
         try
         {
             Changed?.Invoke();
+            await CheckMeasurementPath(test);
             if(_sandbox&&BeforeProbe!=null)await BeforeProbe(test.Token);
             test.Token.ThrowIfCancellationRequested();
             var result=await DownloadTest.Execute(Package,prefs,profile,plan,step=>
@@ -77,6 +78,8 @@ internal sealed partial class Client
                 progress?.Invoke(step);
                 TestProgress?.Invoke();
             },test.Token,proofs);
+            await CheckMeasurementPath(force:true);
+            test.Token.ThrowIfCancellationRequested();
             CompleteDownload(scope,new(plan,result,false,started,path,"",0));
             return result;
         }

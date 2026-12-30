@@ -135,10 +135,18 @@ final class UiChecks {
         Store.State metadata=new Store.State(original);metadata.put(p,true);
         app.adopt(metadata);
         check(app.delay(name)==27&&scope.matches(app,name),"A06 harmless title change preserves measurement");
+        OneClash.Delay prior=app.previousDelay(name);
+        check(prior!=null&&prior.historical(app,prior.stamp)&&!prior.changed(app)&&prior.detail(app).contains("27 ms")&&
+            OneClash.Delay.format(-1).equals("超时")&&OneClash.Delay.format(0).equals("失败"),"V12 offline delay marked as history");
+        app.networkBoundary("test");
+        check(app.delay(name)==null&&app.previousDelay(name)==prior&&prior.detail(app).contains("网络已变化")&&
+            !app.acceptDelay(scope,name,34),"V12 path change removes live delay and keeps the matching archive");
+        scope=new MeasurementScope(app,names);
+        check(app.acceptDelay(scope,name,35),"V12 measuring on the new path replaces history");
         Profile changed=new Profile(p);changed.body=p.body.replace("18083","18084");
         Store.State revision=new Store.State(metadata);revision.put(changed,true);
         app.adopt(revision);
-        check(app.delay(name)==null&&!app.acceptDelay(scope,name,34),"A06 same name at a different address rejects late completion");
+        check(app.delay(name)==null&&app.previousDelay(name)==null&&!app.acceptDelay(scope,name,34),"A06 same name at a different address rejects late completion");
         scope=new MeasurementScope(app,names);
         Store.State newTest=new Store.State(revision);newTest.test="https://latency.invalid";
         app.adopt(newTest);

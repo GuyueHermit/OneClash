@@ -542,7 +542,14 @@ public final class MainActivity extends Activity implements OneClash.Events {
             }
             FrameLayout theme=new FrameLayout(this);
             theme.addView(ui.symbol(ui.dark?"sun":"moon",ui.sub),new FrameLayout.LayoutParams(ui.dp(21),ui.dp(21),Gravity.CENTER));
-            ui.add(top,ui.click(theme,()->setPrefs(ui.dark?"light":"dark",app.state.test),"切换明暗主题"),42,42);
+            String[] values={"system","light","dark"};
+            java.util.List<String> labels=java.util.Arrays.asList("跟随系统","浅色","深色");
+            int selected=Math.max(0,java.util.Arrays.asList(values).indexOf(app.state.theme));
+            String tip="主题 · "+labels.get(selected);
+            theme.setTag("home.theme");theme.setTooltipText(tip);
+            ui.add(top,ui.click(theme,()->dialogs.choose("主题",labels,selected,i->{
+                if(!values[i].equals(app.state.theme))setPrefs(values[i],app.state.test);
+            }),tip),48,48);
         }else if(page==2&&app.state.active()!=null)ui.add(top,ui.button("添加订阅",true,"add",()->dialogs.addProfile(0)),WRAP,40);
         else if(page==3&&app.state.active()!=null)ui.add(top,ui.button("添加规则",true,"add",()->dialogs.rule(pages.ruleOwner(),-1)),WRAP,40);
         else if(page==4)ui.add(top,ui.chip("v"+version(this),ui.accent,ui.mint),WRAP,WRAP);

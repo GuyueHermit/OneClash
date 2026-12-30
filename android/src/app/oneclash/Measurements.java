@@ -169,6 +169,7 @@ final class Measurements {
                     Future<Sample> ready;
                     while((ready=done.poll(180,TimeUnit.MILLISECONDS))==null)guard(job,scope);
                     Sample row=ready.get();
+                    if(i==requests.size()-1)observeNetwork();
                     synchronized(app){
                         guard(job,scope);
                         Status outcome=row.status;

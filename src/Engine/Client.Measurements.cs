@@ -86,6 +86,7 @@ internal sealed partial class Client
                 if(ReferenceEquals(prior,value))return;
                 bool Invalid(string name)=>!SampleScope.SameMember(prior,value,name);
                 foreach(string name in Latencies.Keys.Where(Invalid).ToArray()){Latencies.Remove(name);_delayTimes.Remove(name);}
+                foreach(string name in _previousDelays.Keys.Where(Invalid).ToArray())_previousDelays.Remove(name);
                 foreach(string name in _rates.Keys.Where(Invalid).ToArray())_rates.Remove(name);
                 if(LastMeasurement?.Plan.Names.Any(Invalid)==true)MarkReportsHistorical();
                 _catalog=value;
@@ -98,7 +99,7 @@ internal sealed partial class Client
         lock(_samples)
         {
             MeasurementRevision++;
-            Latencies.Clear();_delayTimes.Clear();_rates.Clear();_rateContext=null;LastLatency=null;
+            Latencies.Clear();_delayTimes.Clear();_previousDelays.Clear();_rates.Clear();_rateContext=null;LastLatency=null;
             if(keepReport)MarkReportsHistorical();
             else LastMeasurement=LastAttempt=null;
         }

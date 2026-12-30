@@ -30,7 +30,10 @@ final class MeasurementScope {
         return n.provider==null||n.proof!=null&&n.proof.equals(proofs.get(key));
     }
     boolean matches(OneClash app,String key){
-        if(!current(app))return false;
+        return path==app.pathRevision&&belongs(app,key);
+    }
+    boolean belongs(OneClash app,String key){
+        if(revision!=app.measurementRevision||!owner.equals(app.state.activeId))return false;
         Config.Index index=app.index();
         if(!sameMember(index,key))return false;
         Config.Node n=index.nodes.get(key);

@@ -382,6 +382,10 @@ internal sealed partial class MainShell
         var time=T("",13,"Accent",true).At(Horizontal.Right);
         var latency=ActionFor("delay",Click(time,()=>UseShown(shown,()=>StartTest([n.Name])),padding:Pad(10),height:36,tip:"测试此节点的延迟"),"测延迟");
         latency.VerticalAlignment=Vertical.Center;
+        void Hint()=>time.TextDecorations=latency.IsEnabled&&(latency.IsMouseOver||latency.IsKeyboardFocusWithin)
+            ?TextDecorations.Underline:null;
+        latency.MouseEnter+=(_,_)=>Hint();latency.MouseLeave+=(_,_)=>Hint();
+        latency.IsKeyboardFocusWithinChanged+=(_,_)=>Hint();latency.IsEnabledChanged+=(_,_)=>Hint();
         if(!CanMeasure(n))latency.Visibility=Visibility.Hidden;
         var rate=T("",13,"Sub").At(Horizontal.Right).M(right:12);
         void Update()
@@ -426,8 +430,12 @@ internal sealed partial class MainShell
         Action Guard(Action action)=>()=>UseShown(shown,action);
         var name=P(n.Name,16,"Ink");
         string rate=C.Rate(n.Name) is {} result?Size(result.BytesPerSecond,true):"未测";
+        var prior=C.PreviousDelay(n.Name);
+        var latency=prior is {} reading?"上次延迟 · "+Ping(reading.Value)+
+            (reading.At is {} stamp?$" · {stamp:MM-dd HH:mm}":"")+
+            (reading.Changed?" · 网络已变化":reading.At!=null?" · 网络未变":""):"延迟未测";
         var panel=VStack(name,P(NodeType(n)+" · "+(n.Provider??"订阅配置"),13,"Sub").M(top:8),
-            P($"延迟 {Ping(C.Delay(n.Name))}    最近下载 {rate}",14,"Sub").M(top:14));
+            P(latency,14,"Sub").M(top:14),P("最近下载 · "+rate,14,"Sub").M(top:6));
         if(n.Group&&!n.Hidden)panel.Children.Add(Btn("查看组内成员",Guard(()=>{Dismiss();OpenGroup(n.Name,true);}),"chevron").M(top:16));
         if(group?.Selectable==true&&n.Group)
             panel.Children.Add(Btn("选用这个组",Guard(()=>{Dismiss();SelectNode(group.Name,n.Name);}),"check").M(top:10));

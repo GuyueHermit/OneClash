@@ -27,19 +27,43 @@ public final class OneClash extends Application {
     final ExecutorService measurements=Executors.newSingleThreadExecutor();
     final ScheduledExecutorService watch=Executors.newSingleThreadScheduledExecutor();
     final ConcurrentHashMap<String,Integer> latency=new ConcurrentHashMap<>();
-    private final Map<String,MeasurementScope> measured=new HashMap<>();
+    private final Map<String,Delay> measured=new HashMap<>();
     volatile long measurementRevision;
     final Measurements batches=new Measurements(this);
     volatile long measurementNumber,pathRevision;
     volatile LatencyBatch lastLatency;
     volatile boolean pendingParameters;
-    synchronized Integer delay(String name){
-        MeasurementScope owner=measured.get(name);
-        if(owner!=null&&!owner.matches(this,name)){measured.remove(name);latency.remove(name);return null;}
-        return latency.get(name);
+    // A stale value can explain the last test but never wins a new sort.
+    static final class Delay {
+        final int ms;
+        final long stamp;
+        final MeasurementScope source;
+        Delay(int ms,MeasurementScope source){
+            this.ms=ms;this.source=source;stamp=System.currentTimeMillis();
+        }
+        boolean changed(OneClash app){return source==null||source.path!=app.pathRevision;}
+        boolean historical(OneClash app,long now){
+            return !app.online()||changed(app)||now<stamp||now-stamp>=15*60*1000;
+        }
+        String value(){return format(ms);}
+        static String format(int ms){return ms>0?ms+" ms":ms<0?"超时":"失败";}
+        String detail(OneClash app){
+            return "上次延迟 · "+value()+(source==null?"":" · "+since(stamp)+(changed(app)?" · 网络已变化":" · 网络未变"));
+        }
     }
-    synchronized long measuredAt(String name){
-        MeasurementScope owner=measured.get(name);return owner==null?0:owner.started;
+    synchronized Delay previousDelay(String name){
+        Delay sample=measured.get(name);
+        if(sample==null){
+            Integer value=latency.get(name);
+            return value==null?null:new Delay(value,null);
+        }
+        if(!sample.source.belongs(this,name)){measured.remove(name);latency.remove(name);return null;}
+        if(sample.changed(this))latency.remove(name);
+        return sample;
+    }
+    synchronized Integer delay(String name){
+        if(measured.containsKey(name))previousDelay(name);
+        return latency.get(name);
     }
     synchronized Benchmark.Report lastReport(){return batches.lastValid();}
     synchronized void pruneSamples(){
@@ -348,7 +372,7 @@ public final class OneClash extends Application {
     }
     synchronized boolean acceptDelay(MeasurementScope scope,String key,int value){
         if(!scope.matches(this,key))return false;
-        measured.put(key,scope);latency.put(key,value);
+        measured.put(key,new Delay(value,scope));latency.put(key,value);
         return true;
     }
     Profile copy(String id)throws Problem {
@@ -613,7 +637,7 @@ public final class OneClash extends Application {
         if(measurement!=null)measurement.stop(reason);
     }
     synchronized void networkBoundary(String why){
-        pathRevision++;batches.changedPath();cancelMeasurements(why);loaded=null;pruneSamples();
+        pathRevision++;batches.changedPath();cancelMeasurements(why);loaded=null;pruneSamples();change();
     }
     synchronized void renewSamples(){
         measurementRevision++;measured.clear();latency.clear();pendingParameters=false;
@@ -676,8 +700,10 @@ public final class OneClash extends Application {
         });
     }
     private long nextCatalog,nextBackground;
+    private volatile long nextPathCheck;
     private boolean choiceAlert;
     void foreground(){
+        nextPathCheck=0;
         Engine current=connected;
         Tunnel owner=service;
         if(owner!=null)owner.syncNotice();
@@ -757,7 +783,11 @@ public final class OneClash extends Application {
         }catch(Exception ignored){record("未取得结束前的最后流量读数，已保留上次采样");return false;}
     }
     private void sample(){
-        if(testing||!latency.isEmpty()||results!=null)batches.observeNetwork();
+        long tick=SystemClock.elapsedRealtime();
+        if(testing||screen!=null&&tick>=nextPathCheck&&(!latency.isEmpty()||results!=null)){
+            nextPathCheck=tick+10000;
+            batches.observeNetwork();
+        }
         Engine e=connected;
         if(watching!=e){watching=e;readiness=new Readiness();paths=new NetworkPath.Changes();nextCatalog=0;nextBackground=0;choiceAlert=false;}
         if(e==null||pendingLoss==e)return;

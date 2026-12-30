@@ -152,10 +152,21 @@ internal static partial class Program
             new Dictionary<string,string>{{member,source.Proof(member)!}});
         Console.WriteLine($"replaced member · {missing.Rows.Single().Status} · used {missing.Used} · substitute GETs {b.PayloadRequests-calls}");
         Expect(missing.Rows.Single().Status=="missing"&&missing.Used==0&&b.PayloadRequests==calls,"M03 no sample or budget charged to a substitute");
+        int network=7;
+        client.SimulatedNetwork=()=>network;
         client.Latencies["removed"]=47;
         var status=await client.TestNodes(["A","removed"],ct);
         Expect(status.Responses==1&&status.Missing==1&&status.Items.Count==2&&status.Items["A"]==SampleStatus.Response,
             "M05 stale delay does not inflate one response out of two");
+        var last=client.PreviousDelay("A")!.Value;
+        var moment=last.At!.Value;
+        Expect(last.Historical(false,moment)&&!last.Historical(true,moment.AddMinutes(14))&&
+            last.Historical(true,moment.AddMinutes(15))&&last.Historical(true,moment.AddDays(-1)),
+            "V12 expired or offline delay uses history even across clock changes");
+        network++;
+        await client.CheckMeasurementPath(force:true);
+        Expect(client.Delay("A")==null&&client.PreviousDelay("A") is {Changed:true} archive&&archive.At==last.At&&
+            archive.Value==last.Value&&client.PreviousDelay("never")==null,"V12 changing network keeps history out of live sorting");
         var good=await client.Benchmark(profile.Id,plan,null,ct);
         Expect(good.Used>0&&client.LastMeasurement?.Report==good,"M06 previous verified report available");
         started=new(TaskCreationOptions.RunContinuationsAsynchronously);

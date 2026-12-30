@@ -164,6 +164,8 @@ internal sealed partial class MainShell : Window
             if(_exiting||!_ready)return;
             try
             {
+                if(C.Testing||IsVisible&&WindowState!=WindowState.Minimized)
+                    await C.CheckMeasurementPath();
                 if(IsVisible&&WindowState!=WindowState.Minimized)
                 {
                     if(C.Connected)await C.Poll(_current==Section.Flows);

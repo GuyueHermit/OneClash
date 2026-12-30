@@ -135,6 +135,14 @@ public final class UiSamples extends Activity {
                 throw new AssertionError("A10 fixed offline usage unavailable");
             if(!new Store.State(app.state).illustration||!app.state.json().optBoolean("illustration"))
                 throw new AssertionError("A10 illustration default");
+            if(!route.getContentDescription().toString().contains("上次"))throw new AssertionError("V12 route lacks age");
+            View theme=home.findViewWithTag("home.theme");
+            theme.performClick();
+            List<TextView> menu=all(a.dialogs.area,TextView.class);
+            if(menu.stream().noneMatch(t->"跟随系统".contentEquals(t.getText()))||menu.stream().filter(View::isSelected).count()!=1)
+                throw new AssertionError("V13 missing system or selected theme");
+            a.dialogs.dismiss();
+            log("PASS V12 V13 offline sample and three-way quick theme menu");
             log("PASS A05 A10 A11 initial frame has power, selectable group, usage and no empty plot");
         }
         if(scene.startsWith("controls")){new ControlSamples(a,scene);return;}

@@ -15,7 +15,6 @@ internal sealed partial class Client
     bool _newParameters;
     internal CancellationTokenSource? TestHandle=>Volatile.Read(ref _test);
     internal LatencyBatch? LastLatency {get;private set;}
-    internal DateTimeOffset? LastDelayAt(string name)=>_delayTimes.GetValueOrDefault(name);
     readonly Dictionary<string,DateTimeOffset> _delayTimes=new(StringComparer.Ordinal);
     internal long TestBytes {get;private set;}
     internal long TestAllowance {get;private set;}
@@ -104,6 +103,7 @@ internal sealed partial class Client
         try
         {
             Changed?.Invoke();
+            await CheckMeasurementPath(test);
             if(_sandbox&&BeforeProbe!=null)await BeforeProbe(token);
             token.ThrowIfCancellationRequested();
             temp=Bootstrap.CheckDirectory();
@@ -126,6 +126,7 @@ internal sealed partial class Client
                     return;
                 }
                 batch.Items[name]=delay>0?SampleStatus.Response:delay<0?SampleStatus.Timeout:SampleStatus.Failed;
+                _previousDelays.Remove(name);
                 Latencies[name]=delay;_delayTimes[name]=DateTimeOffset.Now;
                 Tested++;
             }
@@ -170,6 +171,8 @@ internal sealed partial class Client
                 }
                 TestProgress?.Invoke();
             }
+            await CheckMeasurementPath(force:true);
+            token.ThrowIfCancellationRequested();
             Log.Add($"延迟测试完成 · {batch.Responses} / {requested.Length} 项收到响应。");
             return batch;
         }

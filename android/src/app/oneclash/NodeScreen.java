@@ -217,7 +217,7 @@ final class NodeScreen {
             String name=entry.getKey();TextView v=entry.getValue();
             if(v.length()>0&&!v.getGlobalVisibleRect(rect))continue;
             Integer ms=app.delay(name);
-            String text=ms==null?"未测":ms>0?ms+" ms":ms<0?"超时":"失败";
+            String text=ms==null?"未测":OneClash.Delay.format(ms);
             if(!text.contentEquals(v.getText())){
                 v.setText(text);v.setTextColor(ms==null?d.sub:ms>0?d.accent:d.bad);
                 v.setContentDescription("测延迟 · "+name+" · "+text);
@@ -283,8 +283,8 @@ final class NodeScreen {
             d.put(panel,d.body(node.type+" · "+(node.provider==null?"订阅配置":node.provider),d.sub),6);
             if(node.group&&!node.now.isEmpty())d.put(panel,d.body("当前选择 · "+node.now,d.sub),6);
             Benchmark.Report report=app.lastReport();
-            long stamp=app.measuredAt(name);
-            if(stamp>0)d.put(panel,d.body("上次延迟 · "+since(stamp)+" · "+(app.delay(name)==null?"条件已变化":app.delay(name)+" ms"),d.sub),6);
+            OneClash.Delay prior=app.previousDelay(name);
+            if(prior!=null)d.put(panel,d.body(prior.detail(app),d.sub),6);
             if(report!=null&&report.same(app,name))for(JSONObject row:report.rows)if(name.equals(row.optString("Name")))
                 d.put(panel,d.body("最近下载 · "+Benchmark.rate(row),d.sub),8);
             if(testable(node)){
