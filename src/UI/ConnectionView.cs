@@ -39,11 +39,12 @@ internal sealed record AffectedGroup(string ProfileId,string Name,string? Destin
 internal sealed record RouteView(string Label,string Choice,string? Group,string? Member,string? Leaf,
     IReadOnlyList<AffectedGroup> Affected,Routing Mode)
 {
-    internal string Warning(bool online)
+    internal string Warning(bool online,bool actionInTitle=false)
     {
         if(Affected.Count==0)return "";
         var first=Affected[0];
-        string action=Affected.Count>1?$"{Affected.Count} 个组需重选":$"「{first.Name}」组需重选";
+        string action=Affected.Count>1?$"{Affected.Count} 个组":$"「{first.Name}」组";
+        if(!actionInTitle)action+="需重选";
         // Keep inactive pins repairable. They cannot affect a direct connection
         // or a different GLOBAL selection.
         if(!online||Mode==Routing.Direct)return action;

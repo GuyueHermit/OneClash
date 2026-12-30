@@ -178,7 +178,7 @@ internal sealed partial class MainShell
                     var route=Route();
                     if(route.Affected.Count>0)
                         rows.Children.Add(Entry("重选节点","info",()=>Apply(()=>{BringBack();RepairChoice();}),null,true,
-                            hint:route.Warning(C.Connected),detail:route.Warning(C.Connected)));
+                            hint:route.Warning(C.Connected),detail:route.Warning(C.Connected,actionInTitle:true)));
                     Branch(2,"代理节点","nodes",route.Choice,route.Label);
                     Branch(3,p.Remote?"当前订阅":"当前配置","link",p.Title);
                 }

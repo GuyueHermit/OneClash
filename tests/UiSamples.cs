@@ -148,6 +148,14 @@ internal static partial class Program
             var elapsed=Ui.Duration(TimeSpan.FromSeconds(Number("seconds")));
             if(!Children<TextBlock>(panel).Any(t=>t.Text==elapsed))
                 throw new InvalidOperationException("Tray duration differs from the frozen scene");
+            if(name=="tray-held")
+            {
+                var repair=Children<Button>(panel).Single(b=>AutomationProperties.GetAutomationId(b)=="tray.info");
+                var detail=Children<TextBlock>(repair).Single(t=>t.Text.Contains(Text("other")));
+                if(!detail.Text.Contains("仅此组的新连接受阻")||detail.ActualHeight>detail.FontSize*2||
+                    !AutomationProperties.GetHelpText(repair).Contains("组需重选"))
+                    throw new InvalidOperationException("Tray repair must fit the short group and keep its full explanation");
+            }
             Save(panel,name,2);
         }
         static Button Find(MainShell s,string label)=>Children<Button>(s.Root).Last(x=>Visible(x)&&
