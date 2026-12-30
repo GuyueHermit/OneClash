@@ -15,7 +15,7 @@ internal sealed partial class MainShell
         var rows=VStack();
         var list=Identify(Scroll(rows),"logs.list");
         var anchors=new Dictionary<string,FrameworkElement>();
-        var info=T("",13,"Sub");
+        var info=T("",13,"Sub").Tip("最新在前，保留最近 800 条");
         var pager=new Border();
         var transport=new Border();
         const int pageSize=70;
@@ -27,8 +27,10 @@ internal sealed partial class MainShell
         void Status()
         {
             int pending=unchecked(C.Log.Version-_heldVersion);
-            info.Text=(_paused==null?"最新在前  ·  ":"已暂停  ·  "+Math.Max(0,pending)+" 条新日志  ·  ")+
-                $"显示 {filtered.Length} / {displayed.Length} 条  ·  保留最近 800 条";
+            string count=filtered.Length==displayed.Length?$"{displayed.Length} 条":$"{filtered.Length} / {displayed.Length} 条";
+            string paused=_paused==null?"":pending>0?$"已暂停 · {pending} 条新日志 · ":"已暂停 · ";
+            info.Text=paused+count;
+            info.Visibility=displayed.Length>0||_paused!=null?Visibility.Visible:Visibility.Hidden;
         }
         void Switch()
         {
@@ -82,8 +84,7 @@ internal sealed partial class MainShell
             if(filtered.Length==0)
             {
                 bool empty=displayed.Length==0;
-                var caption=empty?(_paused==null?"还没有记录，操作后这里会显示运行日志。":"暂停时没有记录，点击继续查看新日志。"):
-                    "没有匹配的日志，请清空筛选或调整级别。";
+                var caption=empty?(_paused==null?"暂无日志":"暂停时暂无日志"):"没有匹配的日志";
                 rows.Children.Add(VStack(P(caption,13.5,"Sub").At(Horizontal.Center),
                     empty?null:Btn("清空筛选",()=>{_logLevel="所有级别";_logFilter="";_logPage=0;_logPlace.Top();Page(false);},
                         style:"link").At(Horizontal.Center).M(top:8)).M(top:48));

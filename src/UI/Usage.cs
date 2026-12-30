@@ -83,7 +83,7 @@ internal sealed partial class MainShell
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded,()=>{if(back.IsVisible){back.Focus();confirm.BringIntoView();}});
         }
         Display();
-        Modal("流量统计",body,Save,"保存提醒",568,subtitle:$"本机观测   ·   {now:yyyy-MM-dd HH:mm:ss zzz}",
+        Modal("流量统计",body,Save,"保存提醒",568,subtitle:$"{now:yyyy-MM-dd HH:mm:ss zzz}",
             leftFooter:Btn("清零",Reset,style:"ghost").At());
     }
 }

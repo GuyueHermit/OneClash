@@ -184,7 +184,6 @@ internal sealed partial class MainShell
         var rows=VStack();
         var area=Scroll(rows);
         var feedback=P("",12.5,"Muted");
-        const string tips="点击按键栏录入，按 Esc 取消。点击范围可切换「全局」和「应用内」。";
         var scopes=new Dictionary<ShortcutAction,bool>();
         bool IsGlobal(ShortcutSpec spec)
         {
@@ -193,8 +192,9 @@ internal sealed partial class MainShell
         }
         ShortcutSpec? pending=null;
         var controls=new Dictionary<ShortcutAction,(Button Edit,TextBlock Label,Button Clear,Button Reset,Button Scope,TextBlock Range,TextBlock Name)>();
-        void State(string message=tips,bool warning=false)
+        void State(string message="",bool warning=false)
         {
+            feedback.Visibility=message.Length==0?Visibility.Collapsed:Visibility.Visible;
             feedback.Text=message;feedback.Foreground=B(warning?"Bad":"Muted");
             foreach(var (command,items) in controls)
             {
@@ -229,7 +229,7 @@ internal sealed partial class MainShell
             }
             if(key==spec.Default)draft.Remove(spec.Action.ToString());
             else draft[spec.Action.ToString()]=key;
-            StopRecording();State("点「保存」后生效。取消会放弃本次修改。");
+            StopRecording();State();
         }
         void SwapScope(ShortcutSpec spec)
         {
@@ -238,7 +238,7 @@ internal sealed partial class MainShell
             if(binding.Key==Key.None)
             {
                 scopes[spec.Action]=global;
-                State("请为「"+spec.Label+"」按下组合键，按 Esc 取消录入。");
+                State("按 Esc 取消录入");
             }
             else if(!ShortcutMap.Valid(binding with{Global=global},spec.Action))State("这组按键只能用于应用内。",true);
             else Set(spec,binding with{Global=global});
@@ -255,7 +255,7 @@ internal sealed partial class MainShell
                 {State("请用 Ctrl 或 Alt 搭配其他键，也可单独使用 F1–F24。系统保留键不可用。",true);return;}
                 Set(spec,key);
             };
-            State("正在设置「"+spec.Label+"」。可用 Ctrl、Alt、Shift 组合，按 Esc 取消录入。");
+            State("按 Esc 取消录入");
         }
         void Draw()
         {
@@ -280,7 +280,7 @@ internal sealed partial class MainShell
         }
         void Reset()
         {
-            StopRecording();draft.Clear();scopes.Clear();State("仅保留全局 Alt + V 用于连接或断开，点「保存」后生效。");
+            StopRecording();draft.Clear();scopes.Clear();State("保存后只保留全局 Alt + V");
         }
         void SaveKeys()
         {
@@ -297,7 +297,7 @@ internal sealed partial class MainShell
         Draw();
         if(_shortcutWarning!=null)State(_shortcutWarning,true);
         area.MaxHeight=416;
-        var content=Rows("auto auto *",header,feedback.M(2,11,2,9),area);
+        var content=Rows("auto auto *",header.M(bottom:10),feedback.M(2,0,2,8),area);
         Modal("键盘快捷键",content,SaveKeys,"保存",632,closing:StopRecording,
             leftFooter:Btn("全部恢复默认",Reset,"refresh","ghost",36,7).At());
     }

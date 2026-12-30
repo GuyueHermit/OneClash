@@ -91,7 +91,7 @@ internal sealed partial class MainShell
                 leftFooter:Btn("返回诊断",()=>ShowReport(result,when,expanded),style:"link"));
         }
         Modal("运行诊断",data,Consent,"复制诊断摘要",566,
-            subtitle:$"{when:HH:mm:ss}   ·   脱敏摘要可在复制前预览",
+            subtitle:$"{when:HH:mm:ss}",
             leftFooter:result.PortConflict?Btn("调整端口",()=>{Dismiss();PortDialog();},"settings","soft"):
                 host.UpdateAvailable?Btn("更新服务",()=>{Dismiss();UpdateServiceDialog();},"shield","soft"):
                 repair?Btn("修复服务",()=>{Dismiss();ServiceDialog(false);},"shield","soft"):

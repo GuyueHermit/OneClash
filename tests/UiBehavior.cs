@@ -574,7 +574,11 @@ internal static partial class Program
         Press("自动重连");await Until(()=>client.Prefs.Reconnect&&!client.Changing);
         Expect(vault.Load().Settings.Reconnect&&!client.Connected,"automatic recovery does not start a stopped client");
         Press("外观与快捷操作");Layout();
-        Press("快捷键");Press("录入 · 快捷操作");
+        Press("快捷键");Layout();
+        Expect(!Texts().Any(t=>t.Text.Contains("点击按键栏")||t.Text.Contains("按 Esc 取消录入")),
+            "A11 no recording instructions before a shortcut is being assigned");
+        Press("录入 · 快捷操作");Layout();
+        Expect(Has("按 Esc 取消录入"),"A11 Escape is discoverable while recording a shortcut");
         s.HandleKey(new(Key.V,ModifierKeys.Alt));Layout();
         Expect(Texts().Any(t=>t.Text.Contains("已用于")),"reject conflicts in shortcut recorder");
         var palette=new ShortcutKey(Key.P,ModifierKeys.Control|ModifierKeys.Shift);

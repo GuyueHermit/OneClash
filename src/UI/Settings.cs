@@ -309,7 +309,7 @@ internal sealed partial class MainShell
         var url=Identify(EditBox(prefs.TestUrl),"settings.field.test","HTTP 测速地址");var timeout=Identify(EditBox(prefs.Timeout.ToString()),"settings.field.timeout","超时（毫秒）");var workers=Identify(EditBox(prefs.Parallelism.ToString()),"settings.field.workers","并发数，1 至 24");
         var fields=VStack(Label("HTTP(S) 测速地址"),url,Columns("* 14 *",VStack(Label("超时（毫秒）"),timeout),null,VStack(Label("并发数 · 1–24"),workers)).M(top:16));
         Modal("测速选项",fields,()=>ApplySettings(prefs with{TestUrl=url.Text.Trim(),Timeout=Number(timeout),Parallelism=Number(workers)},true),"保存",515,
-        "向指定 URL 发送真实请求，结果显示往返延迟。",leftFooter:Btn("恢复默认",()=>{url.Text=ProductInfo.DefaultTestUrl;timeout.Text="5000";workers.Text="6";},style:"ghost"));
+            leftFooter:Btn("恢复默认",()=>{url.Text=ProductInfo.DefaultTestUrl;timeout.Text="5000";workers.Text="6";},style:"ghost"));
     }
     void DnsDialog()
     {
@@ -321,15 +321,22 @@ internal sealed partial class MainShell
     void ResolveDialog()
     {
         if(!C.Connected){Notify("请先连接再执行查询");return;}
-        var name=EditBox();var result=P("结果将在这里显示",13,"Muted");
+        var name=Identify(EditBox(),"dns.query","查询域名");
+        var result=Identify(P("",13,"Sub"),"dns.result");
+        result.Visibility=Visibility.Collapsed;
+        name.TextChanged+=(_,_)=>result.Visibility=Visibility.Collapsed;
         Modal("DNS 查询",VStack(InputWithHint(name,"example.com"),result.M(top:12)),()=>
         {
-            if(Uri.CheckHostName(name.Text.Trim())!=UriHostNameType.Dns){Notify("请输入有效的域名。",true);return;}
+            string domain=name.Text.Trim();
+            if(Uri.CheckHostName(domain)!=UriHostNameType.Dns){Notify("请输入有效的域名。",true);return;}
             Run(async ct=>
             {
                 if(C.Runtime==null)return;
-                var values=await C.Runtime.Resolve(name.Text.Trim(),ct);
+                result.Visibility=Visibility.Collapsed;
+                var values=await C.Runtime.Resolve(domain,ct);
+                if(ct.IsCancellationRequested||domain!=name.Text.Trim())return;
                 result.Text=values.Length==0?"没有返回 A 记录。":string.Join(Environment.NewLine,values);
+                result.Visibility=Visibility.Visible;
             },"正在解析域名");
         },"查询",475,focus:name);
     }

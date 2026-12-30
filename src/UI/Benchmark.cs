@@ -15,7 +15,9 @@ internal sealed partial class MainShell
     {
         var nodes=_visibleNodes.ToArray();
         int count=nodes.Count(Independent);
-        var list=VStack(P($"当前筛选共 {nodes.Length} 项，其中 {count} 个独立节点可测。范围包括全部分页。",14));
+        string range=nodes.Length==count?"":$"筛选 {nodes.Length} 项 · ";
+        string pages=nodes.Length>NodePageSize?" · 含全部分页":"";
+        var list=VStack(P(range+$"{count} 个节点可测"+pages,14));
         void Add(string label,Action action,bool enabled,string reason)
         {
             var button=Btn(label,action,"speed",height:42);
@@ -27,14 +29,13 @@ internal sealed partial class MainShell
         string reason=C.Testing?"请先停止正在进行的测速":count>256?"每批最多 256 个独立节点，请先筛选":"请选择含独立节点的分组";
         Add("综合测速",()=>BenchmarkDialog(nodes,false),can,reason);
         Add("下载测速",()=>BenchmarkDialog(nodes,true),can,reason);
-        Add("上次结果",()=>
+        Add(C.LastMeasurement==null?"上次结果 · 暂无":"上次结果",()=>
         {
             if(C.LastMeasurement is {} last)
                 BenchmarkResults(last.Report,last.Plan,last.Plan.DownloadOnly||last.Plan.Names.Length==1);
             else Notify("配置或来源已变化，请重新测速。",true);
         },C.LastMeasurement!=null,"此订阅还没有可用报告");
         if(!can)list.Children.Add(P(reason,13,"Warn").M(top:10));
-        if(C.LastMeasurement==null)list.Children.Add(P("此订阅还没有可用报告。",13,"Sub").M(top:6));
         Modal("更多测速",list,width:448);
     }
     void BenchmarkDialog(IEnumerable<Node> source,bool download)
@@ -55,17 +56,18 @@ internal sealed partial class MainShell
         void Estimate()
         {
             int parallel=Math.Min(2,names.Length);
-            summary.Text=$"当前筛选共 {rows.Count} 项，其中 {names.Length} 个节点可测 · 预计最多 {Math.Min(names.Length*cap,budget)} MiB 正文"+
-                (names.Length*cap>budget?"，预算用完将跳过部分节点。":"")+
-                $"\n停止时，未结算的在途正文最多 {Math.Min(parallel*cap,budget)} MiB，计入全批上限。";
+            string range=rows.Count==names.Length?"":$"筛选 {rows.Count} 项 · ";
+            summary.Text=range+$"{names.Length} 个节点可测 · 预计最多 {Math.Min(names.Length*cap,budget)} MiB 正文"+
+                (names.Length*cap>budget?"，超出预算将跳过":"")+
+                $"\n停止时最多有 {Math.Min(parallel*cap,budget)} MiB 正文尚未结算，计入全批上限。";
         }
         Estimate();
         var caps=Choice(new[]{1,2,5,10,20}.Select(v=>($"{v} MiB",v)),cap,v=>{cap=v;Estimate();},selfUpdate:true);
         var total=Choice(new[]{2,5,10,20,50,100}.Select(v=>($"{v} MiB",v)),budget,v=>{budget=v;Estimate();},selfUpdate:true);
         var layout=VStack(summary,Columns("* 14 *",VStack(Label("单节点上限"),caps),null,
             VStack(Label("全批共享上限"),total)).M(top:16),Label("下载测试文件").M(top:16,bottom:6),address);
-        var responses=VStack(Label("响应目标 · 空闲与负载使用同一地址").M(bottom:6),target,
-            P("两阶段各最多 3 次 HEAD 请求。下载过快时，可能没有负载样本。",12.5,"Muted").M(top:7));
+        var responses=VStack(Label("响应目标 · 空闲与负载共用").M(bottom:6),target,
+            P("每阶段最多 3 次 HEAD 请求。下载过快可能无负载样本。",12.5,"Muted").M(top:7));
         if(download)responses.Visibility=Visibility.Collapsed;
         if(single)
         {
@@ -73,7 +75,7 @@ internal sealed partial class MainShell
                 Switch(false,v=>{compare=v;responses.Visibility=v?Visibility.Visible:Visibility.Collapsed;},"对比下载时的响应")));
         }
         layout.Children.Add(responses.M(top:12));
-        layout.Children.Add(P("会消耗订阅与移动数据。最多并行 2 项，按可用预算分配。HTTP 头、加密和网络在途字节不在正文上限内，实际线路用量可能更高。",12.5,"Warn").M(top:14));
+        layout.Children.Add(P("消耗订阅和移动数据。协议、加密和在途开销另计。",12.5,"Warn").M(top:14));
         if(C.Connected&&C.Prefs.Transport==Transport.Tun)
             layout.Children.Add(P("虚拟网卡正在运行，系统路由可能影响结果。",12.5,"Warn").M(top:7));
         async void Start()
@@ -104,7 +106,7 @@ internal sealed partial class MainShell
             finally{FinishMeasurement();}
         }
         Modal(download?"下载测速":"综合测速",layout,Start,"开始测试",555,
-            subtitle:single?names[0]:"测试当前筛选结果，保留在线线路和手选设置");
+            subtitle:single?names[0]:names.Length>1?"最多并行 2 项 · 不切换当前节点":"不切换当前节点");
     }
 
     static string Milliseconds(double? value)=>value is {} v?$"{v:0.#} ms":"数据不足";

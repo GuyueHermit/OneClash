@@ -32,7 +32,8 @@ internal static partial class Program
         public Task RefreshProvider(string name,bool rules,CancellationToken ct)=>throw new NotSupportedException();
         public Task Flush(bool fake,CancellationToken ct)=>throw new NotSupportedException();
         public Task UpdateGeo(CancellationToken ct)=>throw new NotSupportedException();
-        public Task<string[]> Resolve(string host,CancellationToken ct)=>throw new NotSupportedException();
+        public Task<string[]> Resolve(string host,CancellationToken ct)
+            =>host=="preview.invalid"?Task.FromResult(new[]{"192.0.2.1"}):throw new NotSupportedException();
         public Task<Catalog> Nodes(CancellationToken ct)=>throw new NotSupportedException();
         public Task<Traffic> Stats(bool details,CancellationToken ct)=>throw new NotSupportedException();
         public Task<bool> Healthy(int port,CancellationToken ct)=>throw new NotSupportedException();
@@ -292,7 +293,27 @@ internal static partial class Program
             var actions=Scene(online:false);
             actions.Go(Section.Nodes);Layout(actions);
             Find(actions,"更多测速").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Capture(actions,"measurements");
+            string[] Labels(MainShell s)=>Children<TextBlock>(s.Root).Where(Visible).Select(t=>t.Text).ToArray();
+            if(Labels(actions).Count(text=>text=="8 个节点可测")!=1||
+                Labels(actions).Any(text=>text.Contains("含全部分页")||text.Contains("此订阅还没有可用报告")))
+                throw new InvalidOperationException("Duplicate quantity or explanation in single-page measurements");
             Find(actions,"综合测速").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Capture(actions,"budget");
+            if(!Labels(actions).Any(text=>text.Contains("8 个节点可测")&&text.Contains("20 MiB")&&
+                text.Contains("跳过")&&!text.Contains("8 项")))
+                throw new InvalidOperationException("Budget should count eligible nodes once and explain skipped targets");
+
+            var dns=Scene();
+            dns.SettingsTab(SettingsGroup.Network);Layout(dns);
+            Find(dns,"查询").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Layout(dns);
+            var fieldName=Children<TextBox>(dns.Root).Single(t=>AutomationProperties.GetAutomationId(t)=="dns.query");
+            var result=Children<TextBlock>(dns.Root).Single(t=>AutomationProperties.GetAutomationId(t)=="dns.result");
+            if(Visible(result))throw new InvalidOperationException("Idle DNS form should have no result");
+            fieldName.Text="preview.invalid";
+            Find(dns,"查询").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Layout(dns);
+            if(!Visible(result)||result.Text!="192.0.2.1")throw new InvalidOperationException("Missing mock result");
+            fieldName.Text="changed.invalid";Layout(dns);
+            if(Visible(result))throw new InvalidOperationException("DNS answer belongs to the previous input");
+            Console.WriteLine("PASS compact measurements and isolated DNS results");
             var delayed=Scene(online:false);
             var catalog=delayed.C.Catalog;
             string extra="🇯🇵 東京 🧑🏽‍💻 相同地区长前缀 · 横浜 / Region 002 — 高速入口 — 0097";
