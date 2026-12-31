@@ -83,6 +83,15 @@ static class ProfileUpgrade
                 ()=>worker.HasExited?0:(uint)worker.Id,8000,ct)??throw new Exception("Missing test worker");
             await using var session=await TunSession.Start(pipe,new Journal(),p,options,ct,readsAddressPolicy:true);
             Require(await session.Healthy(options.Port,ct)&&session.Catalog.CurrentNode(Routing.Global)=="B","Host startup");
+#if HAS_DNS_POLICY
+            if(Version.Parse(version)<new Version(1,8,0))
+            {
+                await session.ConfigureDns(true,ct);
+                Require(session.PolicyState==DnsState.Legacy,"Unexpected capability on old service");
+                await session.ConfigureDns(false,ct);
+                Require(session.PolicyState==DnsState.Off&&await session.Healthy(options.Port,ct),"Lost the old service");
+            }
+#endif
             await ReadPayload(options.Port,target,"pipe-"+version+"-b");
             await session.Select("Main","A",ct);
             var catalog=host.HasRouteGuard?await session.Observe(ct):await session.Nodes(ct);
@@ -189,10 +198,13 @@ static class ProfileUpgrade
             app.Active.Overrides[0].Text=="DOMAIN,upgrade.invalid,Main"&&app.Prefs.Port.ToString()==File.ReadAllText("configured-port"),
             "Lost theme, rule or preferred port");
 #if HAS_AUTO_PORT
-        bool optedOut=versions[0]=="1.7.0";
+        bool optedOut=versions[0] is "1.7.0" or "1.7.1";
         Require(app.Prefs.FixedPort==optedOut&&app.State.SystemHeadings==optedOut,
             "Incorrect migration of port and font preferences");
         Console.WriteLine($"{version} fixed port={app.Prefs.FixedPort}, system headings={app.State.SystemHeadings}");
+#if HAS_DNS_POLICY
+        Require(!app.State.AutoTunDns,"A new DNS policy must never be enabled on upgrade");
+#endif
 #endif
         Console.WriteLine($"{version} preserved dark theme, manual rule and preferred port");
 #endif
