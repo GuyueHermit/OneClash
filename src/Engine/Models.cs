@@ -4,7 +4,7 @@ namespace OneClash.Engine;
 
 internal static class ProductInfo
 {
-    public const string Version = "1.8.1";
+    public const string Version = "1.8.2";
     public const string CoreVersion = "v1.19.36";
     // The packaged build and an official upstream binary may have the
     // same base version. Never overwrite one with the other during updates.
@@ -161,8 +161,18 @@ internal sealed record OverrideRule(string Type, string Match, string Target, bo
             throw new UserError("匹配内容与策略不能为空，也不能包含逗号或控制符。");
     }
 }
+internal enum TunFamily { Auto,Dual,V4 }
 internal sealed record Profile
 {
+    // Keep invalid/unknown values from making an entire vault unreadable.
+    [JsonIgnore] public TunFamily Family {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? TunIPv6
+    {
+        get=>Family is TunFamily.Dual or TunFamily.V4?JsonSerializer.SerializeToElement(Family.ToString()):null;
+        init=>Family=value is {ValueKind:JsonValueKind.String}?value.Value.GetString() switch
+            {"Dual"=>TunFamily.Dual,"V4"=>TunFamily.V4,_=>TunFamily.Auto}:TunFamily.Auto;
+    }
     // In-memory only, set by a client that negotiated provider proofs on the service pipe.
     [JsonIgnore] internal string? MeasurementScope {get;init;}
     public string Id { get; init; } = Guid.NewGuid().ToString("N");

@@ -40,7 +40,7 @@ internal sealed partial class CoreSession : IEngineSession
     public bool Probe=>_probe;
     public event Action<IEngineSession>? Exited;
 
-    static Process NewProcess(string exe,string dir,bool test)
+    internal static Process NewProcess(string exe,string dir,bool test)
     {
         var start=new ProcessStartInfo(exe) {
             UseShellExecute=false, CreateNoWindow=true,RedirectStandardInput=true,
@@ -50,6 +50,7 @@ internal sealed partial class CoreSession : IEngineSession
         };
         foreach(var key in start.Environment.Keys.ToArray())
             if(key.StartsWith("CLASH_",StringComparison.OrdinalIgnoreCase)||key.StartsWith("MIHOMO_",StringComparison.OrdinalIgnoreCase)||
+               key.Equals("SKIP_SYSTEM_IPV6_CHECK",StringComparison.OrdinalIgnoreCase)||
                key.Equals("SAFE_PATHS",StringComparison.OrdinalIgnoreCase)||key.Equals("SKIP_SAFE_PATH_CHECK",StringComparison.OrdinalIgnoreCase))
                 start.Environment.Remove(key);
         if(test) start.ArgumentList.Add("-t");
@@ -142,6 +143,7 @@ internal sealed partial class CoreSession : IEngineSession
         try
         {
             session._tun=!probe&&prefs.Transport==Transport.Tun;
+            if(session._tun&&!session._guard&&profile.Family!=TunFamily.Auto)throw new UserError("接管选项需要随附的 Route4 内核。");
 #if ONECLASH_TUNNEL
             session.DnsConfig(prefs,config.Yaml);
 #endif
@@ -152,8 +154,9 @@ internal sealed partial class CoreSession : IEngineSession
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(95));
             await WriteInput(session._process,config.Yaml,timeout.Token);
-            await session.WaitReady(prefs,timeout.Token);
+            await session.WaitReady(prefs,timeout.Token,profile.Family);
             await session.Sync(profile,prefs.Mode,timeout.Token);
+            await session.ConfirmFamily(profile,prefs,config,timeout.Token);
             return session;
         }
         catch
@@ -180,7 +183,7 @@ internal sealed partial class CoreSession : IEngineSession
         _log.Add(line,level);
     }
 
-    async Task WaitReady(Preferences prefs,CancellationToken ct)
+    async Task WaitReady(Preferences prefs,CancellationToken ct,TunFamily family)
     {
         Stopwatch? apiClock=null,tunClock=null;
         bool apiFound=false,retried=false;
@@ -211,7 +214,7 @@ internal sealed partial class CoreSession : IEngineSession
                         tunClock??=Stopwatch.StartNew();
                         var tun=cfg.Get("tun");
                         bool enabled=tun.Get("enable").ValueKind==JsonValueKind.True;
-                        var step=TunHealth.Decide(enabled,TunHealth.Inspect(enabled?tun:default),_tunFailure,tunClock.Elapsed,retried);
+                        var step=TunHealth.Decide(enabled,TunHealth.Inspect(enabled?tun:default,enabled&&family==TunFamily.Dual),_tunFailure,tunClock.Elapsed,retried);
                         if(step==TunStep.Ready)return;
                         if(step==TunStep.Retry)
                         {
@@ -237,6 +240,8 @@ internal sealed partial class CoreSession : IEngineSession
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct,_lifetime.Token);
         timeout.CancelAfter(TimeSpan.FromSeconds(95));
         ct=timeout.Token;
+        if(!_guard&&prefs.Transport==Transport.Tun&&!_probe&&profile.Family!=TunFamily.Auto)
+            throw new UserError("接管选项需要随附的 Route4 内核。");
         if(!_guard)Configuration.CheckLegacy(profile,prefs,false);
         var config=await Task.Run(()=>Configuration.Build(profile,prefs,ApiPort,_secret,_probe),ct);
         await OfflineGeo.Ensure(_process.StartInfo.WorkingDirectory,config.Yaml,ct);
@@ -251,8 +256,9 @@ internal sealed partial class CoreSession : IEngineSession
         _tun=!_probe&&prefs.Transport==Transport.Tun;
         Interlocked.Increment(ref _nodeQuery);
         Catalog=config.Catalog;
-        await WaitReady(prefs,ct);
+        await WaitReady(prefs,ct,profile.Family);
         await Sync(profile,prefs.Mode,ct);
+        await ConfirmFamily(profile,prefs,config,ct);
 #if ONECLASH_TUNNEL
         DnsConfig(prefs,config.Yaml);
         if(!keep||await CurrentTarget(ct)!=_identity)await ConfigureDns(_requested,_lifetime.Token);
@@ -495,6 +501,43 @@ internal sealed partial class CoreSession : IEngineSession
         return Catalog;
     }
 
+    TunFamily _family;
+    string? _pool;
+    bool _requiredStrict;
+    internal async Task<(JsonElement Tun,string Epoch)> TunnelState(CancellationToken ct)
+    {
+        if(!_tun||!_guard||_probe||!Alive||_epoch<=0)throw new UserError(TunHealth.FamilyFailure);
+        long epoch=_epoch;
+        var config=await Get("configs",ct);
+        if(!WindowsIntegration.OwnsMixedPort((int)config.Num("mixed-port"),_process.Id)||
+           (await Get("oneclash",ct)).Num("epoch")!=epoch||epoch!=_epoch||!Alive)
+            throw new UserError(TunHealth.FamilyFailure);
+        return (config.Get("tun"),epoch.ToString(CultureInfo.InvariantCulture));
+    }
+    async Task ConfirmFamily(Profile profile,Preferences prefs,BuiltConfig config,CancellationToken ct)
+    {
+        var family=_tun?profile.Family:TunFamily.Auto;
+        if(family==TunFamily.Auto){_family=family;_pool=null;return;}
+        var dns=YamlTools.Read(config.Yaml).Map("dns")!;
+        string? pool=dns.Text("enhanced-mode")=="fake-ip"?dns.Get("fake-ip-range6")?.Str():null;
+        var (tun,epoch)=await TunnelState(ct);
+        TunView? view=null;
+        for(int i=0;i<24;i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            try{view=TunView.Find(tun);}
+            catch(System.Net.NetworkInformation.NetworkInformationException){view=null;}
+            if(view?.Agrees(family,prefs.StrictRoute,pool)==true)break;
+            if(i==23)throw new UserError(TunHealth.FamilyFailure);
+            await Task.Delay(200,ct);
+        }
+        if(family==TunFamily.Dual&&pool!=null)
+            await DnsProbe.CheckPool(view!.Primary,AddressPlan.Range(pool),ct);
+        var final=await TunnelState(ct);
+        if(final.Epoch!=epoch||TunView.Find(final.Tun)!=view)throw new UserError(TunHealth.FamilyFailure);
+        _family=family;_pool=pool;_requiredStrict=prefs.StrictRoute;
+    }
+
     public async Task<bool> Healthy(int port,CancellationToken ct)
     {
         if(!Alive||_probe)return false;
@@ -506,6 +549,7 @@ internal sealed partial class CoreSession : IEngineSession
 #if ONECLASH_TUNNEL
         if(PolicyState==DnsState.Repair||_identity!=null&&DnsTarget.Find(tun)!=_identity)return false;
 #endif
+        if(_family!=TunFamily.Auto)return TunView.Find(tun)?.Agrees(_family,_requiredStrict,_pool)==true;
         // Failure to enumerate Windows interfaces alone is not proof of loss.
         return TunHealth.Inspect(tun) is TunLink.Ready or TunLink.Unavailable;
     }

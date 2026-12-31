@@ -677,6 +677,13 @@ internal static partial class Program
         Expect(Buttons().Count(b=>AutomationProperties.GetName(b)=="本地端口，已选中")==1&&Has("虚拟网卡")&&Has("系统代理"),
             "network settings share the active home transport");
         Expect(Has("TUN DNS 优化")&&!client.State.AutoTunDns,"DNS experiment is off by default");
+        Expect(Has("TUN IPv6 接管"),"per-profile TUN control is in network settings");
+        Press("接管选项");Layout();
+        Expect(Has("强制双栈")&&Has("仅 IPv4")&&Has("当前状态"),"show overrides and read-only state on demand");
+        Press("强制双栈");Layout();
+        Expect(Texts().Any(t=>t.Text.Contains("覆盖此订阅")),"explain local override before saving");
+        Press("取消");Layout();
+        Expect(client.Active?.Family==TunFamily.Auto,"cancel retains automatic behavior");
         CheckBox StrictRouteSwitch()=>Children<CheckBox>(visual).Single(x=>Visible(x)&&AutomationProperties.GetName(x)=="严格路由");
         var strict=StrictRouteSwitch();
         Expect(strict.IsChecked==true&&AutomationProperties.GetHelpText(strict).Contains("DNS"),"strict routing defaults on with DNS help");

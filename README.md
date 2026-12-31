@@ -2,7 +2,9 @@
 
 中文代理客户端，支持 Windows 和 Android 手机、平板。基于 [Mihomo v1.19.36](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.36)。第一次打开时保持未连接，请添加自己的可信订阅。
 
-**[下载 OneClash 1.8.1](https://github.com/GuyueHermit/OneClash/releases/tag/v1.8.1)**　[Windows x64](https://github.com/GuyueHermit/OneClash/releases/download/v1.8.1/OneClash-1.8.1-win-x64-setup.exe) · [Windows ARM64](https://github.com/GuyueHermit/OneClash/releases/download/v1.8.1/OneClash-1.8.1-win-arm64-setup.exe) · [Android 通用版](https://github.com/GuyueHermit/OneClash/releases/download/v1.8.1/OneClash-1.8.1-android-universal.apk) · [其他架构与校验](#下载)
+**[下载 OneClash 1.8.2](https://github.com/GuyueHermit/OneClash/releases/tag/v1.8.2)**　[Windows x64](https://github.com/GuyueHermit/OneClash/releases/download/v1.8.2/OneClash-1.8.2-win-x64-setup.exe) · [Windows ARM64](https://github.com/GuyueHermit/OneClash/releases/download/v1.8.2/OneClash-1.8.2-win-arm64-setup.exe) · [Android 通用版](https://github.com/GuyueHermit/OneClash/releases/download/v1.8.2/OneClash-1.8.2-android-universal.apk) · [其他架构与校验](#下载)
+
+**Windows 1.8.2** 在「设置 → 网络与恢复 → TUN IPv6 接管」增加按订阅保存的「自动」「强制双栈」「仅 IPv4」。默认沿用 1.8.1 的自动策略。更新到 1.8.2 虚拟网卡服务后可手动试用，选回「自动」即可撤销。新模式需要随附的 Route4 内核。[使用条件、对照实验与恢复方法](docs/dns-182.md)
 
 **Windows 1.8.1** 改善了手写字在小字号和深色背景下发糊、笔画粘连的问题。标题、侧栏和节点名保留原有手绘风格。需要系统字体时，在「设置 → 外观与快捷操作 → 界面字体」选择「系统」。
 
@@ -14,9 +16,9 @@
 
 [1.8.1 字体修复与验证](docs/illustration.md#181-发布验证) · [TUN DNS 诊断](docs/dns-180.md) · [1.6.0 入口对照](docs/ui-review.md) · [最新稳定版](https://github.com/GuyueHermit/OneClash/releases/latest) · [OneVPN 服务端](https://github.com/GuyueHermit/OneVPN) · [第三方组件及源码](THIRD-PARTY.md)
 
-**Windows 虚拟网卡**　已安装 1.8.0 服务的用户可以直接升级客户端，无需重装服务。1.7.0 和 1.7.1 服务仍可连接，使用完整的 DNS 诊断需更新到 1.8.0 或更高版本的服务。仍在用 1.5.0 或 1.6.0 服务时，建议在「设置 → 网络与恢复 → 更新服务」确认管理员授权，换用随附内核，以便跨内核核对集合成员来源。选「更新并重连」会短暂断开。只用系统代理或本地端口无需安装服务。
+**Windows 虚拟网卡**　已安装 1.8.0 或 1.8.1 服务的用户可直接升级客户端，继续使用自动模式。1.7.0 和 1.7.1 服务仍可连接，使用完整的 DNS 诊断需更新到 1.8.0 或更高版本的服务。仍在用 1.5.0 或 1.6.0 服务时，建议在「设置 → 网络与恢复 → 更新服务」确认管理员授权，换用随附内核，以便跨内核核对集合成员来源。选「更新并重连」会短暂断开。只用系统代理或本地端口无需安装服务。
 
-**Android 用户**　1.8.1 同步版本号，沿用原有功能、字体和正式签名。请直接覆盖安装，保留原应用数据。系统要求签名匹配、版本码不低于已安装版本。开发包无法覆盖正式版。
+**Android 用户**　1.8.2 同步版本号，沿用原有功能、字体和正式签名。请直接覆盖安装，保留原应用数据。系统要求签名匹配、版本码不低于已安装版本。开发包无法覆盖正式版。
 
 ![Windows 实时流量与接入方式](docs/desktop.png)
 
@@ -34,12 +36,12 @@ Windows 任务栏、托盘和窗口内的图标会同步切换。断开时是淡
 
 | 设备 | 选择一个文件 |
 | --- | --- |
-| Windows x64，Intel / AMD | [x64 安装包，含运行库](https://github.com/GuyueHermit/OneClash/releases/download/v1.8.1/OneClash-1.8.1-win-x64-setup.exe) |
-| Windows ARM64 | [ARM64 安装包，含运行库](https://github.com/GuyueHermit/OneClash/releases/download/v1.8.1/OneClash-1.8.1-win-arm64-setup.exe) |
-| Android 9 及以上，不确定处理器型号 | [通用 APK](https://github.com/GuyueHermit/OneClash/releases/download/v1.8.1/OneClash-1.8.1-android-universal.apk) |
-| Android 分架构包 | [ARM64](https://github.com/GuyueHermit/OneClash/releases/download/v1.8.1/OneClash-1.8.1-android-arm64-v8a.apk) · [ARMv7](https://github.com/GuyueHermit/OneClash/releases/download/v1.8.1/OneClash-1.8.1-android-armeabi-v7a.apk) · [x86_64](https://github.com/GuyueHermit/OneClash/releases/download/v1.8.1/OneClash-1.8.1-android-x86_64.apk) |
+| Windows x64，Intel / AMD | [x64 安装包，含运行库](https://github.com/GuyueHermit/OneClash/releases/download/v1.8.2/OneClash-1.8.2-win-x64-setup.exe) |
+| Windows ARM64 | [ARM64 安装包，含运行库](https://github.com/GuyueHermit/OneClash/releases/download/v1.8.2/OneClash-1.8.2-win-arm64-setup.exe) |
+| Android 9 及以上，不确定处理器型号 | [通用 APK](https://github.com/GuyueHermit/OneClash/releases/download/v1.8.2/OneClash-1.8.2-android-universal.apk) |
+| Android 分架构包 | [ARM64](https://github.com/GuyueHermit/OneClash/releases/download/v1.8.2/OneClash-1.8.2-android-arm64-v8a.apk) · [ARMv7](https://github.com/GuyueHermit/OneClash/releases/download/v1.8.2/OneClash-1.8.2-android-armeabi-v7a.apk) · [x86_64](https://github.com/GuyueHermit/OneClash/releases/download/v1.8.2/OneClash-1.8.2-android-x86_64.apk) |
 
-Windows 10 和 11 安装到 `%LOCALAPPDATA%\Programs\OneClash\app`。安装后可移动或删除下载的安装包，请保留程序目录中的文件。1.2.4 及更早版本请直接运行上面的安装包，或先升级到 [1.3.5](https://github.com/GuyueHermit/OneClash/releases/tag/v1.3.5)。发布的 EXE 未做 Authenticode 签名，下载后可用 `Get-FileHash` 对照 [SHA-256 清单](https://github.com/GuyueHermit/OneClash/releases/download/v1.8.1/SHA256SUMS.txt)。安卓安装时请核对应用名称和来源，官方 APK 签名证书的 SHA-256 指纹为 `9b61162d659a3110f9039d02af8b30d345ee44719f9aad26b66bee0b5d928f5f`。
+Windows 10 和 11 安装到 `%LOCALAPPDATA%\Programs\OneClash\app`。安装后可移动或删除下载的安装包，请保留程序目录中的文件。1.2.4 及更早版本请直接运行上面的安装包，或先升级到 [1.3.5](https://github.com/GuyueHermit/OneClash/releases/tag/v1.3.5)。发布的 EXE 未做 Authenticode 签名，下载后可用 `Get-FileHash` 对照 [SHA-256 清单](https://github.com/GuyueHermit/OneClash/releases/download/v1.8.2/SHA256SUMS.txt)。安卓安装时请核对应用名称和来源，官方 APK 签名证书的 SHA-256 指纹为 `9b61162d659a3110f9039d02af8b30d345ee44719f9aad26b66bee0b5d928f5f`。
 
 [选线与稳定性](docs/stability.md) · [测速与用量](docs/measurements.md) · [断线恢复及保护范围](docs/recovery.md) · [1.8.0 发布验证](docs/dns-180.md#发布验证) · [1.7.1 回归记录](docs/delta-170.md#发布验证) · [1.7.0 改动](docs/audit-160.md) · [1.6.0 升级复核](docs/ui-review.md#正式版升级复核) · [1.5.0 升级记录](docs/acceptance.md) · [1.5.0 长测](docs/longrun-results.md)
 
@@ -84,6 +86,8 @@ Windows 10 和 11 安装到 `%LOCALAPPDATA%\Programs\OneClash\app`。安装后�
 下载订阅正文、首次加载服务商指定的 [HTTP 节点集合](https://wiki.metacubex.one/config/proxy-providers/)或[规则集合](https://wiki.metacubex.one/config/rule-providers/)以及在线更新仍需要网络。内核可能在连接时才加载集合，缓存可用时可以复用。订阅能导入不代表其中每个节点都能连接。若提示 `not found rule-set`，请检查引用和定义的名称是否一致。若服务商要求私有分类或额外文件，请向其索取包含完整规则且兼容 Mihomo 的配置。
 
 ## IPv4 和 IPv6 自动选择
+
+Windows 的新选项仅作用于当前订阅的虚拟网卡。强制双栈会覆盖订阅两处 IPv6 禁用设置，可能影响直连、节点拨号和解析。应用时会验证网卡、路由和虚拟 DNS，Fake-IP 下还会检查池内 AAAA。IPv4 节点能否转发域名取决于协议和服务端。仅 IPv4 会移除虚拟 IPv6 池。关闭严格路由时，物理 IPv6 可能绕过代理。系统代理、本地端口与 Android 沿用自动策略。
 
 Windows 和 Android 从 1.3.4 起按实际网络自动选择，不再读取旧版手动 IPv6 开关。客户端会在连接、重载和网络变化后检查底层路由，排除自己的 VPN。Windows 还会参考底层网卡已有的联网状态，避免把只有局域网连接的协议当作可用的互联网出口。IPv4 可用且订阅明确指定 IPv4 出口时，不再用旧开关强制开启 IPv6。订阅支持双栈且网络具备 IPv6 路由时，虚拟网卡的 Fake IP 模式也能应答 AAAA 查询。仅有 IPv6 路由时，保留使用该网络的能力。
 
@@ -211,7 +215,7 @@ Windows 从概览、托盘或「设置 → 维护与关于 → 运行诊断」�
 ```
 
 - 两端构建脚本使用 `tools/GeoData.ps1` 下载固定版本的四份数据库并核对哈希值。源码包包含清单、下载脚本和许可。已有校验通过的缓存时将直接复用。
-- 输出在 `artifacts\1.8.1`。Android 原生界面使用 Java，JNI 负责传递 VpnService 的文件描述符，Mihomo 作为子进程运行。开发版使用本地生成的测试签名，不能覆盖官方 APK。新开发密钥存于 `%LOCALAPPDATA%\OneClash-Development`。若 `.cache\android` 中已有旧开发密钥，会优先沿用，清理缓存前请妥善保存该密钥和对应的密码文件。
+- 输出在 `artifacts\1.8.2`。Android 原生界面使用 Java，JNI 负责传递 VpnService 的文件描述符，Mihomo 作为子进程运行。开发版使用本地生成的测试签名，不能覆盖官方 APK。新开发密钥存于 `%LOCALAPPDATA%\OneClash-Development`。若 `.cache\android` 中已有旧开发密钥，会优先沿用，清理缓存前请妥善保存该密钥和对应的密码文件。
 - Windows 和安卓共用 [Mihomo 构建脚本](tools/Build-Mihomo.ps1)。脚本校验上游源码，构建时应用 Go overlay。详细来源、构建选项和许可见[第三方声明](THIRD-PARTY.md)。桌面 `-Test` 和 `-FullCheck` 会运行[内核回归测试](tests/mihomo/udp_test.go)，用内存中的发包器和回显服务检查真实 TUN 和 SOCKS5 处理路径，不改系统路由。
 - 发行方使用 `Build-Android.ps1 -Release` 和 `Release.ps1 -Notes '…'` 构建签名文件。私钥不在仓库或源码包中。分支若需独立发布，请替换更新仓库、验证公钥、应用标识和签名身份。
 - 从 1.3.6 开始，默认保留两个 Windows 离线安装包和四个 Android 包。Windows 1.2.5 及之后的更新器和 OneVPN 下载页都使用这些文件名。1.2.4 及更早的用户可手动安装最新版，或先安装 [1.3.5](https://github.com/GuyueHermit/OneClash/releases/tag/v1.3.5)。需要额外提供早期升级包时，给 `Build.ps1` 和 `Release.ps1` 同时加 `-LegacyWindows`。

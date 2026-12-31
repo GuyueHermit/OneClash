@@ -96,7 +96,7 @@ internal sealed partial class Client
                         wait=pending;
                         return;
                     }
-                    var merged=latest with {Overrides=current.Overrides,Selection=current.Selection,Stars=current.Stars,Title=current.Title,UpdateMinutes=current.UpdateMinutes};
+                    var merged=latest with {Family=current.Family,Overrides=current.Overrides,Selection=current.Selection,Stars=current.Stars,Title=current.Title,UpdateMinutes=current.UpdateMinutes};
                     await CommitProfile(merged,false,token);
                     result=new(latest.Body==current.Body?RefreshOutcome.Unchanged:RefreshOutcome.Updated);
                     Log.Add(result.Outcome==RefreshOutcome.Unchanged?"已检查订阅，内容无变化。":manual?"订阅更新完成。":"订阅已自动更新。");

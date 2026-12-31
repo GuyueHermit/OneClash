@@ -83,6 +83,72 @@ internal static partial class Program
         Expect(saved.Settings.Ipv6&&saved.Active!.Body==p.Body&&saved.Active.Selection["OneVPN"]=="Naive HTTPS",
             "a saved manual switch migrates without changing the stored profile or selection");
         var changes=new LinkChanges();
+        var restrictedNetwork=InternetHint.WithConnectivity(dual,0x240) with{Source6=true};
+        var disabled=p with{Body=fixture.Replace("ipv6: true","ipv6: false")};
+        var forced=disabled with{Family=TunFamily.Dual};
+        var applied=YamlTools.Read(Configuration.Build(forced,prefs with{StrictRoute=false},network:restrictedNetwork).Yaml);
+        var tun=applied.Map("tun")!;
+        var dns6=applied.Map("dns")!;
+        Expect(applied.Text("ipv6")=="true"&&dns6.Text("ipv6")=="true"&&dns6.Text("fake-ip-range6")==AddressPlan.DefaultPool&&
+            tun.Seq("inet6-address")!.Children.Single().Str()=="fdfe:dcba:9876::1/126"&&tun.Text("strict-route")=="false"&&
+            tun.Seq("dns-hijack")!.Children.Count==2&&dns6.Map("nameserver-policy")!=null&&forced.Body==disabled.Body&&
+            forced.Selection["OneVPN"]=="Naive HTTPS","two explicit false fields overridden only in a TUN runtime; preserve rules and strict switch");
+        foreach(var variant in new[]{prefs with{Transport=Transport.SystemProxy},prefs with{Transport=Transport.Local},prefs})
+        {
+            var runtime=YamlTools.Read(Configuration.Build(forced,variant,probe:variant==prefs,network:restrictedNetwork).Yaml);
+            Expect(runtime.Text("ipv6")=="false"&&runtime.Map("tun")!.Text("enable")=="false"&&
+                runtime.Map("dns")!.Get("listen")==null,"non-TUN operations do not inherit capture or create a listener");
+        }
+        var automatic=YamlTools.Read(Configuration.Build(p,prefs,network:restrictedNetwork).Yaml);
+        Expect(automatic.Text("ipv6")=="false"&&automatic.Map("dns")!.Get("fake-ip-range6")==null,
+            "0x240 alone suppresses the new path under auto");
+        bool Denied(Profile profile,AddressPolicy net)
+        {
+            try{Configuration.Build(profile,prefs,network:net);return false;}
+            catch(UserError e){return e.Message is AddressPlan.Conflict or AddressPlan.Needs4 or AddressPlan.Needs6;}
+        }
+        Expect(Denied(forced,v4)&&Denied(forced,default)&&Denied(p with{Family=TunFamily.V4},v6)&&
+            Denied(p with{Family=TunFamily.V4},limited4),"reject missing IPv6 and loss of the only confirmed carrier");
+        var custom=source with{Family=TunFamily.Dual};
+        var cfg6=YamlTools.Read(Configuration.Build(custom,prefs,network:restrictedNetwork).Yaml);
+        var pinned6=custom with{Body=custom.Body.Replace("port: 8080","port: 8080, ip-version: ipv6")};
+        var forcedPin=YamlTools.Read(Configuration.Build(pinned6,prefs,network:dual).Yaml);
+        Expect(((YamlDotNet.RepresentationModel.YamlMappingNode)cfg6.Seq("proxies")!.Children.First()).Text("ip-version")=="ipv4-prefer"&&
+            ((YamlDotNet.RepresentationModel.YamlMappingNode)forcedPin.Seq("proxies")!.Children.First()).Text("ip-version")=="ipv6",
+            "prefer IPv4 for unpinned domain nodes without rewriting explicit dial preferences");
+        var cfg4=YamlTools.Read(Configuration.Build(custom with{Family=TunFamily.V4},prefs,network:dual).Yaml);
+        Expect(cfg6.Map("dns")!.Text("fake-ip-range6")=="fd99::1/64"&&
+            cfg6.Map("tun")!.Seq("inet6-address")!.Children.Single().Str()=="fd99::1/126"&&
+            cfg4.Map("dns")!.Get("fake-ip-range6")==null&&cfg4.Text("ipv6")=="false"&&cfg4.Map("tun")!.Text("strict-route")=="true",
+            "use custom ULA, remove stale pools and retain strict routing");
+        Expect(new[]{"::1/64","2001:db8::/64","fe80::/64","ff00::/64","fd99::/126","fd99::/0","invalid"}
+            .All(value=>Denied(custom with{Body=custom.Body.Replace("fd99::1/64",value)},dual))&&
+            AddressPlan.Overlap(AddressPlan.Range("fd99::1/64"),IPNetwork.Parse("fd99::/48"))&&
+            AddressPlan.Overlap(AddressPlan.Range("fd99::1/64"),IPNetwork.Parse("fd99::1234/128"))&&
+            !AddressPlan.Overlap(AddressPlan.Range("fd99::1/64"),IPNetwork.Parse("::/0")),
+            "reject reserved, malformed, undersized and overlapping pools without treating a default as a conflict");
+        Expect(Denied(custom with{Body=custom.Body.Replace("  ipv6: true","  ipv6: true\n  nameserver: ['https://[fd99::24]/dns-query']")},dual),
+            "detect a resolver inside the proposed pool before handoff");
+        var real=forced with{Body=forced.Body.Replace("enhanced-mode: fake-ip","enhanced-mode: redir-host")};
+        var realDns=YamlTools.Read(Configuration.Build(real,prefs,network:dual).Yaml).Map("dns")!;
+        Expect(realDns.Text("enhanced-mode")=="redir-host"&&realDns.Get("fake-ip-range6")==null,
+            "keep real DNS semantics outside fake-IP");
+        var absent=AddressRules.Read(ShareLinks.Parse("proxies: [{name: test, type: http, server: example.invalid, port: 8080}]"));
+        Expect(absent.GlobalIntent==null&&absent.DnsIntent==null&&
+            AddressRules.Read(ShareLinks.Parse(forced.Body)) is {GlobalIntent:false,DnsIntent:false},
+            "differentiate inherited and explicitly disabled fields");
+        var second=p with{Id=Guid.NewGuid().ToString("N")};
+        vault.Save(new ClientState{Settings=prefs}.Put(forced).Put(second));
+        var restored=vault.Load().Profiles;
+        Expect(restored.Single(x=>x.Id==forced.Id).Family==TunFamily.Dual&&restored.Single(x=>x.Id==second.Id).Family==TunFamily.Auto&&
+            restored.Single(x=>x.Id==forced.Id).Selection["OneVPN"]=="Naive HTTPS","local overrides are scoped, encrypted and independent");
+        Expect(new[]{"0","true","null","{}","[]","12345","\"future\""}.All(value=>
+            System.Text.Json.JsonSerializer.Deserialize<Profile>("{\"TunIPv6\":"+value+"}")!.Family==TunFamily.Auto),
+            "unknown stored mode inherits automatic without losing the profile");
+        Expect(new[]{0x440,0x240,0,0x420}.All(mask=>
+            !changes.NeedsReload(disabled.Body,true,dual,InternetHint.WithConnectivity(dual,mask),TunFamily.Dual)&&
+            !changes.NeedsReload(fixture,true,dual,InternetHint.WithConnectivity(dual,mask),TunFamily.V4)),
+            "forced policies ignore NLM oscillation when the effective configuration is unchanged");
         var pinned=fixture.Replace("ipv6: true","ipv6: false");
         Expect(!changes.NeedsReload(pinned,true,v4,dual)&&!changes.NeedsReload(pinned,true,dual,limited4)&&
             !changes.NeedsReload(pinned,true,limited4,v4)&&changes.NeedsReload(pinned,true,limited4,v6),

@@ -97,7 +97,8 @@ internal static partial class Configuration
         var source=ShareLinks.Parse(p.Body);
         var addresses=network??AddressPolicy.Inspect();
         bool tun=!probe && prefs.Transport==Transport.Tun;
-        var policy=AddressRules.Read(source).Plan(addresses,tun);
+        var policy=AddressRules.Read(source).Plan(addresses,tun,p.Family);
+        policy.Validate(addresses,network==null);
         var result=new Mapping();
         // Imports cannot set listeners, management/tunnel ports, file paths, scripts or UI updates.
         foreach(string key in PermittedKeys)
@@ -126,6 +127,11 @@ internal static partial class Configuration
         foreach(var item in proxies.Children)
         {
             if(item is not Mapping proxy) throw new UserError("节点配置必须是包含 name 和 type 的映射。");
+            // A virtual IPv6 pool says nothing about the proxy server's reachability.
+            // Let the core fall back for AAAA-only names and preserve explicit pins.
+            if(policy.Prefer4&&proxy.Get("ip-version")==null&&Uri.CheckHostName(proxy.Text("server"))==UriHostNameType.Dns&&
+                proxy.Text("type") is "http" or "socks5" or "ss" or "trojan" or "vmess" or "vless" or "naive")
+                proxy.Set("ip-version",S("ipv4-prefer"));
             string name=CheckName(proxy);
             if(!raw.TryAdd(name,new(name,proxy.Text("type"),[],""))) throw new UserError("发现重复节点名称。");
         }
@@ -233,6 +239,21 @@ internal static partial class Configuration
             if(dns.Get("enhanced-mode")==null)dns.Set("enhanced-mode",S("fake-ip"));
             if(dns.Get("nameserver")==null)dns.Set("nameserver",Strings(["https://dns.alidns.com/dns-query","https://doh.pub/dns-query"]));
         }
+        if(policy.Family==TunFamily.Dual)
+        {
+            var range=AddressPlan.Range(policy.Pool??AddressPlan.DefaultPool);
+            // Include configured resolvers and literal proxy endpoints, even
+            // when no OS adapter has been assigned the conflicting address.
+            var endpoints=dns.Children.Where(pair=>pair.Key.Str()!="fake-ip-range6").SelectMany(pair=>Tokens(pair.Value))
+                .Concat(proxies.Children.OfType<Mapping>().Select(m=>m.Text("server")));
+            foreach(var value in endpoints)
+            {
+                if(!value.Contains(':'))continue;
+                var host=value.Split('#',2)[0];
+                if(host.Contains("://")&&Uri.TryCreate(host,UriKind.Absolute,out var uri))host=uri.Host;
+                if(IPAddress.TryParse(host,out var address)&&range.Contains(address))throw new UserError(AddressPlan.Conflict);
+            }
+        }
         result.Set("dns",dns);
         if(prefs.Sniff)
         {
@@ -247,7 +268,9 @@ internal static partial class Configuration
             result.Set("sniffer",sniff);
         }
         int.TryParse(source.Text("x-oneclash-skipped"),out int skipped);
-        string summary=addresses.AllowV6&&!policy.Outbound?"自动 · 订阅使用 IPv4 出口":
+        string summary=policy.Family==TunFamily.Dual?"强制双栈 · 出口能力未验证":
+            policy.Family==TunFamily.V4?"仅 IPv4 · 已关闭虚拟 IPv6":
+            addresses.AllowV6&&!policy.Outbound?"自动 · 订阅使用 IPv4 出口":
             policy.Outbound&&!policy.Dns?"自动 · 订阅仅返回 IPv4 解析结果":addresses.Description;
         var catalog=new Catalog(nodes,policies,sources,ruleSets.Children.Keys.Select(x=>x.Str()).ToList(),skipped)
             {Addresses=addresses,AddressSummary=summary,GlobalDefault=globalDefault,HideInitialReject=hideInitialReject};

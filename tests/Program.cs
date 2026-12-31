@@ -53,16 +53,26 @@ internal static partial class Program
             }
             if(args is ["--isolated-dns-lab",var suffix,var resolver,var rounds,var cycles])
                 return RunDnsLab(suffix,resolver,int.Parse(rounds),int.Parse(cycles)).GetAwaiter().GetResult();
+            if(args is ["--isolated-tun-sample",var fixture,var family,var strict,.. var sampleArgs])
+                return FixtureLab(vault,fixture,family,strict,sampleArgs).GetAwaiter().GetResult();
+            if(args.Length>0&&args[0] is "--dns-series" or "--dns-tls")
+                return ReadOnlyLab(args).GetAwaiter().GetResult();
+            if(args is ["--dns-loopback",var batches]&&int.TryParse(batches,out var n)&&n is >=1 and <=10000)
+            {
+                CheckLoopback(vault,n,true).GetAwaiter().GetResult();
+                return 0;
+            }
             if(args is ["--dns-policy"])
             {
                 CheckDnsLease().GetAwaiter().GetResult();
+                CheckLoopback(vault,1,false).GetAwaiter().GetResult();
                 Console.WriteLine($"PASS {passed} DNS policy checks");return 0;
             }
             if(args is ["--dns-sample",var zone])
             {
                 if(!System.Text.RegularExpressions.Regex.IsMatch(zone,@"\A(?:[a-z0-9-]{1,63}\.)+[a-z]{2,63}\z")||zone.Length>200)return 2;
                 var target=DnsTarget.Find();
-                if(target==null)return 3;
+                if(target==null){Console.Error.WriteLine("No unique IPv4 TUN DNS target");return 3;}
                 using var limit=new CancellationTokenSource(21000);
                 var samples=DnsProbe.Run(zone,target,limit.Token).GetAwaiter().GetResult();
                 Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(samples));
@@ -221,6 +231,8 @@ internal static partial class Program
                 Console.WriteLine($"PASS {passed} launch and update checks");
                 return 0;
             }
+            CheckDnsLease().GetAwaiter().GetResult();
+            CheckLoopback(vault,1,false).GetAwaiter().GetResult();
             CheckOfflineGeo(vault).GetAwaiter().GetResult();
             Check(vault).GetAwaiter().GetResult();
             CheckClient(vault).GetAwaiter().GetResult();

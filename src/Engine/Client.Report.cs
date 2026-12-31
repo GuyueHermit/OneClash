@@ -84,6 +84,11 @@ internal sealed record LocalReport(List<ReportItem> Items,bool PortConflict)
                 var validated=await CoreSession.Validate(client.Package,client.Vault,profile,settings,ct);
                 Item("配置检查",true,"Mihomo 校验通过",CheckTopic.Profile);
                 Item("网络协议",null,validated.AddressSummary);
+                if(settings.Transport==Transport.Tun)
+                {
+                    foreach(var line in await TunSummary.Describe(profile,settings,session,ct))
+                        Item("TUN IPv6",null,line,CheckTopic.Tunnel);
+                }
             }
             catch(Exception e) when(!ct.IsCancellationRequested&&e is not OutOfMemoryException)
             { Item("配置检查",false,"未能通过校验，请检查订阅与自定义规则",CheckTopic.Profile); }

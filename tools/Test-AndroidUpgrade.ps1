@@ -36,8 +36,10 @@ if($pin -cnotin @('52da0df57e833b09e48d340e2d8545b298fc58d5deb42a0d9eebb749b16fb
                   '6492c1fb7f47799beceb1c382fcbd520eb0f383d17c7a465edc0104f9f7a6e1f',
                   '286a3d4e3308f24ed759e59d798e0ae4ad09be4e5a0729c622ba2e2973e22b1d',
                   '466ee8eecd055c91856a0fe94c284fd7cb6a50fd266c1674c03177877002a7fa',
+                  '76009a86455c4e1ec11678c22e8a5c84d5bfbac9bb95b6855241138689cdaa45',
+                  '20d72996c507acfad4cbdc0ed5912ceb49e58ecad5f28d7ac2f720f3845ef4aa',
                   'f26c35bce718ebce768adc2684e787925222bbf4b4b7e2be3c06d0cf086e29dc')){
-    throw 'Use the original v1.3.6, v1.5.0, v1.6.0, v1.7.0, v1.7.1 or v1.8.0 x86_64 or universal APK.'
+    throw 'Use the original v1.3.6, v1.5.0, v1.6.0, v1.7.0, v1.7.1, v1.8.0 or v1.8.1 x86_64 or universal APK.'
 }
 & "$PSScriptRoot\Measure-Release.ps1" -Directory $publish | Out-Null
 $expected=Get-Item -LiteralPath "$publish\$name"

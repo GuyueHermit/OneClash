@@ -98,7 +98,7 @@ internal sealed partial class MainShell
                     enabled=>ApplySettings(C.Prefs with {Reconnect=enabled}),38);
                 recovery.Width=215;
                 Add(Row("access",Setting("接入方式",C.Connected?"切换时将重连":"",access)),
-                    Row("strict-route",ToggleSetting("严格路由","仅用于虚拟网卡。关闭后，部分 DNS 请求可能绕过虚拟网卡。",
+                    Row("strict-route",ToggleSetting("严格路由","仅用于虚拟网卡。关闭后，DNS 或物理 IPv6 流量可能绕过虚拟网卡。",
                         prefs.StrictRoute,v=>C.Prefs with{StrictRoute=v})),
                     Row("port",Setting("HTTP / SOCKS5 混合端口","127.0.0.1:"+prefs.Port,HStack(
                         IBtn("copy","复制 HTTP 地址",()=>CopyAddress()),
@@ -113,7 +113,8 @@ internal sealed partial class MainShell
                 Add(Row("service",ServiceRow()),
                     Row("tun",Setting("TUN 虚拟网卡",$"{prefs.TunStack}  ·  MTU {prefs.Mtu}",Btn("网卡选项",TunDialog,"shield"))),
                     ToggleSetting("通过系统代理更新订阅","",prefs.UpdateViaProxy,v=>C.Prefs with{UpdateViaProxy=v}));
-                Add(Setting("网络协议","",T("IPv4 / IPv6 自动",14,"Accent",true)),
+                Add(Row("tun-ipv6",Setting("TUN IPv6 接管","",HStack(T((C.Active?.Family??TunFamily.Auto).Label(),14,"Accent",true).M(right:12),
+                        Btn("接管选项",FamilyDialog)))),
                     ToggleSetting("TCP 并发","同时尝试目标域名的多个 IP 地址。"+reload,prefs.TcpConcurrent,v=>C.Prefs with{TcpConcurrent=v}),
                     ToggleSetting("识别连接进程","关闭后仅在规则需要时查询。"+reload,prefs.IdentifyProcesses,v=>C.Prefs with{IdentifyProcesses=v}),
                     ToggleSetting("强制域名嗅探","识别 HTTP、TLS 和 QUIC，关闭时沿用订阅。"+reload,prefs.Sniff,v=>C.Prefs with{Sniff=v}));
@@ -325,6 +326,50 @@ internal sealed partial class MainShell
             },remove?"正在卸载服务":"正在配置虚拟网卡服务",remove?"虚拟网卡服务已卸载":after==null?"虚拟网卡服务已就绪":null);
         },remove);
     }
+    internal void FamilyDialog()
+    {
+        if(C.Active is not {} p){Notify("请先添加订阅");return;}
+        var selected=p.Family;
+        var prefs=C.Prefs;
+        var runtime=C.Connected?C.Runtime:null;
+        var choice=new Border();
+        var note=P("",13.5,"Sub");
+        var details=EditBox("正在读取本机状态…",true,196);
+        details.IsReadOnly=true;
+        void Select(TunFamily mode)
+        {
+            selected=mode;
+            choice.Child=Segment(Enum.GetValues<TunFamily>().Select(f=>(f.Label(),f)),mode,Select,40);
+            note.Text=mode switch
+            {
+                TunFamily.Dual=>"覆盖此订阅的 IPv6 和 DNS 禁用设置，也会影响直连、节点和上游解析。应用时核验虚拟地址，排除规则可能让随机 .invalid 查询到达上游。",
+                TunFamily.V4=>"仅关闭此订阅的虚拟 IPv6 和地址池。"+(prefs.StrictRoute?"严格路由保持开启。":"严格路由已关，物理 IPv6 可能绕过代理。"),
+                _=>"沿用订阅与 Windows 联网提示。选回自动可清除此订阅的覆盖。"
+            };
+        }
+        Select(selected);
+        var cancel=new CancellationTokenSource();
+        bool reading=true;
+        async void Read()
+        {
+            try
+            {
+                var lines=await TunSummary.Describe(p,prefs,runtime,cancel.Token);
+                if(!cancel.IsCancellationRequested)details.Text=C.Active?.Id!=p.Id||C.Runtime!=runtime&&C.Connected?
+                    "连接已变化，请重新打开。":string.Join(Environment.NewLine,lines);
+            }
+            catch(Exception e) when(e is not OutOfMemoryException){details.Text="未能读取当前状态。";}
+            finally{reading=false;cancel.Dispose();}
+        }
+        Modal("TUN IPv6 接管",VStack(choice,note.M(top:12),Label("当前状态").M(top:16),details),()=>
+        {
+            if(selected==p.Family){Dismiss();return;}
+            Run(ct=>C.SetFamily(p,selected,ct),"正在应用接管设置","接管设置已保存",true,
+                completed:()=>SettingsTab(SettingsGroup.Network,"tun-ipv6"));
+        },"保存",528,closing:()=>{if(reading)cancel.Cancel();});
+        Read();
+    }
+
     void TunDialog()
     {
         var prefs=C.Prefs;
@@ -420,14 +465,17 @@ internal sealed partial class MainShell
             try
             {
                 var ct=timer.Token;
-                var target=await Task.Run(()=>DnsTarget.Find(),ct).WaitAsync(ct);
+                bool legacy=runtime is TunSession {SupportsFamily:false};
+                var current=legacy?default:await TunSummary.Observe(runtime,ct);
+                var target=legacy?await Task.Run(()=>DnsTarget.Find(),ct).WaitAsync(ct):current.View?.Primary;
                 if(!Current()){box.Text="连接已变化，请重新检查。";return;}
                 var rows=await Task.Run(()=>DnsProbe.Run("example.com",target,ct,runtime),ct).WaitAsync(ct);
-                var latest=await Task.Run(()=>DnsTarget.Find(),ct).WaitAsync(ct);
+                var after=legacy?default:await TunSummary.Observe(runtime,ct);
+                var latest=legacy?await Task.Run(()=>DnsTarget.Find(),ct).WaitAsync(ct):after.View?.Primary;
                 ct.ThrowIfCancellationRequested();
-                if(!Current()||target!=latest)
+                if(!Current()||target!=latest||current!=after)
                 {box.Text="连接已变化，请重新检查。";return;}
-                box.Text=C.DnsPolicy.Describe()+" · "+(target==null?"无法确认虚拟 DNS，跳过定向查询":"接口 "+target.Index)
+                box.Text=C.DnsPolicy.Describe()+" · "+(target==null?"无法确认虚拟 DNS，跳过定向查询":"已核对虚拟 DNS")
                     +Environment.NewLine+string.Join(Environment.NewLine,rows.Select(s=>s.ToString()));
             }
             catch(OperationCanceledException){box.Text="检查已取消或超时。";}

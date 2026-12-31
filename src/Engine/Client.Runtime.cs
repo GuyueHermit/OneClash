@@ -62,6 +62,8 @@ internal sealed partial class Client
             ? priorProxy??Proxy.Current() : null;
         if(settings.Transport==Transport.Tun && wasConnected && NeedsTunnelSetup)
             throw new UserError("请先在设置中安装虚拟网卡服务。");
+        if(reload&&settings.Transport==Transport.Tun&&wasConnected&&Active!=null&&!_sandbox&&TunService.Installed)
+            TunProtocol.Verb(!restart,Active.Family,TunService.InspectHost().SupportsFamily);
         if(reload && Active!=null) await CoreSession.Validate(Package,Vault,Active,settings,token);
         try
         {

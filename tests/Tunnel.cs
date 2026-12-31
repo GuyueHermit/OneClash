@@ -54,6 +54,16 @@ internal static partial class Program
         var v180=new TunService.HostStatus("1.8.0.0",4,false);
         Expect(v180.Supported&&v180.Modern&&v180.HasRouteGuard&&v180.HasUdpIsolation&&v180.ReadsAddressPolicy&&v180.UpdateAvailable,
             "1.8.0 service remains usable after the desktop font update");
+        var v181=new TunService.HostStatus("1.8.1.0",4,false);
+        Expect(v181.HasRouteGuard&&v181.ReadsAddressPolicy&&v181.UpdateAvailable&&!v181.SupportsFamily&&
+            TunProtocol.Verb(false,TunFamily.Auto,false)=="start"&&TunProtocol.Verb(true,TunFamily.Auto,false)=="reload",
+            "1.8.1 remains a Route4 host and receives the legacy verbs for automatic mode");
+        foreach(bool reload in new[]{false,true})
+        foreach(var family in new[]{TunFamily.Dual,TunFamily.V4})
+        {
+            await Reject(()=>Task.FromResult(TunProtocol.Verb(reload,family,false)),"unsupported override rejected before handoff");
+            Expect(TunProtocol.Decode(TunProtocol.Verb(reload,family,true))==family,"explicit request round-trip");
+        }
         var unlisted=v170 with {FileVersion="1.7.0.1"};
         Expect(!unlisted.Supported&&!unlisted.HasRouteGuard&&!unlisted.HasUdpIsolation&&!unlisted.UpdateAvailable,
             "unlisted service revisions are not assumed compatible");
@@ -224,6 +234,8 @@ internal static partial class Program
             Expect(await client.Healthy(settings.Port,ct),"authenticated service health probe checks the isolated controller and its listener");
             if(iteration==0)
             {
+                await Reject(()=>client.Reload(profile with{Family=TunFamily.Dual},settings,ct),"old service refuses new policy before reload");
+                Expect(client.Alive&&client.Catalog.CurrentNode(Routing.Rule)=="节点 B","unsupported policy preserves the active pipe and pin");
                 using(var second=TunService.NewPipe(name))
                 {
                     bool blocked=false;

@@ -37,7 +37,7 @@ internal sealed partial class Client
         {
             ct.ThrowIfCancellationRequested();
             if(result.Profiles.Any(x=>candidate.Remote?x.Url==candidate.Url:!x.Remote&&x.Body==candidate.Body)) continue;
-            var copy=candidate with {Id=Guid.NewGuid().ToString("N"),Error="",LastAttempt=null};
+            var copy=candidate with {Family=TunFamily.Auto,Id=Guid.NewGuid().ToString("N"),Error="",LastAttempt=null};
             var parsed=await CoreSession.Validate(Package,Vault,copy,Prefs,ct);
             if(result.Active==null) first=parsed;
             imported[copy.Id]=parsed;

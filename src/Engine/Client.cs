@@ -524,7 +524,7 @@ internal sealed partial class Client : IAsyncDisposable
                (current.Title!=original.Title&&profile.Title!=original.Title&&profile.Title!=current.Title) ||
                (current.UpdateMinutes!=original.UpdateMinutes&&profile.UpdateMinutes!=original.UpdateMinutes&&profile.UpdateMinutes!=current.UpdateMinutes))
                 throw new UserError("编辑期间配置已更新。已保留本次修改，未覆盖新版。");
-            profile=profile with {Title=profile.Title==original.Title?current.Title:profile.Title,
+            profile=profile with {Family=current.Family,Title=profile.Title==original.Title?current.Title:profile.Title,
                 UpdateMinutes=profile.UpdateMinutes==original.UpdateMinutes?current.UpdateMinutes:profile.UpdateMinutes};
             if(metadataOnly)
                 profile=current with {Title=profile.Title,UpdateMinutes=profile.UpdateMinutes};
@@ -541,6 +541,13 @@ internal sealed partial class Client : IAsyncDisposable
         var src=State.Profiles.FirstOrDefault(x=>x.Id==id)??throw new UserError("配置已移除。");
         await CommitProfile(change(src),false,token);
     },ct);
+    public Task SetFamily(Profile expected,TunFamily family,CancellationToken ct=default)=>Edit(expected.Id,current=>
+    {
+        if(current.Id!=Active?.Id||current.Family!=expected.Family||current.Body!=expected.Body||current.Url!=expected.Url)
+            throw new UserError("当前订阅已变化，请重新选择。");
+        if(!_sandbox&&TunService.Installed)TunProtocol.Verb(false,family,TunService.InspectHost().SupportsFamily);
+        return current with{Family=family};
+    },ct);
     public Task RestoreProfile(Profile expected,CancellationToken ct=default)=>Edit(expected.Id,current=>
     {
         if(current.Url!=expected.Url||current.UserAgent!=expected.UserAgent||current.Body!=expected.Body||
@@ -554,9 +561,12 @@ internal sealed partial class Client : IAsyncDisposable
         p.Check();
         var prior=State.Profiles.FirstOrDefault(x=>x.Id==p.Id);
         bool replaced=prior!=null&&prior.Url!=p.Url;
-        if(replaced)p=p with {Previous=""};
+        if(replaced)p=p with {Previous="",Family=TunFamily.Auto};
         bool current=activate||Active==null||State.ActiveId==p.Id;
-        bool runtimeChange=current && (p.Id!=Active?.Id||p.Body!=Active?.Body||p.Overrides!=Active?.Overrides);
+        bool runtimeChange=current && (p.Id!=Active?.Id||p.Body!=Active?.Body||p.Overrides!=Active?.Overrides||
+            Prefs.Transport==Transport.Tun&&p.Family!=Active?.Family);
+        if(runtimeChange&&Prefs.Transport==Transport.Tun&&Runtime is TunSession pipe)
+            TunProtocol.Verb(true,p.Family,pipe.SupportsFamily);
         Catalog? parsed=null;
         if(runtimeChange || prior==null || prior.Body!=p.Body || prior.Overrides!=p.Overrides)
             parsed=await CoreSession.Validate(Package,Vault,p,Prefs,ct);
@@ -631,7 +641,7 @@ internal sealed partial class Client : IAsyncDisposable
         catch
         {
             await StopInternal();
-            if(!StopRequested)Alert?.Invoke("原有配置仍已保留，内核恢复失败，请手动重新连接。",true);
+            if(!StopRequested)Alert?.Invoke("原有配置仍已保留，恢复失败。断线期间可能直连，请手动重新连接。",true);
         }
     }
     public Task Delete(string id)=>Exclusive(async ct=>

@@ -22,6 +22,8 @@ internal static class TunHealth
     internal const string Routing="虚拟网卡的路由或地址设置失败。请检查其他 VPN 的路由和地址是否冲突。";
     internal const string LegacyTip="旧版服务未能启用网卡。请在「设置 → 网络与恢复」点「修复」更新服务，再重新连接。";
     internal const string Disabled="虚拟网卡服务已被 Windows 禁用，请在「设置 → 网络与恢复」修复服务。";
+    internal const string FamilyFailure="未能确认虚拟网卡的地址、DNS 和接管路由，请检查网络或恢复自动。";
+    internal const string PoolFailure="未能验证 IPv6 虚拟地址池，请检查 DNS 和地址范围或恢复自动。";
     internal const string ServiceBusy="虚拟网卡服务暂时无法接入。请检查是否有另一个 OneClash 实例正在连接。";
 
     // Allow only fixed explanations in the shareable diagnostics. Never pass
@@ -33,6 +35,7 @@ internal static class TunHealth
         return current switch
         {
             Busy or Missing or Pending or Unavailable or Rejected or Permission or Driver or Routing
+                or AddressPlan.Needs4 or AddressPlan.Needs6 or AddressPlan.Conflict or TunProtocol.Upgrade or FamilyFailure or PoolFailure
                 or LegacyTip or Disabled or ServiceBusy or DnsStatus.RepairNotice=>current,
             _=>null
         };
@@ -59,7 +62,7 @@ internal static class TunHealth
         return int.TryParse(suffix,NumberStyles.None,CultureInfo.InvariantCulture,out var index)&&index>0;
     }
 
-    internal static TunLink Match(JsonElement tun,IEnumerable<TunAdapter> adapters)
+    internal static TunLink Match(JsonElement tun,IEnumerable<TunAdapter> adapters,bool requireDual=false)
     {
         var device=tun.Str("device");
         if(device.Length>0&&!Candidate(device))return TunLink.Absent;
@@ -75,19 +78,22 @@ internal static class TunHealth
             bool identified=expected.Length>0&&link.Addresses.Any(expected.Contains);
             if(!exact&&!identified)continue;
             present=true;
-            if(link.Up&&(expected.Length==0||identified))return TunLink.Ready;
+            if(link.Up&&(expected.Length==0||identified)&&(!requireDual||
+                identified&&tun.Get("inet6-address").Items().Any(a=>IPAddress.TryParse(a.ToString().Split('/')[0],out var v6)&&
+                v6.AddressFamily==System.Net.Sockets.AddressFamily.InterNetworkV6&&!v6.IsIPv6LinkLocal&&link.Addresses.Contains(v6))))
+                return TunLink.Ready;
         }
         return present?TunLink.Pending:TunLink.Absent;
     }
 
-    internal static TunLink Inspect(JsonElement tun=default)
+    internal static TunLink Inspect(JsonElement tun=default,bool requireDual=false)
     {
         try
         {
             var links=NetworkInterface.GetAllNetworkInterfaces().Where(n=>Candidate(n.Name))
                 .Select(n=>new TunAdapter(n.Name,n.OperationalStatus==OperationalStatus.Up,
                     tun.ValueKind==JsonValueKind.Object?n.GetIPProperties().UnicastAddresses.Select(a=>a.Address).ToArray():[]));
-            return Match(tun,links);
+            return Match(tun,links,requireDual);
         }
         catch(Exception e) when(e is NetworkInformationException or InvalidOperationException or ObjectDisposedException)
         {return TunLink.Unavailable;}

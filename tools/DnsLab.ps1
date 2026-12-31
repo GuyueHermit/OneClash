@@ -1,16 +1,78 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param(
- [Parameter(Mandatory)][ValidateSet('Suffix','Root','Run','Inspect','Recover','Disarm','Summary','Observe','Wire')][string]$Action,
+ [Parameter(Mandatory)][ValidateSet('Suffix','Root','Run','Inspect','Recover','Disarm','Summary','Observe','Wire','Series','Tls','Convert','Timeline')][string]$Action,
  [switch]$IsolatedSnapshot,[switch]$SuffixVerified,
  [string]$Zone,[ipaddress]$Resolver,
  [ValidateSet('positive','protected')][string]$Window,
  [ValidateRange(1,10000)][int]$Rounds=1,[ValidateRange(1,1000)][int]$Cycles=1,
+ [ValidateSet('serial','paired')][string]$Order='serial',
+ [ValidateSet('start','reload','steady')][string]$Phase='steady',
+ [string]$Fixture,[ValidateSet('Auto','Dual','V4')][string]$Mode='Auto',[switch]$StrictOff,
+ [string]$ControlZone='-',[string]$LegacyArray,[ipaddress]$Source,
+ [ValidateSet(1,28,64,65)][int[]]$Types=@(1),
  [string]$Samples='dns-samples.jsonl',[string]$Evidence
 )
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 
+if($Action -eq 'Convert'){
+    if(!$LegacyArray -or (Test-Path -LiteralPath $Samples)){throw 'Use a legacy JSON array and a fresh Samples path'}
+    $legacy=Get-Content -LiteralPath $LegacyArray -Raw|ConvertFrom-Json -NoEnumerate
+    if($legacy -isnot [array] -or !$legacy.Count){throw 'Expected --dns-sample JSON array'}
+    $converted=foreach($r in $legacy){
+        if($r.Id -cnotmatch '^[a-f0-9]{32}$' -or $r.Path -cnotin 'Windows','UDP','TCP','TUN','Mihomo' -or
+           $r.Type -notin 0,1,28,64,65 -or $r.Ms -lt 0){throw 'Malformed legacy sample'}
+        [pscustomobject]@{phase='legacy';Id=$r.Id;Path=$r.Path;Type=[int]$r.Type;Ms=[double]$r.Ms
+            Code=[int]$r.Code;Count=[int]$r.Count;V4=[int]$r.V4;V6=[int]$r.V6}|ConvertTo-Json -Compress
+    }
+    $converted|Set-Content -LiteralPath $Samples -Encoding utf8
+    return
+}
+if($Action -in 'Series','Tls'){
+    if(!$SuffixVerified -or !$Zone){throw 'Confirm control of the test suffix with -Zone and -SuffixVerified'}
+    if($Action -eq 'Tls' -and !$IsolatedSnapshot){throw 'TLS requires an isolated snapshot'}
+    if(Test-Path -LiteralPath $Samples){throw 'Choose a new Samples path'}
+    $exe=Join-Path $PSScriptRoot '..\tests\bin\Release\net10.0-windows\OneClash.Tests.exe'
+    $count=0
+    $params=@("--dns-$($Action.ToLowerInvariant())",$Zone,$Rounds,$Phase,$Order,$ControlZone)
+    if($Fixture){
+        if(!$IsolatedSnapshot){throw 'A fixture creates a temporary TUN and requires a disposable Windows VM'}
+        $strict=if($StrictOff){'off'}else{'on'}
+        $params=@('--isolated-tun-sample',$Fixture,$Mode,$strict)+$params
+    }elseif($StrictOff -or $Mode -ne 'Auto'){throw 'Read-only sampling cannot select a mode'}
+    & $exe @params |ForEach-Object {
+        if($_ -notmatch '^\{'){throw 'Unexpected test output'}
+        $count++
+        Add-Content -LiteralPath $Samples -Value $_ -Encoding utf8
+    }
+    if($LASTEXITCODE -or !$count){throw "Sampling stopped ($LASTEXITCODE). Exclude incomplete groups."}
+    return
+}
+if($Action -eq 'Timeline'){
+    $events=@(Import-Csv -LiteralPath $Evidence)
+    $layers='client','WFP','tun-send','tun-receive','other-interface','upstream','physical','server'
+    $index=@{}
+    foreach($event in $events){
+        if($event.NameId -cnotmatch '^[0-9a-f]{32}$' -or $event.Layer -cnotin $layers -or
+           $event.Event -cnotin 'request','answer','retry','drop','allow','return'){throw 'Invalid observer event'}
+        $index[$event.NameId]+=@($event)
+    }
+    foreach($line in Get-Content -LiteralPath $Samples){
+        $sample=$line|ConvertFrom-Json
+        $start=[datetimeoffset]$sample.at
+        foreach($layer in $layers){
+            $hits=@($index[$sample.NameId]|Where-Object {$_ -and $_.Layer -ceq $layer -and
+                [datetimeoffset]::Parse($_.at) -ge $start -and [datetimeoffset]::Parse($_.at) -le $start.AddMilliseconds($sample.Ms)})
+            if(!$hits.Count){[pscustomobject]@{Id=$sample.Id;Layer=$layer;Event='unknown';Ms=$null}}
+            foreach($hit in $hits){
+                [pscustomobject]@{Id=$sample.Id;Layer=$layer;Event=$hit.Event;Ms=([datetimeoffset]::Parse($hit.at)-$start).TotalMilliseconds}
+            }
+        }
+        [pscustomobject]@{Id=$sample.Id;Layer='API';Event=if($sample.Censored){'censored'}else{'return'};Ms=$sample.Ms}
+    }
+    return
+}
 if($Action -in 'Summary','Observe'){
     $rows=@(Get-Content -LiteralPath $Samples|ForEach-Object {$_|ConvertFrom-Json})
     if(!$rows.Count){throw 'No samples'}
@@ -59,12 +121,21 @@ if($Action -in 'Summary','Observe'){
         'No unauthorized events in supplied rows. Independently audit capture coverage, WFP and server logs.'
         return
     }
-    foreach($group in ($rows|Group-Object phase,Path,Type)){
+    $fields=@('phase','Path','Type')
+    foreach($key in 'Options','family','cache','order','contrast','Arm','dual','Strict'){
+        if($rows[0].PSObject.Properties[$key]){$fields+=$key}
+    }
+    foreach($group in ($rows|Group-Object -Property $fields)){
         $ms=@($group.Group.Ms|ForEach-Object {[double]$_}|Sort-Object)
         function Get-LabPercentile([double]$q){$ms[[math]::Ceiling($ms.Count*$q)-1]}
         [pscustomobject]@{
             Group=$group.Name;N=$ms.Count;P50=Get-LabPercentile .50;P95=Get-LabPercentile .95
             P99=Get-LabPercentile .99;Max=$ms[-1]
+            Success=@($group.Group|Where-Object Code -eq 0).Count
+            Errors=@($group.Group|Where-Object Code -notin 0,9501,11004,1460,10060,995,1223).Count
+            NoData=@($group.Group|Where-Object Code -in 9501,11004).Count
+            Cancelled=@($group.Group|Where-Object Code -in 995,1223).Count
+            Censored=@($group.Group|Where-Object {$_.PSObject.Properties['Censored'] -and $_.Censored}).Count
             Timeouts=@($group.Group|Where-Object Code -in 1460,10060).Count
             Slow=@($ms|Where-Object {$_ -ge 1000}).Count
             RetryBand=@($ms|Where-Object {$_ -ge 11000 -and $_ -lt 13000}).Count
@@ -86,6 +157,8 @@ if($Action -eq 'Wire'){
         throw 'Unexpected TUN state for selected observation window'
     }
     $endpoint=[Net.IPEndPoint]::new($Resolver,53)
+    if($Source -and $Source.AddressFamily -ne $Resolver.AddressFamily){throw 'Source and resolver families differ'}
+    foreach($type in $Types){
     foreach($transport in 'UDP','TCP'){
         $id=[guid]::NewGuid().ToString('N')
         $q=[Collections.Generic.List[byte]]::new()
@@ -94,7 +167,7 @@ if($Action -eq 'Wire'){
             $q.Add($part.Length)
             $q.AddRange([Text.Encoding]::ASCII.GetBytes($part))
         }
-        $q.AddRange([byte[]](0,0,1,0,1))
+        $q.AddRange([byte[]](0,0,$type,0,1))
         $at=[DateTimeOffset]::UtcNow
         $timer=[Diagnostics.Stopwatch]::StartNew()
         $status='attempt'
@@ -102,6 +175,7 @@ if($Action -eq 'Wire'){
         try{
             if($transport -eq 'TCP'){
                 $socket=[Net.Sockets.TcpClient]::new($Resolver.AddressFamily)
+                if($Source){$socket.Client.Bind([Net.IPEndPoint]::new($Source,0))}
                 $socket.ConnectAsync($Resolver,53).WaitAsync([timespan]::FromSeconds(3)).GetAwaiter().GetResult()|Out-Null
                 $stream=$socket.GetStream()
                 $stream.WriteTimeout=2000
@@ -110,6 +184,7 @@ if($Action -eq 'Wire'){
                 $stream.Write($q.ToArray(),0,$q.Count)
             }else{
                 $socket=[Net.Sockets.UdpClient]::new($Resolver.AddressFamily)
+                if($Source){$socket.Client.Bind([Net.IPEndPoint]::new($Source,0))}
                 $socket.Client.SendTimeout=2000
                 [void]$socket.Send($q.ToArray(),$q.Count,$endpoint)
             }
@@ -117,7 +192,8 @@ if($Action -eq 'Wire'){
         }catch{$status=$_.Exception.GetBaseException().GetType().Name}
         finally{if($socket){$socket.Dispose()}}
         [pscustomobject]@{at=$at;Id=$id;Window=$Window;Family=if($Resolver.AddressFamily -eq 'InterNetwork'){'IPv4'}else{'IPv6'}
-            Transport=$transport;LocalStatus=$status;Ms=$timer.Elapsed.TotalMilliseconds;Physical='unverified'}
+            Transport=$transport;Type=$type;Bound=[bool]$Source;LocalStatus=$status;Ms=$timer.Elapsed.TotalMilliseconds;Physical='unverified'}
+    }
     }
     return
 }
@@ -142,7 +218,7 @@ $armed=Join-Path $data 'dns-recovery.lab'
 $name='OneClashTunnel'
 $service=Get-CimInstance Win32_Service -Filter "Name='OneClashTunnel'"
 if($service.PathName -ne ('"'+$binary+'" --tun-service '+[Security.Principal.WindowsIdentity]::GetCurrent().User.Value) -or
-   (Get-Item -LiteralPath $binary).VersionInfo.FileVersion -ne '1.8.1.0'){throw 'Install the lab build for this account first'}
+   (Get-Item -LiteralPath $binary).VersionInfo.FileVersion -ne '1.8.2.0'){throw 'Install the lab build for this account first'}
 foreach($p in $folder,$data,$binary){
     if((Get-Item -LiteralPath $p -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Unexpected link'}
 }
@@ -158,7 +234,7 @@ function Invoke-LabSc([string[]]$Options){
     }finally{$process.Dispose()}
 }
 function Get-LabState {
-    [pscustomobject]@{Build=[Environment]::OSVersion.Version.Build;Version='1.8.1';Core='1.19.36-route4'
+    [pscustomobject]@{Build=[Environment]::OSVersion.Version.Build;Version='1.8.2';Core='1.19.36-route4'
         Service=(Get-Service $name).Status.ToString();Intent=Test-Path -LiteralPath $intent
         Receipt=Test-Path -LiteralPath (Join-Path $data 'dns-receipt.txt')
         Local=@(Get-DnsClientNrptRule).Count;Effective=@(Get-DnsClientNrptPolicy -Effective).Count}
@@ -190,7 +266,7 @@ if($state.Intent -or $state.Receipt -or $state.Local -or $state.Effective){throw
 if(!(Test-Path -LiteralPath $armed)){
     $key=Get-Item "HKLM:\SYSTEM\CurrentControlSet\Services\$name"
     if($service.StartMode -ne 'Manual' -or $key.GetValue('FailureActions')){throw 'Requires unmodified demand-start lab service'}
-    [IO.File]::WriteAllText($armed,'1.8.1')
+    [IO.File]::WriteAllText($armed,'1.8.2')
     Invoke-LabSc @('failure',$name,'reset=','86400','actions=','restart/5000/restart/15000')
     Invoke-LabSc @('config',$name,'start=','auto')
 }

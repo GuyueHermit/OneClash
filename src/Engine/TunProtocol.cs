@@ -18,7 +18,7 @@ internal sealed record TunnelInput(string Body, Dictionary<string,string> Select
             prefs with {Ipv6=allow,FixedPort=false,LanPassword=prefs.AllowLan?prefs.LanPassword:"",Autostart=false,Silent=false,AutoConnect=false})
             {Addresses=policy};
     }
-    public Profile AsProfile()
+    public Profile AsProfile(TunFamily family=TunFamily.Auto)
     {
         if(Settings.Transport!=Transport.Tun||!Enum.IsDefined(Settings.Mode))
             throw new UserError("服务只能启动虚拟网卡。");
@@ -26,7 +26,7 @@ internal sealed record TunnelInput(string Body, Dictionary<string,string> Select
         if(string.IsNullOrWhiteSpace(Body)||Encoding.UTF8.GetByteCount(Body)>SubscriptionSource.Limit||
             Overrides.Count>50000||Selection.Count>2000)
             throw new UserError("虚拟网卡配置无效或过大。");
-        var p=new Profile{Title="OneClash",Body=Body,Selection=Selection,Overrides=Overrides};
+        var p=new Profile{Title="OneClash",Family=family,Body=Body,Selection=Selection,Overrides=Overrides};
         p.Check();
         return p;
     }
@@ -39,6 +39,25 @@ internal sealed record TunReply(int Pid=0,Catalog? Nodes=null,Traffic? Traffic=n
 
 internal static class TunProtocol
 {
+    internal const string Upgrade="请在「设置 → 网络与恢复」更新虚拟网卡服务后再切换 IPv6 接管方式。";
+    internal static string Verb(bool reload,TunFamily family,bool supported)
+    {
+        string verb=reload?"reload":"start";
+        if(family==TunFamily.Auto)return verb;
+        if(!supported)throw new UserError(Upgrade);
+        return family switch
+        {
+            TunFamily.Dual=>verb+"-dual-v1",TunFamily.V4=>verb+"-v4-v1",_=>throw new UserError(Upgrade)
+        };
+    }
+    internal static TunFamily Decode(string action)=>action switch
+    {
+        "start-dual-v1" or "reload-dual-v1"=>TunFamily.Dual,
+        "start-v4-v1" or "reload-v4-v1"=>TunFamily.V4,
+        "start" or "reload"=>TunFamily.Auto,
+        _=>throw new UserError(Upgrade)
+    };
+
     // Bounded messages and a private typed contract. Malformed clients lose the lease.
     const int Maximum=48*1024*1024;
     static readonly JsonSerializerOptions Json=new()
@@ -77,6 +96,14 @@ internal sealed class TunSession : IEngineSession
 {
     readonly NamedPipeClientStream _pipe;
     bool _supportsDns;
+    internal bool SupportsFamily {get;private set;}
+    internal async Task<(TunView? View,string Epoch)> Observation(CancellationToken ct)
+    {
+        if(!SupportsFamily)return (null,"");
+        var reply=await Call(new("view-v1"),ct);
+        if(reply.Pid!=ProcessId||reply.Answers is not [var json,var epoch])return (null,"");
+        return (TunView.Find(JsonSerializer.Deserialize<JsonElement>(json)),epoch);
+    }
     internal DnsState PolicyState {get;private set;}
     internal async Task ConfigureDns(bool enabled,CancellationToken ct)
     {
@@ -102,13 +129,14 @@ internal sealed class TunSession : IEngineSession
     {
         // Resolve legacy settings before opening the service's time-limited pipe.
         var host=TunService.InspectHost();
+        TunProtocol.Verb(false,p.Family,host.SupportsFamily);
         bool native=host.ReadsAddressPolicy;
         if(!host.HasRouteGuard)Configuration.CheckLegacy(p,settings,true);
         var input=await Task.Run(()=>TunnelInput.From(p,settings,native),ct).ConfigureAwait(false);
         async Task<TunSession> OpenSession()
         {
             var pipe=await TunService.Open(ct).ConfigureAwait(false);
-            var session=await Start(pipe,log,p,settings,ct,input,native).ConfigureAwait(false);
+            var session=await Start(pipe,log,p,settings,ct,input,native,host.SupportsFamily).ConfigureAwait(false);
             session._legacy=!host.HasRouteGuard;
             return session;
         }
@@ -119,14 +147,15 @@ internal sealed class TunSession : IEngineSession
         }
     }
     internal static async Task<TunSession> Start(NamedPipeClientStream pipe,Journal log,Profile p,Preferences settings,CancellationToken ct,
-        TunnelInput? prepared=null,bool readsAddressPolicy=false)
+        TunnelInput? prepared=null,bool readsAddressPolicy=false,bool supportsFamily=false)
     {
         var session=new TunSession(pipe,log);
         try
         {
             session._readsAddressPolicy=readsAddressPolicy;
             var input=prepared??TunnelInput.From(p,settings,readsAddressPolicy);
-            var ready=await session.Call(new("start",input,Value:"scope-v1/"+CoreSession.ProofScope),ct);
+            var action=TunProtocol.Verb(false,p.Family,supportsFamily);
+            var ready=await session.Call(new(action,input,Value:"scope-v1/"+CoreSession.ProofScope),ct);
             if(ready.Pid<=0||ready.Nodes==null)throw new UserError("虚拟网卡服务没有返回内核状态。");
             session.ProcessId=ready.Pid;
             // Older helpers verified only TCP. Do not publish a half-open
@@ -140,6 +169,8 @@ internal sealed class TunSession : IEngineSession
                 }
                 await Task.Delay(100,ct);
             }
+            session.SupportsFamily=supportsFamily&&ready.Answers?.Contains("family-v1")==true;
+            if(p.Family!=TunFamily.Auto&&!session.SupportsFamily)throw new UserError(TunProtocol.Upgrade);
             session._supportsDns=ready.Answers?.Contains("nrpt-v1")==true;
             session._checkHealth=ready.Answers?.Contains("health-v1")==true;
             session._queryV6=ready.Answers?.Contains("dns-aaaa")==true;
@@ -210,9 +241,10 @@ internal sealed class TunSession : IEngineSession
         =>Transact(request,ct).WaitAsync(ct);
     public async Task Reload(Profile profile,Preferences settings,CancellationToken ct)
     {
+        string action=TunProtocol.Verb(true,profile.Family,SupportsFamily);
         if(_legacy)Configuration.CheckLegacy(profile,settings,true);
         var input=await Task.Run(()=>TunnelInput.From(profile,settings,_readsAddressPolicy),ct).ConfigureAwait(false);
-        var data=await Call(new("reload",input),ct).ConfigureAwait(false);
+        var data=await Call(new(action,input),ct).ConfigureAwait(false);
         Catalog=(data.Nodes??throw new InvalidDataException()) with {Addresses=input.Addresses};
         await CoreSession.EnsureGlobal(this,profile,settings.Mode,_log,ct);
     }

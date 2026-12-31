@@ -370,6 +370,7 @@ internal sealed partial class MainShell
             ("流量统计","wave","今日与本月",()=>UsageDialog()),
             ("流量提醒","wave","定位设置",()=>SettingsTab(SettingsGroup.Measure,"usage")),
             ("断线恢复与保护范围","shield","定位设置",()=>SettingsTab(SettingsGroup.Network,"recovery")),
+            ("TUN IPv6 接管","shield","定位设置",()=>SettingsTab(SettingsGroup.Network,"tun-ipv6")),
             ("严格路由","shield","定位设置",()=>SettingsTab(SettingsGroup.Network,"strict-route")),
             ("DNS 服务器","nodes","定位设置",()=>SettingsTab(SettingsGroup.Network,"dns")),
             ("TUN DNS 优化与只读诊断","diagnostics","定位设置",()=>SettingsTab(SettingsGroup.Network,"nrpt")),

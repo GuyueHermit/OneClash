@@ -59,24 +59,30 @@ internal static class TunBroker
         async Task<TunReply> Handle(TunRequest command)
         {
             var input=command.Input;
-            if(command.Action=="start" && input!=null && active==null)
+            if(command.Action is "start" or "start-dual-v1" or "start-v4-v1" && input!=null && active==null)
             {
                 // Older clients reject unknown fields. Send proofs only to a client
                 // that opted in with an ephemeral scope for its own isolated probes.
                 if(command.Value is {Length:41} key&&key.StartsWith("scope-v1/",StringComparison.Ordinal)&&
                     Guid.TryParseExact(key[9..],"N",out _))scope=key[9..];
-                var profile=input.AsProfile() with{MeasurementScope=scope};
+                var family=TunProtocol.Decode(command.Action);
+                if(family!=TunFamily.Auto&&scope==null)throw new UserError(TunProtocol.Upgrade);
+                var profile=input.AsProfile(family) with{MeasurementScope=scope};
                 active=await launch(log,profile,input.Settings,ct);
                 activePort=input.Settings.Port;
                 active.Exited+=Lost;
                 if(!active.Alive)throw new UserError("虚拟网卡内核未能启动。");
-                return new(active.ProcessId,Directory(active.Catalog),Answers:scope==null?["health-v1"]:active.DnsCapable?["health-v1","dns-aaaa","nrpt-v1"]:["health-v1","dns-aaaa"]);
+                return new(active.ProcessId,Directory(active.Catalog),Answers:scope==null?["health-v1"]:active.DnsCapable?["health-v1","dns-aaaa","nrpt-v1","family-v1"]:["health-v1","dns-aaaa","family-v1"]);
             }
             var engine=active??throw new UserError("请先建立虚拟网卡连接。");
             switch(command.Action)
             {
+                case "view-v1" when scope!=null&&command==new TunRequest("view-v1"):
+                    var (config,epoch)=await engine.TunnelState(ct);
+                    return new(engine.ProcessId,Answers:[config.GetRawText(),epoch]);
+                case "reload-dual-v1" or "reload-v4-v1" when input!=null&&scope!=null:
                 case "reload" when input!=null:
-                    var profile=input.AsProfile();
+                    var profile=input.AsProfile(TunProtocol.Decode(command.Action)) with {MeasurementScope=scope};
                     await engine.Reload(profile,input.Settings,ct);
                     activePort=input.Settings.Port;
                     return new(engine.ProcessId,Directory(engine.Catalog));

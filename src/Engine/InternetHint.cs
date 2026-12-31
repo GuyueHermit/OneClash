@@ -26,12 +26,17 @@ internal static class InternetHint
         Guid GetAdapterId();
     }
 
-    internal static AddressPolicy Apply(AddressPolicy routes,List<Guid> adapters)
+    internal static Dictionary<Guid,int> Snapshot()
+    {
+        try{return Read();}
+        catch(Exception e) when(e is not OutOfMemoryException){return [];}
+    }
+    internal static AddressPolicy Apply(AddressPolicy routes,List<Guid> adapters,Dictionary<Guid,int>? snapshot=null)
     {
         if(!routes.V4||!routes.V6||adapters.Count==0)return routes;
         try
         {
-            var hints=Read();
+            var hints=snapshot??Read();
             if(adapters.Any(id=>!hints.ContainsKey(id)))return routes;
             var mask=adapters.Aggregate(0,(m,id)=>m|hints[id]);
             return WithConnectivity(routes,mask);

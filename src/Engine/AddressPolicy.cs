@@ -13,6 +13,9 @@ internal readonly record struct AddressPolicy(bool V4,bool V6)
     // Windows may mark a physical IPv4 gateway as local-only once a TUN
     // takes the default route. This is different from not having IPv4.
     internal bool LocalV4 {get;init;}
+    internal bool Source6 {get;init;}
+    internal bool Inspected {get;init;}
+    internal string? Links {get;init;}
     internal bool OnlyV6=>V6&&!V4&&!LocalV4;
     internal bool Known=>V4||V6;
     internal bool AllowV6=>V6||!Known;
@@ -29,17 +32,30 @@ internal readonly record struct AddressPolicy(bool V4,bool V6)
         {
             bool v4=false,v6=false;
             List<Guid> adapters=[];
+            var links=new List<(Guid Id,AddressPolicy Source,AddressPolicy Gateway)>();
+            static string Families(AddressPolicy p)=>p.V4?p.V6?"4+6":"4":p.V6?"6":"无";
             foreach(var nic in NetworkInterface.GetAllNetworkInterfaces())
             {
                 if(nic.OperationalStatus!=OperationalStatus.Up||nic.NetworkInterfaceType==NetworkInterfaceType.Loopback||
                     TunHealth.Candidate(nic.Name))continue;
                 var props=nic.GetIPProperties();
-                var families=OnLink(props.UnicastAddresses.Select(a=>a.Address),props.GatewayAddresses.Select(g=>g.Address));
+                var sources=props.UnicastAddresses.Where(TunView.Usable).Select(a=>a.Address).ToArray();
+                var gateways=props.GatewayAddresses.Select(g=>g.Address).ToArray();
+                var families=OnLink(sources,gateways);
+                Guid.TryParse(nic.Id,out var id);
+                links.Add((id,OnLink(sources,sources),new(gateways.Any(a=>a.AddressFamily==AddressFamily.InterNetwork),
+                    gateways.Any(a=>a.AddressFamily==AddressFamily.InterNetworkV6))));
                 v4|=families.V4;
                 v6|=families.V6;
-                if(families.Known)adapters.Add(Guid.TryParse(nic.Id,out var id)?id:Guid.Empty);
+                if(families.Known)adapters.Add(id);
             }
-            return InternetHint.Apply(new(v4,v6),adapters);
+            var hints=InternetHint.Snapshot();
+            return InternetHint.Apply(new(v4,v6),adapters,hints) with
+            {
+                Source6=links.Any(l=>l.Source.V6),Inspected=true,
+                Links=string.Join(" / ",links.Select(l=>$"源 {Families(l.Source)} · 网关 {Families(l.Gateway)} · NLM "+
+                    (hints.TryGetValue(l.Id,out int mask)?$"0x{mask:X}":"未知")).Order())
+            };
         }
         catch(Exception e) when(e is NetworkInformationException or InvalidOperationException or
             NotSupportedException or System.Security.SecurityException or SocketException){return default;}
@@ -81,27 +97,96 @@ internal readonly record struct AddressPolicy(bool V4,bool V6)
 // Reapplying an identical config suspends new flows and reopens providers.
 internal readonly record struct AddressRules(bool Allow6,bool AllowDns6,bool NeedsPool,bool NeedsBootstrap)
 {
-    static bool Disabled(Mapping? map)=>map?.Children.Any(kv=>
-        kv.Key.Str().Equals("ipv6",StringComparison.OrdinalIgnoreCase)&&
-        kv.Value.Str().Trim().ToLowerInvariant() is "false" or "no" or "off" or "0")==true;
+    internal bool? GlobalIntent {get;init;}
+    internal bool? DnsIntent {get;init;}
+    internal bool Fake {get;init;}
+    internal string? Pool {get;init;}
+    static bool? Intent(Mapping? map)=>map?.Children.FirstOrDefault(kv=>
+        kv.Key.Str().Equals("ipv6",StringComparison.OrdinalIgnoreCase)).Value?.Str().Trim().ToLowerInvariant() switch
+        {"false" or "no" or "off" or "0"=>false,"true" or "yes" or "on" or "1"=>true,_=>null};
 
     internal static AddressRules Read(Mapping source)
     {
         var dns=source.Map("dns");
-        return new(!Disabled(source),!Disabled(dns),
-            (dns?.Text("enhanced-mode") is null or "" or "fake-ip")&&dns?.Get("fake-ip-range6")==null,
-            dns?.Get("default-nameserver")==null);
+        bool? global=Intent(source),lookup=Intent(dns);
+        bool fake=dns?.Text("enhanced-mode") is null or "" or "fake-ip";
+        return new(global!=false,lookup!=false,fake&&dns?.Get("fake-ip-range6")==null,
+            dns?.Get("default-nameserver")==null)
+        {
+            GlobalIntent=global,DnsIntent=lookup,Fake=fake,Pool=dns?.Get("fake-ip-range6")?.Str()
+        };
     }
-    internal AddressPlan Plan(AddressPolicy network,bool tun)
+
+    internal AddressPlan Plan(AddressPolicy network,bool tun,TunFamily family=TunFamily.Auto)
     {
+        // Preserve 1.8.1 for unknown connectivity and for every non-TUN operation.
+        if(tun&&family==TunFamily.V4)return new(false,false,false,false){Family=family};
+        if(tun&&family==TunFamily.Dual)
+            return new(true,true,NeedsPool,network.OnlyV6&&NeedsBootstrap){Family=family,
+                Prefer4=network.V4||network.LocalV4,Pool=Fake?Pool??AddressPlan.DefaultPool:null};
         bool outbound=network.OnlyV6||network.AllowV6&&Allow6;
         bool dns=outbound&&(network.OnlyV6||AllowDns6);
-        return new(outbound,dns,dns&&tun&&network.V6&&NeedsPool,network.OnlyV6&&NeedsBootstrap);
+        return new(outbound,dns,dns&&tun&&network.V6&&NeedsPool,network.OnlyV6&&NeedsBootstrap)
+            {Pool=tun&&dns&&Fake?Pool??(network.V6?AddressPlan.DefaultPool:null):null};
     }
 }
 
 internal readonly record struct AddressPlan(bool Outbound,bool Dns,bool AddPool,bool SystemBootstrap)
 {
+    internal const string DefaultPool="fdfe:dcba:9876::1/64";
+    internal TunFamily Family {get;init;}
+    internal bool Prefer4 {get;init;}
+    internal string? Pool {get;init;}
+    internal const string Needs4="无法确认 IPv4 承载，已拒绝切换到仅 IPv4。";
+    internal const string Needs6="没有可用的底层 IPv6 源地址，无法建立双栈网卡。";
+    internal const string Conflict="虚拟 IPv6 范围无效或与网络冲突，未应用双栈设置。";
+
+    internal void Validate(AddressPolicy network,bool live)
+    {
+        if(Family==TunFamily.V4&&!network.V4)throw new UserError(Needs4);
+        if(Family!=TunFamily.Dual)return;
+        if(!network.Source6&&!network.V6)throw new UserError(Needs6);
+        var pool=Range(Pool??DefaultPool);
+        if(live)CheckLinks(pool);
+    }
+
+    // Reserve the network's first /126 for Wintun. Mihomo starts assigning
+    // fake addresses at offset four in the masked pool, regardless of host bits.
+    internal static IPNetwork Range(string value)
+    {
+        var parts=value.Split('/');
+        if(parts.Length!=2||!IPAddress.TryParse(parts[0],out var ip)||parts[0].Contains('%')||
+           ip.AddressFamily!=AddressFamily.InterNetworkV6||(ip.GetAddressBytes()[0]&0xfe)!=0xfc||
+           !int.TryParse(parts[1],NumberStyles.None,CultureInfo.InvariantCulture,out int bits)||bits is <48 or >125)
+            throw new UserError(Conflict);
+        var bytes=ip.GetAddressBytes();
+        for(int i=bits;i<128;i++)bytes[i/8]&=(byte)~(128>>(i%8));
+        return new(new IPAddress(bytes),bits);
+    }
+    internal static IPAddress Offset(IPNetwork pool,int offset)
+    {
+        var bytes=pool.BaseAddress.GetAddressBytes();
+        bytes[^1]|=(byte)offset;
+        return new(bytes);
+    }
+    internal static bool Overlap(IPNetwork pool,IPNetwork other)=>other.PrefixLength>0&&
+        (pool.Contains(other.BaseAddress)||other.Contains(pool.BaseAddress));
+    static void CheckLinks(IPNetwork pool)
+    {
+        try
+        {
+            int own=-1;
+            foreach(var n in NetworkInterface.GetAllNetworkInterfaces().Where(n=>n.OperationalStatus==OperationalStatus.Up))
+            {
+                var p=n.GetIPProperties();
+                if(Guid.TryParse(n.Id,out var id)&&id==DnsTarget.AdapterId&&TunHealth.Candidate(n.Name))
+                {if(n.Supports(NetworkInterfaceComponent.IPv6))own=p.GetIPv6Properties()?.Index??-1;continue;}
+                if(p.DnsAddresses.Concat(p.UnicastAddresses.Select(a=>a.Address)).Any(pool.Contains))throw new UserError(Conflict);
+            }
+            if(Routes.V6().Any(r=>r.Index!=own&&Overlap(pool,r.Net)))throw new UserError(Conflict);
+        }
+        catch(Exception e) when(e is not UserError and not OutOfMemoryException){throw new UserError(TunHealth.Unavailable);}
+    }
     // Without a v6 pool Mihomo's Fake-IP middleware gives an empty answer
     // to every AAAA query, even if the DNS and egress switches are enabled.
     internal bool Apply(Mapping source)
@@ -115,7 +200,13 @@ internal readonly record struct AddressPlan(bool Outbound,bool Dns,bool AddPool,
         }
         else if(AddPool)
         {
-            dns.Set("fake-ip-range6",S("fdfe:dcba:9876::1/64"));
+            dns.Set("fake-ip-range6",S(DefaultPool));
+            changed=true;
+        }
+        if(Family==TunFamily.Dual&&source.Map("tun") is {} tun)
+        {
+            var prefix=Range(Pool??DefaultPool);
+            tun.Set("inet6-address",Strings([Offset(prefix,1)+"/126"]));
             changed=true;
         }
         if(SystemBootstrap)

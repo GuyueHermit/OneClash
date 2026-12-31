@@ -47,6 +47,39 @@ internal static partial class Program
             return Task.FromResult(true);
         }
     }
+    static void CheckReadOnlyView()
+    {
+        var tun=System.Text.Json.JsonSerializer.SerializeToElement(new Dictionary<string,object>
+        {
+            ["enable"]=true,["device"]=TunHealth.Device,["auto-route"]=true,["strict-route"]=true,
+            ["inet4-address"]=new[]{"192.0.2.5/30"},["inet6-address"]=new[]{"fd34::1/126"}
+        });
+        var ip=IPAddress.Parse("192.0.2.5");
+        var ip6=IPAddress.Parse("fd34::1");
+        var dns=IPAddress.Parse("192.0.2.6");
+        var dns6=IPAddress.Parse("fd34::2");
+        TunView.Endpoint[] ends=[new(ip,30,34),new(ip6,126,34)];
+        TunView? View(IPAddress[] servers,int index=34,bool conflict=false,string? id=null)=>
+            TunView.Match(tun,id??DnsTarget.AdapterId.ToString(),"Meta Tunnel",ends,servers,conflict?[ip6]:[],_=>index);
+        var both=View([dns6,dns])!;
+        Expect(both?.Secondary!=null&&View([dns])?.Agrees(TunFamily.Dual,true,"fd34::1/64")==true&&
+            !both.Agrees(TunFamily.V4,true,null)&&!both.Agrees(TunFamily.Dual,false,null),
+            "dual TUN accepts single IPv4 DNS and verifies strict state separately");
+        Expect(View([dns],35)==null&&View([dns],0)==null&&View([dns],34,true)==null&&
+            View([dns],id:Guid.NewGuid().ToString())==null&&View([ip])==null&&View([dns,dns])==null&&View([])==null,
+            "reject missing routes, reused indices, alternate owners, duplicates and conflicts");
+        Expect(TunHealth.Match(tun,[new(TunHealth.Device,true,[ip])],true)==TunLink.Pending&&
+            TunHealth.Match(tun,[new(TunHealth.Device,true,[ip,ip6])],true)==TunLink.Ready&&
+            TunHealth.Match(tun,[new(TunHealth.Device,true,[ip]),new("OneClash 2",true,[ip6])],true)==TunLink.Pending,
+            "only one live adapter with both addresses can satisfy explicit dual");
+        Expect(Routes.V6().All(r=>r.Index>0&&r.Net.PrefixLength<=128),"read real local Windows route rows without opening a socket");
+        var methods=Matrix(both!).ToArray();
+        Expect(methods.Count(m=>m.Path=="UDP")==8&&methods.Count(m=>m.Path=="TCP")==8&&
+            methods.Count(m=>m.Path=="Mihomo")==2&&methods.Count(m=>m.Path.StartsWith("AF_"))==3&&
+            methods.Where(m=>(m.Flags&0x4000)>0).All(m=>m.Type==28)&&
+            methods.Where(m=>(m.Flags&0x2000)>0).All(m=>m.Type is 1 or 28)&&
+            methods.Count(m=>m.Type==28&&m.Flags>=0x1888)==8,"valid experimental flags and both server families");
+    }
     static async Task CheckDnsLease()
     {
         const string yaml="""
@@ -172,6 +205,7 @@ internal static partial class Program
         cancel.Cancel();
         try{await apply;throw new Exception("missing cancellation");}catch(OperationCanceledException){}
         Expect(await release&&await manager.Release()&&f.Live==null&&f.Record==null,"disconnect during validation and repeated release");
+        CheckReadOnlyView();
         byte[] q=[1,2,1,0,0,1,0,0,0,0,0,0,0,0,28,0,1];
         var answer=q.ToArray();answer[2]=129;
         string Label(int code)=>new DnsSample("","Windows",0,0,code,0,0,0).Label;
