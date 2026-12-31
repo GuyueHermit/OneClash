@@ -92,7 +92,21 @@ function Publish-OneClash([ValidateSet('win-x64','win-arm64')][string]$Rid){
         $p=Start-Process -FilePath $exe -ArgumentList '--check-worker' -WindowStyle Hidden -PassThru -Wait
         if($p.ExitCode -ne 26){throw 'Modified service worker was accepted'}
         [IO.File]::Copy($broker,$copy,$true)
+        if($EngineCheck){
+            & "$PSScriptRoot\Test-FrozenEngines.ps1" -Payload $payload -OutputDirectory "$output\evidence" -Cache $EngineCache
+        }
         if($Test -or $FullCheck){Add-Content -LiteralPath $report -Value 'PASS self-contained isolated service worker and tamper rejection'}
+    }
+    if($EngineCheck){
+        $entries=@(Get-ChildItem -LiteralPath $payload -Recurse -File)
+        $programs=@($entries | Where-Object Extension -eq '.exe' | Sort-Object Name | Select-Object -ExpandProperty Name)
+        if(($programs -join ',') -cne 'createdump.exe,OneClash.exe,OneClash.TunnelHost.exe' -or
+            @($entries|Where-Object Name -Match 'concord|sing-box|singbox|xray|libcronet|\.(zip|apk|br|7z)$').Count){
+            throw 'Optional engine found in host package'
+        }
+        [ordered]@{rid=$Rid;executables=$programs;count=$entries.Count;bytes=($entries|Measure-Object Length -Sum).Sum;
+            client=(Get-FileHash $exe).Hash;assembly=(Get-FileHash "$payload\OneClash.dll").Hash;worker=(Get-FileHash $copy).Hash
+        }|ConvertTo-Json|Set-Content -LiteralPath "$output\evidence\$Rid.json" -Encoding utf8NoBOM
     }
     New-OneClashInstaller -Payload $payload -Target $file -Arch $arch
     if($LegacyWindows){New-OneClashBridge $Rid $payload $file}

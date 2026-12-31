@@ -193,6 +193,7 @@ internal sealed partial class Client : IAsyncDisposable
             ct.ThrowIfCancellationRequested();
             try
             {
+                CheckExtension(EngineFor(p));
                 if(EngineFor(p) is {} desktop)
                     session=await ManagedSession.Start(new EngineStore(Vault),desktop,p,settings,ct);
                 else if(tun&&_sandboxTunnel!=null)session=await _sandboxTunnel(Log,p,settings,ct);

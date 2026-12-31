@@ -6,7 +6,7 @@ namespace OneClash.Engine;
 
 // A process never changes its inputs. Even a successful PUT /configs does not
 // establish that routing actually changed on every Clash-compatible API.
-internal sealed class EngineWorker : IAsyncDisposable
+internal sealed partial class EngineWorker : IAsyncDisposable
 {
     readonly EngineFiles _files;
     readonly ChildJob _job=new();
@@ -15,8 +15,8 @@ internal sealed class EngineWorker : IAsyncDisposable
     readonly HttpClient _api;
     Process? _process;
     bool _closed;
-    public EnginePlan Plan {get;}
-    public string Digest {get;}
+    public EnginePlan Plan {get;private set;}
+    public string Digest {get;private set;}
     public int Pid=>_process!.Id;
     public bool Alive=>!_closed&&_process is {HasExited:false};
     public event Action<EngineWorker>? Exited;
@@ -46,6 +46,12 @@ internal sealed class EngineWorker : IAsyncDisposable
         try
         {
             Directory.CreateDirectory(dir);
+            if(package.Release.Extension is {} ext)
+            {
+                var input=await worker.CompileExternal(ext,ct);
+                worker.Plan=plan=plan with{Text=input};
+                worker.Digest=Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(input)));
+            }
             await File.WriteAllTextAsync(Path.Combine(dir,plan.FileName),plan.Text,new UTF8Encoding(false),ct);
             using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);
             limit.CancelAfter(TimeSpan.FromSeconds(40));
@@ -55,9 +61,10 @@ internal sealed class EngineWorker : IAsyncDisposable
         }
         catch{await worker.DisposeAsync();throw;}
     }
-    Process Spawn(params string[] args)
+    Process Spawn(params string[] args)=>Launch(_files.Exe,args,false);
+    Process Launch(string exe,string[] args,bool rpc)
     {
-        var info=new ProcessStartInfo(_files.Exe)
+        var info=new ProcessStartInfo(exe)
         {
             WorkingDirectory=_dir,UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,
             RedirectStandardError=true,RedirectStandardOutput=true,StandardErrorEncoding=Encoding.UTF8,StandardOutputEncoding=Encoding.UTF8
@@ -72,7 +79,9 @@ internal sealed class EngineWorker : IAsyncDisposable
         var p=new Process{StartInfo=info};
         try
         {
-            p.Start();_job.Assign(p);p.StandardInput.Close();return p;
+            p.Start();
+            try{_job.Assign(p);}catch{if(!p.HasExited)p.Kill(true);throw;}
+            if(!rpc)p.StandardInput.Close();return p;
         }
         catch{p.Dispose();throw;}
     }
@@ -82,6 +91,7 @@ internal sealed class EngineWorker : IAsyncDisposable
         "concord"=>check?["-t","-c",Plan.FileName]:["run","-d",_dir,"-c",Plan.FileName],
         "singbox"=>[check?"check":"run","-D",_dir,"-c",Plan.FileName],
         "xray"=>check?["run","-test","-c",Plan.FileName]:["run","-c",Plan.FileName],
+        _ when _release.Extension!=null=>[check?"--check":"--serve",Plan.FileName],
         _=>throw EnginePlan.Unsupported("缺少适配器")
     };
     static async Task<string> Read(StreamReader reader,CancellationToken ct)
@@ -111,6 +121,12 @@ internal sealed class EngineWorker : IAsyncDisposable
     async Task Check(CancellationToken ct)
     {
         var id=_release.Id;
+        if(_release.Extension!=null)
+        {
+            if(await Inspect(["--version"],ct)!=_release.Tag)throw EnginePlan.Unsupported("外部内核版本");
+            await Inspect(Arguments(true),ct);
+            return;
+        }
         // Concord's first release supports run/check, but treats --version as an IPC endpoint.
         if(id!="concord"||_release.Tag!="v0.1.0+3")
         {

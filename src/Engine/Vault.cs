@@ -86,13 +86,13 @@ internal sealed class Vault
     {
         if(state.Engines is {} engines)
         {
-            if(engines.Default==null||engines.Installed==null||engines.Profiles==null||engines.Installed.Count>256||
+            if(engines.Default==null||engines.Installed==null||engines.Profiles==null||engines.Installed.Count>256||engines.Disabled==null||
                 engines.Choices==null||engines.Choices.Any(x=>x.Value==null||x.Value.Any(v=>v.Value==null))||
                 engines.Installed.Any(p=>p?.Release==null||p.Digest==null||p.Seal==null)||
                 engines.Installed.Distinct().Count()!=engines.Installed.Count||
                 engines.Profiles.Any(x=>!Guid.TryParseExact(x.Key,"N",out _)||x.Value==null)||
                 engines.Profiles.Values.Append(engines.Default).Any(c=>new[]{c.Selected,c.Verified,c.Previous}
-                    .Any(p=>p!=null&&!engines.Installed.Contains(p))))
+                    .Any(p=>p!=null&&!engines.Installed.Contains(p))||c.Selected!=null&&engines.Disabled.Contains(c.Selected.Release.Key)))
                 throw new InvalidDataException("内核选择记录不完整。");
             foreach(var p in engines.Installed)
             {

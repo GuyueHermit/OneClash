@@ -14,6 +14,9 @@ internal static class EngineCompatibility
         if(type is "direct" or "compatible" or "pass" or "script" or "module" or "tailscale" or "easytier")
             return "特殊出站需要单独授权";
         if(id=="mihomo")return null;
+        if(id.StartsWith("ext.",StringComparison.Ordinal))
+            return type=="http"&&m.Text("server")=="127.0.0.1"&&m.Children.Keys.All(k=>k.Str() is "name" or "server" or "type" or "port")
+                ?null:"此适配器仅获准转发至本机 HTTP 端点";
         if(id=="concord")
         {
             if(m.Children.Keys.Select(k=>k.Str()).Any(k=>!ConcordKeys.Contains(k)))

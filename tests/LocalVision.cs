@@ -21,7 +21,8 @@ internal sealed class LocalVision : IAsyncDisposable
     readonly List<EngineFiles> locks=[];
     readonly LocalServer receiver=new();
     Process? server;
-    int port;
+    int port,ssPort;
+    readonly string ssPassword=Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
     string publicKey="";
     string user=Guid.NewGuid().ToString();
     internal LocalVision(string dir)
@@ -66,12 +67,14 @@ internal sealed class LocalVision : IAsyncDisposable
         if(pair.ExitCode!=0||lines.Length!=2)throw new Exception("Local identity generation failed");
         var secret=lines[0].Split(':',2)[1].Trim();publicKey=lines[1].Split(':',2)[1].Trim();
         port=WindowsIntegration.FreePort();
-        var config=new{log=new{disabled=true},inbounds=new[]{new{
+        do{ssPort=WindowsIntegration.FreePort();}while(ssPort==port);
+        var config=new{log=new{disabled=true},inbounds=new object[]{new{
             type="vless",listen="127.0.0.1",listen_port=port,
             users=new[]{new{uuid=user,flow="xtls-rprx-vision"}},
             tls=new{enabled=true,server_name="local.invalid",reality=new{enabled=true,private_key=secret,
                 short_id=new[]{"aabbccddeeff0011"},handshake=new{server="127.0.0.1",server_port=targetPort}}}
-        }},outbounds=new[]{new{type="direct",tag="observer"}},route=new{rules=new object[]{
+        },new{type="shadowsocks",listen="127.0.0.1",listen_port=ssPort,network="tcp",
+            method="2022-blake3-aes-256-gcm",password=ssPassword}},outbounds=new[]{new{type="direct",tag="observer"}},route=new{rules=new object[]{
             new{ip_cidr=new[]{"127.0.0.1/32"},action="route",outbound="observer",override_address="127.0.0.1",override_port=receiver.Port},
             new{action="reject"}}}};
         await File.WriteAllTextAsync(Path.Combine(work,"local.json"),JsonSerializer.Serialize(config),ct);
@@ -79,7 +82,7 @@ internal sealed class LocalVision : IAsyncDisposable
         _=server.StandardOutput.BaseStream.CopyToAsync(Stream.Null,ct);
         for(int i=0;i<100&&!server.HasExited;i++)
         {
-            if(WindowsIntegration.OwnsPort(port,server.Id))return;
+            if(WindowsIntegration.OwnsPort(port,server.Id)&&WindowsIntegration.OwnsPort(ssPort,server.Id))return;
             await Task.Delay(60,ct);
         }
         throw new Exception("Local inbound did not become ready");
@@ -89,6 +92,8 @@ internal sealed class LocalVision : IAsyncDisposable
         var vision=fixture.Seq("proxies")!.Children.OfType<Map>().Single(x=>x.Text("name")=="VLESS REALITY Vision");
         vision.Set("uuid",S(user));vision.Set("port",N(port));vision.Set("servername",S("local.invalid"));
         vision.Map("reality-opts")!.Set("public-key",S(publicKey));
+        var ss=fixture.Seq("proxies")!.Children.OfType<Map>().SingleOrDefault(x=>x.Text("name")=="Shadowsocks 2022");
+        if(ss!=null){ss.Set("port",N(ssPort));ss.Set("password",S(ssPassword));}
     }
     internal bool Received(string expected)=>receiver.Seen.TryDequeue(out var actual)&&actual==expected;
     public async ValueTask DisposeAsync()

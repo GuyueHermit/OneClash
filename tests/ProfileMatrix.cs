@@ -78,9 +78,10 @@ internal static partial class Program
             packages[kit.Id]=await store.Import(kit,Path.Combine(folder,kit.Id+"-"+kit.Tag,kit.Asset),ct);
         await using var endpoint=new LocalVision(store.Root);
         await endpoint.Start(store,packages["singbox"],ct);
-        int transferred=0;
+        int transferred=0,verifiedLeaves=0,unverifiedLeaves=0,failedLeaves=0;
+        List<string> pending=[];
         List<string> summary=["# Windows x64 · OneVPN v2.7.1 格式回归","",
-            "本机计数源，内联规则镜像，未使用私人订阅。单节点校验不代表真实转发。","",
+            "本机计数源、远程规则回环镜像及内联规则。单节点预检和真实转发分开计数。","",
             "|源节点|引擎|单节点预检通过|整份配置|切换回源|","|---|---|---|---|---|"];
         foreach(bool full in new[]{false,true})
         {
@@ -133,9 +134,10 @@ internal static partial class Program
                         catch(UserError ex){reason=ex.Message;}
                     }
                     bool forwarded=false;
-                    if(reason==null&&name=="VLESS REALITY Vision")
+                    bool attempted=reason==null&&name is "VLESS REALITY Vision" or "Shadowsocks 2022";
+                    if(attempted)
                     {
-                        string number="leaf-"+count+"-"+kit.Id;
+                        string number="leaf-"+count+"-"+kit.Id+"-"+m.Text("type");
                         try
                         {
                             await using var test=await ManagedSession.Start(store,pkg,one,settings,ct);
@@ -145,19 +147,34 @@ internal static partial class Program
                         catch(UserError ex){reason=ex.Message;}
                         Console.WriteLine(number+" verified="+forwarded);
                     }
-                    results.Add(new{count,hash,engine=kit.Id,tag=kit.Tag,binary=pkg.Digest,archive=kit.Sha256,name,forwarded,
-                        status=forwarded?"回环转发通过":reason==null?"预检通过，转发未验证":"受限",reason});
+                    if(forwarded)verifiedLeaves++;
+                    else if(attempted)failedLeaves++;
+                    else if(reason==null)unverifiedLeaves++;
+                    results.Add(new{count,hash,engine=kit.Id,tag=kit.Tag,binary=pkg.Digest,archive=kit.Sha256,name,attempted,forwarded,
+                        status=forwarded?"回环转发通过":attempted?"转发失败":reason==null?"预检通过，转发未验证":"受限",
+                        reason=reason??(forwarded?null:attempted?"接收端未核对到编号":"缺少对应协议的本地服务端")});
                 }
                 string state="预检通过";
-                try{await using var check=await EngineWorker.Prepare(store,pkg,p,settings,ct);await check.Start(ct);eligible.Add(kit.Id);}
+                int usable=0;object? groups=null;
+                try
+                {
+                    await using var check=await EngineWorker.Prepare(store,pkg,p,settings,ct);
+                    await check.Start(ct);eligible.Add(kit.Id);
+                    usable=check.Plan.Catalog.Usable;
+                    if(check.Plan.FileName=="input.yaml")
+                        groups=Read(check.Plan.Text).Seq("proxy-groups")!.Children.Cast<Map>()
+                            .Where(g=>g.Text("type") is "url-test" or "fallback")
+                            .ToDictionary(g=>g.Text("name"),g=>g.Seq("proxies")!.Children.Select(x=>x.Str()).ToArray());
+                }
                 catch(UserError ex){state=ex.Message;}
-                runs.Add(new{count,hash,engine=kit.Id,kit.Tag,accepted,state,fetch=source.SubscriptionRequests});
+                runs.Add(new{count,hash,engine=kit.Id,kit.Tag,accepted,usable,groups,state,fetch=source.SubscriptionRequests});
                 summary.Add($"|{count}|{kit.Name} {kit.Tag}|{accepted}/{count}|{state}|{source.SubscriptionRequests}|");
                 Console.WriteLine(summary[^1]);
             }
             foreach(var from in ids)foreach(var to in ids.Where(x=>x!=from))
             {
                 string status="未验证",reason="整份配置未通过预检";
+                object? evidence=null;
                 if(eligible.Contains(from)&&eligible.Contains(to))
                 {
                     string number=count+"-"+from+"-"+to;
@@ -168,9 +185,26 @@ internal static partial class Program
                         await test.Change(packages[to],p,settings,ct);
                         bool second=await RouteRequest(settings.Port,direct,number+"b")&&endpoint.Received(number+"b");
                         bool allowed=await RouteRequest(settings.Port,pass,number+"d")&&pass.Seen.TryDequeue(out var seen)&&seen==number+"d";
-                        bool rejected=!await RouteRequest(settings.Port,deny,number+"r")&&deny.Seen.IsEmpty;
+                        string rejectSignal="";
+                        bool rejected=!await RouteRequest(settings.Port,deny,number+"r","",x=>rejectSignal=x)&&deny.Seen.IsEmpty&&
+                            !rejectSignal.Contains("Canceled")&&!rejectSignal.Contains("Timeout");
+                        int after=test.Catalog.Usable;
+                        bool pinned=test.Catalog.Nodes["OneVPN"].Now=="VLESS REALITY Vision";
+                        var process=test.ProcessId;
+                        var digest=test.ConfigDigest;
+                        try
+                        {
+                            await test.Change(packages[from],p with{RuleSnapshot=null},settings,ct);
+                            throw new Exception("missing cache was accepted");
+                        }
+                        catch(UserError){Expect(test.ProcessId==process&&test.Package==packages[to],"missing snapshot preserved owner");}
+                        bool retained=await RouteRequest(settings.Port,direct,number+"c")&&endpoint.Received(number+"c");
+                        await test.Change(packages[from],p,settings,ct);
+                        bool back=await RouteRequest(settings.Port,direct,number+"z")&&endpoint.Received(number+"z")&&
+                            test.Catalog.Nodes["OneVPN"].Now=="VLESS REALITY Vision";
+                        evidence=new{first,second,allowed,rejected,rejectSignal,retained,back,pinned,after,process,digest};
                         Expect(direct.Seen.IsEmpty,"no accidental direct on switch");
-                        if(first&&second&&allowed&&rejected&&source.SubscriptionRequests==0&&test.Package==packages[to]&&
+                        if(first&&second&&allowed&&rejected&&pinned&&back&&retained&&source.SubscriptionRequests==0&&test.Package==packages[from]&&
                            test.Catalog.Count==count&&test.Catalog.Nodes["OneVPN"].Now=="VLESS REALITY Vision")
                         {status="已转发";reason="本地规则覆盖，完整 DNS 与拒绝原因仍需独立验证";transferred++;}
                         else{status="失败";reason=$"prior={first},next={second},allow={allowed},reject={rejected}";}
@@ -178,7 +212,8 @@ internal static partial class Program
                     catch(UserError ex){status="失败";reason=ex.Message;}
                     Console.WriteLine(number+" "+status+" "+reason);
                 }
-                switches.Add(new{count,from,to,status,reason,fetch=source.SubscriptionRequests,ruleFetch=mirror.SubscriptionRequests});
+                switches.Add(new{count,hash,profile=p.Id,from,to,status,reason,evidence,fetch=source.SubscriptionRequests,
+                    head=source.HeadRequests,ruleFetch=mirror.SubscriptionRequests,ruleHead=mirror.HeadRequests});
             }
             Expect(source.SubscriptionRequests==0&&source.HeadRequests==0&&mirror.SubscriptionRequests==0&&mirror.HeadRequests==0,
                 "no subscription or rule requests during isolated checks");
@@ -193,10 +228,17 @@ internal static partial class Program
         Expect(results.Count==76&&runs.Count==8&&switches.Count==24,"all profile matrix positions accounted for");
         Directory.CreateDirectory(output);
         var json=new JsonSerializerOptions{WriteIndented=true,Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping};
+        if(transferred!=switches.Count)pending.Add($"完整订阅仍有 {switches.Count-transferred} 条路径未通过转发。");
+        if(unverifiedLeaves>0)pending.Add($"{unverifiedLeaves} 项只完成预检。");
+        if(failedLeaves>0)pending.Add($"{failedLeaves} 项未收到预期编号。");
+        if(transferred>0)pending.Add("需独立观测 DNS、进程分流、拒绝原因与自动组健康恢复。");
         await File.WriteAllTextAsync(Path.Combine(output,"profiles.json"),JsonSerializer.Serialize(new{
-            status="incomplete",platform=ProductInfo.Rid,tag="v2.7.1",fixture="tests/ProfileMatrix.cs",runs,results,switches},json),ct);
+            status=pending.Count==0?"passed":failedLeaves>0?"failed":"incomplete",platform=ProductInfo.Rid,tag="v2.7.1",
+            fixture="tests/ProfileMatrix.cs",verifiedLeaves,unverifiedLeaves,failedLeaves,transferred,pending,runs,results,switches},json),ct);
         summary.Add("");summary.Add($"24 条切换路径中，{transferred} 条实测转发。其余不能用公共 HTTP 夹具结果替代。");
+        summary.Add($"76 个节点判定中，{verifiedLeaves} 项收到独立接收端编号。");
+        summary.AddRange(pending);
         await File.WriteAllLinesAsync(Path.Combine(output,"profiles.md"),summary,ct);
-        return 2;
+        return pending.Count==0?0:failedLeaves>0?1:2;
     }
 }

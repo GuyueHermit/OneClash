@@ -5,6 +5,8 @@ param(
     [switch]$Test,
     [switch]$FullCheck,
     [switch]$Screens,
+    [switch]$EngineCheck,
+    [string]$EngineCache,
     [switch]$Arm64,
     [switch]$LegacyWindows,
     [switch]$SourceArchive
@@ -76,7 +78,7 @@ try {
     }
     & (Join-Path $PSScriptRoot 'GeoData.ps1') -PackWindows
     & (Join-Path $PSScriptRoot 'Build-Mihomo.ps1') -Target win-x64 -BootstrapSdk:$BootstrapSdk -Check:($FullCheck -or $Test)
-    if ($Test -or $FullCheck -or $Screens) {
+    if ($Test -or $FullCheck -or $Screens -or $EngineCheck) {
         Invoke-OneClashDotNet @('build','tests','-c','Release','-p:RestoreLockedMode=true')
         if ($Test -or $FullCheck) {
             Set-Content -LiteralPath $report -Encoding utf8 -Value @(

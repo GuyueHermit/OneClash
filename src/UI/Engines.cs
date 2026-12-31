@@ -23,6 +23,12 @@ internal sealed partial class MainShell
             panel.Children.Add(Line().M(top:7));
             panel.Children.Add(Setting(source.Name,text,HStack(pick,IBtn("refresh","检查 "+source.Name+" 更新",()=>EngineUpdate(id,local)).M(left:12))));
         }
+        foreach(var group in engines.Installed.Where(p=>p.Release.Extension!=null).GroupBy(p=>p.Release.Id))
+        {
+            panel.Children.Add(Line());
+            panel.Children.Add(Setting(group.Key,"本地扩展 · "+group.Count()+" 个版本",
+                Btn("管理",()=>EngineVersions(group.Key,local),style:"outline",height:32)));
+        }
         panel.Children.Add(Line());
         var actions=HStack(Btn("导入内核包",()=>ImportEngine(local),"folder","ghost",inset:8));
         if(choice.Selected!=choice.Previous)
@@ -36,6 +42,7 @@ internal sealed partial class MainShell
             panel.Children.Add(Btn(subject.RuleSnapshot==null?"缓存远程规则":"更新规则快照",()=>
                 Ask("缓存远程规则","将直连订阅中声明的规则源。校验通过后供下次切换使用。","继续",()=>
                     Run(t=>C.CacheRules(subject,t),"正在读取规则","规则已缓存",completed:()=>EnginesPanel(local))),style:"ghost"));
+        panel.Children.Add(Btn("安装外部适配器",()=>ImportExtension(local),style:"ghost",height:32));
         if(engines.Endpoint is {} linked)
             panel.Children.Add(Setting("已关联",linked.Address,HStack(
                 Btn("检测并复制",()=>Run(t=>linked.Test(t),"正在检测",completed:()=>Copy(linked.Address,"已复制本机端点")),height:32),
@@ -60,7 +67,7 @@ internal sealed partial class MainShell
 
     void EngineVersions(string id,bool local,EngineRelease? latest=null)
     {
-        var source=EngineRelease.Sources[id];
+        bool official=EngineRelease.Sources.TryGetValue(id,out var source);
         var list=C.Engines.Installed.Where(p=>p.Release.Id==id).ToArray();
         var pins=EngineStore.Pinned().Where(p=>p.Id==id).ToList();
         if(latest!=null)pins.Insert(0,latest);
@@ -70,19 +77,27 @@ internal sealed partial class MainShell
             var installed=list.SingleOrDefault(p=>p.Release==item);
             var choice=local?C.Engines.For(C.Active):C.Engines.Default;
             bool active=installed!=null&&choice.Selected==installed;
+            bool disabled=C.Engines.Disabled.Contains(item.Key);
             var buttons=HStack();
             if(active)buttons.Children.Add(Badge(choice.Pending?"待验证":"已选"));
             else if(installed!=null)
             {
-                buttons.Children.Add(Btn("切换",()=>ApplyEngine(installed,local),height:32));
+                if(!disabled)buttons.Children.Add(Btn("切换",()=>ApplyEngine(installed,local),height:32));
+                if(!official&&!C.Referenced(installed))buttons.Children.Add(Btn(disabled?"启用":"停用",()=>
+                    Run(t=>C.ToggleExtension(installed,t),completed:()=>EngineVersions(id,local)),height:32,style:"ghost"));
                 if(!C.Referenced(installed))buttons.Children.Add(Btn("移除",()=>Ask("移除 "+installed.Label,"同时移除此版本的回滚副本。保留订阅、选线和其他内核。","移除",
-                    ()=>Run(t=>C.RemoveEngine(installed,t),"正在移除","已移除",completed:()=>EngineVersions(id,local)),true),style:"ghost",height:32));
+                    ()=>Run(t=>C.RemoveEngine(installed,t),"正在移除","已移除",completed:()=>EnginesPanel(local)),true),style:"ghost",height:32));
             }
             else buttons.Children.Add(Btn("下载",()=>FetchEngine(item,local),"download",height:32));
-            var detail=(installed==null?Size(item.Size):"已安装")+" · "+item.Arch+" · "+item.Sha256[..10];
+            var detail=(installed==null?Size(item.Size):disabled?"已停用":"已安装")+" · "+item.Arch+" · "+item.Sha256[..10];
             panel.Children.Add(Setting(item.Tag+(latest==item?" · 最新稳定版":""),detail,buttons));
         }
         panel.Children.Add(Line().M(0,4,0,12));
+        if(!official)
+        {
+            panel.Children.Add(Btn("导入新版本",()=>ImportExtension(local),style:"ghost"));
+            Modal(id,panel,width:540);return;
+        }
         panel.Children.Add(HStack(Btn("返回",()=>EnginesPanel(local),style:"ghost"),
             Btn("上游发布记录",()=>OpenPath("https://github.com/"+source.Repo+"/releases"),"corner","ghost"),
             Btn("检查更新",()=>EngineUpdate(id,local),"refresh","ghost")));
@@ -91,6 +106,25 @@ internal sealed partial class MainShell
     void EngineUpdate(string id,bool local=false)
     {
         Run(async token=>EngineVersions(id,local,await EngineStore.Latest(id,token)),"正在检查官方版本");
+    }
+    void ImportExtension(bool local)
+    {
+        var picker=new Microsoft.Win32.OpenFileDialog{Title="选择可信适配器",Filter="本地扩展包|*.zip",CheckFileExists=true};
+        if(picker.ShowDialog(this)!=true)return;
+        Run(async t=>
+        {
+            var r=await EngineStore.InspectExtension(picker.FileName,t);
+            if(C.Engines.Installed.Any(p=>p.Release.Id==r.Id&&p.Release.Tag==r.Tag))
+                throw new UserError("此扩展版本已注册。");
+            Ask("信任并安装外部程序？",r.Name+" "+r.Tag+" · "+r.Repo+" "+r.Extension!.AdapterVersion+
+                "\n本地文件 · Windows "+r.Arch+" · 未验证发布者\nSHA-256  "+r.Sha256+
+                "\n仅向适配器传入本机端口。内核可读取所转发的流量。两个程序均以当前用户权限运行，没有沙箱。仅安装可信来源。",
+                "信任并安装",()=>Run(async token=>
+                {
+                    var pkg=await new EngineStore(C.Vault).Import(r,picker.FileName,token);
+                    await C.AddEngine(pkg,token);
+                },"正在安装","已安装",completed:()=>EnginesPanel(local)),true);
+        },"正在静态检查");
     }
     void ImportEngine(bool local)
     {
@@ -121,6 +155,7 @@ internal sealed partial class MainShell
     }
     void ApplyEngine(EnginePackage? pkg,bool local,Dictionary<string,string>? selected=null)
     {
+        if(pkg!=null&&C.Engines.Disabled.Contains(pkg.Release.Key)){EnginesPanel(local);return;}
         var profile=C.Active;
         var title=pkg?.Label??"Mihomo "+C.Package.Version;
         var settings=C.Prefs;

@@ -3,6 +3,7 @@
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [string]$Cache,
+    [string]$DriverDirectory,
     [switch]$DesktopOnly,
     [switch]$Latest
 )
@@ -12,6 +13,7 @@ $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 $project=Split-Path -Parent $PSScriptRoot
 $tests="$project\tests\bin\Release\net10.0-windows\OneClash.Tests.exe"
+if($DriverDirectory){$tests=Join-Path $DriverDirectory 'OneClash.Tests.exe'}
 if(!(Test-Path -LiteralPath $tests)){throw 'Build the Windows test driver first.'}
 if([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64'){throw 'Windows x64 runtime needed. ARM64 not verified.'}
 if(([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){
@@ -79,6 +81,12 @@ Set-Content -LiteralPath "$out\desktop.md" -Encoding utf8 -Value @('# Windows x6
     ''
     '四个目标均验证取消、端口占用和候选进程停止后的原进程及编号出口。')
 $records[-1]
+if(!$DesktopOnly){
+    $installs=@(& $tests --engine-install $Cache)
+    if($LASTEXITCODE -or $installs[-1] -notmatch '^PASS [0-9]+ independent installation checks$'){throw 'Standalone installation checks failed.'}
+    $installs|Set-Content -LiteralPath "$out\installs.txt" -Encoding utf8NoBOM
+    $installs[-1]
+}
 if($Latest){
     & $tests --latest-engines
     if($LASTEXITCODE){throw 'Upstream compatibility failed.'}

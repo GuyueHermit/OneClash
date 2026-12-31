@@ -32,7 +32,7 @@ internal sealed record EnginePlan(Catalog Catalog,string Text,string FileName,in
         if(cat.Providers.Count!=0)throw Unsupported("未固定的代理集合");
         if(data.Map("rule-providers")?.Children.Values.Any(v=>v is not Map provider||provider.Text("type")!="inline")==true)
             throw Unsupported("缺少本地规则快照");
-        var json=id is "singbox" or "xray";
+        var json=id is "singbox" or "xray"||package.Release.Extension!=null;
         if(json)
         {
             if(src.Get("dns")!=null||src.Get("rule-providers")!=null)
@@ -84,6 +84,19 @@ internal sealed record EnginePlan(Catalog Catalog,string Text,string FileName,in
             if(name is "DIRECT" or "REJECT")return name;
             if(!cat.Nodes.TryGetValue(name,out var n)||n.BuiltIn||n.Group)throw Unsupported("未知路由目标");
             return name;
+        }
+        if(package.Release.Extension!=null)
+        {
+            var lines=data.Seq("rules")!.Children.Select(r=>r.Str()).ToArray();
+            if(prefs.Transport!=Transport.Local||prefs.Mode!=Routing.Rule||lines.Length!=1||
+               !lines[0].StartsWith("MATCH,",StringComparison.Ordinal))
+                throw Unsupported("外部适配器 v1 仅支持本地端口及单条 MATCH");
+            var key=Resolve(lines[0][6..]);
+            var x=data.Seq("proxies")!.Children.Cast<Map>().SingleOrDefault(m=>m.Text("name")==key);
+            if(x==null||x.Text("type")!="http"||x.Text("server")!="127.0.0.1"||
+               !int.TryParse(x.Text("port"),out int target)||target is <1024 or >65535||target==port||target==prefs.Port)
+                throw Unsupported("外部适配器的本机出口");
+            return new(cat,target.ToString(System.Globalization.CultureInfo.InvariantCulture),"input.cfg",port,0,secret);
         }
         if(!json)
         {

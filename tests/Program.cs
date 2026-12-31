@@ -42,6 +42,14 @@ internal static partial class Program
         var vault=new Vault(root);
         try
         {
+            if(args is ["--engine-install",var installers])
+            {
+                InstallTest(vault,installers).GetAwaiter().GetResult();return 0;
+            }
+            if(args is ["--extension",var extension])
+            {
+                ExtensionTest(vault,extension).GetAwaiter().GetResult();return 0;
+            }
             if(args is ["--engine-matrix",var folder])
             {
                 EngineMatrix(vault,folder).GetAwaiter().GetResult();return 0;

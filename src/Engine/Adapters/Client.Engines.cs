@@ -10,6 +10,7 @@ internal sealed record DesktopEngines
     public LinkedEndpoint? Endpoint {get;init;}
     public Dictionary<string,EngineChoice> Profiles {get;init;}=new();
     public List<EnginePackage> Installed {get;init;}=[];
+    public List<string> Disabled {get;init;}=[];
     public Dictionary<string,Dictionary<string,string>> Choices {get;init;}=new();
     internal static string Key(Profile p,EnginePackage? pkg)=>p.Id+"/"+(pkg?.Release.Id??"factory");
     internal Profile Restore(Profile p,EnginePackage? pkg)=>Choices.TryGetValue(Key(p,pkg),out var selection)?
@@ -35,7 +36,7 @@ internal sealed partial class Client
         await store.Remove(pkg,token);
         EngineChoice Drop(EngineChoice choice)=>choice with{Previous=choice.Previous==pkg?null:choice.Previous,
             Verified=choice.Verified==pkg?null:choice.Verified};
-        await Save(State with{Engines=Engines with{Default=Drop(Engines.Default),
+        await Save(State with{Engines=Engines with{Default=Drop(Engines.Default),Disabled=Engines.Disabled.Where(k=>k!=pkg.Release.Key).ToList(),
             Profiles=Engines.Profiles.ToDictionary(p=>p.Key,p=>Drop(p.Value)),
             Installed=Engines.Installed.Where(x=>x!=pkg).ToList()}});
     },ct);
@@ -75,14 +76,30 @@ internal sealed partial class Client
     internal Task AddEngine(EnginePackage pkg,CancellationToken ct)=>Exclusive(async token=>
     {
         using var files=await new EngineStore(Vault).Lock(pkg,token);
+        if(pkg.Release.Extension!=null&&Engines.Installed.Any(p=>p.Release.Id==pkg.Release.Id&&p.Release.Tag==pkg.Release.Tag&&p!=pkg))
+            throw new UserError("同名同版本已安装，不能替换为不同内容。");
         if(!Engines.Installed.Contains(pkg))await Save(State with{Engines=Engines with{Installed=[..Engines.Installed,pkg]}});
     },ct);
+    internal Task ToggleExtension(EnginePackage pkg,CancellationToken ct)=>Exclusive(async token=>
+    {
+        if(pkg.Release.Extension==null||!Engines.Installed.Contains(pkg)||Referenced(pkg)||Testing||ProviderLoading)
+            throw new UserError("请先切换到其他内核，再管理扩展。");
+        var denied=new List<string>(Engines.Disabled);
+        if(!denied.Remove(pkg.Release.Key))denied.Add(pkg.Release.Key);
+        await Save(State with{Engines=Engines with{Disabled=denied}});
+    },ct);
+    internal void CheckExtension(EnginePackage? pkg)
+    {
+        if(pkg?.Release.Extension!=null&&(!Engines.Installed.Contains(pkg)||Engines.Disabled.Contains(pkg.Release.Key)))
+            throw new UserError("适配器未安装或已停用。");
+    }
 
     internal Task UseEngine(EnginePackage? pkg,bool now,CancellationToken ct,bool profileOnly=false,
         Dictionary<string,string>? reselect=null)=>Exclusive(async token=>
     {
         if(Testing||ProviderLoading)throw new UserError("请先停止测速或等待读取完成。");
         var old=State;var p=Active;var engines=Engines;
+        CheckExtension(pkg);
         string? scope=profileOnly?(p?.Id??throw new UserError("请先选中订阅。")):null;
         bool applies=scope!=null||p==null||!engines.Profiles.ContainsKey(p.Id);
         bool live=Connected&&applies;

@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OneClash Windows adapter manifest v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "Protocol",
+    "EngineId",
+    "Version",
+    "AdapterId",
+    "AdapterVersion",
+    "Arch",
+    "Capability",
+    "EngineSha256",
+    "AdapterSha256"
+  ],
+  "properties": {
+    "Protocol": {
+      "const": 1
+    },
+    "EngineId": {
+      "$ref": "#/$defs/identifier"
+    },
+    "AdapterId": {
+      "$ref": "#/$defs/identifier"
+    },
+    "Version": {
+      "$ref": "#/$defs/version"
+    },
+    "AdapterVersion": {
+      "$ref": "#/$defs/version"
+    },
+    "Arch": {
+      "enum": [
+        "x64",
+        "arm64"
+      ]
+    },
+    "Capability": {
+      "const": "loopback-http-v1"
+    },
+    "EngineSha256": {
+      "$ref": "#/$defs/hash"
+    },
+    "AdapterSha256": {
+      "$ref": "#/$defs/hash"
+    }
+  },
+  "$defs": {
+    "version": {
+      "type": "string",
+      "pattern": "^v[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}$"
+    },
+    "identifier": {
+      "type": "string",
+      "pattern": "^ext\\.[a-z0-9][a-z0-9-]{2,39}$"
+    },
+    "hash": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    }
+  }
+}

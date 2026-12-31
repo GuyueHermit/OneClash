@@ -7,14 +7,16 @@ namespace OneClash.Engine;
 
 internal sealed record EngineRelease(string Id,string Tag,string Arch,string Commit,string Sha256,long Size,string Checksum)
 {
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public ExtensionManifest? Extension {get;init;}
     internal static string Architecture=>ProductInfo.Platform.ToLowerInvariant();
     internal static readonly Dictionary<string,(string Name,string Repo)> Sources=new()
     {
         ["mihomo"]=("Mihomo","MetaCubeX/mihomo"), ["concord"]=("Concord","concord-net/concord"),
         ["singbox"]=("sing-box","SagerNet/sing-box"), ["xray"]=("Xray","XTLS/Xray-core")
     };
-    internal string Name=>Sources[Id].Name;
-    internal string Repo=>Sources[Id].Repo;
+    internal string Name=>Extension?.EngineId??Sources[Id].Name;
+    internal string Repo=>Extension?.AdapterId??Sources[Id].Repo;
     internal string Key=>$"{Id}-{Tag}-{Arch}-{Sha256}";
     internal string Asset=>Id switch
     {
@@ -22,12 +24,21 @@ internal sealed record EngineRelease(string Id,string Tag,string Arch,string Com
         "concord"=>$"concord-{Tag.Replace('+','.')}-{(Arch=="x64"?"x86_64":"aarch64")}-pc-windows-msvc.zip",
         "singbox"=>$"sing-box-{Tag[1..]}-windows-{(Arch=="x64"?"amd64":"arm64")}.zip",
         "xray"=>$"Xray-windows-{(Arch=="x64"?"64":"arm64-v8a")}.zip",
+        _ when Extension!=null=>"adapter.zip",
         _=>throw new UserError("没有对应的官方安装源。")
     };
     internal string Companion=>Id switch{"concord"=>"SHA256SUMS","xray"=>Asset+".dgst",_=>""};
     internal string Link(string asset)=>$"https://github.com/{Repo}/releases/download/{Uri.EscapeDataString(Tag)}/{asset}";
     internal void Check()
     {
+        if(Extension is {} ext)
+        {
+            ext.Check();
+            if(Id!=ext.EngineId||Tag!=ext.Version||Arch!=ext.Arch||Size is <=0 or >128_000_000||
+               !Regex.IsMatch(Sha256,@"\A[a-f0-9]{64}\z")||Checksum!=""||Commit!="")
+                throw new UserError("外部适配器记录不一致。");
+            return;
+        }
         if(!Sources.ContainsKey(Id)||Arch!=Architecture||Size is <=0 or >128_000_000||
            !Regex.IsMatch(Tag,Id=="concord"?@"\Av\d{1,5}\.\d{1,5}\.\d{1,5}(\+\d{1,5})?\z":@"\Av[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}\z",RegexOptions.ECMAScript)||
            !Regex.IsMatch(Sha256,@"\A[a-f0-9]{64}\z")||!Regex.IsMatch(Commit,@"\A[a-f0-9]{40}\z")||
@@ -46,7 +57,7 @@ internal sealed class EngineFiles(string exe,List<FileStream> handles) : IDispos
 }
 
 // Only the desktop host can open this store. Never pass one of these paths to the tunnel worker.
-internal sealed class EngineStore(Vault vault)
+internal sealed partial class EngineStore(Vault vault)
 {
     internal string Root=>Path.Combine(vault.Root,"engines");
     static readonly SemaphoreSlim Updates=new(1,1);
@@ -77,6 +88,7 @@ internal sealed class EngineStore(Vault vault)
         "concord"=>["concord.exe","concord_tsnet.dll","dist.json","LICENSE","THIRD_PARTY_NOTICES.md"],
         "singbox"=>["sing-box.exe","libcronet.dll","LICENSE"],
         "xray"=>["xray.exe","wintun.dll","geoip.dat","geosite.dat","LICENSE","LICENSE-Wintun"],
+        _ when id.StartsWith("ext.",StringComparison.Ordinal)=>["engine.exe","adapter.exe","manifest.json"],
         _=>throw new UserError("缺少受信适配器。")
     };
     sealed record Receipt(EnginePackage Package,Dictionary<string,string> Hashes);
@@ -147,6 +159,7 @@ internal sealed class EngineStore(Vault vault)
     }
     public async Task<EnginePackage> Download(EngineRelease r,IProgress<double>? progress,CancellationToken ct)
     {
+        if(r.Extension!=null)throw new UserError("外部扩展只能从本地导入。");
         r.Check();
         if(!Pinned().Contains(r)&&await Latest(r.Id,ct)!=r)throw new UserError("发布信息已变化，请重新检查更新。");
         Safe(Root);Directory.CreateDirectory(Root);
@@ -208,9 +221,37 @@ internal sealed class EngineStore(Vault vault)
             using(await Lock(package,ct)){}
             ct.ThrowIfCancellationRequested();
             var files=Required(package.Release.Id).Append("package.json").ToArray();
-            foreach(string name in files)
-                using(File.Open(Path.Combine(dir,name),FileMode.Open,FileAccess.Read,FileShare.None)){}
-            ClearFlat(dir,files);
+            // Loader and scanner handles can survive process exit briefly. Probe
+            // the whole package before unlinking the first file. Retain read
+            // locks that admit deletion only until every unlink has completed.
+            var held=new List<FileStream>();
+            try
+            {
+                for(int attempt=0;;attempt++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    try
+                    {
+                        foreach(string name in files)
+                            held.Add(File.Open(Path.Combine(dir,name),FileMode.Open,FileAccess.Read,FileShare.Delete));
+                        break;
+                    }
+                    catch(IOException e)when((e.HResult&0xffff) is 32 or 33)
+                    {
+                        foreach(var h in held)h.Dispose();
+                        held.Clear();
+                        if(attempt>=10)throw new UserError("内核文件被占用，未移除。请稍后重试。");
+                        await Task.Delay(40*(attempt+1),ct);
+                    }
+                }
+                ct.ThrowIfCancellationRequested();
+                foreach(string name in files)
+                {
+                    var path=Path.Combine(dir,name);Safe(path);File.Delete(path);
+                }
+            }
+            finally{foreach(var h in held)h.Dispose();}
+            if(!Directory.EnumerateFileSystemEntries(dir).Any())Directory.Delete(dir);
             if(Directory.Exists(dir))throw new UserError("内核文件被占用，请稍后重试。");
         }
         finally{Updates.Release();}
@@ -219,7 +260,12 @@ internal sealed class EngineStore(Vault vault)
     public async Task<EnginePackage> Import(EngineRelease r,string file,CancellationToken ct)=>await Import(r,file,ct,false);
     async Task<EnginePackage> Import(EngineRelease r,string file,CancellationToken ct,bool fetched)
     {
-        r.Check();if(!fetched&&!Pinned().Contains(r))throw new UserError("离线包需要匹配已核验的版本。");
+        r.Check();
+        if(r.Extension!=null)
+        {
+            if(fetched||await InspectExtension(file,ct)!=r)throw new UserError("适配器文件已变化，需重新确认。");
+        }
+        else if(!fetched&&!Pinned().Contains(r))throw new UserError("离线包需要匹配已核验的版本。");
         if(WindowsIntegration.IsAdministrator)throw new UserError("请使用普通用户权限安装桌面内核。");
         Safe(file);Safe(Root);
         await Updates.WaitAsync(ct);
@@ -268,6 +314,7 @@ internal sealed class EngineStore(Vault vault)
                 if(name.EndsWith(".exe")||name.EndsWith(".dll"))Platform(output);
             }
             Digest(hashes.Count==names.Length);
+            if(r.Extension is {} ext)Digest(hashes["engine.exe"]==ext.EngineSha256&&hashes["adapter.exe"]==ext.AdapterSha256);
             var pkg=new EnginePackage(r,hashes[names[0]],Seal(hashes));
             await File.WriteAllTextAsync(Path.Combine(stage,"package.json"),JsonSerializer.Serialize(new Receipt(pkg,hashes)),ct);
             ct.ThrowIfCancellationRequested();Safe(dest);
