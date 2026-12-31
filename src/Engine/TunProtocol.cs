@@ -76,6 +76,16 @@ internal static class TunProtocol
 internal sealed class TunSession : IEngineSession
 {
     readonly NamedPipeClientStream _pipe;
+    bool _supportsDns;
+    internal DnsState PolicyState {get;private set;}
+    internal async Task ConfigureDns(bool enabled,CancellationToken ct)
+    {
+        if(!_supportsDns){PolicyState=enabled?DnsState.Legacy:DnsState.Off;return;}
+        if(!enabled&&PolicyState==DnsState.Off)return;
+        PolicyState=DnsState.Checking;
+        var result=await Call(new("nrpt-v1",Flag:enabled),ct);
+        PolicyState=result.Answers is [var s]&&Enum.TryParse<DnsState>(s,out var state)?state:DnsState.Repair;
+    }
     bool _checkHealth,_readsAddressPolicy,_legacy,_queryV6;
     readonly Journal _log;
     readonly SemaphoreSlim _turn=new(1,1);
@@ -130,6 +140,7 @@ internal sealed class TunSession : IEngineSession
                 }
                 await Task.Delay(100,ct);
             }
+            session._supportsDns=ready.Answers?.Contains("nrpt-v1")==true;
             session._checkHealth=ready.Answers?.Contains("health-v1")==true;
             session._queryV6=ready.Answers?.Contains("dns-aaaa")==true;
             session.Catalog=ready.Nodes with {Addresses=input.Addresses};
@@ -223,6 +234,17 @@ internal sealed class TunSession : IEngineSession
     public Task RefreshProvider(string name,bool rules,CancellationToken ct)=>Call(new("provider",Name:name,Flag:rules),ct);
     public Task Flush(bool fake,CancellationToken ct)=>Call(new("flush",Flag:fake),ct);
     public Task UpdateGeo(CancellationToken ct)=>Call(new("geo"),ct);
+    internal async Task<(int,int)> QueryStatus(string name,bool v6,CancellationToken ct)
+    {
+        if(!_supportsDns)return (50,0);
+        while(true)
+        {
+            var data=(await Call(new("dns-check",Name:name,Flag:v6),ct)).Answers;
+            if(data is [var code,var count])return (int.Parse(code),int.Parse(count));
+            if(data is not ["pending"])return (170,0);
+            await Task.Delay(40,ct);
+        }
+    }
     public async Task<string[]> Resolve(string host,CancellationToken ct,bool ipv6=false)
     {
         if(ipv6&&!_queryV6)throw new NotSupportedException();
@@ -245,7 +267,9 @@ internal sealed class TunSession : IEngineSession
             await Stats(false,ct);
             return WindowsIntegration.OwnsMixedPort(port,ProcessId);
         }
-        return (await Call(new("health"),ct)).Answers is ["ready"];
+        var reply=(await Call(new("health",Value:_supportsDns?"nrpt-v1":null),ct)).Answers;
+        if(_supportsDns&&reply is [_,var s]&&Enum.TryParse<DnsState>(s,out var state))PolicyState=state;
+        return reply is ["ready",..];
     }
     public async Task<Traffic> Stats(bool details,CancellationToken ct)=>(await Call(new("stats",Flag:details,Value:"usage-v1"),ct)).Traffic??throw new InvalidDataException();
 
@@ -254,10 +278,10 @@ internal sealed class TunSession : IEngineSession
         if(Interlocked.Exchange(ref _closing,1)!=0)return;
         try
         {
-            using var end=new CancellationTokenSource(TimeSpan.FromSeconds(7));
+            using var end=new CancellationTokenSource(TimeSpan.FromSeconds(_supportsDns?15:7));
             if(_broken==0)await Call(new("stop"),end.Token);
         }
-        catch(Exception e){_log.Add("虚拟网卡服务已关闭 · "+Journal.Friendly(e),"warning");}
+        catch(Exception e){if(_supportsDns&&PolicyState!=DnsState.Off)PolicyState=DnsState.Repair;_log.Add("虚拟网卡服务已关闭 · "+Journal.Friendly(e),"warning");}
         finally {ClosePipe();}
     }
 }

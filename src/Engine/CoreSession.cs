@@ -142,6 +142,9 @@ internal sealed partial class CoreSession : IEngineSession
         try
         {
             session._tun=!probe&&prefs.Transport==Transport.Tun;
+#if ONECLASH_TUNNEL
+            session.DnsConfig(prefs,config.Yaml);
+#endif
             session._process.Start();
             session._job.Assign(session._process);
             session._process.BeginOutputReadLine();
@@ -237,6 +240,11 @@ internal sealed partial class CoreSession : IEngineSession
         if(!_guard)Configuration.CheckLegacy(profile,prefs,false);
         var config=await Task.Run(()=>Configuration.Build(profile,prefs,ApiPort,_secret,_probe),ct);
         await OfflineGeo.Ensure(_process.StartInfo.WorkingDirectory,config.Yaml,ct);
+#if ONECLASH_TUNNEL
+        bool keep=_identity!=null&&prefs.StrictRoute&&DnsStatus.Independent(config.Yaml)&&
+            await CurrentTarget(ct)==_identity&&PolicyState==DnsState.Effective;
+        if(!keep&&!await StopDns())throw new UserError(DnsState.Repair.Describe());
+#endif
         _tunFailure=null;
         Interlocked.Exchange(ref _failedProviders,0);
         await Send(HttpMethod.Put,"configs?force=true",new{payload=config.Yaml},ct);
@@ -245,6 +253,10 @@ internal sealed partial class CoreSession : IEngineSession
         Catalog=config.Catalog;
         await WaitReady(prefs,ct);
         await Sync(profile,prefs.Mode,ct);
+#if ONECLASH_TUNNEL
+        DnsConfig(prefs,config.Yaml);
+        if(!keep||await CurrentTarget(ct)!=_identity)await ConfigureDns(_requested,_lifetime.Token);
+#endif
     }
 
     async Task<JsonElement> Get(string route,CancellationToken ct)=>await Send(HttpMethod.Get,route,null,ct);
@@ -491,6 +503,9 @@ internal sealed partial class CoreSession : IEngineSession
         if(!_tun)return true;
         var tun=cfg.Get("tun");
         if(tun.Get("enable").ValueKind!=JsonValueKind.True)return false;
+#if ONECLASH_TUNNEL
+        if(PolicyState==DnsState.Repair||_identity!=null&&DnsTarget.Find(tun)!=_identity)return false;
+#endif
         // Failure to enumerate Windows interfaces alone is not proof of loss.
         return TunHealth.Inspect(tun) is TunLink.Ready or TunLink.Unavailable;
     }
@@ -529,6 +544,9 @@ internal sealed partial class CoreSession : IEngineSession
     public async ValueTask DisposeAsync()
     {
         if(Interlocked.Exchange(ref _closed,1)!=0)return;
+#if ONECLASH_TUNNEL
+        await StopDns();
+#endif
         try
         {
             if(_tun && !_process.HasExited)

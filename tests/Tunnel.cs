@@ -14,6 +14,7 @@ internal static partial class Program
 {
     static async Task CheckTunnel(Vault vault)
     {
+        await CheckDnsLease();
         using var identity=WindowsIdentity.GetCurrent();
         var sid=identity.User!;
         Expect(TunService.CompatibleHost("1.1.0.0")&&TunService.CompatibleHost("1.2.0.0")&&TunService.CompatibleHost("1.2.1.0")&&
@@ -190,6 +191,10 @@ internal static partial class Program
             await pipe.ConnectAsync(3000,ct);
             Expect(TunService.IsPeer(pipe,(uint)Environment.ProcessId)&&!TunService.IsPeer(pipe,uint.MaxValue),"named pipe verifies the actual server PID");
             await using var client=await TunSession.Start(pipe,new Journal(),profile,settings,ct);
+            await client.ConfigureDns(true,ct);
+            Expect(client.PolicyState==DnsState.Legacy,"no optional DNS verb sent to a host without the capability");
+            await client.ConfigureDns(false,ct);
+            Expect(client.PolicyState==DnsState.Off,"explicit DNS disable keeps the tunnel");
             Expect(client.Alive&&client.Catalog.CurrentNode(Routing.Rule)=="节点 B","independent service session restores user selection");
             Expect(await client.Healthy(settings.Port,ct),"authenticated service health probe checks the isolated controller and its listener");
             if(iteration==0)

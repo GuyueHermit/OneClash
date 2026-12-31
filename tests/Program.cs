@@ -51,6 +51,19 @@ internal static partial class Program
             {
                 RunCrashOwner(vault).GetAwaiter().GetResult();return 0;
             }
+            if(args is ["--isolated-dns-lab",var suffix,var resolver,var rounds,var cycles])
+                return RunDnsLab(suffix,resolver,int.Parse(rounds),int.Parse(cycles)).GetAwaiter().GetResult();
+            if(args is ["--dns-policy"]){CheckDnsLease().GetAwaiter().GetResult();return 0;}
+            if(args is ["--dns-sample",var zone])
+            {
+                if(!System.Text.RegularExpressions.Regex.IsMatch(zone,@"\A(?:[a-z0-9-]{1,63}\.)+[a-z]{2,63}\z")||zone.Length>200)return 2;
+                var target=DnsTarget.Find();
+                if(target==null)return 3;
+                using var limit=new CancellationTokenSource(21000);
+                var samples=DnsProbe.Run(zone,target,limit.Token).GetAwaiter().GetResult();
+                Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(samples));
+                return 0;
+            }
             if(args is ["--recovery"])
             {
                 CheckRecovery(vault).GetAwaiter().GetResult();

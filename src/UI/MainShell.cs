@@ -62,7 +62,7 @@ internal sealed partial class MainShell : Window
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
         SnapsToDevicePixels=true;UseLayoutRounding=true;
         void Format(DpiScale dpi)=>TextOptions.SetTextFormattingMode(this,
-            dpi.DpiScaleX<=1?TextFormattingMode.Display:TextFormattingMode.Ideal);
+            SystemLettering&&dpi.DpiScaleX<=1?TextFormattingMode.Display:TextFormattingMode.Ideal);
         Format(VisualTreeHelper.GetDpi(this));
         DpiChanged+=(_,args)=>Format(args.NewDpi);
         TextOptions.SetTextRenderingMode(this,TextRenderingMode.Auto);
@@ -218,7 +218,15 @@ internal sealed partial class MainShell : Window
     }
     void RenderFrame()
     {
+        if(SystemLettering!=C.State.SystemHeadings)
+        {
+            _message.Visibility=Visibility.Collapsed;
+            _toastTimer.Stop();
+        }
         SystemLettering=C.State.SystemHeadings;
+        FontFamily=Ui.Font;
+        TextOptions.SetTextFormattingMode(this,SystemLettering&&VisualTreeHelper.GetDpi(this).DpiScaleX<=1?TextFormattingMode.Display:TextFormattingMode.Ideal);
+        TextOptions.SetTextRenderingMode(this,SystemLettering?TextRenderingMode.Auto:TextRenderingMode.Grayscale);
         RememberPage();
         Background=B("Canvas");Root.Background=Background;
         _shell.Children.Clear();
@@ -281,7 +289,7 @@ internal sealed partial class MainShell : Window
             bool active=_current==item.Key;
             string fg=active?"Accent":"Sub";
             var icon=Sticker(NavArt[(int)item.Key],rail?22:24);
-            var label=ControlText(item.Label,rail?13:15,fg,active);
+            var label=ControlText(item.Label,rail?14:16.5,fg,active);
             var row=rail?VStack(icon.At(Horizontal.Center),label.At(Horizontal.Center).M(top:2)).At(Horizontal.Center):
                 HStack(icon.M(right:12),label).M(left:compact?12:16);
             var btn=Identify(Click(active?Painted(row,"nav"):row,()=>
@@ -299,7 +307,7 @@ internal sealed partial class MainShell : Window
         {
             items.Children.Add(Nav(item));
         }
-        _kernelState=T("Mihomo "+(C.Connected?"运行中":C.Testing?"测速中":C.ProviderLoading?"读取中":"待机"),13.1,"Muted");
+        _kernelState=T("Mihomo "+(C.Connected?"运行中":C.Testing?"测速中":C.ProviderLoading?"读取中":"待机"),15.5,"Sub");
         var footer=Click(rail?Icon("info",20,"Sub").At(Horizontal.Center):
             HStack(Dot(C.Connected?"Track":C.Testing?"Accent":"Switch",7).M(right:8),_kernelState),
             ()=>SettingsTab(SettingsGroup.Maintenance,"software"),height:40,padding:Pad(compact?4:10),tip:(C.Runtime is TunSession?ProductInfo.CoreVersion:C.Package.Version)+" · 版本与更新");

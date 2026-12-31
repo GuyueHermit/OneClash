@@ -45,6 +45,8 @@ internal sealed record LocalReport(List<ReportItem> Items,bool PortConflict)
             }
             catch(Exception e) when(e is not OutOfMemoryException){Item("系统代理",false,"无法读取 Windows 代理状态",CheckTopic.Proxy);}
         }
+        if(settings.Transport==Transport.Tun)
+            Item("Windows DNS 优化",client.DnsPolicy==DnsState.Repair?false:null,client.DnsPolicy.Describe(),CheckTopic.Tunnel);
         bool installed=TunService.Installed,admin=WindowsIntegration.IsAdministrator;
         var host=TunService.InspectHost();
         string state=installed?host.Summary+(host.Disabled?"，请检查系统限制或修复服务":

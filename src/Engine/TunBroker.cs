@@ -38,6 +38,7 @@ internal static class TunBroker
         var ct=lifetime.Token;
         CoreSession? active=null;
         int activePort=0;
+        var queries=new Dictionary<bool,(string Id,Task<(int Code,int Count)> Result)>();
         string? scope=null;
         Catalog Directory(Catalog c)=>scope==null?c with{MemberProofs=null}:c;
         var log=new Journal();
@@ -68,7 +69,7 @@ internal static class TunBroker
                 activePort=input.Settings.Port;
                 active.Exited+=Lost;
                 if(!active.Alive)throw new UserError("虚拟网卡内核未能启动。");
-                return new(active.ProcessId,Directory(active.Catalog),Answers:scope==null?["health-v1"]:["health-v1","dns-aaaa"]);
+                return new(active.ProcessId,Directory(active.Catalog),Answers:scope==null?["health-v1"]:active.DnsCapable?["health-v1","dns-aaaa","nrpt-v1"]:["health-v1","dns-aaaa"]);
             }
             var engine=active??throw new UserError("请先建立虚拟网卡连接。");
             switch(command.Action)
@@ -84,11 +85,15 @@ internal static class TunBroker
                     var prior=engine.Catalog;
                     var current=await engine.Observe(ct);
                     return new(Nodes:ReferenceEquals(prior,current)?null:Directory(current));
+                case "nrpt-v1" when scope!=null&&engine.DnsCapable&&command==new TunRequest("nrpt-v1",Flag:command.Flag):
+                    await engine.ConfigureDns(command.Flag,ct);
+                    return new(Answers:[engine.PolicyState.ToString()]);
                 case "health":
                     using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct))
                     {
                         timeout.CancelAfter(TimeSpan.FromSeconds(3));
-                        return new(Answers:[await engine.Healthy(activePort,timeout.Token)?"ready":"unavailable"]);
+                        string status=await engine.Healthy(activePort,timeout.Token)?"ready":"unavailable";
+                        return new(Answers:command.Value=="nrpt-v1"?[status,engine.PolicyState.ToString()]:[status]);
                     }
                 case "stats":
                     var traffic=await engine.Stats(command.Flag,ct);
@@ -107,6 +112,25 @@ internal static class TunBroker
                 case "geo":await engine.UpdateGeo(ct);break;
                 case "drop" when command.Name==null || Guid.TryParse(command.Name,out _):
                     await engine.Drop(command.Name,ct);break;
+                case "dns-check" when scope!=null&&engine.DnsCapable&&command.Name is {} name&&
+                    Regex.IsMatch(name,@"\Aoc-[a-f0-9]{32}\.example\.com\z"):
+                    if(!queries.TryGetValue(command.Flag,out var pending)||pending.Id!=name)
+                    {
+                        if(pending.Result is {IsCompleted:false})return new(Answers:["busy"]);
+                        async Task<(int,int)> Lookup()
+                        {
+                            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
+                            timeout.CancelAfter(9000);
+                            try{return await engine.QueryStatus(name,command.Flag,timeout.Token);}
+                            catch(OperationCanceledException){return (1460,0);}
+                            catch{return (-1,0);}
+                        }
+                        queries[command.Flag]=pending=(name,Lookup());
+                    }
+                    if(!pending.Result.IsCompleted)return new(Answers:["pending"]);
+                    var (code,count)=await pending.Result;
+                    queries.Remove(command.Flag);
+                    return new(Answers:[code.ToString(),count.ToString()]);
                 case "dns" when command.Name!=null&&Uri.CheckHostName(command.Name)==UriHostNameType.Dns:
                     return new(Answers:await engine.Resolve(command.Name,ct,command.Flag));
                 default:throw new UserError("虚拟网卡服务不接受此操作。");
@@ -142,8 +166,9 @@ internal static class TunBroker
             {
                 if(request.Action=="stop")
                 {
+                    var ending=active;
                     await Shutdown();
-                    await TunProtocol.Write(pipe,new TunReply(),ct);
+                    await TunProtocol.Write(pipe,new TunReply(Error:ending?.PolicyState==DnsState.Repair?DnsState.Repair.Describe():null),ct);
                     return;
                 }
 

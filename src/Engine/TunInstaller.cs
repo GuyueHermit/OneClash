@@ -110,6 +110,7 @@ internal static partial class TunService
                     43=>"Windows 拒绝了服务权限，请确认使用管理员账户授权。",
                     44=>"服务文件被占用或不可写，请断开虚拟网卡后重试。",
                     45=>"服务安装目录不符合安全要求，未继续操作。",
+                    47=>"DNS 策略待修复，已保留服务和恢复记录。",
                     46=>"服务仍在启动或停止，请稍后重试。",
                     _=>"无法管理 Windows 服务，错误码 "+process.ExitCode+"。"
                 });
@@ -126,6 +127,14 @@ internal static partial class TunService
             var user=new SecurityIdentifier(raw);
             if(!AccountAllowed(user)||user.Value!=raw)return 42;
             if(action=="--tun-service")return TunnelHost.Dispatch(user);
+            if(action=="--tun-dns-recover")
+            {
+                if(!WindowsIntegration.IsAdministrator||!Bundled||!Installed||user.Value!=Sid||
+                   !string.Equals(Environment.ProcessPath,Binary,StringComparison.OrdinalIgnoreCase))return 43;
+                using var service=new ServiceController(Name);
+                if(service.Status!=ServiceControllerStatus.Stopped)return 46;
+                return NrptStore.Recover().GetAwaiter().GetResult()?0:47;
+            }
             if(!WindowsIntegration.IsAdministrator || action is not ("--tun-install" or "--tun-uninstall"))return 43;
             return Install(user,action=="--tun-uninstall");
         }
@@ -171,6 +180,8 @@ internal static partial class TunService
                 if(running!=null&&!running.WaitForExit(5000))return 46;
             }
         }
+        if(registered!=null&&!NrptStore.Recover().GetAwaiter().GetResult())return 47;
+        if(registered!=null&&File.Exists(NrptStore.Permit))File.Delete(NrptStore.Permit);
         if(remove)
         {
             using var service=OpenServiceW(scm,Name,Rights);service.Check();

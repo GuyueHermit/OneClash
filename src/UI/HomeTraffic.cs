@@ -111,9 +111,9 @@ internal sealed partial class MainShell
         var heading=Columns("* auto",ControlText("接入方式",16,"Ink",true),HStack(update,net));
         var local=prefs.Transport==Transport.Local;
         var address="127.0.0.1:"+prefs.Port;
-        var endpoint=T(address,13,local?"Accent":"Ink",true);
-        endpoint.FontFamily=Mono;
-        var copy=Identify(Click(Columns("auto * auto auto",T(C.Connected?"混合端口":"预设端口",13,"Sub"),null,
+        var endpoint=PortLabel(address,local?"Accent":"Ink");
+        if(SystemLettering)endpoint.FontFamily=Mono;
+        var copy=Identify(Click(Columns("auto * auto auto",PortLabel(C.Connected?"混合端口":"预设端口"),null,
             endpoint,Icon("copy",16,"Accent").M(left:7)),()=>CopyAddress(),height:36,padding:Pad(1),
             tip:C.Connected?"复制 HTTP 代理地址":"复制预设 HTTP 代理地址"),"home.port");
         Button menu=null!;

@@ -1,5 +1,9 @@
 # OneClash
 
+**Windows 1.8.0 本地审查版**　[改动、隔离实验与验收记录](docs/dns-180.md)。下方下载链接仍为已发布的 1.7.1。本地构建没有对外发布。
+
+「设置 → 网络与恢复」增加 TUN DNS 优化和只读诊断。优化默认关闭，选择「自动」仍需管理员在可回滚的测试机预先启用实验环境。日常安装不会新增 NRPT。旧服务仍可建立连接，管理员直启不写 DNS 策略。关闭优化不改变严格路由。手动诊断会生成随机的 example.com 子域，可能到达上游。尚未在真实机器确认消除 11 秒等待、物理出口防泄漏或异常恢复。
+
 中文代理客户端，支持 Windows 和 Android 手机、平板。基于 [Mihomo v1.19.36](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.36)。第一次打开时保持未连接，请添加自己的可信订阅。
 
 **[下载 OneClash 1.7.1](https://github.com/GuyueHermit/OneClash/releases/tag/v1.7.1)**　[Windows x64](https://github.com/GuyueHermit/OneClash/releases/download/v1.7.1/OneClash-1.7.1-win-x64-setup.exe) · [Windows ARM64](https://github.com/GuyueHermit/OneClash/releases/download/v1.7.1/OneClash-1.7.1-win-arm64-setup.exe) · [Android 通用版](https://github.com/GuyueHermit/OneClash/releases/download/v1.7.1/OneClash-1.7.1-android-universal.apk) · [其他架构与校验](#下载)
@@ -161,7 +165,7 @@ Windows 从概览、托盘或「设置 → 维护与关于 → 运行诊断」�
 
 反馈问题时，点标题栏或弹窗上的遮罩按钮，也可从「设置 → 常用 → 临时遮罩」进入。它会隐藏节点、订阅、地址、进程、日志和编辑内容，保留连接状态、汇总、停止操作与脱敏诊断。遮罩只控制 OneClash 的显示。系统通知历史、其他窗口和已经复制或导出的内容仍需自行检查。关闭遮罩后可继续编辑。
 
-「设置 → 外观与快捷操作」可以切换「界面字体」的「圆润」和「系统」，也可关闭首页插画，状态头像仍会保留。桌面「快捷操作」可按关键词查找 TUN、更新服务、诊断和流量统计。输入关键词只查找本地操作。
+「设置 → 外观与快捷操作」可以切换「界面字体」的「手写」和「系统」，也可关闭首页插画，状态头像仍会保留。桌面「快捷操作」可按关键词查找 TUN、更新服务、诊断和流量统计。输入关键词只查找本地操作。
 
 ## Windows 数据与维护
 

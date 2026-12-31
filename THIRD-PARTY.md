@@ -59,6 +59,10 @@ YAML 解析与序列化使用 [YamlDotNet](https://www.nuget.org/packages/YamlDo
 
 ## 界面字体
 
+Windows 1.8.0 使用 [荆南麦圆体 KN Maiyuan](https://github.com/maoken-fonts/KNMaiyuan) 的原版 KNMaiyuan-Regular.ttf（SHA-256 94ea78c51086b1ea58c1744784b2335dea2c5ef1c5193b80e02c7d46b8e0283f），以及 [Fredoka](https://github.com/google/fonts/tree/main/ofl/fredoka) 的 555 字重、100 字宽 ASCII 子集 OneClash Pebble。均按 SIL OFL 1.1 提供，详见[麦圆体许可](assets/fonts/OFL-Maiyuan.txt)和 [Fredoka 许可](assets/fonts/OFL-Fredoka.txt)。重制时，将 Fredoka 变量文件命名为 Fredoka.ttf 放在下述输入目录中。Windows 构建直接嵌入成品，不安装系统字体。
+
+### Android 与旧版桌面
+
 标题与按钮使用 [Resource Han Rounded CN 0.990](https://github.com/CyanoHao/Resource-Han-Rounded/releases/tag/v0.990) 地区版静态 Bold 和 Medium。字标用 [Nunito](https://github.com/google/fonts/tree/main/ofl/nunito) 3.602 正体变量字库的 800 字重。两者均按 SIL Open Font License 1.1 分发。随包提供[资源圆体的原许可](assets/fonts/OFL-Rounded.txt)与 [Nunito 原许可](assets/fonts/OFL-Nunito.txt)，可在开源许可页查看。
 
 仅针对界面内固定标题、短标签和字标制作了子集，分别改名为 OneClash Round、OneClash Soft 和 OneClash Label。字标只含 OneClash 八个字形，微调了 C 后的间距。原文件摘要与构建方法见 [Subset-Fonts.py](tools/Subset-Fonts.py)。日常编译直接使用仓库中的成品。需要重制时将对应版本的 `ResourceHanRoundedCN-Bold.ttf`、`ResourceHanRoundedCN-Medium.ttf` 和 `Nunito.ttf` 放入同一输入目录，使用 fontTools 4.69.1（[MIT 许可](https://github.com/fonttools/fonttools/blob/main/LICENSE)）运行 `python tools/Subset-Fonts.py 输入目录`。工具本身没有打包到客户端。对照中另试用了[猫啃网糖圆体](https://www.maoken.com/tangyuan)，未随安装包分发。

@@ -115,6 +115,11 @@ internal sealed partial class MainShell
                     ToggleSetting("TCP 并发","同时尝试目标域名的多个 IP 地址。"+reload,prefs.TcpConcurrent,v=>C.Prefs with{TcpConcurrent=v}),
                     ToggleSetting("识别连接进程","关闭后仅在规则需要时查询。"+reload,prefs.IdentifyProcesses,v=>C.Prefs with{IdentifyProcesses=v}),
                     ToggleSetting("强制域名嗅探","识别 HTTP、TLS 和 QUIC，关闭时沿用订阅。"+reload,prefs.Sniff,v=>C.Prefs with{Sniff=v}));
+                var optimize=Segment(new[]{("关闭",false),("自动",true)},C.State.AutoTunDns,
+                    v=>Run(_=>C.SetAutoDns(v),completed:()=>SettingsTab(SettingsGroup.Network,"nrpt")),38);
+                optimize.Width=176;
+                Add(Row("nrpt",Setting("TUN DNS 优化",C.DnsPolicy.Describe(),optimize)),
+                    Setting("解析路径","仅查询随机测试名，不修改系统设置",Btn("只读诊断",DnsPaths,"diagnostics")));
                 Add(Row("dns",Setting("DNS 服务器",string.IsNullOrWhiteSpace(prefs.DnsServers)?"":"自定义",Btn("设置 DNS",DnsDialog,"nodes"))),
                     Setting("DNS 查询","",Btn("查询",ResolveDialog,"search")),
                     Setting("清理缓存","",HStack(
@@ -132,7 +137,7 @@ internal sealed partial class MainShell
                 var appearance=Segment(ThemeOptions,prefs.Theme,ChangeTheme,38);appearance.Width=245;
                 var cards=Segment(new[]{("列表",false),("卡片",true)},C.State.NodeCards,v=>Run(_=>C.Display(cards:v)),38);
                 cards.Width=176;
-                var headings=Segment(new[]{("系统",true),("圆润",false)},C.State.SystemHeadings,
+                var headings=Segment(new[]{("系统",true),("手写",false)},C.State.SystemHeadings,
                     value=>Run(async _=>{await C.Display(systemHeadings:value);RenderFrame();}),38);
                 headings.Width=176;
                 Add(Row("theme",Setting("界面外观","",appearance)),
@@ -392,6 +397,37 @@ internal sealed partial class MainShell
         }
         Modal("DNS 查询",VStack(InputWithHint(name,"example.com"),types.M(top:12),result.M(top:12)),Query,
             "查询",475,focus:name,closing:Invalidate);
+    }
+    void DnsPaths()
+    {
+        var box=EditBox("",true,320);
+        box.IsReadOnly=true;
+        CancellationTokenSource? pending=null;
+        async void Measure()
+        {
+            if(pending!=null)return;
+            if(C.Runtime is not {} runtime||!C.Connected||C.Prefs.Transport!=Transport.Tun)
+            {box.Text="请先连接虚拟网卡。";return;}
+            int revision=C.StopVersion;
+            using var timer=new CancellationTokenSource(20000);
+            pending=timer;
+            box.Text="检查中…";
+            try
+            {
+                var target=await Task.Run(()=>DnsTarget.Find(),timer.Token).WaitAsync(timer.Token);
+                var rows=await Task.Run(()=>DnsProbe.Run("example.com",target,timer.Token,runtime),timer.Token).WaitAsync(timer.Token);
+                if(timer.IsCancellationRequested)return;
+                if(runtime!=C.Runtime||!C.Connected||revision!=C.StopVersion||target!=await Task.Run(()=>DnsTarget.Find()))
+                {box.Text="连接已变化，请重新检查。";return;}
+                box.Text=C.DnsPolicy.Describe()+" · "+(target==null?"无法确认虚拟 DNS，跳过定向查询":"接口 "+target.Index)
+                    +Environment.NewLine+string.Join(Environment.NewLine,rows.Select(s=>s.ToString()));
+            }
+            catch(OperationCanceledException){box.Text="检查已取消或超时。";}
+            catch(Exception){box.Text="无法读取解析路径。";}
+            finally{pending=null;}
+        }
+        Modal("TUN DNS 诊断",VStack(P("随机的 example.com 子域可能到达上游。Windows 为系统查询，TUN 限定接口，UDP / TCP 直查虚拟 DNS。Mihomo 控制器结果可能与应用收到的 Fake-IP 不同。",14,"Sub"),box.M(top:12)),
+            Measure,"开始检查",580,closing:()=>pending?.Cancel());
     }
     internal static async Task<string> DnsAnswer(IEngineSession runtime,string domain,bool ipv6,CancellationToken ct)
     {

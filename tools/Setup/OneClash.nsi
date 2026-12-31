@@ -420,6 +420,9 @@ Section "Uninstall"
             ${EndIf}
         ${EndIf}
     skipService:
+        ; Silent, retained service and broken UI paths leave SCM, its worker
+        ; and protected DNS recovery journal together under Program Files.
+        ; Only the elevated worker can verify ownership and delete that data.
         ReadRegStr $0 HKCU "${RUN}" "OneClash"
         ${If} $0 == '"$INSTDIR\app\OneClash.exe" --startup'
         ${OrIf} $0 == '"$INSTDIR\app\OneClash.exe" --startup --silent'

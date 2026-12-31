@@ -194,6 +194,11 @@ internal sealed partial class Client : IAsyncDisposable
                 if(tun&&_sandboxTunnel!=null)session=await _sandboxTunnel(Log,p,settings,ct);
                 else if(tun&&TunService.Ready)session=await TunSession.Connect(Log,p,settings,ct);
                 else session=await CoreSession.Start(Package,Vault,Log,p,settings,false,ct);
+                if(session is TunSession pipe)
+                {
+                    try{await pipe.ConfigureDns(State.AutoTunDns,ct);}
+                    catch{await session.DisposeAsync();throw;}
+                }
                 break;
             }
             // The v1 service returns the same fixed diagnostic as the local
@@ -300,6 +305,7 @@ internal sealed partial class Client : IAsyncDisposable
         {
             old.Exited-=UnexpectedExit;
             await old.DisposeAsync();
+            if(old is TunSession{PolicyState:DnsState.Repair})Alert?.Invoke(DnsState.Repair.Describe(),true);
             if(!old.Probe) { IdleState="已断开";ResetStats();Log.Add("已断开连接。"); }
             else
             {

@@ -168,7 +168,7 @@ internal static partial class Program
             Layout(shell,w,h);
             if(alternative!=null)
             {
-                foreach(var label in Children<TextBlock>(shell.Root).Where(t=>t.FontFamily.Source.Contains("#OneClash Round")))
+                foreach(var label in Children<TextBlock>(shell.Root).Where(t=>t.Text!="OneClash"&&t.FontFamily==Ui.Font))
                     label.FontFamily=alternative;
             }
             Layout(shell,w,h);Save(shell.Root,name,scale);
@@ -177,14 +177,19 @@ internal static partial class Program
                 foreach(string key in new[]{"OneClash","系统代理已开启"})
                 {
                     var label=Children<TextBlock>(shell.Root).First(t=>Visible(t)&&t.Text==key);
-                    var tf=new Typeface(label.FontFamily,label.FontStyle,label.FontWeight,label.FontStretch);
-                    GlyphTypeface? glyph=null;
-                    bool resolved=tf.TryGetGlyphTypeface(out glyph);
-                    Console.WriteLine($"FONT {key} {glyph?.FontUri} width={label.ActualWidth} size={label.FontSize}");
-                    if(!system&&(!resolved||glyph==null||key.Any(ch=>!glyph.CharacterToGlyphMap.ContainsKey(ch))||
-                        key=="OneClash"&&!glyph.FontUri.ToString().EndsWith("brand.ttf")||
-                        key!="OneClash"&&!(alternative!=null?glyph.FontUri.IsFile:glyph.FontUri.ToString().EndsWith("title.ttf"))))
-                        throw new InvalidOperationException("Title subset did not load: "+key);
+                    static IEnumerable<GlyphTypeface> Faces(Drawing d)
+                    {
+                        if(d is GlyphRunDrawing g)yield return g.GlyphRun.GlyphTypeface;
+                        if(d is DrawingGroup group)
+                            foreach(var child in group.Children)
+                                foreach(var face in Faces(child))yield return face;
+                    }
+                    var faces=Faces(VisualTreeHelper.GetDrawing(label)).ToArray();
+                    Console.WriteLine($"FONT {key} {faces.FirstOrDefault()?.FontUri} width={label.ActualWidth} size={label.FontSize}");
+                    string expected=key=="OneClash"?"latin.ttf":"body.ttf";
+                    if(!system&&(faces.Length==0||faces.Any(g=>alternative!=null&&key!="OneClash"?
+                        !g.FontUri.IsFile:!g.FontUri.ToString().EndsWith(expected))))
+                        throw new InvalidOperationException("Embedded font did not render: "+key);
                 }
             }
         }

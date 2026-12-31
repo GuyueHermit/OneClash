@@ -6,6 +6,11 @@ internal static partial class Bootstrap
     {
         if(args is [var command,var sid] && command is "--tun-service" or "--tun-install" or "--tun-uninstall")
             return TunService.Handle(command,sid);
+        if(args is ["--recover-dns"])
+        {
+            using var identity=System.Security.Principal.WindowsIdentity.GetCurrent();
+            return identity.User is {} owner?TunService.Handle("--tun-dns-recover",owner.Value):43;
+        }
         if(args is ["--check-engine"])
         {
             try {VerifyDistribution().GetAwaiter().GetResult();return 0;}

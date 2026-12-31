@@ -6,8 +6,12 @@ namespace OneClash.UI;
 
 internal static partial class Ui
 {
-    public static readonly FontFamily Font=new("Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI, Segoe UI Emoji");
-    public static readonly FontFamily Mono=new("Cascadia Mono, Consolas, Microsoft YaHei UI");
+    static readonly FontFamily BodyFace=new(new Uri("pack://application:,,,/OneClash;component/Art/fonts/"),
+        "./#KN Maiyuan, ./#OneClash Pebble, Microsoft YaHei UI, Segoe UI Emoji, Segoe UI");
+    public static FontFamily Font=>SystemLettering?SystemFace:BodyFace;
+    static readonly FontFamily SystemFace=new("Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI, Segoe UI Emoji");
+    public static FontFamily Mono=>SystemLettering?CodeFace:BodyFace;
+    static readonly FontFamily CodeFace=new("Cascadia Mono, Consolas, Microsoft YaHei UI");
     public static bool Dark {get;private set;}
     static readonly Dictionary<string,SolidColorBrush> Cached=new();
     public static bool SystemDark()
@@ -59,7 +63,7 @@ internal static partial class Ui
     {Grid.SetColumnSpan(obj,cols);Grid.SetRowSpan(obj,rows);return obj;}
     public static TextBlock T(string value,double size=14,string color="Ink",bool bold=false)=>new()
     {
-        Text=value, FontSize=Math.Max(13,size),Foreground=B(color),FontFamily=Font,
+        Text=value, FontSize=Math.Max(SystemLettering?13:14.5,size),Foreground=B(color),FontFamily=Font,
         FontWeight=bold?FontWeights.SemiBold:FontWeights.Normal, VerticalAlignment=Vertical.Center,
         TextTrimming=TextTrimming.CharacterEllipsis
     };

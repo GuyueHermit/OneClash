@@ -4,7 +4,7 @@ namespace OneClash.Engine;
 
 internal static class ProductInfo
 {
-    public const string Version = "1.7.1";
+    public const string Version = "1.8.0";
     public const string CoreVersion = "v1.19.36";
     // The packaged build and an official upstream binary may have the
     // same base version. Never overwrite one with the other during updates.
@@ -217,6 +217,8 @@ internal sealed record ClientState
     // An absent entry follows the default, while Key.None explicitly disables it.
     public bool NodeCards { get; init; }
     public bool ShowIllustration { get; init; }=true;
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AutoTunDns { get; init; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public bool SystemHeadings { get; init; }
     public Dictionary<string,ShortcutKey> Shortcuts { get; init; }=[];

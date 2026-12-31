@@ -43,7 +43,7 @@ internal static partial class TunService
     // v1 pipe compatibility is independent of the new optional member
     // proofs. Older services keep route guards and UDP isolation.
     private static bool SupportsRouteGuard(string? version)=>version==ProductInfo.Version+".0"||
-        version is "1.3.7.0" or "1.4.0.0" or "1.5.0.0" or "1.6.0.0" or "1.7.0.0";
+        version is "1.3.7.0" or "1.4.0.0" or "1.5.0.0" or "1.6.0.0" or "1.7.0.0" or "1.7.1.0";
     private static bool SupportsUdpIsolation(string? version)=>SupportsRouteGuard(version)||version is "1.3.5.0" or "1.3.6.0";
     internal static bool SupportsIdleExit(string? version)=>SupportsUdpIsolation(version)||
         version is "1.3.0.0" or "1.3.1.0" or "1.3.2.0" or "1.3.3.0" or "1.3.4.0";
@@ -139,6 +139,34 @@ internal static partial class TunService
             if(IsInvalid)throw new Win32Exception(Marshal.GetLastWin32Error());
         }
     }
+#if ONECLASH_TUNNEL
+    [DllImport("advapi32.dll",SetLastError=true)]
+    static extern bool QueryServiceConfig2W(ServiceHandle service,int level,IntPtr data,int size,out int needed);
+    [StructLayout(LayoutKind.Sequential)]
+    struct Failures
+    {
+        public uint Reset;
+        public IntPtr Message,Command;
+        public uint Count;
+        public IntPtr Actions;
+    }
+    internal static bool HasRecovery()
+    {
+        using var manager=OpenSCManagerW(null,null,1);manager.Check();
+        using var service=OpenServiceW(manager,Name,1);service.Check();
+        var buffer=Marshal.AllocHGlobal(8192);
+        try
+        {
+            if(!QueryServiceConfig2W(service,2,buffer,8192,out _))return false;
+            var config=Marshal.PtrToStructure<Failures>(buffer);
+            if(config.Count<2||config.Count>32||config.Actions==IntPtr.Zero)return false;
+            for(int i=0;i<2;i++)
+                if(Marshal.ReadInt32(config.Actions,i*8)!=1||Marshal.ReadInt32(config.Actions,i*8+4) is <1000 or >30000)return false;
+            return true;
+        }
+        finally{Marshal.FreeHGlobal(buffer);}
+    }
+#endif
     static ServiceState Status(ServiceHandle service)
     {
         if(!QueryServiceStatusEx(service,0,out var state,Marshal.SizeOf<ServiceState>(),out _))
@@ -296,6 +324,9 @@ internal sealed class TunnelHost(SecurityIdentifier account) : ServiceBase
             var core=new CorePackage(vault);
             while(!stop.IsCancellationRequested)
             {
+#if ONECLASH_TUNNEL
+                if(!await NrptStore.Recover()){ExitCode=1064;return;}
+#endif
                 using var pipe=TunBroker.Listen(TunService.Channel,account);
                 using(var idle=CancellationTokenSource.CreateLinkedTokenSource(stop))
                 {

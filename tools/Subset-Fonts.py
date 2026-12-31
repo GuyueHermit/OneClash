@@ -26,6 +26,8 @@ def make(source, output, family, chars, filename, expected, notice):
     if sha256(original.read_bytes()).hexdigest() != expected:
         raise ValueError("Unexpected source file " + filename)
     font = TTFont(original, recalcTimestamp=False)
+    if family == "OneClash Pebble":
+        instantiateVariableFont(font, {"wght": 555, "wdth": 100}, inplace=True)
     if chars == WORDMARK:
         instantiateVariableFont(font, {"wght": 800}, inplace=True)
         # C only ever precedes the l of the wordmark.
@@ -63,6 +65,9 @@ if __name__ == "__main__":
     inputs = Path(sys.argv[1])
     out = Path(__file__).resolve().parents[1] / "assets" / "fonts"
     labels = "".join((out / "labels.txt").read_text(encoding="utf8").split())
+    make(inputs, out / "latin.ttf", "OneClash Pebble", "".join(map(chr, range(32,127))),
+         "Fredoka.ttf", "2ba02e68b152868aef9ba28e24b3648c7d457fe6f25c761f2c2c53fb61a73fc8",
+         out / "OFL-Fredoka.txt")
     make(inputs, out / "controls.ttf", "OneClash Soft", labels,
          "ResourceHanRoundedCN-Medium.ttf", "b2ec1727fbc04b70255db6cb71be0eca3b7a7167ef11655059c5576cc920143f",
          out / "OFL-Rounded.txt")
