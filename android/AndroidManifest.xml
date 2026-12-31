@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.oneclash">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="36" />
+    <permission android:name="app.oneclash.permission.CORE" android:protectionLevel="signature"/>
+    <uses-permission android:name="app.oneclash.permission.CORE"/>
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES"/>
+    <queries>
+        <package android:name="app.oneclash.core.concord"/>
+        <package android:name="app.oneclash.core.singbox"/>
+        <package android:name="app.oneclash.core.xray"/>
+    </queries>
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />

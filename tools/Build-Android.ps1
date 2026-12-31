@@ -190,6 +190,12 @@ try{
     }
     Invoke-AndroidTool "$bt\aapt2.exe" @('compile','--dir',"$build\res",'-o',"$build\res.zip")
     $manifest=if($EmulatorCheck){"$project\tests\mobile\Checks.xml"}else{"$root\AndroidManifest.xml"}
+    if(!$Release -and !$EmulatorCheck){
+        $dev=[IO.File]::ReadAllText($manifest).Replace('android:name=".','android:name="app.oneclash.').Replace('package="app.oneclash"','package="app.oneclash.dev"')
+        $dev=$dev.Replace('app.oneclash.permission.CORE','app.oneclash.dev.permission.CORE') -replace '(app\.oneclash\.core\.(?:xray|concord|singbox))"','$1.dev"'
+        $manifest="$build\AndroidManifest.xml";[IO.File]::WriteAllText($manifest,$dev)
+    }
+    Invoke-AndroidTool "$bt\aidl.exe" @("-p$ca\sdk\platforms\android-36\framework.aidl","-I$root\ipc","-o$build\java","$root\ipc\app\oneclash\ipc\ICore.aidl")
     Invoke-AndroidTool "$bt\aapt2.exe" @('link','-I',$android,'--manifest',$manifest,'--custom-package','app.oneclash','--java',"$build\java",
         '--version-code',"$code",'--version-name',$version,'--min-sdk-version','28','--target-sdk-version','36',
         '-A',"$build\common",'-o',"$build\base.apk","$build\res.zip")

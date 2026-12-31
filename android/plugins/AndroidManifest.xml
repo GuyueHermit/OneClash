@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.oneclash.core.xray">
+    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="36"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <queries><package android:name="app.oneclash"/></queries>
+    <application android:label="OneClash · Xray" android:allowBackup="false"
+        android:extractNativeLibs="true" android:usesCleartextTraffic="false">
+        <service android:name="app.oneclash.plugin.CoreService" android:exported="true"
+            android:permission="app.oneclash.permission.CORE" android:stopWithTask="true"/>
+    </application>
+</manifest>

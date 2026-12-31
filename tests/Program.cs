@@ -46,6 +46,12 @@ internal static partial class Program
             {
                 EngineMatrix(vault,folder).GetAwaiter().GetResult();return 0;
             }
+            if(args is ["--profile-matrix",var cache,var matrixOutput])
+                return ProfileMatrix(vault,cache,matrixOutput).GetAwaiter().GetResult();
+            if(args is ["--latest-engines"])
+            {
+                LatestEngines(vault).GetAwaiter().GetResult();return 0;
+            }
             if(args.Length>0&&args[0]=="--check-release")
             {
                 CheckPublished(args.ElementAtOrDefault(1)).GetAwaiter().GetResult();

@@ -35,7 +35,23 @@ internal static partial class Program
             list.Add(imported);
         }
         Expect(versions.Count==4&&versions.Values.All(v=>v.Count>=2),"two official releases per engine");
-        await MixedCompatibility(vault,store,versions,p,prefs,ct);
+        int other=WindowsIntegration.FreePort();
+        while(other==prefs.Port)other=WindowsIntegration.FreePort();
+        await using(var external=await ManagedSession.Start(store,versions["mihomo"][0],p,prefs with{Port=other,Mode=Routing.Direct},ct))
+        await using(var host=new Client(vault,user))
+        {
+            await host.Initialize();
+            foreach(bool socks in new[]{true,false})
+            {
+                await host.Link(new(other,socks),ct);
+                Expect(host.Engines.Endpoint==new LinkedEndpoint(other,socks),"X03 verified external endpoint");
+                await host.Link(null,ct);
+                Expect(external.Alive&&host.Engines.Endpoint==null,"X03 detach leaves external owner running");
+            }
+        }
+        try{await new LinkedEndpoint(other,true).Test(ct);throw new Exception("accepted closed port");}
+        catch(UserError){Expect(true,"closed endpoint refuses association");}
+        await MixedCompatibility(vault,versions,p,prefs,ct);
         int sequence=0;
         async Task Send(Client app,EnginePackage expected,bool first=true)
         {
@@ -57,6 +73,7 @@ internal static partial class Program
         {
             await app.Initialize();
             var opts=versions.Values.Select(x=>x[0]).ToList();
+            Expect(app.Engines.Installed.Count==0,"D01 no optional registrations");
             await app.UseEngine(opts[0],false,ct);await app.Connect(ct);
             await Send(app,opts[0]);
             // An Euler tour covers all 12 directed edges, including the requested four-engine loop.
@@ -100,6 +117,20 @@ internal static partial class Program
                 await app.Restart(ct);await Send(app,pair[0],false);
                 await app.UseEngine(pair[1],true,ct);await Send(app,pair[1],false);
             }
+            try{await app.RemoveEngine(versions.Values.Last()[1],ct);throw new Exception("removed active engine");}
+            catch(UserError){Expect(true,"D04 active removal rejected");}
+            foreach(var version in versions.Values.Select(x=>x[0]))
+            {
+                int owning=app.Runtime!.ProcessId;
+                await app.RemoveEngine(version,ct);
+                Expect(owning==app.Runtime.ProcessId&&!Directory.Exists(Path.Combine(store.Root,version.Release.Key)),
+                    "D04 idle removal preserves active instance "+version.Release.Name);
+                await Send(app,versions.Values.Last()[1],false);
+                var path=Path.Combine(folder,version.Release.Id+"-"+version.Release.Tag,version.Release.Asset);
+                var restored=await store.Import(version.Release,path,ct);
+                await app.AddEngine(restored,ct);
+                Expect(restored==version&&app.Runtime.ProcessId==owning,"D05 independently reinstalled "+version.Release.Id);
+            }
             Expect(app.Active!.Body==p.Body,"source unchanged after switches");
             await app.Disconnect();
         }
@@ -125,7 +156,7 @@ internal static partial class Program
         Console.WriteLine($"PASS {passed} engine checks, {sequence} numbered requests through B, wrong=0");
     }
 
-    static async Task MixedCompatibility(Vault vault,EngineStore store,Dictionary<string,List<EnginePackage>> versions,
+    static async Task MixedCompatibility(Vault vault,Dictionary<string,List<EnginePackage>> versions,
         Profile original,Preferences prefs,CancellationToken ct)
     {
         using var yes1=new LocalServer();using var yes2=new LocalServer();using var blocked=new LocalServer();

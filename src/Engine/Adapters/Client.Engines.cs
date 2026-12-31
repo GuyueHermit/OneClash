@@ -7,6 +7,7 @@ internal sealed record EngineChoice(EnginePackage? Selected=null,EnginePackage? 
 internal sealed record DesktopEngines
 {
     public EngineChoice Default {get;init;}=new();
+    public LinkedEndpoint? Endpoint {get;init;}
     public Dictionary<string,EngineChoice> Profiles {get;init;}=new();
     public List<EnginePackage> Installed {get;init;}=[];
     public Dictionary<string,Dictionary<string,string>> Choices {get;init;}=new();

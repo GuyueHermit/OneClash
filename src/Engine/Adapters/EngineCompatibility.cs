@@ -16,18 +16,33 @@ internal static class EngineCompatibility
         if(id=="mihomo")return null;
         if(id=="concord")
         {
-            if(m.Children.Keys.Select(k=>k.Str()).Any(k=>!Basic.Contains(k)&&k is not
-                ("tls" or "sni" or "skip-cert-verify" or "cipher" or "uuid" or "network" or "alterId" or "servername" or
-                "client-fingerprint" or "flow" or "reality-opts" or "ws-opts" or "grpc-opts" or "alpn" or "packet-encoding")))
+            if(m.Children.Keys.Select(k=>k.Str()).Any(k=>!ConcordKeys.Contains(k)))
                 return "当前适配器尚未验证这些参数";
             return null;
         }
+        if(type=="vless"&&m.Map("reality-opts") is {} reality)
+        {
+            if(m.Text("flow")!="xtls-rprx-vision"||m.Text("network")!="tcp"||m.Text("tls")!="true"||
+               m.Text("client-fingerprint")!="chrome"||m.Text("packet-encoding")!="xudp"||m.Text("servername").Length==0||
+               !Guid.TryParseExact(m.Text("uuid"),"D",out _)||reality.Text("public-key").Length==0||
+               reality.Text("short-id").Length==0||reality.Children.Count!=2||m.Children.Keys.Any(k=>k.Str() is not
+               ("name" or "type" or "server" or "port" or "udp" or "uuid" or "network" or "flow" or "tls" or
+                "servername" or "reality-opts" or "client-fingerprint" or "packet-encoding")))
+                return "REALITY 的认证或传输参数无法等价转换";
+            return null;
+        }
+        if(type=="ss"&&m.Text("cipher")=="2022-blake3-aes-256-gcm"&&m.Text("password").Length!=0&&
+           m.Children.Keys.All(k=>k.Str() is "name" or "type" or "server" or "port" or "cipher" or "password" or "udp"))
+            return null;
         if(type is not ("http" or "socks5"))return "协议暂未适配";
         if(m.Get("dialer-proxy")!=null)return "前置代理依赖尚未适配";
         if(m.Children.Keys.Any(k=>!Basic.Contains(k.Str())))return "参数无法等价转换";
         if((m.Text("username").Length==0)!=(m.Text("password").Length==0))return "无法保留节点认证";
         return null;
     }
+    static readonly HashSet<string> ConcordKeys=[..Basic,"tls","sni","skip-cert-verify","cipher","uuid","network","alterId","servername",
+        "client-fingerprint","flow","reality-opts","ws-opts","grpc-opts","alpn","packet-encoding","protocol","quic","udp-over-tcp",
+        "udp-over-tcp-version","congestion-controller","udp-relay-mode","reduce-rtt","version","psk"];
     internal static void Assess(string id,Map src,Catalog cat,Profile profile)
     {
         if(src.Seq("proxies") is {} list)

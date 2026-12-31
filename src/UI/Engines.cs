@@ -32,11 +32,26 @@ internal sealed partial class MainShell
         if(local&&C.Active!=null&&engines.Profiles.ContainsKey(C.Active.Id))
             actions.Children.Add(Btn("跟随全局",()=>Run(t=>C.ClearEngineOverride(t),"正在恢复","已跟随全局",true),style:"ghost",inset:8));
         panel.Children.Add(actions.M(top:11));
+        if(engines.Endpoint is {} linked)
+            panel.Children.Add(Setting("已关联",linked.Address,HStack(
+                Btn("检测并复制",()=>Run(t=>linked.Test(t),"正在检测",completed:()=>Copy(linked.Address,"已复制本机端点")),height:32),
+                Btn("解除",()=>Run(t=>C.Link(null,t),completed:()=>EnginesPanel(local)),style:"ghost",height:32))));
+        else panel.Children.Add(Btn("关联本机端点",()=>EndpointDialog(local),style:"ghost",height:32));
         if(choice.Verified!=null&&choice.Verified!=choice.Selected)
             panel.Children.Add(P("上次可用 · "+choice.Verified.Label,13).M(top:6));
         if(C.Runtime is TunSession pipe)panel.Children.Add(P("服务内核 · "+(pipe.Identity?.Version??"未知"),13).M(top:6));
         panel.Children.Add(P("官方包仅用于桌面 TCP。虚拟网卡、UDP 和局域网共享请保留随附版。",13).M(top:8));
         Modal("内核管理",panel,width:564);
+    }
+
+    void EndpointDialog(bool local)
+    {
+        bool socks=false;
+        var input=Identify(EditBox(),"engines.endpoint","本机代理端口");
+        var choice=Switch(false,v=>socks=v,"SOCKS5");
+        var panel=VStack(Label("127.0.0.1 · 端口"),input,Columns("* auto",T("使用 SOCKS5",14),choice).M(top:12),
+            P("仅检测并复制本机代理地址。外部程序由你管理。",13,"Sub").M(top:10));
+        Modal("关联本机端点",panel,()=>Run(t=>C.Link(new(Number(input),socks),t),"正在检测",completed:()=>EnginesPanel(local)),"检测并关联");
     }
 
     void EngineVersions(string id,bool local,EngineRelease? latest=null)

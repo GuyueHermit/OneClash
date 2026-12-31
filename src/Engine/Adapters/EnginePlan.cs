@@ -29,11 +29,14 @@ internal sealed record EnginePlan(Catalog Catalog,string Text,string FileName,in
         EngineCompatibility.Assess(id,src,cat,profile);
         EngineCompatibility.Filter(data,cat,profile,package.Release.Name);
         if(cat.Providers.Count!=0)throw Unsupported("未固定的代理集合");
-        if(cat.RuleSets.Count!=0)throw Unsupported("外部规则集合");
+        if(data.Map("rule-providers")?.Children.Values.Any(v=>v is not Map provider||provider.Text("type")!="inline")==true)
+            throw Unsupported("缺少本地规则快照");
         var json=id is "singbox" or "xray";
         if(json)
         {
-            Only(src,"proxies","proxy-groups","rules");
+            if(src.Get("dns")!=null||src.Get("rule-providers")!=null)
+                throw Unsupported("订阅 DNS 或规则集缺少等效映射");
+            Only(src,"proxies","proxy-groups","rules","mixed-port","port","socks-port","allow-lan","mode","log-level");
             if(prefs.Sniff||prefs.DnsServers.Length>0)throw Unsupported("嗅探或自定义 DNS");
         }
         foreach(var item in data.Seq("proxies")!.Children.Cast<Map>())
@@ -41,8 +44,6 @@ internal sealed record EnginePlan(Catalog Catalog,string Text,string FileName,in
             // No imported key may augment the configuration with an external module, process or listener.
             if(item.Text("type") is "direct" or "compatible" or "pass" or "script" or "module" or "tailscale" or "easytier")
                 throw Unsupported("特殊出站");
-            if(id=="concord")Only(item,"name","type","server","port","username","password","udp","tls","sni","skip-cert-verify",
-                "cipher","uuid","network","alterId","servername","client-fingerprint","flow","reality-opts","ws-opts","grpc-opts","alpn","packet-encoding");
         }
         var groups=data.Seq("proxy-groups")!;
         var fixedGroups=new Dictionary<string,string>(StringComparer.Ordinal);
@@ -87,7 +88,7 @@ internal sealed record EnginePlan(Catalog Catalog,string Text,string FileName,in
         {
             if(id=="concord")
             {
-                Only(src,"proxies","proxy-groups","rules","dns","hosts","ipv6","mode","mixed-port","port","socks-port",
+                Only(src,"proxies","proxy-groups","rules","rule-providers","dns","hosts","ipv6","mode","mixed-port","port","socks-port",
                     "allow-lan","log-level","tun","external-controller","secret","profile","find-process-mode");
                 data.Children.Remove("tun");data.Children.Remove("profile");
             }
@@ -100,11 +101,16 @@ internal sealed record EnginePlan(Catalog Catalog,string Text,string FileName,in
         foreach(var x in data.Seq("proxies")!.Children.Cast<Map>())
         {
             var type=x.Text("type");
-            Only(x,"name","type","server","port","username","password");
-            if(type is not ("http" or "socks5")||!int.TryParse(x.Text("port"),out int serverPort)||
-                serverPort is <1 or >65535||string.IsNullOrWhiteSpace(x.Text("server")))throw Unsupported("非标准 HTTP / SOCKS5 节点");
+            if(!int.TryParse(x.Text("port"),out int serverPort)||serverPort is <1 or >65535||
+                string.IsNullOrWhiteSpace(x.Text("server")))throw Unsupported("节点地址或端口");
             var tag="oc"+outbounds.Count;
             labels.Add(x.Text("name"),tag);
+            if(type is "vless" or "ss")
+            {
+                outbounds.Add(NativeOutbound(x,tag,serverPort,sing));
+                continue;
+            }
+            Only(x,"name","type","server","port","username","password","udp","ip-version");
             var proto=type=="http"?"http":"socks";
             var user=x.Text("username");var pass=x.Text("password");
             if((user.Length==0)!=(pass.Length==0))throw Unsupported("节点认证");
@@ -189,5 +195,39 @@ internal sealed record EnginePlan(Catalog Catalog,string Text,string FileName,in
         };
         cfgJson["outbounds"]=outbounds;
         return new(cat,cfgJson.ToJsonString(),"input.json",port,sing?api:0,secret);
+    }
+    static JsonObject NativeOutbound(Map x,string tag,int port,bool sing)
+    {
+        var kind=x.Text("type")=="ss"?"shadowsocks":"vless";
+        var entry=new JsonObject{["tag"]=tag,[sing?"type":"protocol"]=kind};
+        var server=new JsonObject{[sing?"server":"address"]=x.Text("server"),[sing?"server_port":"port"]=port};
+        if(kind=="shadowsocks")
+        {
+            server["method"]=x.Text("cipher");
+            server["password"]=x.Text("password");
+        }
+        else
+        {
+            var reality=x.Map("reality-opts")??throw Unsupported("缺少 REALITY 身份验证参数");
+            server[sing?"uuid":"id"]=x.Text("uuid");
+            server["flow"]=x.Text("flow");
+            if(sing)
+            {
+                server["packet_encoding"]="xudp";
+                server["tls"]=new JsonObject{["enabled"]=true,["server_name"]=x.Text("servername"),
+                    ["utls"]=new JsonObject{["enabled"]=true,["fingerprint"]=x.Text("client-fingerprint")},
+                    ["reality"]=new JsonObject{["enabled"]=true,["public_key"]=reality.Text("public-key"),["short_id"]=reality.Text("short-id")}};
+            }
+            else
+            {
+                server["encryption"]="none";
+                entry["streamSettings"]=new JsonObject{["network"]="raw",["security"]="reality",
+                    ["realitySettings"]=new JsonObject{["serverName"]=x.Text("servername"),["fingerprint"]=x.Text("client-fingerprint"),
+                        ["password"]=reality.Text("public-key"),["shortId"]=reality.Text("short-id")}};
+            }
+        }
+        if(sing)foreach(var (key,value) in server)entry[key]=value?.DeepClone();
+        else entry["settings"]=server;
+        return entry;
     }
 }

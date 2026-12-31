@@ -62,7 +62,7 @@ internal static partial class Program
         var digest=Convert.ToHexString(SHA256.HashData(content));
         using var key=RSA.Create(2048);
         var pub=Convert.ToBase64String(key.ExportSubjectPublicKeyInfo());
-        byte[] Sign(string version="2.0.0",bool bad=false,string variant=ClientUpdate.Variant)
+        byte[] Sign(string version="2.0.1",bool bad=false,string variant=ClientUpdate.Variant)
         {
             var suffix=variant.EndsWith("-compat")?"zip":"exe";
             var data=JsonSerializer.SerializeToUtf8Bytes(new{version,notes="测试",files=new[]{
@@ -76,8 +76,8 @@ internal static partial class Program
         {
             var packages=new[]{"win-x64-setup.exe","win-arm64-setup.exe","android-universal.apk",
                 "android-arm64-v8a.apk","android-armeabi-v7a.apk","android-x86_64.apk"}.Concat(extra);
-            var payload=JsonSerializer.SerializeToUtf8Bytes(new{version="2.0.0",notes="",files=packages.Select(n=>
-                new{name="OneClash-2.0.0-"+n,sha256=digest,size=content.Length})});
+            var payload=JsonSerializer.SerializeToUtf8Bytes(new{version="2.0.1",notes="",files=packages.Select(n=>
+                new{name="OneClash-2.0.1-"+n,sha256=digest,size=content.Length})});
             var signature=key.SignData(payload,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1);
             return ClientUpdate.Parse(JsonSerializer.SerializeToUtf8Bytes(new{payload,signature}),pub);
         }
@@ -87,19 +87,19 @@ internal static partial class Program
         try{PublishedInstallers(Distribution("win-x64.exe"),pub);throw new Exception("partial legacy set accepted");}
         catch(InvalidDataException){Expect(true,"no accidental extra upload names");}
         var release=ClientUpdate.Parse(Sign(),pub);
-        Expect(release.Newer&&release.Notes=="测试"&&release.Url==ClientUpdate.Repository+"/releases/download/v2.0.0/OneClash-2.0.0-win-x64-setup.exe",
+        Expect(release.Newer&&release.Notes=="测试"&&release.Url==ClientUpdate.Repository+"/releases/download/v2.0.1/OneClash-2.0.1-win-x64-setup.exe",
             "signed release selects the right architecture and fixed download host");
         Expect(!ClientUpdate.Parse(Sign(ProductInfo.Version),pub).Newer&&!ClientUpdate.Parse(Sign("0.9.0"),pub).Newer,
             "updates never downgrade the client");
         foreach(string type in new[]{"win-x64-compat","win-arm64-compat"})
         {
             var zip=ClientUpdate.Parse(Sign(variant:type),pub,type);
-            Expect(zip.Newer&&zip.Asset.Name=="OneClash-2.0.0-"+type+".zip","legacy updater can verify signed setup in "+type+" ZIP");
+            Expect(zip.Newer&&zip.Asset.Name=="OneClash-2.0.1-"+type+".zip","legacy updater can verify signed setup in "+type+" ZIP");
             await Reject(()=>Task.FromResult(ClientUpdate.Parse(Sign(variant:"win-x64-standalone"),pub,type)),"no switch back to a self-extracting EXE");
         }
         await Reject(()=>Task.FromResult(ClientUpdate.Parse(Sign(bad:true),pub)),"reject changed signatures");
         await Reject(()=>Task.FromResult(ClientUpdate.Parse(Sign())),"production key rejects other publishers");
-        await Reject(()=>Task.FromResult(ClientUpdate.Parse(Sign("../2.0.0"),pub)),"reject malformed tag even when signed");
+        await Reject(()=>Task.FromResult(ClientUpdate.Parse(Sign("../2.0.1"),pub)),"reject malformed tag even when signed");
         await Reject(()=>Task.FromResult(ClientUpdate.Parse(Sign(variant:"linux-x64"),pub)),"reject wrong platform");
         var target=Path.Combine(vault.Root,"download.tmp");
         Task Send(byte[] data)=>ClientUpdate.Transfer((_,_)=>Task.FromResult(new HttpResponseMessage{Content=new ByteArrayContent(data)}),
@@ -120,8 +120,8 @@ internal static partial class Program
             return exe;
         }
         var wrongVersion=Slot("2.1.0",release);
-        Slot("2.0.0",release,"not-a-guid");
-        Slot("2.0.0.0",release);
+        Slot("2.0.1",release,"not-a-guid");
+        Slot("2.0.1.0",release);
         Slot(ProductInfo.Version,ClientUpdate.Parse(Sign(ProductInfo.Version),pub));
         Slot("3.0.0",ClientUpdate.Parse(Sign("3.0.0"),pub) with{Envelope=Sign("3.0.0",bad:true)});
         Slot("4.0.0",release with{Envelope=new byte[ClientUpdate.Limit+1]});
@@ -147,9 +147,9 @@ internal static partial class Program
         catch(OperationCanceledException){Expect(true,"cancel recovery before shutdown");}
         var old=ClientUpdate.Parse(Sign("1.2.4",variant:"win-x64-standalone"),pub);
         Expect(!old.Newer,"stale signed feed is readable before the first setup release");
-        await Reject(()=>Task.FromResult(ClientUpdate.Parse(Sign("2.0.0",variant:"win-x64-standalone"),pub)),
+        await Reject(()=>Task.FromResult(ClientUpdate.Parse(Sign("2.0.1",variant:"win-x64-standalone"),pub)),
             "installed clients cannot install a future portable build");
-        await Reject(()=>Task.FromResult(ClientUpdate.Parse(Sign("2.0.0",variant:"win-arm64-setup"),pub)),
+        await Reject(()=>Task.FromResult(ClientUpdate.Parse(Sign("2.0.1",variant:"win-arm64-setup"),pub)),
             "refuse a setup intended for another processor");
         try {ClientUpdate.Parse(" <html>private contents"u8.ToArray(),pub);throw new Exception("HTML manifest accepted");}
         catch(UserError e){Expect(e.Message.Contains("网页")&&!e.Message.Contains("private"),"distinguish an HTML update response from a bad signature");}

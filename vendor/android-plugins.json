@@ -1,0 +1,28 @@
+{
+  "xray": {
+    "v26.12.31": {
+      "arm64-v8a": {
+        "asset": "Xray-android-arm64-v8a.zip",
+        "archive": "cbe31e398a48ea0640705323e47df2a13c56d39f9f1c7447730718bca3675daa",
+        "binary": "34a8d46bbd59954026463c01331767bdff1a1f99f8fb94de62ffc767b342e85a"
+      },
+      "x86_64": {
+        "asset": "Xray-android-amd64.zip",
+        "archive": "810b19dfb77c1950b6c120c4a9a66e8eb7681ee171b641a8425ae51be6e52523",
+        "binary": "6d054d94d3e2a5c9f723deedac2db4f7cdf3985e2544255408f1c2fc98788089"
+      }
+    },
+    "v26.12.22": {
+      "arm64-v8a": {
+        "asset": "Xray-android-arm64-v8a.zip",
+        "archive": "ba5dd0993cb79f43f061cdc786d1b01bd7476782696d787b4e43388daf129373",
+        "binary": "d52e809bb9371a3a98902352c46f39f8d13fd13a1610bf583633da4cc044a523"
+      },
+      "x86_64": {
+        "asset": "Xray-android-amd64.zip",
+        "archive": "f64de50be70dbb916ffc1f780e1e69f633026be41939856c6e06039c8bc1d9c3",
+        "binary": "34c7aec256ba06c36b93e8fe7e251acf2da7de95ffdeb7f04bb2683bad1e6a88"
+      }
+    }
+  }
+}

@@ -58,6 +58,7 @@ final class SettingsScreen {
         row(appearance,"quick","快捷开关",(QuickTile.added(a)?"已添加":"未添加")+tile,()->QuickTile.add(a),"power");
 
         LinearLayout about=section(last,"维护与关于","about");
+        row(about,"engines","内核管理",null,()->new PluginManager(a).list(),"settings");
         row(about,"update","检查软件更新",null,app::checkUpdate,"refresh");
         row(about,"licenses","开源组件",null,dialogs::licenses,"list");
         row(about,"help","使用帮助",null,dialogs::help,"info");

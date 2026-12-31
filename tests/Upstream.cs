@@ -4,6 +4,35 @@ namespace OneClash.Tests;
 
 internal static partial class Program
 {
+    static async Task LatestEngines(Vault vault)
+    {
+        using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(12));
+        var ct=timeout.Token;
+        var store=new EngineStore(vault);
+        using var answer=new LocalServer();using var direct=new LocalServer();
+        var profile=Single($$"""
+            proxies:
+              - {name: Check, type: http, server: 127.0.0.1, port: {{answer.Port}}}
+            rules: ['MATCH,Check']
+            """);
+        var prefs=new Preferences{Transport=Transport.Local,Port=WindowsIntegration.FreePort(),FixedPort=true};
+        List<string> failures=[];
+        foreach(var id in EngineRelease.Sources.Keys)
+        {
+            try
+            {
+                var candidate=await EngineStore.Latest(id,ct);
+                var package=await store.Download(candidate,null,ct);
+                await using var session=await ManagedSession.Start(store,package,profile,prefs,ct);
+                Expect(await RouteRequest(prefs.Port,direct,id)&&answer.Seen.TryDequeue(out var received)&&
+                    received==id&&direct.Seen.IsEmpty&&await session.Healthy(prefs.Port,ct),
+                    $"{id} {candidate.Tag} {candidate.Sha256} {package.Digest}");
+            }
+            catch(Exception e)when(!ct.IsCancellationRequested)
+            {failures.Add(id+" "+e.GetType().Name);Console.WriteLine("FAIL "+failures[^1]);}
+        }
+        if(failures.Count>0)throw new Exception("Could not verify "+string.Join(", ",failures));
+    }
     static async Task Upstream(Vault vault)
     {
         using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(5));
