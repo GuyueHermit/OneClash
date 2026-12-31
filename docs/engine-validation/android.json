@@ -1,0 +1,96 @@
+{
+  "channel": "development",
+  "packages": [
+    {
+      "file": "OneClash-2.0.0-android-arm64-v8a.apk",
+      "package": "app.oneclash.dev",
+      "code": 2000000,
+      "sha256": "34801AC53234635E4D003DA3D441D1518350FDCAD363BD67ADAE402B4F6E5BEA",
+      "bytes": 42800607,
+      "signer": "05e253c1592854ed4e5006e69cc4c37a03c4946365433448874bcf57a68ef038",
+      "native": [
+        "lib/arm64-v8a/libbridge.so",
+        "lib/arm64-v8a/libmihomo.so"
+      ]
+    },
+    {
+      "file": "OneClash-2.0.0-android-armeabi-v7a.apk",
+      "package": "app.oneclash.dev",
+      "code": 2000000,
+      "sha256": "68BC371FBDB3B4C2605D748D410356BD9269AF71B9AD8C7E369F57CE937DDFBA",
+      "bytes": 44180963,
+      "signer": "05e253c1592854ed4e5006e69cc4c37a03c4946365433448874bcf57a68ef038",
+      "native": [
+        "lib/armeabi-v7a/libbridge.so",
+        "lib/armeabi-v7a/libmihomo.so"
+      ]
+    },
+    {
+      "file": "OneClash-2.0.0-android-x86_64.apk",
+      "package": "app.oneclash.dev",
+      "code": 2000000,
+      "sha256": "370845B231D557590A2A5121F9579BB2924A83269A70279C3CEC2E0279C83C05",
+      "bytes": 44971481,
+      "signer": "05e253c1592854ed4e5006e69cc4c37a03c4946365433448874bcf57a68ef038",
+      "native": [
+        "lib/x86_64/libbridge.so",
+        "lib/x86_64/libmihomo.so"
+      ]
+    },
+    {
+      "file": "OneClash-2.0.0-android-universal.apk",
+      "package": "app.oneclash.dev",
+      "code": 2000000,
+      "sha256": "3B609FD6DE4A0EAD1F3FD25988AE6A7C258441D75541135AF8CC3ED3F3C1A87A",
+      "bytes": 92878589,
+      "signer": "05e253c1592854ed4e5006e69cc4c37a03c4946365433448874bcf57a68ef038",
+      "native": [
+        "lib/arm64-v8a/libbridge.so",
+        "lib/arm64-v8a/libmihomo.so",
+        "lib/armeabi-v7a/libbridge.so",
+        "lib/armeabi-v7a/libmihomo.so",
+        "lib/x86_64/libbridge.so",
+        "lib/x86_64/libmihomo.so"
+      ]
+    },
+    {
+      "file": "OneClash-core-xray-v26.12.22-1-dev.apk",
+      "package": "app.oneclash.core.xray.dev",
+      "code": 1,
+      "sha256": "3BBADCA794154D2DE8D38E83A70A7EB83CD0F59E8139F75ECC08B38668BCCB30",
+      "bytes": 28000920,
+      "signer": "05e253c1592854ed4e5006e69cc4c37a03c4946365433448874bcf57a68ef038",
+      "native": [
+        "lib/arm64-v8a/libxray.so",
+        "lib/x86_64/libxray.so"
+      ]
+    },
+    {
+      "file": "OneClash-core-xray-v26.12.31-2-dev.apk",
+      "package": "app.oneclash.core.xray.dev",
+      "code": 2,
+      "sha256": "89131E12D37F3B70F7A2E09EDF889D5440C1C4FD4CF5AF5B7C76462AD03E4FFA",
+      "bytes": 28263064,
+      "signer": "05e253c1592854ed4e5006e69cc4c37a03c4946365433448874bcf57a68ef038",
+      "native": [
+        "lib/arm64-v8a/libxray.so",
+        "lib/x86_64/libxray.so"
+      ]
+    },
+    {
+      "file": "OneClash-core-xray-v26.12.22-3-dev.apk",
+      "package": "app.oneclash.core.xray.dev",
+      "code": 3,
+      "sha256": "2B9764064D68567D8B76CD9F814E62448559B04792905F0E9BC5D7279318E67A",
+      "bytes": 28000920,
+      "signer": "05e253c1592854ed4e5006e69cc4c37a03c4946365433448874bcf57a68ef038",
+      "native": [
+        "lib/arm64-v8a/libxray.so",
+        "lib/x86_64/libxray.so"
+      ]
+    }
+  ],
+  "emulator": "not run",
+  "vpn": "not run",
+  "device": "not run"
+}

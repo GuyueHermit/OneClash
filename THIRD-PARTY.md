@@ -1,5 +1,15 @@
 # OneClash 的第三方组件
 
+## 2.0.0 开发分支的可选组件
+
+Windows 与 Android 主包仅携带下述 Mihomo 路径。安装程序不捆绑其他内核运行时。Windows 可从各上游获取以下原始发行包。版本、源提交、架构和归档 SHA-256 见 [Windows 固定记录](vendor/engines.json)。摘要用于比对内容，不能证明发布者签名。
+
+- [Concord](https://github.com/concord-net/concord/tree/v0.1.1%2B3) 的 Windows 归档含 GPL v3 文本、THIRD_PARTY_NOTICES.md、dist.json 和 concord_tsnet.dll。保留原包声明。
+- [sing-box](https://github.com/SagerNet/sing-box/tree/v1.14.13) 的归档标明 GPL v3 或更新版本，随附 libcronet.dll 与 LICENSE。未从其他图形客户端提取组件。
+- [Xray-core](https://github.com/XTLS/Xray-core/tree/v26.12.31) 采用 MPL 2.0。Windows 包里的 Wintun 另附 LICENSE-Wintun。geoip.dat、geosite.dat 来源与该版归档一致，不与 Mihomo 共用。Android Xray 测试插件使用官方 Android 归档中的原生程序，附 LICENSE。两个 ABI 的归档和原生文件摘要见 [Android 固定记录](vendor/android-plugins.json)。
+
+本分支的桌面原版测试与随附 Route4 分开记录。当前仍保留 Route4 构建和对应源码。详情见 [验证和迁移说明](docs/engines.md)。
+
 ## Mihomo v1.19.36
 
 OneClash 在 Windows 和 Android 上均从 MetaCubeX 的 v1.19.36 源码构建随附内核，标识为 `OneClash-Route4`。Mihomo 作为独立子进程运行。OneClash 通过标准输入传递配置，使用回环地址的 [REST API](https://wiki.metacubex.one/api/) 管理进程。Windows 用户手动更新桌面内核时下载的是上游发布的版本，虚拟网卡服务仍使用随附版本。

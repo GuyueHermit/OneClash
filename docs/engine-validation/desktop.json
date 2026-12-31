@@ -1,0 +1,636 @@
+{
+  "version": "2.0.0",
+  "scope": "Windows x64 user process, TCP loopback only",
+  "hostBefore": "3C172001C7CB49F5C68AE263FF4F49F2C22501A55EA6EC01326D4F035B7FD160",
+  "hostAfter": "3C172001C7CB49F5C68AE263FF4F49F2C22501A55EA6EC01326D4F035B7FD160",
+  "duration": 36.1981042,
+  "result": "PASS 188 engine checks, 50 numbered requests through B, wrong=0",
+  "requests": [
+    {
+      "id": "0001",
+      "engine": "mihomo",
+      "version": "v1.19.36",
+      "pid": 24752,
+      "sha256": "2f36ba5c4168001334f949a3017a6baed7a31dafe106a0d5ac3f492eb1cebcad",
+      "archive": "a8d1ed596cf647bcc6075a4b277c75b5a11335e4c8d894efc3d663c412f99da1",
+      "config": "4e5a9f99878c927921d495441dea1ddcedb39164e5b2aedf0fb1020dd7c431fb",
+      "wrong": 0
+    },
+    {
+      "id": "0002",
+      "engine": "mihomo",
+      "version": "v1.19.36",
+      "pid": 25064,
+      "sha256": "2f36ba5c4168001334f949a3017a6baed7a31dafe106a0d5ac3f492eb1cebcad",
+      "archive": "a8d1ed596cf647bcc6075a4b277c75b5a11335e4c8d894efc3d663c412f99da1",
+      "config": "c8679cc4acea4fbe7ddfc9364745677f5b1d0cae47398f0a7e1d32345bf35e75",
+      "wrong": 0
+    },
+    {
+      "id": "0003",
+      "engine": "mihomo",
+      "version": "v1.19.36",
+      "pid": 25064,
+      "sha256": "2f36ba5c4168001334f949a3017a6baed7a31dafe106a0d5ac3f492eb1cebcad",
+      "archive": "a8d1ed596cf647bcc6075a4b277c75b5a11335e4c8d894efc3d663c412f99da1",
+      "config": "c8679cc4acea4fbe7ddfc9364745677f5b1d0cae47398f0a7e1d32345bf35e75",
+      "wrong": 0
+    },
+    {
+      "id": "0004",
+      "engine": "mihomo",
+      "version": "v1.19.36",
+      "pid": 25064,
+      "sha256": "2f36ba5c4168001334f949a3017a6baed7a31dafe106a0d5ac3f492eb1cebcad",
+      "archive": "a8d1ed596cf647bcc6075a4b277c75b5a11335e4c8d894efc3d663c412f99da1",
+      "config": "c8679cc4acea4fbe7ddfc9364745677f5b1d0cae47398f0a7e1d32345bf35e75",
+      "wrong": 0
+    },
+    {
+      "id": "0005",
+      "engine": "concord",
+      "version": "v0.1.1+3",
+      "pid": 24740,
+      "sha256": "f1f4bdc92fa0b06cf4cd639998fe8493a400c2288c431529c981d642d58d674b",
+      "archive": "3618d6bbd71a27e94e6a42f20c8380a73c7e1ebf645b842fb8c2bbeb53881394",
+      "config": "e3b69381931138b4914650fc368733d70430090dafacfdcfa5e6ed9307e190bd",
+      "wrong": 0
+    },
+    {
+      "id": "0006",
+      "engine": "concord",
+      "version": "v0.1.1+3",
+      "pid": 23916,
+      "sha256": "f1f4bdc92fa0b06cf4cd639998fe8493a400c2288c431529c981d642d58d674b",
+      "archive": "3618d6bbd71a27e94e6a42f20c8380a73c7e1ebf645b842fb8c2bbeb53881394",
+      "config": "20d1f3cd19330178f4b00bccd95a6ece34bdd8270866d67db41b1d6a54b82c34",
+      "wrong": 0
+    },
+    {
+      "id": "0007",
+      "engine": "concord",
+      "version": "v0.1.1+3",
+      "pid": 23916,
+      "sha256": "f1f4bdc92fa0b06cf4cd639998fe8493a400c2288c431529c981d642d58d674b",
+      "archive": "3618d6bbd71a27e94e6a42f20c8380a73c7e1ebf645b842fb8c2bbeb53881394",
+      "config": "20d1f3cd19330178f4b00bccd95a6ece34bdd8270866d67db41b1d6a54b82c34",
+      "wrong": 0
+    },
+    {
+      "id": "0008",
+      "engine": "concord",
+      "version": "v0.1.1+3",
+      "pid": 23916,
+      "sha256": "f1f4bdc92fa0b06cf4cd639998fe8493a400c2288c431529c981d642d58d674b",
+      "archive": "3618d6bbd71a27e94e6a42f20c8380a73c7e1ebf645b842fb8c2bbeb53881394",
+      "config": "20d1f3cd19330178f4b00bccd95a6ece34bdd8270866d67db41b1d6a54b82c34",
+      "wrong": 0
+    },
+    {
+      "id": "0009",
+      "engine": "singbox",
+      "version": "v1.14.13",
+      "pid": 41120,
+      "sha256": "a6cef9c2aea0d2bfa6497e21b84ef2405cef0304183e668a5f598309e8b55978",
+      "archive": "1f26cda2c91e9b295ca9d19d593bfa31cc42265638c36df7c0d24400d22eab11",
+      "config": "1850f8b18252dc2e26310ac51a7af1e412dce1c1549a4ffc1538334e94c90789",
+      "wrong": 0
+    },
+    {
+      "id": "0010",
+      "engine": "singbox",
+      "version": "v1.14.13",
+      "pid": 39020,
+      "sha256": "a6cef9c2aea0d2bfa6497e21b84ef2405cef0304183e668a5f598309e8b55978",
+      "archive": "1f26cda2c91e9b295ca9d19d593bfa31cc42265638c36df7c0d24400d22eab11",
+      "config": "7b673c9415b0020bf797e77537ac0e939a7596fa7ef6550dc0455ea25b3c8280",
+      "wrong": 0
+    },
+    {
+      "id": "0011",
+      "engine": "singbox",
+      "version": "v1.14.13",
+      "pid": 39020,
+      "sha256": "a6cef9c2aea0d2bfa6497e21b84ef2405cef0304183e668a5f598309e8b55978",
+      "archive": "1f26cda2c91e9b295ca9d19d593bfa31cc42265638c36df7c0d24400d22eab11",
+      "config": "7b673c9415b0020bf797e77537ac0e939a7596fa7ef6550dc0455ea25b3c8280",
+      "wrong": 0
+    },
+    {
+      "id": "0012",
+      "engine": "singbox",
+      "version": "v1.14.13",
+      "pid": 39020,
+      "sha256": "a6cef9c2aea0d2bfa6497e21b84ef2405cef0304183e668a5f598309e8b55978",
+      "archive": "1f26cda2c91e9b295ca9d19d593bfa31cc42265638c36df7c0d24400d22eab11",
+      "config": "7b673c9415b0020bf797e77537ac0e939a7596fa7ef6550dc0455ea25b3c8280",
+      "wrong": 0
+    },
+    {
+      "id": "0013",
+      "engine": "xray",
+      "version": "v26.12.31",
+      "pid": 19416,
+      "sha256": "c23874c287c218c3371bb115a9e95d30fa722725899b7e1e11b3fcf3006b9a40",
+      "archive": "541f954e95784443e84a0fe5fd09d636d139e155273b095cd810adc008bcd4b3",
+      "config": "e0fda74820d3b4993ad190bace9e7eb201d7c19583bf1f4563aae8d9c1d8d57d",
+      "wrong": 0
+    },
+    {
+      "id": "0014",
+      "engine": "xray",
+      "version": "v26.12.31",
+      "pid": 30136,
+      "sha256": "c23874c287c218c3371bb115a9e95d30fa722725899b7e1e11b3fcf3006b9a40",
+      "archive": "541f954e95784443e84a0fe5fd09d636d139e155273b095cd810adc008bcd4b3",
+      "config": "d8c301640c417e8cff6cb08857e86e99c2230aafd7a7cd27589589143a2c8a5b",
+      "wrong": 0
+    },
+    {
+      "id": "0015",
+      "engine": "xray",
+      "version": "v26.12.31",
+      "pid": 30136,
+      "sha256": "c23874c287c218c3371bb115a9e95d30fa722725899b7e1e11b3fcf3006b9a40",
+      "archive": "541f954e95784443e84a0fe5fd09d636d139e155273b095cd810adc008bcd4b3",
+      "config": "d8c301640c417e8cff6cb08857e86e99c2230aafd7a7cd27589589143a2c8a5b",
+      "wrong": 0
+    },
+    {
+      "id": "0016",
+      "engine": "xray",
+      "version": "v26.12.31",
+      "pid": 30136,
+      "sha256": "c23874c287c218c3371bb115a9e95d30fa722725899b7e1e11b3fcf3006b9a40",
+      "archive": "541f954e95784443e84a0fe5fd09d636d139e155273b095cd810adc008bcd4b3",
+      "config": "d8c301640c417e8cff6cb08857e86e99c2230aafd7a7cd27589589143a2c8a5b",
+      "wrong": 0
+    },
+    {
+      "id": "0017",
+      "engine": "mihomo",
+      "version": "v1.19.36",
+      "pid": 18988,
+      "sha256": "2f36ba5c4168001334f949a3017a6baed7a31dafe106a0d5ac3f492eb1cebcad",
+      "archive": "a8d1ed596cf647bcc6075a4b277c75b5a11335e4c8d894efc3d663c412f99da1",
+      "config": "d34381cd06f123081aaa9b1c1d10193f9629ff83a6cb2d6919fb0e7b38d1b731",
+      "wrong": 0
+    },
+    {
+      "id": "0018",
+      "engine": "singbox",
+      "version": "v1.14.13",
+      "pid": 21192,
+      "sha256": "a6cef9c2aea0d2bfa6497e21b84ef2405cef0304183e668a5f598309e8b55978",
+      "archive": "1f26cda2c91e9b295ca9d19d593bfa31cc42265638c36df7c0d24400d22eab11",
+      "config": "bd87922f837a736b34105fab0f0bc7fcf0ee1fc62b980efadddd12794d9cdbe7",
+      "wrong": 0
+    },
+    {
+      "id": "0019",
+      "engine": "concord",
+      "version": "v0.1.1+3",
+      "pid": 39820,
+      "sha256": "f1f4bdc92fa0b06cf4cd639998fe8493a400c2288c431529c981d642d58d674b",
+      "archive": "3618d6bbd71a27e94e6a42f20c8380a73c7e1ebf645b842fb8c2bbeb53881394",
+      "config": "728184a862c539fa544289fc5aa3cf555ee63cba9c0b2026396cfae33e9787d6",
+      "wrong": 0
+    },
+    {
+      "id": "0020",
+      "engine": "xray",
+      "version": "v26.12.31",
+      "pid": 30680,
+      "sha256": "c23874c287c218c3371bb115a9e95d30fa722725899b7e1e11b3fcf3006b9a40",
+      "archive": "541f954e95784443e84a0fe5fd09d636d139e155273b095cd810adc008bcd4b3",
+      "config": "59e4ea6f3f8e05ed89161f84e629b02919842616589a3ec7c7848d0a54e03b98",
+      "wrong": 0
+    },
+    {
+      "id": "0021",
+      "engine": "singbox",
+      "version": "v1.14.13",
+      "pid": 29764,
+      "sha256": "a6cef9c2aea0d2bfa6497e21b84ef2405cef0304183e668a5f598309e8b55978",
+      "archive": "1f26cda2c91e9b295ca9d19d593bfa31cc42265638c36df7c0d24400d22eab11",
+      "config": "f81ea0cd0afc22e777754f16d381195d42020721da1345c22b6e71f54661a42f",
+      "wrong": 0
+    },
+    {
+      "id": "0022",
+      "engine": "mihomo",
+      "version": "v1.19.36",
+      "pid": 9060,
+      "sha256": "2f36ba5c4168001334f949a3017a6baed7a31dafe106a0d5ac3f492eb1cebcad",
+      "archive": "a8d1ed596cf647bcc6075a4b277c75b5a11335e4c8d894efc3d663c412f99da1",
+      "config": "69d6e0fda5e6f01495951fbe8b6296a75ca3efc7eb7f3eecd134d93e7a03e466",
+      "wrong": 0
+    },
+    {
+      "id": "0023",
+      "engine": "xray",
+      "version": "v26.12.31",
+      "pid": 23176,
+      "sha256": "c23874c287c218c3371bb115a9e95d30fa722725899b7e1e11b3fcf3006b9a40",
+      "archive": "541f954e95784443e84a0fe5fd09d636d139e155273b095cd810adc008bcd4b3",
+      "config": "86764050b4a26910030083a71c2e4c59bd4d6678154346e0bf03a632d55788a4",
+      "wrong": 0
+    },
+    {
+      "id": "0024",
+      "engine": "concord",
+      "version": "v0.1.1+3",
+      "pid": 48404,
+      "sha256": "f1f4bdc92fa0b06cf4cd639998fe8493a400c2288c431529c981d642d58d674b",
+      "archive": "3618d6bbd71a27e94e6a42f20c8380a73c7e1ebf645b842fb8c2bbeb53881394",
+      "config": "d5a6a37073f9dc259a802ca3bf7ebc2f230cf3f59d0c3adf010920d33131726e",
+      "wrong": 0
+    },
+    {
+      "id": "0025",
+      "engine": "mihomo",
+      "version": "v1.19.36",
+      "pid": 42008,
+      "sha256": "2f36ba5c4168001334f949a3017a6baed7a31dafe106a0d5ac3f492eb1cebcad",
+      "archive": "a8d1ed596cf647bcc6075a4b277c75b5a11335e4c8d894efc3d663c412f99da1",
+      "config": "cc247d8178b9ae9f67dfa80e3ed869500dd2af6e18c64e58ac9cba4867bb170b",
+      "wrong": 0
+    },
+    {
+      "id": "0026",
+      "engine": "mihomo",
+      "version": "v1.19.36",
+      "pid": 41608,
+      "sha256": "2f36ba5c4168001334f949a3017a6baed7a31dafe106a0d5ac3f492eb1cebcad",
+      "archive": "a8d1ed596cf647bcc6075a4b277c75b5a11335e4c8d894efc3d663c412f99da1",
+      "config": "bd2a48a03eb086a9cea8737c090185c9a0be7cc5d1b26ba9e621482168d5d765",
+      "wrong": 0
+    },
+    {
+      "id": "0027",
+      "engine": "concord",
+      "version": "v0.1.1+3",
+      "pid": 31960,
+      "sha256": "f1f4bdc92fa0b06cf4cd639998fe8493a400c2288c431529c981d642d58d674b",
+      "archive": "3618d6bbd71a27e94e6a42f20c8380a73c7e1ebf645b842fb8c2bbeb53881394",
+      "config": "9a9e86d8687f0e0b48309135cd551e57b011ec90f8389ffe4353dbd24d3551ce",
+      "wrong": 0
+    },
+    {
+      "id": "0028",
+      "engine": "singbox",
+      "version": "v1.14.13",
+      "pid": 19000,
+      "sha256": "a6cef9c2aea0d2bfa6497e21b84ef2405cef0304183e668a5f598309e8b55978",
+      "archive": "1f26cda2c91e9b295ca9d19d593bfa31cc42265638c36df7c0d24400d22eab11",
+      "config": "67283fc95249084fe9caa94250ecc69edda9b1c7ae547ab77b175c4997bd2773",
+      "wrong": 0
+    },
+    {
+      "id": "0029",
+      "engine": "xray",
+      "version": "v26.12.31",
+      "pid": 39732,
+      "sha256": "c23874c287c218c3371bb115a9e95d30fa722725899b7e1e11b3fcf3006b9a40",
+      "archive": "541f954e95784443e84a0fe5fd09d636d139e155273b095cd810adc008bcd4b3",
+      "config": "76357ec399712f95ce140f88fd68ffde76dda7d6f81ccc798941a4e6eb487e42",
+      "wrong": 0
+    },
+    {
+      "id": "0030",
+      "engine": "mihomo",
+      "version": "v1.19.35",
+      "pid": 51792,
+      "sha256": "91252a65f22b21fe9185872f38b58e793c994bd2a3749df2327612c827eef292",
+      "archive": "41c6bb95874d4975a4438e7afbebbb148cfc3167bf81d421a7243ceb9a338962",
+      "config": "5953b6f29be5dc78e09e4c20d37f7c12945217e69b6eb24828704f85c2540579",
+      "wrong": 0
+    },
+    {
+      "id": "0031",
+      "engine": "mihomo",
+      "version": "v1.19.36",
+      "pid": 45956,
+      "sha256": "2f36ba5c4168001334f949a3017a6baed7a31dafe106a0d5ac3f492eb1cebcad",
+      "archive": "a8d1ed596cf647bcc6075a4b277c75b5a11335e4c8d894efc3d663c412f99da1",
+      "config": "513bcbeceded17a0610fa05a8050bb8ccffa29bef48dfc9733fe0bd6f8905255",
+      "wrong": 0
+    },
+    {
+      "id": "0032",
+      "engine": "mihomo",
+      "version": "v1.19.36",
+      "pid": 19688,
+      "sha256": "2f36ba5c4168001334f949a3017a6baed7a31dafe106a0d5ac3f492eb1cebcad",
+      "archive": "a8d1ed596cf647bcc6075a4b277c75b5a11335e4c8d894efc3d663c412f99da1",
+      "config": "dca1940abc102a080f8725dd9d80f5034badfaa0a62c92d7caf98f2f8a88c894",
+      "wrong": 0
+    },
+    {
+      "id": "0033",
+      "engine": "mihomo",
+      "version": "v1.19.35",
+      "pid": 1088,
+      "sha256": "91252a65f22b21fe9185872f38b58e793c994bd2a3749df2327612c827eef292",
+      "archive": "41c6bb95874d4975a4438e7afbebbb148cfc3167bf81d421a7243ceb9a338962",
+      "config": "3ccf66f19ed1f660af7bcf2b19c2e025e7a208294373888e673ffa343d228587",
+      "wrong": 0
+    },
+    {
+      "id": "0034",
+      "engine": "concord",
+      "version": "v0.1.0+3",
+      "pid": 25832,
+      "sha256": "6ddccdbb94b4fb5de537ea2f649142a4fca306826711729fd099ef42cbb94d42",
+      "archive": "49606e1932b953b3f969062e70bccb47373fda28f18b455a2dcb1ef2de89f818",
+      "config": "b92948d8c06f7ddb0e3131b748665d60865a25d73d93cd6989d6bc414b11ddca",
+      "wrong": 0
+    },
+    {
+      "id": "0035",
+      "engine": "concord",
+      "version": "v0.1.1+3",
+      "pid": 46036,
+      "sha256": "f1f4bdc92fa0b06cf4cd639998fe8493a400c2288c431529c981d642d58d674b",
+      "archive": "3618d6bbd71a27e94e6a42f20c8380a73c7e1ebf645b842fb8c2bbeb53881394",
+      "config": "df855db2d4ea58bc05638ffc88498ec02f222d441140af1585b1e65a795b0599",
+      "wrong": 0
+    },
+    {
+      "id": "0036",
+      "engine": "concord",
+      "version": "v0.1.1+3",
+      "pid": 3720,
+      "sha256": "f1f4bdc92fa0b06cf4cd639998fe8493a400c2288c431529c981d642d58d674b",
+      "archive": "3618d6bbd71a27e94e6a42f20c8380a73c7e1ebf645b842fb8c2bbeb53881394",
+      "config": "4e3240089627ef9fd8ec5bb2117d438511a2d9ac14c8d67d64ca6ccd904f0e62",
+      "wrong": 0
+    },
+    {
+      "id": "0037",
+      "engine": "concord",
+      "version": "v0.1.0+3",
+      "pid": 43848,
+      "sha256": "6ddccdbb94b4fb5de537ea2f649142a4fca306826711729fd099ef42cbb94d42",
+      "archive": "49606e1932b953b3f969062e70bccb47373fda28f18b455a2dcb1ef2de89f818",
+      "config": "5f572bf5335c9e2d3ef216b7d0481360de274c315a5fa7c4bef702d4d5526dfe",
+      "wrong": 0
+    },
+    {
+      "id": "0038",
+      "engine": "singbox",
+      "version": "v1.14.12",
+      "pid": 49124,
+      "sha256": "a6537f3611a5b3859569d4669cc25668d6989d90b2345782e8b94754a7fd168c",
+      "archive": "9ac21f14aa2b5e7c9f93109959403fcdbce16932af774e134c34f0ee0da89a47",
+      "config": "d519fe557e6d0fa792c773896b76d390e199c820e2a8788dd0f99b282a055856",
+      "wrong": 0
+    },
+    {
+      "id": "0039",
+      "engine": "singbox",
+      "version": "v1.14.13",
+      "pid": 33220,
+      "sha256": "a6cef9c2aea0d2bfa6497e21b84ef2405cef0304183e668a5f598309e8b55978",
+      "archive": "1f26cda2c91e9b295ca9d19d593bfa31cc42265638c36df7c0d24400d22eab11",
+      "config": "473e10383e331dae81323c6179f6534ce140f7fb689eeaa15f5e900b6d24e9db",
+      "wrong": 0
+    },
+    {
+      "id": "0040",
+      "engine": "singbox",
+      "version": "v1.14.13",
+      "pid": 42008,
+      "sha256": "a6cef9c2aea0d2bfa6497e21b84ef2405cef0304183e668a5f598309e8b55978",
+      "archive": "1f26cda2c91e9b295ca9d19d593bfa31cc42265638c36df7c0d24400d22eab11",
+      "config": "9845c1b1f549f73e7051409598533cf0559c011dc471eb09b4ca4b08fb6fab6c",
+      "wrong": 0
+    },
+    {
+      "id": "0041",
+      "engine": "singbox",
+      "version": "v1.14.12",
+      "pid": 32676,
+      "sha256": "a6537f3611a5b3859569d4669cc25668d6989d90b2345782e8b94754a7fd168c",
+      "archive": "9ac21f14aa2b5e7c9f93109959403fcdbce16932af774e134c34f0ee0da89a47",
+      "config": "7424344f3ccbef2335903b2b4c74e026bd9db3ac940ddc1abceb8df5267faf22",
+      "wrong": 0
+    },
+    {
+      "id": "0042",
+      "engine": "xray",
+      "version": "v26.12.22",
+      "pid": 24888,
+      "sha256": "ae822a90c80378365c4656b6606b3f226d36aa7cd4c1255c37fb8f031fcab3eb",
+      "archive": "911102b2e68f91e38c44a54081657c25c586a1f4119a809b68e24c2e382a369d",
+      "config": "adc058fd9c0bdda12238e29b10beceeee9808d24510fde3042df261dc6155c02",
+      "wrong": 0
+    },
+    {
+      "id": "0043",
+      "engine": "xray",
+      "version": "v26.12.31",
+      "pid": 37692,
+      "sha256": "c23874c287c218c3371bb115a9e95d30fa722725899b7e1e11b3fcf3006b9a40",
+      "archive": "541f954e95784443e84a0fe5fd09d636d139e155273b095cd810adc008bcd4b3",
+      "config": "9a0ae5ae8c6cfbc5135c1675de1e7b1429aaca25c328431d45b4352e87ce4208",
+      "wrong": 0
+    },
+    {
+      "id": "0044",
+      "engine": "xray",
+      "version": "v26.12.31",
+      "pid": 42336,
+      "sha256": "c23874c287c218c3371bb115a9e95d30fa722725899b7e1e11b3fcf3006b9a40",
+      "archive": "541f954e95784443e84a0fe5fd09d636d139e155273b095cd810adc008bcd4b3",
+      "config": "f86be7367caffcd104cd2f12c88cbaa4c3b6ac22b4189fbca709d0a7ace26938",
+      "wrong": 0
+    },
+    {
+      "id": "0045",
+      "engine": "xray",
+      "version": "v26.12.22",
+      "pid": 46780,
+      "sha256": "ae822a90c80378365c4656b6606b3f226d36aa7cd4c1255c37fb8f031fcab3eb",
+      "archive": "911102b2e68f91e38c44a54081657c25c586a1f4119a809b68e24c2e382a369d",
+      "config": "7f5ab3f86299f1277a04e5eff3a2ad614bc5096da98f9bc8cfacf11fedac1b9d",
+      "wrong": 0
+    },
+    {
+      "id": "0046",
+      "engine": "xray",
+      "version": "v26.12.22",
+      "pid": 46780,
+      "sha256": "ae822a90c80378365c4656b6606b3f226d36aa7cd4c1255c37fb8f031fcab3eb",
+      "archive": "911102b2e68f91e38c44a54081657c25c586a1f4119a809b68e24c2e382a369d",
+      "config": "7f5ab3f86299f1277a04e5eff3a2ad614bc5096da98f9bc8cfacf11fedac1b9d",
+      "wrong": 0
+    },
+    {
+      "id": "0047",
+      "engine": "xray",
+      "version": "v26.12.22",
+      "pid": 46780,
+      "sha256": "ae822a90c80378365c4656b6606b3f226d36aa7cd4c1255c37fb8f031fcab3eb",
+      "archive": "911102b2e68f91e38c44a54081657c25c586a1f4119a809b68e24c2e382a369d",
+      "config": "7f5ab3f86299f1277a04e5eff3a2ad614bc5096da98f9bc8cfacf11fedac1b9d",
+      "wrong": 0
+    },
+    {
+      "id": "0048",
+      "engine": "xray",
+      "version": "v26.12.22",
+      "pid": 46780,
+      "sha256": "ae822a90c80378365c4656b6606b3f226d36aa7cd4c1255c37fb8f031fcab3eb",
+      "archive": "911102b2e68f91e38c44a54081657c25c586a1f4119a809b68e24c2e382a369d",
+      "config": "7f5ab3f86299f1277a04e5eff3a2ad614bc5096da98f9bc8cfacf11fedac1b9d",
+      "wrong": 0
+    },
+    {
+      "id": "0049",
+      "engine": "xray",
+      "version": "v26.12.22",
+      "pid": 46780,
+      "sha256": "ae822a90c80378365c4656b6606b3f226d36aa7cd4c1255c37fb8f031fcab3eb",
+      "archive": "911102b2e68f91e38c44a54081657c25c586a1f4119a809b68e24c2e382a369d",
+      "config": "7f5ab3f86299f1277a04e5eff3a2ad614bc5096da98f9bc8cfacf11fedac1b9d",
+      "wrong": 0
+    },
+    {
+      "id": "0050",
+      "engine": "xray",
+      "version": "v26.12.22",
+      "pid": 49884,
+      "sha256": "ae822a90c80378365c4656b6606b3f226d36aa7cd4c1255c37fb8f031fcab3eb",
+      "archive": "911102b2e68f91e38c44a54081657c25c586a1f4119a809b68e24c2e382a369d",
+      "config": "64a25c64f19879418b001f5914c903ca4561270ff4f55ca878c9d387c88c6e1e",
+      "wrong": 0
+    }
+  ],
+  "switches": [
+    {
+      "from": "mihomo",
+      "to": "concord",
+      "elapsed": 205,
+      "rss": 19128320,
+      "request": 5
+    },
+    {
+      "from": "concord",
+      "to": "singbox",
+      "elapsed": 360,
+      "rss": 34807808,
+      "request": 9
+    },
+    {
+      "from": "singbox",
+      "to": "xray",
+      "elapsed": 221,
+      "rss": 23900160,
+      "request": 13
+    },
+    {
+      "from": "xray",
+      "to": "mihomo",
+      "elapsed": 235,
+      "rss": 28168192,
+      "request": 17
+    },
+    {
+      "from": "mihomo",
+      "to": "singbox",
+      "elapsed": 351,
+      "rss": 34816000,
+      "request": 18
+    },
+    {
+      "from": "singbox",
+      "to": "concord",
+      "elapsed": 327,
+      "rss": 19021824,
+      "request": 19
+    },
+    {
+      "from": "concord",
+      "to": "xray",
+      "elapsed": 220,
+      "rss": 23789568,
+      "request": 20
+    },
+    {
+      "from": "xray",
+      "to": "singbox",
+      "elapsed": 354,
+      "rss": 35045376,
+      "request": 21
+    },
+    {
+      "from": "singbox",
+      "to": "mihomo",
+      "elapsed": 226,
+      "rss": 28098560,
+      "request": 22
+    },
+    {
+      "from": "mihomo",
+      "to": "xray",
+      "elapsed": 214,
+      "rss": 23932928,
+      "request": 23
+    },
+    {
+      "from": "xray",
+      "to": "concord",
+      "elapsed": 197,
+      "rss": 19197952,
+      "request": 24
+    },
+    {
+      "from": "concord",
+      "to": "mihomo",
+      "elapsed": 232,
+      "rss": 28188672,
+      "request": 25
+    }
+  ],
+  "recovery": [
+    {
+      "target": "concord",
+      "prior": "mihomo",
+      "cancel": "restored",
+      "conflict": "restored",
+      "candidateExit": "restored",
+      "owner": 25064,
+      "wrong": 0
+    },
+    {
+      "target": "singbox",
+      "prior": "concord",
+      "cancel": "restored",
+      "conflict": "restored",
+      "candidateExit": "restored",
+      "owner": 23916,
+      "wrong": 0
+    },
+    {
+      "target": "xray",
+      "prior": "singbox",
+      "cancel": "restored",
+      "conflict": "restored",
+      "candidateExit": "restored",
+      "owner": 39020,
+      "wrong": 0
+    },
+    {
+      "target": "mihomo",
+      "prior": "xray",
+      "cancel": "restored",
+      "conflict": "restored",
+      "candidateExit": "restored",
+      "owner": 30136,
+      "wrong": 0
+    }
+  ],
+  "service": "not tested",
+  "android": "not tested"
+}

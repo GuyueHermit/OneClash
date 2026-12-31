@@ -32,6 +32,7 @@ if ($SourceArchive) {
                 $entry -match '^docs/ui/(before|after|study)/[a-z0-9-]+\.png$' -or
                 $entry -match '^docs/[^/]+\.md$' -or
                 $entry -match '^docs/engine-api/v1/(README\.md|manifest\.schema\.json|adapter\.go|engine\.go|Build-Example\.ps1)$' -or
+                $entry -match '^docs/engine-validation/(android|desktop|profiles|packages|frozen)\.json$' -or
                 $entry -match '^docs/(desktop|phone|tablet|nodes|tray|status)\.png$' -or
                 $entry -match '^(src|tests|tools)/.+(\.cs|\.csproj|\.xaml|\.ps1|\.manifest|\.props|\.nsi|\.lock\.json)$' -or
                 $entry -match '^vendor/(LICENSE|NOTICES)-[^/]+\.txt$') { $entries += $entry }

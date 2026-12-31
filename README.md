@@ -1,5 +1,7 @@
 # OneClash
 
+> **2.0.0 开发分支**　Windows 可在「设置 → 维护与关于 → 内核管理」中按需安装桌面内核。完整订阅、TUN 和 Android 插件尚未完成验收。日常使用请下载下方的 1.8.2。[支持范围与验收记录](docs/engines.md) · [本地扩展开发](docs/engine-api/v1/README.md)
+
 中文代理客户端，支持 Windows 和 Android 手机、平板。基于 [Mihomo v1.19.36](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.36)。第一次打开时保持未连接，请添加自己的可信订阅。
 
 **[下载 OneClash 1.8.2](https://github.com/GuyueHermit/OneClash/releases/tag/v1.8.2)**　[Windows x64](https://github.com/GuyueHermit/OneClash/releases/download/v1.8.2/OneClash-1.8.2-win-x64-setup.exe) · [Windows ARM64](https://github.com/GuyueHermit/OneClash/releases/download/v1.8.2/OneClash-1.8.2-win-arm64-setup.exe) · [Android 通用版](https://github.com/GuyueHermit/OneClash/releases/download/v1.8.2/OneClash-1.8.2-android-universal.apk) · [其他架构与校验](#下载)

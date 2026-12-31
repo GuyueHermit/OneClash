@@ -1,0 +1,94 @@
+{
+  "baseline": "ebc9be880d99c25c87a9cf23e0d48b67b9e90265",
+  "scope": "Local builds. No distribution signature.",
+  "windows": [
+    {
+      "payload": {
+        "rid": "win-x64",
+        "executables": [
+          "createdump.exe",
+          "OneClash.exe",
+          "OneClash.TunnelHost.exe"
+        ],
+        "count": 271,
+        "bytes": 311032675.0,
+        "client": "A015860C8C60140A491EB52C75B834FC3DECAA007E61D851BF1DEA519D040164",
+        "assembly": "3C172001C7CB49F5C68AE263FF4F49F2C22501A55EA6EC01326D4F035B7FD160",
+        "worker": "4215E37CB6E91D997C4765BA20A3A6082FC72359326FAE349ED1F5CA0AF560BE"
+      },
+      "file": "OneClash-2.0.0-win-x64-setup.exe",
+      "installer": 90754006,
+      "sha256": "235A5F472A4B99D6386FD26FE5E0813AAC38E9FFF08072AA7F4039ED08BA7EA0",
+      "baselineInstaller": 90680942
+    },
+    {
+      "payload": {
+        "rid": "win-arm64",
+        "executables": [
+          "createdump.exe",
+          "OneClash.exe",
+          "OneClash.TunnelHost.exe"
+        ],
+        "count": 270,
+        "bytes": 329943157.0,
+        "client": "C8C0B81A52B4F2BC536977E8BC40E18A53C5AF40B526384D0F53091C0CB30C53",
+        "assembly": "9597F1F563DBDC9D7BE1658002BC86A24B89958ACBC7FB84AD59AC3CA4AD42DF",
+        "worker": "843D94199EBCF493A9CE8D5DBBBC42B777831F0C8291D03EC75050ED148127E8"
+      },
+      "file": "OneClash-2.0.0-win-arm64-setup.exe",
+      "installer": 81383326,
+      "sha256": "26C568A2730AE80FE0749FFF35214EC4260F1BAD548F5953D6A54E487E17ABBA",
+      "baselineInstaller": 81326975
+    }
+  ],
+  "installs": [
+    {
+      "engine": "concord",
+      "version": "v0.1.1+3",
+      "archive": "3618d6bbd71a27e94e6a42f20c8380a73c7e1ebf645b842fb8c2bbeb53881394",
+      "binary": "f1f4bdc92fa0b06cf4cd639998fe8493a400c2288c431529c981d642d58d674b",
+      "addedFileBytes": 64430690,
+      "removedFileBytes": 64430690,
+      "subscriptionRequests": 0,
+      "wrong": 0
+    },
+    {
+      "engine": "singbox",
+      "version": "v1.14.13",
+      "archive": "1f26cda2c91e9b295ca9d19d593bfa31cc42265638c36df7c0d24400d22eab11",
+      "binary": "a6cef9c2aea0d2bfa6497e21b84ef2405cef0304183e668a5f598309e8b55978",
+      "addedFileBytes": 83763615,
+      "removedFileBytes": 83763615,
+      "subscriptionRequests": 0,
+      "wrong": 0
+    },
+    {
+      "engine": "xray",
+      "version": "v26.12.31",
+      "archive": "541f954e95784443e84a0fe5fd09d636d139e155273b095cd810adc008bcd4b3",
+      "binary": "c23874c287c218c3371bb115a9e95d30fa722725899b7e1e11b3fcf3006b9a40",
+      "addedFileBytes": 46843124,
+      "removedFileBytes": 46843124,
+      "subscriptionRequests": 0,
+      "wrong": 0
+    }
+  ],
+  "extension": [
+    "✓ X02 static metadata ext.ac1afda4ebda457ab6493c6a87720b4d v1.0.0 7ddf470125fd7f11c9160031920b319ac62db7246f2638fbd51c3fe55981f918",
+    "✓ changed archive refused",
+    "✓ X02 static metadata ext.ac1afda4ebda457ab6493c6a87720b4d v1.0.1 021cbb8bbafae9543343f0485e6c41b47178e45233edaa8a521efe4e3b1caed5",
+    "✓ X02 static metadata ext.ac1afda4ebda457ab6493c6a87720b4d v1.0.2 7d3efe7e5ef53b0241da8ac462518ddceb187b794d726dd86098c97bce727e5f",
+    "✓ no automatic activation",
+    "✓ disabled extension refused",
+    "✓ X02 first reaches B",
+    "✓ incorrect RPC reply ID rejected",
+    "✓ X02 no owner loss after bad extension",
+    "✓ X02 retained reaches B",
+    "✓ X02 upgrade reaches B",
+    "✓ X02 rollback reaches B",
+    "✓ X02 restart reaches B",
+    "✓ X02 removed all binaries after restoring factory",
+    "✓ X02 entry released",
+    "PASS 15 extension checks"
+  ]
+}
