@@ -14,7 +14,6 @@ internal readonly record struct AddressPolicy(bool V4,bool V6)
     // takes the default route. This is different from not having IPv4.
     internal bool LocalV4 {get;init;}
     internal bool Source6 {get;init;}
-    internal bool Inspected {get;init;}
     internal string? Links {get;init;}
     internal bool OnlyV6=>V6&&!V4&&!LocalV4;
     internal bool Known=>V4||V6;
@@ -33,7 +32,6 @@ internal readonly record struct AddressPolicy(bool V4,bool V6)
             bool v4=false,v6=false;
             List<Guid> adapters=[];
             var links=new List<(Guid Id,AddressPolicy Source,AddressPolicy Gateway)>();
-            static string Families(AddressPolicy p)=>p.V4?p.V6?"4+6":"4":p.V6?"6":"无";
             foreach(var nic in NetworkInterface.GetAllNetworkInterfaces())
             {
                 if(nic.OperationalStatus!=OperationalStatus.Up||nic.NetworkInterfaceType==NetworkInterfaceType.Loopback||
@@ -52,13 +50,23 @@ internal readonly record struct AddressPolicy(bool V4,bool V6)
             var hints=InternetHint.Snapshot();
             return InternetHint.Apply(new(v4,v6),adapters,hints) with
             {
-                Source6=links.Any(l=>l.Source.V6),Inspected=true,
-                Links=string.Join(" / ",links.Select(l=>$"源 {Families(l.Source)} · 网关 {Families(l.Gateway)} · NLM "+
-                    (hints.TryGetValue(l.Id,out int mask)?$"0x{mask:X}":"未知")).Order())
+                Source6=links.Any(l=>l.Source.V6),
+                Links=DescribeLinks(links,hints)
             };
         }
         catch(Exception e) when(e is NetworkInformationException or InvalidOperationException or
             NotSupportedException or System.Security.SecurityException or SocketException){return default;}
+    }
+
+    // Keep route selection per adapter. Collapse identical, anonymous rows only
+    // for display so virtual miniports cannot bury the link in use.
+    internal static string DescribeLinks(List<(Guid Id,AddressPolicy Source,AddressPolicy Gateway)> links,
+        Dictionary<Guid,int> hints)
+    {
+        static string Families(AddressPolicy p)=>p.V4?p.V6?"双栈":"IPv4":p.V6?"IPv6":"无";
+        return string.Join(" / ",links.Where(l=>l.Gateway.Known||l.Source.V6)
+            .Select(l=>$"源 {Families(l.Source)} · 网关 {Families(l.Gateway)} · NLM "+
+                (hints.TryGetValue(l.Id,out int mask)?$"0x{mask:X}":"未知")).Distinct().Order());
     }
 
     internal static AddressPolicy OnLink(IEnumerable<IPAddress> sources,IEnumerable<IPAddress> gateways)

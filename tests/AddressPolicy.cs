@@ -21,6 +21,10 @@ internal static partial class Program
             IPAddress.Parse("169.254.55.11"),IPAddress.Parse("fe80::444")],[hop4,hop6]).Known&&
             TunHealth.Candidate("OneClash")&&TunHealth.Candidate("OneClash #3")&&!TunHealth.Candidate("OneClash Wi-Fi"),
             "ignore capture adapters and link-local source addresses");
+        var adapter=Guid.NewGuid();
+        var compact=AddressPolicy.DescribeLinks([(adapter,dual,v4),(adapter,dual,v4),(Guid.NewGuid(),default,default),
+            (Guid.NewGuid(),v4,default)],new(){{adapter,0x240}});
+        Expect(compact=="源 双栈 · 网关 IPv4 · NLM 0x240","avoid repeated empty miniports in the compact state");
         var limited4=InternetHint.WithConnectivity(dual,0x420);
         Expect(InternetHint.WithConnectivity(dual,0x240)==v4&&limited4==(v6 with{LocalV4=true})&&
             InternetHint.WithConnectivity(dual,0x440)==dual&&InternetHint.WithConnectivity(dual,0)==dual&&

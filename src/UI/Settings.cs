@@ -334,15 +334,16 @@ internal sealed partial class MainShell
         var runtime=C.Connected?C.Runtime:null;
         var choice=new Border();
         var note=P("",13.5,"Sub");
-        var details=EditBox("正在读取本机状态…",true,196);
-        details.IsReadOnly=true;
+        var details=P("正在读取本机状态…",14,"Ink");
+        var status=Scroll(details.M(right:8));
+        status.MaxHeight=236;
         void Select(TunFamily mode)
         {
             selected=mode;
             choice.Child=Segment(Enum.GetValues<TunFamily>().Select(f=>(f.Label(),f)),mode,Select,40);
             note.Text=mode switch
             {
-                TunFamily.Dual=>"覆盖此订阅的 IPv6 和 DNS 禁用设置，也会影响直连、节点和上游解析。应用时核验虚拟地址，排除规则可能让随机 .invalid 查询到达上游。",
+                TunFamily.Dual=>"需底层 IPv6。覆盖此订阅的 IPv6 和 DNS 禁用设置，可能影响直连和节点拨号。验证用的随机 .invalid 查询可能发往上游。",
                 TunFamily.V4=>"仅关闭此订阅的虚拟 IPv6 和地址池。"+(prefs.StrictRoute?"严格路由保持开启。":"严格路由已关，物理 IPv6 可能绕过代理。"),
                 _=>"沿用订阅与 Windows 联网提示。选回自动可清除此订阅的覆盖。"
             };
@@ -361,7 +362,7 @@ internal sealed partial class MainShell
             catch(Exception e) when(e is not OutOfMemoryException){details.Text="未能读取当前状态。";}
             finally{reading=false;cancel.Dispose();}
         }
-        Modal("TUN IPv6 接管",VStack(choice,note.M(top:12),Label("当前状态").M(top:16),details),()=>
+        Modal("TUN IPv6 接管",VStack(choice,note.M(top:12),Line().M(0,16,0,12),Label("当前状态"),status.M(top:6)),()=>
         {
             if(selected==p.Family){Dismiss();return;}
             Run(ct=>C.SetFamily(p,selected,ct),"正在应用接管设置","接管设置已保存",true,

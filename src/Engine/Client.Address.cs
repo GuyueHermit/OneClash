@@ -25,7 +25,8 @@ internal static class TunSummary
         var result=new List<string>
         {
             "底层 · "+(string.IsNullOrEmpty(network.Links)?"未知":network.Links),
-            "路由提示 · "+network.Description.Replace("自动 · ","").Replace("当前可用","").Replace("均可用",""),
+            "路由提示 · "+((network.V4,network.V6) switch
+                {(true,true)=>"双栈",(true,false)=>"IPv4",(false,true)=>"IPv6",_=>"未知"}),
             $"订阅 · IPv6 {Intent(rules.GlobalIntent)} · DNS IPv6 {Intent(rules.DnsIntent)} · "+(rules.Fake?"Fake-IP":"真实解析"),
             $"本地 · {p.Family.Label()} · 严格路由{(prefs.StrictRoute?"开":"关")}",
             "TUN 预期 · "+(plan.Outbound?"双栈":"IPv4")+" · IPv6 虚拟池"+(plan.Pool==null?"无":rules.Pool==null?"默认":"订阅")
@@ -51,9 +52,13 @@ internal static class TunSummary
             result.Add("AAAA 合成 · "+(plan.Pool==null?"不适用":
                 view?.V6!=null&&p.Family==TunFamily.Dual?"应用时已核验":"未验证"));
         }
-        result.Add("真实 AAAA · "+(plan.Dns?"应答未验证":"配置关闭")+" · 节点与出口能力未知");
-        result.Add((plan.Prefer4?"部分域名节点优先 IPv4":"节点按配置拨号")+" · DIRECT 和上游受内核全局 IPv6 影响");
-        result.Add("端到端、物理侧泄漏 · 未验证");
+        if(prefs.Transport==Transport.Tun&&session!=null)
+        {
+            result.Add("真实 AAAA · "+(plan.Dns?"应答未验证":"配置关闭")+" · 节点与出口能力未知");
+            if(p.Family==TunFamily.Dual)
+                result.Add((plan.Prefer4?"部分域名节点优先 IPv4":"节点按配置拨号")+" · DIRECT 和上游受全局 IPv6 影响");
+            result.Add("端到端、物理侧泄漏 · 未验证");
+        }
         return result.ToArray();
     }
 }
