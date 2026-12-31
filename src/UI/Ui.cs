@@ -61,10 +61,14 @@ internal static partial class Ui
     }
     public static T Span<T>(this T obj,int cols=1,int rows=1) where T:FrameworkElement
     {Grid.SetColumnSpan(obj,cols);Grid.SetRowSpan(obj,rows);return obj;}
+    // The bundled handwriting has one weight. WPF's simulated bold fills the
+    // gaps in small glyphs, so use size for emphasis and keep the original ink.
     public static TextBlock T(string value,double size=14,string color="Ink",bool bold=false)=>new()
     {
-        Text=value, FontSize=Math.Max(SystemLettering?13:14.5,size),Foreground=B(color),FontFamily=Font,
-        FontWeight=bold?FontWeights.SemiBold:FontWeights.Normal, VerticalAlignment=Vertical.Center,
+        Text=value,FontFamily=Font,Foreground=B(color),
+        FontSize=SystemLettering?Math.Max(13,size):Math.Max(bold?16:15,Math.Ceiling(size)),
+        FontWeight=SystemLettering&&bold?FontWeights.SemiBold:FontWeights.Normal,
+        VerticalAlignment=Vertical.Center,
         TextTrimming=TextTrimming.CharacterEllipsis
     };
     public static TextBlock P(string value,double size=13,string color="Sub")

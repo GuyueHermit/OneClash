@@ -93,7 +93,7 @@ internal sealed partial class MainShell
         var picker=Identify(Choice(options,visit.Group,id=>OpenGroup(id,false)),"nodes.group","策略组 · "+(group?.Name??"全部节点"));
         var back=visit.CanReturn?Identify(IBtn("back","返回上一级",()=>BackInNodes(),size:36),"nodes.back"):null;
         var search=_nodeSearch=Identify(EditBox(spot.Filter,false,37),"nodes.search","搜索节点名称、来源或协议");
-        var find=InputWithHint(search,"搜索名称、来源或协议",true);
+        var find=InputWithHint(search,"名称、来源或协议",true);
         var sort=Identify(Choice(SortOptions,spot.Sort,s=>{RememberPage();spot.Sort=s;spot.Top();Page(false);},112),
             "nodes.sort","节点排序 · "+spot.Sort);
         var stars=Identify(IBtn("star",spot.Stars?"显示所有节点":"只看收藏",()=>

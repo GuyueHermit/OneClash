@@ -198,7 +198,7 @@ static class ProfileUpgrade
             app.Active.Overrides[0].Text=="DOMAIN,upgrade.invalid,Main"&&app.Prefs.Port.ToString()==File.ReadAllText("configured-port"),
             "Lost theme, rule or preferred port");
 #if HAS_AUTO_PORT
-        bool optedOut=versions[0] is "1.7.0" or "1.7.1";
+        bool optedOut=Version.Parse(versions[0])>=new Version(1,7,0);
         Require(app.Prefs.FixedPort==optedOut&&app.State.SystemHeadings==optedOut,
             "Incorrect migration of port and font preferences");
         Console.WriteLine($"{version} fixed port={app.Prefs.FixedPort}, system headings={app.State.SystemHeadings}");

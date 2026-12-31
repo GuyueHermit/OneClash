@@ -43,7 +43,7 @@ internal static partial class TunService
     // v1 pipe compatibility is independent of the new optional member
     // proofs. Older services keep route guards and UDP isolation.
     private static bool SupportsRouteGuard(string? version)=>version==ProductInfo.Version+".0"||
-        version is "1.3.7.0" or "1.4.0.0" or "1.5.0.0" or "1.6.0.0" or "1.7.0.0" or "1.7.1.0";
+        version is "1.3.7.0" or "1.4.0.0" or "1.5.0.0" or "1.6.0.0" or "1.7.0.0" or "1.7.1.0" or "1.8.0.0";
     private static bool SupportsUdpIsolation(string? version)=>SupportsRouteGuard(version)||version is "1.3.5.0" or "1.3.6.0";
     internal static bool SupportsIdleExit(string? version)=>SupportsUdpIsolation(version)||
         version is "1.3.0.0" or "1.3.1.0" or "1.3.2.0" or "1.3.3.0" or "1.3.4.0";

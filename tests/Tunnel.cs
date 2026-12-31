@@ -51,6 +51,9 @@ internal static partial class Program
         var v170=new TunService.HostStatus("1.7.0.0",4,false);
         Expect(v170.Supported&&v170.Modern&&v170.HasRouteGuard&&v170.HasUdpIsolation&&v170.ReadsAddressPolicy&&v170.UpdateAvailable,
             "1.7.0 continues to use the v1 pipe after a patch update");
+        var v180=new TunService.HostStatus("1.8.0.0",4,false);
+        Expect(v180.Supported&&v180.Modern&&v180.HasRouteGuard&&v180.HasUdpIsolation&&v180.ReadsAddressPolicy&&v180.UpdateAvailable,
+            "1.8.0 service remains usable after the desktop font update");
         var unlisted=v170 with {FileVersion="1.7.0.1"};
         Expect(!unlisted.Supported&&!unlisted.HasRouteGuard&&!unlisted.HasUdpIsolation&&!unlisted.UpdateAvailable,
             "unlisted service revisions are not assumed compatible");

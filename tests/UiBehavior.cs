@@ -649,17 +649,27 @@ internal static partial class Program
         Press("系统");await Until(()=>client.State.SystemHeadings);
         foreach(var t in Texts().Where(t=>t.FontFamily.Source.Contains("KN Maiyuan")||t.FontFamily.Source.Contains("#OneClash ")))
             Console.WriteLine("Unexpected font after reset on "+t.Text);
-        Expect(vault.Load().SystemHeadings&&Texts().Any(t=>t.Text=="设置"&&t.FontSize==22&&t.FontFamily==Ui.Font)&&
+        Expect(vault.Load().SystemHeadings&&Texts().Any(t=>t.Text=="设置"&&t.FontSize==22&&
+            t.FontFamily==Ui.Font&&t.FontWeight==FontWeights.Bold)&&
             Texts().All(t=>!t.FontFamily.Source.Contains("#OneClash ")&&!t.FontFamily.Source.Contains("KN Maiyuan")),
             "V03 system setting resets all short labels, navigation, buttons and title typeface");
         Press("手写");await Until(()=>!client.State.SystemHeadings);
         Expect(!vault.Load().SystemHeadings&&Texts().Any(t=>t.Text=="设置"&&t.FontSize==22&&
-            t.FontFamily==Ui.Font&&t.FontWeight==FontWeights.Bold)&&Texts().Any(t=>t.Text=="概览"&&t.FontFamily==Ui.Font)&&
+            t.FontFamily==Ui.Font&&t.FontWeight==FontWeights.Normal)&&Texts().Any(t=>t.Text=="概览"&&t.FontFamily==Ui.Font)&&
             Ui.Font.Source.Contains("KN Maiyuan")&&Ui.Mono==Ui.Font&&
             new Typeface(Ui.Font,FontStyles.Normal,FontWeights.Normal,FontStretches.Normal).FontFamily==Ui.Font&&
             Ui.ControlText("0/O 1/l/I",14).FontFamily==Ui.Font&&Ui.ControlText("日本語🍃",14).FontFamily==Ui.Font,
-            "V03 rounded body, technical text and two heading weights");
+            "V03 handwritten heading, body, technical text and fallback");
+        void CheckHandwriting()
+        {
+            var labels=Texts().Where(t=>t.FontFamily==Ui.Font).ToList();
+            Expect(labels.Count>0&&labels.All(t=>t.FontWeight==FontWeights.Normal&&
+                TextOptions.GetTextRenderingMode(t)==TextRenderingMode.Auto),
+                "V03 handwriting keeps its real weight and automatic smoothing after a redraw");
+        }
+        CheckHandwriting();
         Press("深色");await Until(()=>Ui.Dark);
+        CheckHandwriting();
         Expect(client.Prefs.Theme==Appearance.Dark,"theme button persists selection");
         Press("浅色");await Until(()=>!Ui.Dark);
         Press("网络与恢复");Layout();Expect(Has("虚拟网卡服务"),"network settings provide tunnel service management");

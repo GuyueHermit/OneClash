@@ -5,7 +5,7 @@
 OneClash 在 Windows 和 Android 上均从 MetaCubeX 的 v1.19.36 源码构建随附内核，标识为 `OneClash-Route4`。Mihomo 作为独立子进程运行。OneClash 通过标准输入传递配置，使用回环地址的 [REST API](https://wiki.metacubex.one/api/) 管理进程。Windows 用户手动更新桌面内核时下载的是上游发布的版本，虚拟网卡服务仍使用随附版本。
 
 - [官方发布页](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.36) · [上游代码](https://github.com/MetaCubeX/mihomo/tree/v1.19.36) · [GPL 第 3 版全文](vendor/LICENSE-mihomo.txt)
-- 本版附带未修改的 [Mihomo 源码存档](https://github.com/GuyueHermit/OneClash/releases/download/v1.8.0/mihomo-v1.19.36-source.zip)，依赖见其中的 `go.mod` 和 `go.sum`。也可从[上游下载](https://codeload.github.com/MetaCubeX/mihomo/zip/refs/tags/v1.19.36)。
+- 本版附带未修改的 [Mihomo 源码存档](https://github.com/GuyueHermit/OneClash/releases/download/v1.8.1/mihomo-v1.19.36-source.zip)，依赖见其中的 `go.mod` 和 `go.sum`。也可从[上游下载](https://codeload.github.com/MetaCubeX/mihomo/zip/refs/tags/v1.19.36)。
 - 修改随本仓库源码分发，包括[构建脚本](tools/Build-Mihomo.ps1)、[选线补丁](tools/Build-Guard.ps1)、[Go 源码](tools/mihomo/)与[内核测试](tests/mihomo/udp_test.go)。所有对 Mihomo 的修改与内核一同按 GPL 第 3 版分发。许可也包含在应用内。
 
 ### 随附版本的修改
@@ -59,7 +59,7 @@ YAML 解析与序列化使用 [YamlDotNet](https://www.nuget.org/packages/YamlDo
 
 ## 界面字体
 
-Windows 1.8.0 使用 [荆南麦圆体 KN Maiyuan](https://github.com/maoken-fonts/KNMaiyuan) 的原版 KNMaiyuan-Regular.ttf（SHA-256 94ea78c51086b1ea58c1744784b2335dea2c5ef1c5193b80e02c7d46b8e0283f），以及 [Fredoka](https://github.com/google/fonts/tree/main/ofl/fredoka) 的 555 字重、100 字宽 ASCII 子集 OneClash Pebble。均按 SIL OFL 1.1 提供，详见[麦圆体许可](assets/fonts/OFL-Maiyuan.txt)和 [Fredoka 许可](assets/fonts/OFL-Fredoka.txt)。重制时，将 Fredoka 变量文件命名为 Fredoka.ttf 放在下述输入目录中。Windows 构建直接嵌入成品，不安装系统字体。
+Windows 1.8.1 使用 [荆南麦圆体 KN Maiyuan](https://github.com/maoken-fonts/KNMaiyuan) 的原版 KNMaiyuan-Regular.ttf（SHA-256 94ea78c51086b1ea58c1744784b2335dea2c5ef1c5193b80e02c7d46b8e0283f），以及 [Fredoka](https://github.com/google/fonts/tree/main/ofl/fredoka) 的 555 字重、100 字宽 ASCII 子集 OneClash Pebble。均按 SIL OFL 1.1 提供，详见[麦圆体许可](assets/fonts/OFL-Maiyuan.txt)和 [Fredoka 许可](assets/fonts/OFL-Fredoka.txt)。重制时，将 Fredoka 变量文件命名为 Fredoka.ttf 放在下述输入目录中。Windows 构建直接嵌入成品，不安装系统字体。
 
 ### Android 与旧版桌面
 

@@ -172,9 +172,9 @@ internal static partial class Program
                     label.FontFamily=alternative;
             }
             Layout(shell,w,h);Save(shell.Root,name,scale);
-            if(name=="home")
+            if(name is "home" or "dark")
             {
-                foreach(string key in new[]{"OneClash","系统代理已开启"})
+                foreach(string key in new[]{"OneClash","系统代理已开启","概览","实时流量","混合端口",Text("selected")})
                 {
                     var label=Children<TextBlock>(shell.Root).First(t=>Visible(t)&&t.Text==key);
                     static IEnumerable<GlyphTypeface> Faces(Drawing d)
@@ -190,6 +190,9 @@ internal static partial class Program
                     if(!system&&(faces.Length==0||faces.Any(g=>alternative!=null&&key!="OneClash"?
                         !g.FontUri.IsFile:!g.FontUri.ToString().EndsWith(expected))))
                         throw new InvalidOperationException("Embedded font did not render: "+key);
+                    if(!system&&alternative==null&&(TextOptions.GetTextRenderingMode(label)!=TextRenderingMode.Auto||
+                        faces.Any(g=>g.StyleSimulations.HasFlag(StyleSimulations.BoldSimulation))))
+                        throw new InvalidOperationException("Unexpected smoothing override or simulated bold: "+key);
                 }
             }
         }
@@ -398,6 +401,23 @@ internal static partial class Program
                 }
             }
             Console.WriteLine($"PASS {cases} desktop offline combinations of logical size and bitmap DPI");
+            // Changing only the output bitmap DPI does not remeasure the glyphs.
+            var narrow=Scene();
+            narrow.Go(Section.Nodes);
+            Layout(narrow,870,586);
+            foreach(double scale in new[]{1d,1.25d,1.5d,2d})
+            {
+                VisualTreeHelper.SetRootDpi(narrow.Root,new DpiScale(scale,scale));
+                Layout(narrow,870,586);
+                var search=Children<TextBox>(narrow.Root).Single(t=>AutomationProperties.GetAutomationId(t)=="nodes.search");
+                var hint=Children<TextBlock>(VisualTreeHelper.GetParent(search)).Single(t=>Visible(t)&&t.Text.Length>0);
+                var width=new FormattedText(hint.Text,System.Globalization.CultureInfo.CurrentCulture,hint.FlowDirection,
+                    new Typeface(hint.FontFamily,hint.FontStyle,hint.FontWeight,hint.FontStretch),hint.FontSize,
+                    hint.Foreground,null,TextOptions.GetTextFormattingMode(hint),scale).Width;
+                if(VisualTreeHelper.GetDpi(hint).DpiScaleX!=scale||width>hint.ActualWidth+1)
+                    throw new InvalidOperationException($"Truncated node search hint at {scale:P0}");
+            }
+            Console.WriteLine("PASS node search hint fits at minimum width and four layout DPIs");
             target.Cover();Capture(target,"covered");
             target.Uncover();target.Notify("更新失败，已保留上次配置。请检查网络后重试。",true);
             Capture(target,"problem",890,605);

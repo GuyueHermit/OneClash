@@ -1,4 +1,4 @@
-# OneClash 1.8.0 · 恢复和断线保护
+# OneClash 1.8.1 · 恢复和断线保护
 
 ## Windows TUN DNS 实验
 

@@ -61,10 +61,7 @@ internal sealed partial class MainShell : Window
         WindowStyle=WindowStyle.None; ResizeMode=ResizeMode.CanResize;
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
         SnapsToDevicePixels=true;UseLayoutRounding=true;
-        void Format(DpiScale dpi)=>TextOptions.SetTextFormattingMode(this,
-            SystemLettering&&dpi.DpiScaleX<=1?TextFormattingMode.Display:TextFormattingMode.Ideal);
-        Format(VisualTreeHelper.GetDpi(this));
-        DpiChanged+=(_,args)=>Format(args.NewDpi);
+        DpiChanged+=(_,args)=>FormatText(args.NewDpi);
         TextOptions.SetTextRenderingMode(this,TextRenderingMode.Auto);
         System.Windows.Documents.Typography.SetNumeralAlignment(Root,FontNumeralAlignment.Tabular);
         double workWidth=SystemParameters.WorkArea.Width,workHeight=SystemParameters.WorkArea.Height;
@@ -216,6 +213,8 @@ internal sealed partial class MainShell : Window
             _trayReadout?.Invoke();
         });
     }
+    void FormatText(DpiScale dpi)=>TextOptions.SetTextFormattingMode(this,
+        SystemLettering&&dpi.DpiScaleX<=1?TextFormattingMode.Display:TextFormattingMode.Ideal);
     void RenderFrame()
     {
         if(SystemLettering!=C.State.SystemHeadings)
@@ -225,8 +224,7 @@ internal sealed partial class MainShell : Window
         }
         SystemLettering=C.State.SystemHeadings;
         FontFamily=Ui.Font;
-        TextOptions.SetTextFormattingMode(this,SystemLettering&&VisualTreeHelper.GetDpi(this).DpiScaleX<=1?TextFormattingMode.Display:TextFormattingMode.Ideal);
-        TextOptions.SetTextRenderingMode(this,SystemLettering?TextRenderingMode.Auto:TextRenderingMode.Grayscale);
+        FormatText(VisualTreeHelper.GetDpi(this));
         RememberPage();
         Background=B("Canvas");Root.Background=Background;
         _shell.Children.Clear();
