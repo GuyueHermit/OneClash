@@ -58,6 +58,8 @@ internal static partial class Program
             var id=(++sequence).ToString("D4");
             if(app.Runtime is not ManagedSession live||live.Package!=expected)throw new Exception("Wrong engine");
             Expect(WindowsIntegration.OwnsPort(live.PrivatePort,live.ProcessId)&&live.Alive,"owner "+expected.Release.Id+" "+expected.Release.Tag);
+            var pid=live.ProcessId;
+            var config=live.ConfigDigest;
             var arrived=await RouteRequest(prefs.Port,direct,id,"",Console.WriteLine);
             Expect(arrived&&b.Seen.TryDequeue(out var got)&&got==id&&a.Seen.IsEmpty&&direct.Seen.IsEmpty,"B received "+id);
             if(first)
@@ -67,7 +69,7 @@ internal static partial class Program
                 Expect(await RouteRequest(prefs.Port,direct,id+"a")&&a.Seen.TryDequeue(out var other)&&other==id+"a"&&direct.Seen.IsEmpty,"choose A "+id);
                 await app.Choose("Main","B / 蓝",ct);
             }
-            Console.WriteLine(JsonSerializer.Serialize(new {id,engine=expected.Release.Id,version=expected.Release.Tag,pid=live.ProcessId,sha256=expected.Digest,archive=expected.Release.Sha256,config=live.ConfigDigest,wrong=a.Seen.Count+direct.Seen.Count}));
+            Console.WriteLine(JsonSerializer.Serialize(new {id,engine=expected.Release.Id,version=expected.Release.Tag,pid,sha256=expected.Digest,archive=expected.Release.Sha256,config,wrong=a.Seen.Count+direct.Seen.Count}));
         }
         await using(var app=new Client(vault,user))
         {
@@ -87,14 +89,46 @@ internal static partial class Program
                     var live=(ManagedSession)app.Runtime!;
                     var prior=live.Package;int pid=live.ProcessId;
                     using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    live.BeforeCommit=stop.Cancel;
+                    live.BeforeCommit=_=>{stop.Cancel();return ValueTask.CompletedTask;};
                     try{await app.UseEngine(opts[index],true,stop.Token);throw new Exception("Cancelled candidate committed");}
                     catch(OperationCanceledException)when(stop.IsCancellationRequested){}
                     finally{live.BeforeCommit=null;}
                     Expect(live.ProcessId==pid&&app.EngineFor(p)==prior,"cancelled switch kept prior owner");
                     await Send(app,prior,false);
+                    int occupied=0;
+                    live.BeforeStart=port=>
+                    {
+                        var conflict=new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,port){ExclusiveAddressUse=true};
+                        conflict.Start();occupied=port;
+                        return conflict;
+                    };
+                    try{await app.UseEngine(opts[index],true,ct);throw new Exception("Port conflict accepted");}
+                    catch(UserError e)when(e.Message.Contains("临时端口")){}
+                    finally{live.BeforeStart=null;}
+                    Expect(occupied!=0&&WindowsIntegration.PortAvailable(occupied)&&live.ProcessId==pid&&app.EngineFor(p)==prior,
+                        "X05 port conflict recovered");
+                    await Send(app,prior,false);
+                    int candidate=0,temporaryPort=0;
+                    live.BeforeCommit=worker=>
+                    {
+                        candidate=worker.Pid;temporaryPort=worker.Plan.Port;
+                        return worker.DisposeAsync();
+                    };
+                    try{await app.UseEngine(opts[index],true,ct);throw new Exception("Dead worker accepted");}
+                    catch(UserError e)when(e.Message.Contains("候选内核已退出")){}
+                    finally{live.BeforeCommit=null;}
+                    Expect(candidate!=0&&candidate!=pid&&!WindowsIntegration.OwnsPort(temporaryPort,candidate)&&
+                        live.ProcessId==pid&&app.EngineFor(p)==prior&&live.Alive,"X11 losing candidate kept original PID");
+                    await Send(app,prior,false);
+                    Console.WriteLine(JsonSerializer.Serialize(new{target=opts[index].Release.Id,prior=prior.Release.Id,
+                        cancel="restored",conflict="restored",candidateExit="restored",owner=pid,wrong=0}));
                 }
+                var from=((ManagedSession)app.Runtime!).Package.Release.Id;
+                var watch=System.Diagnostics.Stopwatch.StartNew();
                 await app.UseEngine(opts[index],true,ct);
+                var elapsed=watch.ElapsedMilliseconds;
+                using var process=System.Diagnostics.Process.GetProcessById(app.Runtime!.ProcessId);
+                Console.WriteLine(JsonSerializer.Serialize(new{from,to=opts[index].Release.Id,elapsed,rss=process.WorkingSet64,request=sequence+1}));
                 await Send(app,opts[index]);
             }
             foreach(var pkg in opts)

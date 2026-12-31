@@ -143,6 +143,9 @@ internal sealed class EngineWorker : IAsyncDisposable
 
     public async Task Start(CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
+        if(!WindowsIntegration.PortAvailable(Plan.Port)||Plan.Api!=0&&!WindowsIntegration.PortAvailable(Plan.Api))
+            throw new UserError("候选内核的临时端口已被占用，请重试。");
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(TimeSpan.FromSeconds(22));ct=limit.Token;
         _process=Spawn(Arguments(false));

@@ -32,6 +32,10 @@ internal sealed partial class MainShell
         if(local&&C.Active!=null&&engines.Profiles.ContainsKey(C.Active.Id))
             actions.Children.Add(Btn("跟随全局",()=>Run(t=>C.ClearEngineOverride(t),"正在恢复","已跟随全局",true),style:"ghost",inset:8));
         panel.Children.Add(actions.M(top:11));
+        if(C.Active is {} subject&&EngineRules.Needed(subject))
+            panel.Children.Add(Btn(subject.RuleSnapshot==null?"缓存远程规则":"更新规则快照",()=>
+                Ask("缓存远程规则","将直连订阅中声明的规则源。校验通过后供下次切换使用。","继续",()=>
+                    Run(t=>C.CacheRules(subject,t),"正在读取规则","规则已缓存",completed:()=>EnginesPanel(local))),style:"ghost"));
         if(engines.Endpoint is {} linked)
             panel.Children.Add(Setting("已关联",linked.Address,HStack(
                 Btn("检测并复制",()=>Run(t=>linked.Test(t),"正在检测",completed:()=>Copy(linked.Address,"已复制本机端点")),height:32),

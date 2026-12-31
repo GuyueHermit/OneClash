@@ -175,6 +175,10 @@ internal sealed record Profile
     }
     // In-memory only, set by a client that negotiated provider proofs on the service pipe.
     [JsonIgnore] internal string? MeasurementScope {get;init;}
+#if !ONECLASH_TUNNEL
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public EngineRules? RuleSnapshot {get;init;}
+#endif
     public string Id { get; init; } = Guid.NewGuid().ToString("N");
     public string Title { get; init; } = "";
     public string Url { get; init; } = "";

@@ -59,12 +59,25 @@ $seconds=$watch.Elapsed.TotalSeconds
 $after=(Get-FileHash -LiteralPath $hostDll).Hash
 if($before -ne $after){throw 'The test host changed during the run.'}
 $evidence=@($records | Where-Object {$_ -match '^\{"id":'} | ForEach-Object {$_|ConvertFrom-Json})
-if(!$evidence.Count -or $records[-1] -notmatch '^PASS .*wrong=0$'){throw 'Incomplete desktop evidence'}
+$faults=@($records | Where-Object {$_ -match '^\{"target":'} | ForEach-Object {$_|ConvertFrom-Json})
+$edges=@($records | Where-Object {$_ -match '^\{"from":'} | ForEach-Object {$_|ConvertFrom-Json})
+if(!$evidence.Count -or $records[-1] -notmatch '^PASS .*wrong=0$' -or
+   @($edges | Sort-Object from,to -Unique).Count -ne 12 -or @($faults | Sort-Object target -Unique).Count -ne 4){
+    throw 'Incomplete desktop evidence'
+}
+foreach($edge in $edges){
+    $pair=$evidence[$edge.request-1]
+    if($pair.engine -cne $edge.to -or [int]$pair.id -ne $edge.request -or $pair.wrong){throw 'Switch evidence does not match'}
+}
 $report=[ordered]@{version='2.0.0';scope='Windows x64 user process, TCP loopback only';hostBefore=$before;hostAfter=$after;
-    duration=$seconds;result=$records[-1];requests=$evidence;service='not tested';android='not tested'}
+    duration=$seconds;result=$records[-1];requests=$evidence;switches=$edges;recovery=$faults;service='not tested';android='not tested'}
 [IO.File]::WriteAllText("$out\desktop.json",($report|ConvertTo-Json -Depth 8))
 Set-Content -LiteralPath "$out\desktop.md" -Encoding utf8 -Value @('# Windows x64 · 本地端口','',$records[-1],'',
-    "宿主 DLL 前后 SHA-256 均为 $before",'','此项不覆盖系统代理、实体 TUN、Android 或完整订阅。')
+    "宿主 DLL 前后 SHA-256 均为 $before",'','此项不覆盖系统代理、实体 TUN、Android 或完整订阅。','',
+    '|来源|目标|用时 ms|进程工作集 MiB|请求|','|---|---|---:|---:|---:|'
+    foreach($edge in $edges){"|$($edge.from)|$($edge.to)|$($edge.elapsed)|$([Math]::Round($edge.rss/1MB,1))|$($edge.request)|"}
+    ''
+    '四个目标均验证取消、端口占用和候选进程停止后的原进程及编号出口。')
 $records[-1]
 if($Latest){
     & $tests --latest-engines

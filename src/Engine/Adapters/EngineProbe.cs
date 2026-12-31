@@ -10,9 +10,9 @@ internal sealed class EngineProbe(EngineStore store,EnginePackage package,Profil
     async Task<EngineWorker?> Start(string name,CancellationToken ct)
     {
         if(!directory.Nodes.TryGetValue(name,out var node)||node.Restriction!=null||node.BuiltIn||node.Provider!=null||name.Contains(','))return null;
-        var src=ShareLinks.Parse(profile.Body);
+        var src=ShareLinks.Parse(EngineRules.Materialize(profile).Body);
         src.Set("rules",Strings(["MATCH,"+name]));
-        var probe=profile with{Body=src.ToYaml(),Overrides=[]};
+        var probe=profile with{Body=src.ToYaml(),Overrides=[],RuleSnapshot=null};
         var worker=await EngineWorker.Prepare(store,package,probe,settings with{Transport=Transport.Local,Mode=Routing.Rule},ct);
         try
         {

@@ -19,7 +19,8 @@ internal sealed class ManagedSession : IEngineSession
     Task? _accept;
     public EnginePackage Package {get;private set;}
     internal string ConfigDigest=>_worker.Digest;
-    internal Action? BeforeCommit {get;set;}
+    internal Func<int,IDisposable>? BeforeStart {get;set;}
+    internal Func<EngineWorker,ValueTask>? BeforeCommit {get;set;}
     public int ProcessId=>_worker.Pid;
     public int PrivatePort=>_worker.Plan.Port;
     public bool Alive=>!_stop.IsCancellationRequested&&_worker.Alive;
@@ -109,8 +110,9 @@ internal sealed class ManagedSession : IEngineSession
             var candidate=await EngineWorker.Prepare(_store,next,profile,prefs,ct);
             try
             {
+                using var guard=BeforeStart?.Invoke(candidate.Plan.Port);
                 await candidate.Start(ct);
-                BeforeCommit?.Invoke();
+                if(BeforeCommit is {} verify)await verify(candidate);
                 ct.ThrowIfCancellationRequested();
                 if(!candidate.Owns()||_stop.IsCancellationRequested)throw new UserError("候选内核已退出。");
             }

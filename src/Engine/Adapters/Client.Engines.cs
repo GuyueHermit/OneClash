@@ -45,11 +45,19 @@ internal sealed partial class Client
         if(Probing)await StopInternal();
         var profiles=new Dictionary<string,EngineChoice>(Engines.Profiles);
         profiles.Remove(Active.Id);
-        var target=Engines.Restore(Active,Engines.Default.Selected);
-        var parsed=Configuration.Build(target,Prefs).Catalog;
-        if(Engines.Default.Selected is {} pkg)EngineCompatibility.Assess(pkg.Release.Id,ShareLinks.Parse(target.Body),parsed,target);
+        var key=DesktopEngines.Key(Active,EngineFor(Active));
+        var target=key==DesktopEngines.Key(Active,Engines.Default.Selected)?Active:Engines.Restore(Active,Engines.Default.Selected);
+        Catalog parsed;
+        if(Engines.Default.Selected is {} pkg)
+        {
+            await using var check=await EngineWorker.Prepare(new(Vault),pkg,target,Prefs,token);
+            await check.Start(token);
+            parsed=check.Plan.Catalog;
+        }
+        else parsed=await CoreSession.Validate(Package,Vault,target,Prefs,token);
+        token.ThrowIfCancellationRequested();
         await Save(State.Put(target) with{Engines=Engines with{Profiles=profiles,
-            Choices=new(Engines.Choices){[DesktopEngines.Key(Active,EngineFor(Active))]=new(Active.Selection)}}});
+            Choices=new(Engines.Choices){[key]=new(Active.Selection)}}});
         Catalog=parsed;
         ResetMeasurements();
     },ct);

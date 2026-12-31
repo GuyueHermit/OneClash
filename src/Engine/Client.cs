@@ -565,6 +565,7 @@ internal sealed partial class Client : IAsyncDisposable
         p.Check();
         var prior=State.Profiles.FirstOrDefault(x=>x.Id==p.Id);
         bool replaced=prior!=null&&prior.Url!=p.Url;
+        if(p.RuleSnapshot is {} cache&&cache.Revision!=EngineRules.Fingerprint(p))p=p with{RuleSnapshot=null};
         if(replaced)p=p with {Previous="",Family=TunFamily.Auto};
         bool current=activate||Active==null||State.ActiveId==p.Id;
         bool runtimeChange=current && (p.Id!=Active?.Id||p.Body!=Active?.Body||p.Overrides!=Active?.Overrides||

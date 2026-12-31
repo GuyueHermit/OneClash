@@ -94,7 +94,13 @@ internal static partial class Program
             var policy=dns.Map("nameserver-policy")!;
             foreach(var key in policy.Children.Keys.ToList())policy.Set(key.Str(),Strings(["127.0.0.1:1"]));
             using var source=new LocalServer{Body=fixture.ToYaml()};
+            using var mirror=new LocalServer{Body="payload: ['probe.invalid']"};
+            fixture.Map("rule-providers")!.Set("onevpn-web",Read("{type: http, behavior: domain, interval: 86400, url: '"+mirror.Url+"/subscription'}"));
+            source.Body=fixture.ToYaml();
             var p=await SubscriptionSource.Download(new Profile{Title="Fixture",UpdateMinutes=0,Url=source.Url+"/subscription"},false,true,ct);
+            p=p with{RuleSnapshot=await EngineRules.Capture(p,ct)};
+            Expect(mirror.SubscriptionRequests==1,"rule mirror fetched once");
+            mirror.SubscriptionRequests=0;mirror.Unavailable=true;
             p=p with{Selection=new(){{"OneVPN","VLESS REALITY Vision"}},Overrides=[
                 new("DST-PORT",direct.Port.ToString(),"OneVPN"),new("DST-PORT",deny.Port.ToString(),"REJECT")]};
             var hash=Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(p.Body)));
@@ -172,9 +178,17 @@ internal static partial class Program
                     catch(UserError ex){status="失败";reason=ex.Message;}
                     Console.WriteLine(number+" "+status+" "+reason);
                 }
-                switches.Add(new{count,from,to,status,reason,fetch=source.SubscriptionRequests});
+                switches.Add(new{count,from,to,status,reason,fetch=source.SubscriptionRequests,ruleFetch=mirror.SubscriptionRequests});
             }
-            Expect(source.SubscriptionRequests==0&&source.HeadRequests==0,"no source request during isolated checks");
+            Expect(source.SubscriptionRequests==0&&source.HeadRequests==0&&mirror.SubscriptionRequests==0&&mirror.HeadRequests==0,
+                "no subscription or rule requests during isolated checks");
+            try{await EngineRules.Capture(p,ct);throw new Exception("accepted offline rule mirror");}
+            catch(UserError){Expect(EngineRules.Materialize(p).Body.Contains("probe.invalid"),"failed refresh keeps usable local rules");}
+            source.Unavailable=false;
+            source.Body+="\n# next revision\n";
+            var refreshed=await SubscriptionSource.Download(p,false,true,ct);
+            Expect(refreshed.Id==p.Id&&refreshed.Body!=p.Body&&EngineRules.Materialize(refreshed).Body==refreshed.Body,
+                "normal refresh retains identity and never reuses stale rules");
         }
         Expect(results.Count==76&&runs.Count==8&&switches.Count==24,"all profile matrix positions accounted for");
         Directory.CreateDirectory(output);

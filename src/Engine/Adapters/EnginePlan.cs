@@ -19,6 +19,7 @@ internal sealed record EnginePlan(Catalog Catalog,string Text,string FileName,in
     internal static EnginePlan Build(EnginePackage package,Profile profile,Preferences prefs,int port,int api,string secret)
     {
         var id=package.Release.Id;
+        profile=EngineRules.Materialize(profile);
         if(prefs.Transport==Transport.Tun)throw Unsupported("虚拟网卡，请先选回随附内核");
         if(prefs.AllowLan)throw Unsupported("允许局域网连接");
         var local=prefs with{Port=port,Transport=Transport.Local};
