@@ -62,9 +62,18 @@ internal static partial class Program
             !DnsStatus.Independent(yaml+"\nrule-providers: {}"),"bootstrap dependencies fail closed");
         var profile=Single("ipv6: false\n"+yaml.Replace("enable: true","enable: true, ipv6: false"));
         var settings=new Preferences{Transport=Transport.Tun};
-        var built=Configuration.Build(profile,settings,network:new AddressPolicy(true,true));
-        Expect(DnsStatus.Independent(built.Yaml)&&built.Yaml.Contains("strict-route")&&built.Yaml.Contains("tcp://any:53"),
-            "generated IPv4 lab configuration keeps strict routing and DNS hijack");
+        var network=new AddressPolicy(true,true);
+        var relaxed=settings with{StrictRoute=false};
+        var tun=YamlTools.Read(Configuration.Build(profile,relaxed,network:network).Yaml).Map("tun");
+        Expect(tun?.Text("strict-route")=="false"&&tun.Text("enable")=="true"&&tun.Text("auto-route")=="true"&&
+            tun.Seq("dns-hijack")!.Children.Any(item=>item.Str()=="tcp://any:53"),
+            "disabling strict routing keeps the virtual adapter, automatic routes and DNS hijack");
+        var built=Configuration.Build(profile,settings,network:network);
+        Expect(DnsStatus.Independent(built.Yaml)&&YamlTools.Read(built.Yaml).Map("tun")?.Text("strict-route")=="true"&&built.Yaml.Contains("tcp://any:53"),
+            "strict routing and DNS hijack stay on by default in the IPv4 lab configuration");
+        Expect(JsonSerializer.Deserialize<Preferences>("{}")!.StrictRoute&&
+            !JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(relaxed))!.StrictRoute,
+            "missing preference defaults on and an explicit opt-out survives serialization");
         Expect(!new ClientState().AutoTunDns&&TunService.CompatibleHost("1.7.1.0")&&
             !JsonSerializer.Serialize(new TunnelInput("test",[],[],new())).Contains("AutoTunDns"),"default off and unchanged legacy wire");
         const string status="""

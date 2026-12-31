@@ -607,7 +607,8 @@ internal static partial class Program
         s.Go(Section.Settings);Layout();
         Expect(Has("开机自启")&&Has("静默启动"),"startup controls live in general settings");
         Press("网络与恢复");Layout();
-        Expect(Has("普通恢复")&&Has("自动重连")&&Has("严格保护不可用"),"recovery choices show the desktop boundary");
+        Expect(Has("普通恢复")&&Has("自动重连")&&Has("断线保护不可用")&&Has("严格路由"),
+            "the network page distinguishes strict routing from protection after disconnect");
         Press("保护范围");Layout();
         Expect(Has("断线保护范围"),"transport-dependent protection guidance is reachable");
         Capture("42-protection");Press("关闭");Layout();
@@ -676,6 +677,23 @@ internal static partial class Program
         Expect(Buttons().Count(b=>AutomationProperties.GetName(b)=="本地端口，已选中")==1&&Has("虚拟网卡")&&Has("系统代理"),
             "network settings share the active home transport");
         Expect(Has("TUN DNS 优化")&&!client.State.AutoTunDns,"DNS experiment is off by default");
+        CheckBox StrictRouteSwitch()=>Children<CheckBox>(visual).Single(x=>Visible(x)&&AutomationProperties.GetName(x)=="严格路由");
+        var strict=StrictRouteSwitch();
+        Expect(strict.IsChecked==true&&AutomationProperties.GetHelpText(strict).Contains("DNS"),"strict routing defaults on with DNS help");
+        var previousSettings=client.Prefs;
+        strict.IsChecked=false;strict.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+        await Until(()=>!client.Prefs.StrictRoute);
+        Expect(!vault.Load().Settings.StrictRoute&&StrictRouteSwitch().IsChecked==false&&!client.State.AutoTunDns&&
+            client.Prefs==(previousSettings with{StrictRoute=false}),"disable only strict routing without opening the adapter dialog");
+        Press("网卡选项");Layout();
+        Expect(Has("MTU")&&Has("协议栈")&&Children<CheckBox>(visual).Count(x=>AutomationProperties.GetName(x)=="严格路由")==1,
+            "adapter options do not expose a second route switch");
+        Press("取消");Layout();
+        strict=StrictRouteSwitch();
+        strict.IsChecked=true;strict.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+        await Until(()=>client.Prefs.StrictRoute);
+        Expect(vault.Load().Settings.StrictRoute&&StrictRouteSwitch().IsChecked==true&&client.Prefs==previousSettings,
+            "strict routing can be enabled again and saved directly on the network page");
         Press("只读诊断");Layout();
         Expect(Has("TUN DNS 诊断")&&Texts().Any(t=>t.Text.Contains("example.com")),"explain the test domain before a manual DNS probe");
         Press("开始检查");Layout();

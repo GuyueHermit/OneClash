@@ -50,6 +50,7 @@ static class ProfileUpgrade
         Task<CoreSession> Local(Journal log,Profile p,Preferences settings,CancellationToken ct)
         {
             Require(settings.Transport==Transport.Tun&&!settings.AllowLan,"Expected test transport");
+            Require(!settings.StrictRoute,"Service did not receive explicit strict-route=false");
             return CoreSession.Start(new CorePackage(vault),vault,log,p,settings with {Transport=Transport.Local},false,ct);
         }
         await server.WaitForConnectionAsync(timeout.Token);
@@ -59,7 +60,7 @@ static class ProfileUpgrade
 #if FINAL
     static async Task TestBroker(string version,string stage,int a,int b,int target)
     {
-        var options=new Preferences{Transport=Transport.Tun,Mode=Routing.Global,Port=WindowsIntegration.FreePort()};
+        var options=new Preferences{Transport=Transport.Tun,Mode=Routing.Global,StrictRoute=false,Port=WindowsIntegration.FreePort()};
         var p=new Profile{Title="Static",Body=$$"""
             proxies:
               - {name: A, type: http, server: 127.0.0.1, port: {{a}}}
@@ -166,7 +167,8 @@ static class ProfileUpgrade
                 Port=WindowsIntegration.FreePort()};
             var seed=new Profile{Id=id,Title="Upgrade",Body=yaml};
 #if PAIR
-            settings=settings with{Theme=Appearance.Dark};
+            // Exercise both stored values using the previous two releases.
+            settings=settings with{Theme=Appearance.Dark,StrictRoute=version!="1.7.1"};
             seed=seed with{Overrides=[new OverrideRule("DOMAIN","upgrade.invalid","Main")]};
             File.WriteAllText("configured-port",settings.Port.ToString());
 #endif
@@ -197,6 +199,7 @@ static class ProfileUpgrade
         Require(app.Prefs.Theme==Appearance.Dark&&app.Active!.Overrides.Count==1&&
             app.Active.Overrides[0].Text=="DOMAIN,upgrade.invalid,Main"&&app.Prefs.Port.ToString()==File.ReadAllText("configured-port"),
             "Lost theme, rule or preferred port");
+        Require(app.Prefs.StrictRoute==(versions[0]!="1.7.1"),"Lost saved strict routing preference");
 #if HAS_AUTO_PORT
         bool optedOut=Version.Parse(versions[0])>=new Version(1,7,0);
         Require(app.Prefs.FixedPort==optedOut&&app.State.SystemHeadings==optedOut,

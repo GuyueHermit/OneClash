@@ -98,6 +98,8 @@ internal sealed partial class MainShell
                     enabled=>ApplySettings(C.Prefs with {Reconnect=enabled}),38);
                 recovery.Width=215;
                 Add(Row("access",Setting("接入方式",C.Connected?"切换时将重连":"",access)),
+                    Row("strict-route",ToggleSetting("严格路由","仅用于虚拟网卡。关闭后，部分 DNS 请求可能绕过虚拟网卡。",
+                        prefs.StrictRoute,v=>C.Prefs with{StrictRoute=v})),
                     Row("port",Setting("HTTP / SOCKS5 混合端口","127.0.0.1:"+prefs.Port,HStack(
                         IBtn("copy","复制 HTTP 地址",()=>CopyAddress()),
                         IBtn("terminal","复制 PowerShell 环境变量",CopyTerminal).M(right:8),
@@ -106,10 +108,10 @@ internal sealed partial class MainShell
                     Setting("允许局域网连接",prefs.AllowLan?"已开启 · 需要认证":"",
                         Btn(prefs.AllowLan?"管理共享":"配置共享",LanDialog,"network")));
                 Add(Row("recovery",Setting("断线恢复",prefs.Reconnect?"最多重试 3 次，期间可能直连":"",recovery)),
-                    Setting("严格保护不可用",prefs.Reconnect?"":"断线后可能直连",Btn("保护范围",ProtectionDialog,"shield")),
+                    Setting("断线保护不可用",prefs.Reconnect?"":"断线后可能直连",Btn("保护范围",ProtectionDialog,"shield")),
                     ToggleSetting("切换节点后断开旧连接","切换时关闭全部活动连接",prefs.DisconnectOnSwitch,v=>C.Prefs with{DisconnectOnSwitch=v}));
                 Add(Row("service",ServiceRow()),
-                    Row("tun",Setting("TUN 虚拟网卡",$"{prefs.TunStack}  ·  MTU {prefs.Mtu}"+(prefs.StrictRoute?"  ·  严格路由":""),Btn("网卡选项",TunDialog,"shield"))),
+                    Row("tun",Setting("TUN 虚拟网卡",$"{prefs.TunStack}  ·  MTU {prefs.Mtu}",Btn("网卡选项",TunDialog,"shield"))),
                     ToggleSetting("通过系统代理更新订阅","",prefs.UpdateViaProxy,v=>C.Prefs with{UpdateViaProxy=v}));
                 Add(Setting("网络协议","",T("IPv4 / IPv6 自动",14,"Accent",true)),
                     ToggleSetting("TCP 并发","同时尝试目标域名的多个 IP 地址。"+reload,prefs.TcpConcurrent,v=>C.Prefs with{TcpConcurrent=v}),
@@ -326,11 +328,11 @@ internal sealed partial class MainShell
     void TunDialog()
     {
         var prefs=C.Prefs;
-        string stack=prefs.TunStack;bool strict=prefs.StrictRoute;
+        string stack=prefs.TunStack;
         var mtu=Identify(EditBox(prefs.Mtu.ToString()),"settings.field.mtu","MTU");
         var row=Columns("* 12 *",VStack(Label("协议栈"),Choice(StackOptions,stack,v=>stack=v,selfUpdate:true)),null,VStack(Label("MTU"),mtu));
-        Modal("虚拟网卡选项",VStack(row,Setting("严格路由","可减少绕过 TUN 的 DNS 请求，可能影响局域网解析。",Switch(strict,v=>strict=v,"严格路由"))),
-            ()=>ApplySettings(prefs with{TunStack=stack,Mtu=Number(mtu),StrictRoute=strict},true,prefs),"保存",480);
+        Modal("虚拟网卡选项",row,
+            ()=>ApplySettings(prefs with{TunStack=stack,Mtu=Number(mtu)},true,prefs),"保存",480);
     }
     void TestDialog()
     {

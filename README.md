@@ -8,7 +8,9 @@
 
 连接虚拟网卡后，在「设置 → 网络与恢复 → 解析路径」点「只读诊断」，可以对照 Windows、虚拟 DNS 和 Mihomo 的返回结果与耗时。随机生成的 example.com 子域可能发往上游。
 
-**TUN DNS 优化默认关闭。** 普通安装即使选择「自动」也不会新增 Windows 名称解析策略。严格路由保持原设置。11 秒等待、物理出口和异常恢复仍需在隔离 Windows 环境实测。
+**Windows 严格路由默认开启。** 在「设置 → 网络与恢复 → 严格路由」可以直接切换，也可搜索「严格路由」。升级保留已保存的开关状态。此项仅用于虚拟网卡，关闭后部分 DNS 请求可能绕过虚拟网卡。[了解严格路由](https://wiki.metacubex.one/config/inbound/tun/#strict-route)
+
+**TUN DNS 优化默认关闭。** 普通安装即使选择「自动」也不会新增 Windows 名称解析策略。11 秒等待、物理出口和异常恢复仍需在隔离 Windows 环境实测。
 
 [1.8.1 字体修复与验证](docs/illustration.md#181-发布验证) · [TUN DNS 诊断](docs/dns-180.md) · [1.6.0 入口对照](docs/ui-review.md) · [最新稳定版](https://github.com/GuyueHermit/OneClash/releases/latest) · [OneVPN 服务端](https://github.com/GuyueHermit/OneVPN) · [第三方组件及源码](THIRD-PARTY.md)
 
