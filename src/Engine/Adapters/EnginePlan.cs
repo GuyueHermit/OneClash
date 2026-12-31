@@ -26,6 +26,8 @@ internal sealed record EnginePlan(Catalog Catalog,string Text,string FileName,in
         var cat=cfg.Catalog;
         var src=ShareLinks.Parse(profile.Body);
         var data=Read(cfg.Yaml);
+        EngineCompatibility.Assess(id,src,cat,profile);
+        EngineCompatibility.Filter(data,cat,profile,package.Release.Name);
         if(cat.Providers.Count!=0)throw Unsupported("未固定的代理集合");
         if(cat.RuleSets.Count!=0)throw Unsupported("外部规则集合");
         var json=id is "singbox" or "xray";
@@ -50,7 +52,7 @@ internal sealed record EnginePlan(Catalog Catalog,string Text,string FileName,in
             var node=cat.Nodes[name];
             bool pinned=profile.Selection.TryGetValue(name,out var saved);
             if(name=="GLOBAL"&&prefs.Mode==Routing.Global&&!pinned)saved=cat.GlobalChoice(profile,true);
-            if(json)Only(map,"name","type","proxies","hidden");
+            if(json&&!node.Automatic)Only(map,"name","type","proxies","hidden");
             if(!node.Selectable||node.Automatic&&!pinned)
             {
                 if(pinned||json)throw Unsupported("自动或负载均衡策略");
@@ -60,7 +62,7 @@ internal sealed record EnginePlan(Catalog Catalog,string Text,string FileName,in
                 map.Get("include-all-proxies")!=null||map.Get("include-all-providers")!=null)
                 throw Unsupported("动态策略组");
             var key=saved==null?node.Now:cat.RestoreKey(saved,node);
-            if(string.IsNullOrEmpty(key)||!node.Members.Contains(key)||cat.ChangedType(saved,key)||
+            if(string.IsNullOrEmpty(key)||!node.Members.Contains(key)||cat.Nodes.GetValueOrDefault(key)?.Restriction!=null||cat.ChangedType(saved,key)||
                key=="DIRECT"&&saved==null)throw Unsupported("手选节点已失效，请先重新选择");
             fixedGroups.Add(name,key);
             cat.Nodes[name]=node with{Now=key};
@@ -121,7 +123,22 @@ internal sealed record EnginePlan(Catalog Catalog,string Text,string FileName,in
                     ["settings"]=server});
             }
         }
-        string Target(string key)=>labels.TryGetValue(Resolve(key),out string? tag)?tag:throw Unsupported("缺少出站");
+        string Leaf(string key)=>labels.TryGetValue(Resolve(key),out string? tag)?tag:throw Unsupported("缺少出站");
+        var selectors=new Dictionary<string,string>(StringComparer.Ordinal);
+        if(sing)
+        {
+            outbounds.Add(new JsonObject{["type"]="direct",["tag"]="d"});
+            foreach(var (name,child) in fixedGroups)
+            {
+                string selected=Leaf(child);
+                if(selected=="r")continue;
+                var label="g"+outbounds.Count;
+                selectors.Add(name,label);
+                outbounds.Add(new JsonObject{["type"]="selector",["tag"]=label,
+                    ["outbounds"]=new JsonArray(selected),["default"]=selected});
+            }
+        }
+        string Target(string key)=>selectors.TryGetValue(key,out var group)?group:Leaf(key);
         var global=prefs.Mode==Routing.Global?Target("GLOBAL"):"d";
         var rules=prefs.Mode==Routing.Rule?data.Seq("rules")!.Children.Select(x=>x.Str()).ToArray():[];
         bool final=false;
@@ -154,15 +171,6 @@ internal sealed record EnginePlan(Catalog Catalog,string Text,string FileName,in
         if(sing)
         {
             if(last=="r")throw Unsupported("最终拒绝策略");
-            outbounds.Add(new JsonObject{["type"]="direct",["tag"]="d"});
-            foreach(var (name,child) in fixedGroups)
-            {
-                string selected=Target(child);
-                if(selected=="r")continue;
-                // A single verified member avoids persisted selector choices overriding the new session.
-                outbounds.Add(new JsonObject{["type"]="selector",["tag"]="g"+outbounds.Count,
-                    ["outbounds"]=new JsonArray(selected),["default"]=selected});
-            }
         }
         else
         {

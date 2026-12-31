@@ -105,6 +105,7 @@ internal sealed partial class Client : IAsyncDisposable
             try
             {
                 var parsed=await Task.Run(()=>Configuration.Build(p,Prefs).Catalog,_close.Token);
+                if(EngineFor(p) is {} selected)EngineCompatibility.Assess(selected.Release.Id,ShareLinks.Parse(p.Body),parsed,p);
                 IndexProfile(p.Id,parsed);
                 if(Active==p)Catalog=parsed;
             }
@@ -653,6 +654,9 @@ internal sealed partial class Client : IAsyncDisposable
     {
         if(id==State.ActiveId && Connected) throw new UserError("请切换配置或断开连接后再删除当前配置。");
         var next=State.Remove(id);
+        if(next.Engines is {} engines)
+            next=next with{Engines=engines with{Profiles=engines.Profiles.Where(k=>k.Key!=id).ToDictionary(),
+                Choices=engines.Choices.Where(k=>!k.Key.StartsWith(id+"/",StringComparison.Ordinal)).ToDictionary()}};
         if(State.ActiveId==id)
         {
             if(Runtime!=null)await StopInternal();

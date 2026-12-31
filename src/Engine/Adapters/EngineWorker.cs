@@ -184,11 +184,18 @@ internal sealed class EngineWorker : IAsyncDisposable
         using var nodes=JsonDocument.Parse(await _api.GetByteArrayAsync("proxies",ct));
         var live=nodes.RootElement.Get("proxies");
         if(live.ValueKind!=JsonValueKind.Object)throw EnginePlan.Unsupported("控制器节点");
+        if(_release.Id=="singbox")
+        {
+            using var input=JsonDocument.Parse(Plan.Text);
+            foreach(var x in input.RootElement.GetProperty("outbounds").EnumerateArray())
+                if(x.Str("type")=="selector"&&live.Get(x.Str("tag")).Str("now")!=x.Str("default"))
+                    throw EnginePlan.Unsupported("选择器回读不符");
+        }
         if(_release.Id is "mihomo" or "concord")
         {
             foreach(var n in Plan.Catalog.Nodes.Values)
             {
-                if(n.BuiltIn||n.Hidden)continue;
+                if(n.BuiltIn||n.Hidden||n.Restriction!=null)continue;
                 var x=live.Get(n.Name);
                 if(x.ValueKind!=JsonValueKind.Object||n.Selectable&&n.Now!=""&&x.Str("now")!=n.Now)
                     throw EnginePlan.Unsupported("实际选线与预期不符");

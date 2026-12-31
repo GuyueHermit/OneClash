@@ -21,7 +21,7 @@ internal static partial class Program
              - {name: Main, type: select, proxies: [A,'B / 蓝']}
             rules: ['DST-PORT,{{reject.Port}},REJECT','MATCH,Main']
             """) with {Selection=new(){{"Main","B / 蓝"}}};
-        var prefs=new Preferences{Transport=Transport.Local,Port=WindowsIntegration.FreePort(),FixedPort=true,IdentifyProcesses=false};
+        var prefs=new Preferences{Transport=Transport.Local,Port=WindowsIntegration.FreePort(),FixedPort=true,IdentifyProcesses=false,TestUrl=direct.Url+"/delay"};
         vault.Save(new ClientState{Settings=prefs}.Put(p));
         var store=new EngineStore(vault);
         var user=new FakeInternet();
@@ -35,6 +35,7 @@ internal static partial class Program
             list.Add(imported);
         }
         Expect(versions.Count==4&&versions.Values.All(v=>v.Count>=2),"two official releases per engine");
+        await MixedCompatibility(vault,store,versions,p,prefs,ct);
         int sequence=0;
         async Task Send(Client app,EnginePackage expected,bool first=true)
         {
@@ -50,7 +51,7 @@ internal static partial class Program
                 Expect(await RouteRequest(prefs.Port,direct,id+"a")&&a.Seen.TryDequeue(out var other)&&other==id+"a"&&direct.Seen.IsEmpty,"choose A "+id);
                 await app.Choose("Main","B / 蓝",ct);
             }
-            Console.WriteLine(JsonSerializer.Serialize(new {id,engine=expected.Release.Id,version=expected.Release.Tag,pid=live.ProcessId,sha256=expected.Digest,config=live.ConfigDigest,wrong=a.Seen.Count+direct.Seen.Count}));
+            Console.WriteLine(JsonSerializer.Serialize(new {id,engine=expected.Release.Id,version=expected.Release.Tag,pid=live.ProcessId,sha256=expected.Digest,archive=expected.Release.Sha256,config=live.ConfigDigest,wrong=a.Seen.Count+direct.Seen.Count}));
         }
         await using(var app=new Client(vault,user))
         {
@@ -61,10 +62,36 @@ internal static partial class Program
             // An Euler tour covers all 12 directed edges, including the requested four-engine loop.
             int[] tour=[0,1,2,3,0,2,1,3,2,0,3,1,0];
             Expect(tour.Zip(tour.Skip(1)).Distinct().Count()==12,"12 distinct switches");
+            var challenged=new HashSet<string>();
             foreach(var index in tour.Skip(1))
             {
+                if(challenged.Add(opts[index].Release.Id))
+                {
+                    var live=(ManagedSession)app.Runtime!;
+                    var prior=live.Package;int pid=live.ProcessId;
+                    using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    live.BeforeCommit=stop.Cancel;
+                    try{await app.UseEngine(opts[index],true,stop.Token);throw new Exception("Cancelled candidate committed");}
+                    catch(OperationCanceledException)when(stop.IsCancellationRequested){}
+                    finally{live.BeforeCommit=null;}
+                    Expect(live.ProcessId==pid&&app.EngineFor(p)==prior,"cancelled switch kept prior owner");
+                    await Send(app,prior,false);
+                }
                 await app.UseEngine(opts[index],true,ct);
                 await Send(app,opts[index]);
+            }
+            foreach(var pkg in opts)
+            {
+                await app.UseEngine(pkg,true,ct);
+                var owner=((ManagedSession)app.Runtime!).ProcessId;
+                var heads=a.HeadRequests;var hits=b.ProxyRequests;
+                var latency=await app.TestNodes(["A"],ct);
+                Expect(a.HeadRequests>heads&&latency.Responses==1&&b.ProxyRequests==hits&&direct.HeadRequests==0,"independent latency through A");
+                var sample=await app.Benchmark(p.Id,new(["A"],direct.Url+"/paced-payload",prefs.TestUrl,262144,262144,5000),null,ct);
+                Expect(sample.Used==262144&&sample.Rows.Single().Completed&&sample.Rows.Single().Idle.Valid>0&&direct.PayloadRequests==0&&
+                    a.LastRange=="bytes=0-262143"&&b.ProxyRequests==hits,"independent capped transfer through A");
+                Expect(((ManagedSession)app.Runtime!).ProcessId==owner,"no live process replacement during probes");
+                await Send(app,pkg,false);
             }
             foreach(var pair in versions.Values)
             {
@@ -77,6 +104,18 @@ internal static partial class Program
             await app.Disconnect();
         }
         Expect(WindowsIntegration.PortAvailable(prefs.Port),"entry released");
+        foreach(var pair in versions.Values)
+        {
+            var older=pair[0];var path=Path.Combine(store.Root,older.Release.Key,EngineStore.Required(older.Release.Id)[^1]);
+            var original=await File.ReadAllBytesAsync(path,ct);
+            try
+            {
+                await File.WriteAllBytesAsync(path,[0x77],ct);
+                try{using var wrong=await store.Lock(older,ct);throw new Exception("Tampered package accepted");}
+                catch(UserError){Expect(true,"modified file refused "+older.Release.Id);}
+            }
+            finally{await File.WriteAllBytesAsync(path,original,ct);}
+        }
         await using(var again=new Client(vault,user))
         {
             await again.Initialize();await again.Connect(ct);
@@ -84,5 +123,54 @@ internal static partial class Program
             await again.Disconnect();
         }
         Console.WriteLine($"PASS {passed} engine checks, {sequence} numbered requests through B, wrong=0");
+    }
+
+    static async Task MixedCompatibility(Vault vault,EngineStore store,Dictionary<string,List<EnginePackage>> versions,
+        Profile original,Preferences prefs,CancellationToken ct)
+    {
+        using var yes1=new LocalServer();using var yes2=new LocalServer();using var blocked=new LocalServer();
+        using var source=new LocalServer();using var direct=new LocalServer();
+        var nodes=string.Join("\n",Enumerable.Range(1,3).Select(i=>
+            $" - {{name: Z{i}, type: http, server: 127.0.0.1, port: {blocked.Port}, tls: true, sni: localhost, skip-cert-verify: false}}"));
+        var body=$$"""
+            proxies:
+             - {name: A, type: http, server: 127.0.0.1, port: {{yes1.Port}}}
+             - {name: B, type: http, server: 127.0.0.1, port: {{yes2.Port}}}
+            {{nodes}}
+            proxy-groups:
+             - {name: Main, type: select, proxies: [A,Z1,B,Z2,Z3,DIRECT]}
+            rules: ['MATCH,Main']
+            """;
+        source.Body=body;
+        using var local=new System.Net.Http.HttpClient(new System.Net.Http.SocketsHttpHandler{UseProxy=false});
+        var p=Single(await local.GetStringAsync(source.Url+"/subscription",ct)) with{Url=source.Url+"/subscription",
+            UpdateMinutes=0,Selection=new(){{"Main","B"}},Stars=["Z1"]};
+        source.Unavailable=true;source.SubscriptionRequests=0;
+        vault.Save(new ClientState{Settings=prefs}.Put(p));
+        await using(var client=new Client(vault,new FakeInternet()))
+        {
+            await client.Initialize();
+            var full=versions["mihomo"][0];var subset=versions["xray"][0];
+            await client.UseEngine(full,false,ct);await client.Connect(ct);
+            Expect(client.Catalog.Usable==5,"S01 original has five");
+            await client.UseEngine(subset,true,ct);
+            Expect(client.Catalog.Count==5&&client.Catalog.Usable==2&&client.Catalog.Nodes["Z1"].Restriction!=null,"S01/S02 partial 2 of 5");
+            Expect(await RouteRequest(prefs.Port,direct,"mixB")&&yes2.Seen.TryDequeue(out var b)&&b=="mixB","S01 B works");
+            try{await client.Choose("Main","Z1",ct);throw new Exception("selected disabled");}catch(UserError){}
+            await client.Choose("Main","A",ct);
+            Expect(await RouteRequest(prefs.Port,direct,"mixA")&&yes1.Seen.TryDequeue(out var a)&&a=="mixA","S01 A works");
+            var invalid=p with{Body=body.Replace("type: http,","type: http, tls: true,",StringComparison.Ordinal)
+                .Replace("tls: true, sni:", "sni:",StringComparison.Ordinal)};
+            int prior=client.Runtime!.ProcessId;
+            try{await client.Runtime.Reload(invalid,prefs,ct);throw new Exception("accepted 0/5");}catch(UserError){}
+            Expect(client.Runtime.ProcessId==prior&&await RouteRequest(prefs.Port,direct,"mix0")&&yes1.Seen.TryDequeue(out var kept)&&kept=="mix0",
+                "S04 0 of 5 preserved prior connection");
+            await client.UseEngine(full,true,ct);
+            Expect(client.Catalog.Usable==5&&client.Active!.Stars.Contains("Z1")&&client.Active.Body==p.Body&&client.Catalog.Nodes["Main"].Now=="B",
+                "S01 full catalog and original choice restored");
+            Expect(source.SubscriptionRequests==0&&blocked.LastRequest==null&&direct.Seen.IsEmpty,"S05 no refresh, blocked traffic or unexpected direct");
+            await client.Disconnect();
+        }
+        vault.Save(new ClientState{Settings=prefs}.Put(original));
     }
 }

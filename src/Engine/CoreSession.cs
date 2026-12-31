@@ -36,6 +36,9 @@ internal sealed partial class CoreSession : IEngineSession
     public Catalog Catalog { get;private set; }
     public int ApiPort { get; }
     public int ProcessId=>_process.Id;
+    internal EngineIdentity Identity=>new("mihomo",_version,_digest,ProcessId,_sessionId,_epoch);
+    readonly Guid _sessionId=Guid.NewGuid();
+    string _version="",_digest="";
     public bool Alive=>_closed==0&&!_process.HasExited;
     public bool Probe=>_probe;
     public event Action<IEngineSession>? Exited;
@@ -138,6 +141,8 @@ internal sealed partial class CoreSession : IEngineSession
         var config=await Task.Run(()=>Configuration.Build(profile,prefs,port,secret,probe,measurement),ct);
         await OfflineGeo.Ensure(vault.EngineFolder,config.Yaml,ct);
         var session=new CoreSession(pkg.PathToExe,vault.EngineFolder,log,port,secret,probe,config.Catalog);
+        session._version=pkg.Version;
+        session._digest=pkg.Digest;
         session._guard=pkg.Bundled;
         if(pkg.Bundled)session._client.DefaultRequestHeaders.Add("X-OneClash-Scope",profile.MeasurementScope??ProofScope);
         try
@@ -147,7 +152,12 @@ internal sealed partial class CoreSession : IEngineSession
 #if ONECLASH_TUNNEL
             session.DnsConfig(prefs,config.Yaml);
 #endif
-            session._process.Start();
+            using(var locked=File.Open(session._process.StartInfo.FileName,FileMode.Open,FileAccess.Read,FileShare.Read))
+            {
+                if(Convert.ToHexString(await SHA256.HashDataAsync(locked,ct))!=session._digest)
+                    throw new UserError("内核文件在启动前已被更改。");
+                session._process.Start();
+            }
             session._job.Assign(session._process);
             session._process.BeginOutputReadLine();
             session._process.BeginErrorReadLine();

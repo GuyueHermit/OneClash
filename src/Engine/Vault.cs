@@ -87,6 +87,7 @@ internal sealed class Vault
         if(state.Engines is {} engines)
         {
             if(engines.Default==null||engines.Installed==null||engines.Profiles==null||engines.Installed.Count>256||
+                engines.Choices==null||engines.Choices.Any(x=>x.Value==null||x.Value.Any(v=>v.Value==null))||
                 engines.Installed.Any(p=>p?.Release==null||p.Digest==null||p.Seal==null)||
                 engines.Installed.Distinct().Count()!=engines.Installed.Count||
                 engines.Profiles.Any(x=>!Guid.TryParseExact(x.Key,"N",out _)||x.Value==null)||

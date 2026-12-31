@@ -28,10 +28,13 @@ internal sealed partial class MainShell
         if(choice.Selected!=choice.Previous)
             actions.Children.Add(Btn("回滚",()=>ApplyEngine(choice.Previous,local),style:"ghost",inset:9));
         if(choice.Selected!=null)
-            actions.Children.Add(Btn("切回原版配置",()=>ApplyEngine(null,local),style:"ghost",inset:9));
+            actions.Children.Add(Btn("切回随附版",()=>ApplyEngine(null,local),style:"ghost",inset:9));
         if(local&&C.Active!=null&&engines.Profiles.ContainsKey(C.Active.Id))
             actions.Children.Add(Btn("跟随全局",()=>Run(t=>C.ClearEngineOverride(t),"正在恢复","已跟随全局",true),style:"ghost",inset:8));
         panel.Children.Add(actions.M(top:11));
+        if(choice.Verified!=null&&choice.Verified!=choice.Selected)
+            panel.Children.Add(P("上次可用 · "+choice.Verified.Label,13).M(top:6));
+        if(C.Runtime is TunSession pipe)panel.Children.Add(P("服务内核 · "+(pipe.Identity?.Version??"未知"),13).M(top:6));
         panel.Children.Add(P("官方包仅用于桌面 TCP。虚拟网卡、UDP 和局域网共享请保留随附版。",13).M(top:8));
         Modal("内核管理",panel,width:564);
     }
@@ -53,7 +56,7 @@ internal sealed partial class MainShell
             else if(installed!=null)
             {
                 buttons.Children.Add(Btn("切换",()=>ApplyEngine(installed,local),height:32));
-                if(!C.Referenced(installed))buttons.Children.Add(Btn("移除",()=>Ask("移除 "+installed.Label,"保留订阅和其他内核。","移除",
+                if(!C.Referenced(installed))buttons.Children.Add(Btn("移除",()=>Ask("移除 "+installed.Label,"同时移除此版本的回滚副本。保留订阅、选线和其他内核。","移除",
                     ()=>Run(t=>C.RemoveEngine(installed,t),"正在移除","已移除",completed:()=>EngineVersions(id,local)),true),style:"ghost",height:32));
             }
             else buttons.Children.Add(Btn("下载",()=>FetchEngine(item,local),"download",height:32));
@@ -88,7 +91,7 @@ internal sealed partial class MainShell
     void FetchEngine(EngineRelease r,bool local,string? path=null)
     {
         Ask("安装 "+r.Name+" "+r.Tag,r.Repo+" · Windows "+r.Arch+"\nSHA-256  "+r.Sha256+
-            "\n\n核对 GitHub 归档和文件摘要。启用后内核会读取当前订阅的运行配置。",path==null?"下载并安装":"安装",()=>
+            "\n下载 "+Size(r.Size)+" · 解压和临时空间未知\n校验官方摘要，未验证发布者签名。启用后可读取当前运行配置。",path==null?"下载并安装":"安装",()=>
             Run(async t=>
             {
                 var store=new EngineStore(C.Vault);
@@ -97,19 +100,52 @@ internal sealed partial class MainShell
                 await C.AddEngine(pkg,t);
             },"正在校验并安装",completed:()=>EngineVersions(r.Id,local)));
     }
-    void ApplyEngine(EnginePackage? pkg,bool local)
+    void ApplyEngine(EnginePackage? pkg,bool local,Dictionary<string,string>? selected=null)
     {
         var profile=C.Active;
         var title=pkg?.Label??"Mihomo "+C.Package.Version;
-        var message=(local?"仅此订阅":"全局默认")+" · "+C.Catalog.Count+" 个节点";
-        if(C.Connected)message+="\n将短暂断开现有连接。";
-        if(pkg!=null)message+="\n桌面 TCP · 无 TUN、UDP 或局域网共享。";
-        Ask("切换到 "+title,message,"预检并切换",()=>
+        var settings=C.Prefs;
+        void Switch()=>
             Run(async t=>
             {
-                if(profile!=C.Active)throw new UserError("订阅已变化，请重新选择。");
-                await C.UseEngine(pkg,true,t,local);
+                if(profile!=C.Active||settings!=C.Prefs)throw new UserError("订阅或设置已变化，请重新选择。");
+                await C.UseEngine(pkg,true,t,local,selected);
                 RenderFrame();
-            },"正在核验内核与配置","已保存内核选择",completed:()=>EnginesPanel(local)));
+            },"正在核验内核与配置","已保存内核选择",completed:()=>EnginesPanel(local));
+        if(profile==null||!local&&C.Engines.Profiles.ContainsKey(profile.Id))
+        {Ask("设为全局默认",title+" · 当前订阅不受影响","确认",Switch);return;}
+        var target=selected!=null?profile with{Selection=selected}:C.EngineFor(profile)?.Release.Id==pkg?.Release.Id?
+            profile:C.Engines.Restore(profile,pkg);
+        var panel=VStack();
+        Run(async ct=>
+        {
+            var cat=await Task.Run(()=>Configuration.Build(target,settings).Catalog,ct);
+            if(pkg!=null)EngineCompatibility.Assess(pkg.Release.Id,ShareLinks.Parse(target.Body),cat,target);
+            panel.Children.Add(Heading($"{cat.Usable}/{cat.Count} 个可用节点 · {cat.Rules.Count} 条规则",16));
+            panel.Children.Add(P((local?"仅此订阅":"全局默认")+(pkg!=null?" · 仅桌面 TCP":"")+
+                (C.Connected?" · 现有连接将中断":""),13).M(top:6));
+            foreach(var n in cat.Nodes.Values.Where(n=>n.Restriction!=null).Take(20))
+                panel.Children.Add(P(n.Name+" · "+n.Restriction,13,"Muted").M(top:5));
+            if(cat.Usable==0&&cat.Providers.Count==0)
+            {panel.Children.Add(P("无可用路径，请保留原内核。",14).M(top:12));Modal(title,panel);return;}
+            foreach(var group in cat.Nodes.Values.Where(g=>g.Selectable&&g.Restriction==null))
+            {
+                var pin=target.Selection.GetValueOrDefault(group.Name);
+                var key=pin==null?group.Now:cat.RestoreKey(pin,group);
+                if(pin==null&&(group.Automatic||string.IsNullOrEmpty(key)))continue;
+                if(key!=null&&cat.Nodes.GetValueOrDefault(key) is {Restriction:null})continue;
+                panel.Children.Add(P(group.Name+" · 请为此内核重选",14).M(top:14));
+                foreach(var member in group.Members.Where(k=>cat.Nodes.GetValueOrDefault(k) is {Restriction:null,BuiltIn:false}))
+                    panel.Children.Add(Btn(member,()=>ApplyEngine(pkg,local,new(target.Selection){[group.Name]=cat.StoreKey(member)}),style:"ghost"));
+                Modal(title,panel);return;
+            }
+            if(pkg!=null)
+            {
+                await using var check=await EngineWorker.Prepare(new(C.Vault),pkg,target,settings,ct);
+                await check.Start(ct);
+            }
+            else await CoreSession.Validate(C.Package,C.Vault,target,settings,ct);
+            Modal("切换到 "+title,panel,Switch,"确认切换",width:520);
+        },"正在预检当前订阅");
     }
 }

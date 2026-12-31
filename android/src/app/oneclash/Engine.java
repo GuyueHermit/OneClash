@@ -38,8 +38,7 @@ final class Engine implements AutoCloseable {
         String configText=Config.build(p,prefs,port,secret,tunnel!=null,path);
         OfflineGeo.ensure(c,dir,configText);
         byte[] data=bytes(configText);
-        File bin=new File(c.getApplicationInfo().nativeLibraryDir,"libmihomo.so");
-        if(!bin.canExecute())throw new Problem("系统未解压对应架构内核，请安装通用版 APK");
+        File bin=EngineInstall.verify(c).file;
         final ParcelFileDescriptor[] config,logs;
         // Serialize pipe creation and fork, including concurrent probes.
         synchronized(Native.class){

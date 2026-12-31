@@ -203,10 +203,15 @@ internal sealed class EngineStore(Vault vault)
         await Updates.WaitAsync(ct);
         try
         {
+            var dir=Path.Combine(Root,package.Release.Key);Safe(dir);
+            if(!Directory.Exists(dir))return;
             using(await Lock(package,ct)){}
             ct.ThrowIfCancellationRequested();
-            var dir=Path.Combine(Root,package.Release.Key);Safe(dir);
-            ClearFlat(dir,[..Required(package.Release.Id),"package.json"]);
+            var files=Required(package.Release.Id).Append("package.json").ToArray();
+            foreach(string name in files)
+                using(File.Open(Path.Combine(dir,name),FileMode.Open,FileAccess.Read,FileShare.None)){}
+            ClearFlat(dir,files);
+            if(Directory.Exists(dir))throw new UserError("内核文件被占用，请稍后重试。");
         }
         finally{Updates.Release();}
     }

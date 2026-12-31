@@ -44,7 +44,7 @@ internal sealed partial class Client
         if(Active is not {} profile||profile.Id!=profileId||Changing)throw new UserError("订阅已变化，请重新选择测速节点。");
         plan.Validate();
         var targets=plan.Names.Select(n=>Catalog.Nodes.GetValueOrDefault(n)).ToList();
-        if(targets.Any(n=>n==null||n.BuiltIn||n.Group))throw new UserError("测速节点已变化，请重新选择。");
+        if(targets.Any(n=>n==null||n.BuiltIn||n.Group||n.Restriction!=null))throw new UserError("测速节点已变化，请重新选择。");
         var prefs=Prefs;
         var scope=Samples;
         var rows=new List<BenchmarkRow>();
@@ -63,7 +63,7 @@ internal sealed partial class Client
             await CheckMeasurementPath(test);
             if(_sandbox&&BeforeProbe!=null)await BeforeProbe(test.Token);
             test.Token.ThrowIfCancellationRequested();
-            var result=await DownloadTest.Execute(Package,prefs,profile,plan,step=>
+            void Advance(BenchmarkProgress step)
             {
                 if(_test!=test)throw new OperationCanceledException();
                 if(step.Item is {} row)
@@ -78,7 +78,10 @@ internal sealed partial class Client
                 Tested=step.Finished;
                 progress?.Invoke(step);
                 TestProgress?.Invoke();
-            },test.Token,proofs);
+            }
+            var result=EngineFor(profile) is {} pkg?
+                await new EngineProbe(new(Vault),pkg,profile,prefs,scope.Directory).Measure(plan,Advance,test.Token):
+                await DownloadTest.Execute(Package,prefs,profile,plan,Advance,test.Token,proofs);
             await CheckMeasurementPath(force:true);
             test.Token.ThrowIfCancellationRequested();
             CompleteDownload(scope,new(plan,result,false,started,path,"",0));

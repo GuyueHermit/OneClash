@@ -29,13 +29,13 @@ internal sealed partial class Client
     internal long TestBytes {get;private set;}
     internal long TestAllowance {get;private set;}
     internal string? TestEndReason {get;private set;}
-    internal string SamplePath=>Connected?Describe(Prefs.Transport):"离线";
+    internal string SamplePath=>Runtime is TunSession service&&service.Identity?.Digest!=Package.Digest?
+        "桌面探测 · Mihomo "+Package.Version:(Connected?Describe(Prefs.Transport):"离线")+" · "+EngineName+" "+EngineVersion;
     internal bool ChangingTestPath=>Testing&&!Connected&&Prefs.Transport==Transport.Tun;
 
     CancellationTokenSource BeginTest(int count,CancellationToken ct,bool latency=false)
     {
         ct.ThrowIfCancellationRequested();
-        if(EngineFor(Active)!=null)throw EnginePlan.Unsupported("当前内核的独立测速");
         lock(_samples)
         {
             if(Testing)throw new UserError("已有测速任务正在进行。");
@@ -118,11 +118,32 @@ internal sealed partial class Client
             await CheckMeasurementPath(test);
             if(_sandbox&&BeforeProbe!=null)await BeforeProbe(token);
             token.ThrowIfCancellationRequested();
+            if(EngineFor(profile) is {} pkg)
+            {
+                var probe=new EngineProbe(new(Vault),pkg,profile,prefs,subject.Directory);
+                foreach(var name in requested)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var delay=await probe.Delay(name,token);
+                    lock(_samples)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        if(_test!=test||!subject.Matches(this))throw new OperationCanceledException();
+                        _received++;
+                        if(!delay.HasValue){Unavailable++;batch.Items[name]=SampleStatus.Missing;}
+                        else Commit(name,delay.Value,true);
+                    }
+                    TestProgress?.Invoke();
+                }
+                await CheckMeasurementPath(force:true);
+                token.ThrowIfCancellationRequested();
+                return batch;
+            }
             temp=Bootstrap.CheckDirectory();
             var scratch=new Vault(temp);
             // Do not reuse even a warm catalog core. Its controller and cache
             // may be released at any time by Connect or by maintenance.
-            await using var session=await CoreSession.Start(Package.Bundled?Package:new CorePackage(scratch),
+            await using var session=await CoreSession.Start(Package,
                 scratch,new Journal(),profile,prefs,true,token,measurement:true);
             token.ThrowIfCancellationRequested();
             if(!subject.Matches(this))throw new OperationCanceledException();

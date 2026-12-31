@@ -260,6 +260,7 @@ internal sealed record Node(string Name, string Type, string[] Members, string N
     internal string RawName=>Provider is {} source&&Name.StartsWith(SourceKey(source,""),StringComparison.Ordinal)
         ? Name[SourceKey(source,"").Length..] : Name;
     internal string RouteKey=>Provider is {} source?SourceKey(source,RawName):Name;
+    [JsonIgnore] internal string? Restriction {get;init;}
     public bool Group => Members.Length>0 || Type.ToLowerInvariant() is "selector" or "select" or "urltest" or "url-test" or "fallback" or "load-balance" or "loadbalance" or "relay";
     // Only URLTest and Fallback support both fixing a member and clearing the override.
     public bool Automatic => Type.ToLowerInvariant() is "url-test" or "urltest" or "fallback";

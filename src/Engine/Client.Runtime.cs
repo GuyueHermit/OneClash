@@ -182,7 +182,8 @@ internal sealed partial class Client
         !value.Historical(Connected,DateTimeOffset.Now)?value.Value:null;
     public Task Choose(string group,string name,CancellationToken ct=default,bool confirmAlias=false)=>ForMember(name,async token=>
     {
-        if(Active is not {} p || !Catalog.Nodes.TryGetValue(group,out var g) || !g.Accepts(name))
+        if(Active is not {} p || !Catalog.Nodes.TryGetValue(group,out var g) || !g.Accepts(name)||
+            g.Restriction!=null||Catalog.Nodes.GetValueOrDefault(name)?.Restriction!=null)
             throw new UserError("此组不支持选择该节点。");
         var selection=new Dictionary<string,string>(p.Selection);
         bool direct=Catalog.DirectAlias(name);

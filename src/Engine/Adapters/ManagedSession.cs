@@ -19,6 +19,7 @@ internal sealed class ManagedSession : IEngineSession
     Task? _accept;
     public EnginePackage Package {get;private set;}
     internal string ConfigDigest=>_worker.Digest;
+    internal Action? BeforeCommit {get;set;}
     public int ProcessId=>_worker.Pid;
     public int PrivatePort=>_worker.Plan.Port;
     public bool Alive=>!_stop.IsCancellationRequested&&_worker.Alive;
@@ -108,15 +109,24 @@ internal sealed class ManagedSession : IEngineSession
             var candidate=await EngineWorker.Prepare(_store,next,profile,prefs,ct);
             try
             {
-                await candidate.Start(ct);ct.ThrowIfCancellationRequested();
+                await candidate.Start(ct);
+                BeforeCommit?.Invoke();
+                ct.ThrowIfCancellationRequested();
                 if(!candidate.Owns()||_stop.IsCancellationRequested)throw new UserError("候选内核已退出。");
             }
             catch{await candidate.DisposeAsync();throw;}
-            var old=_worker;old.Exited-=Lost;candidate.Exited+=Lost;
+            var old=_worker;
+            candidate.Exited+=Lost;
             Volatile.Write(ref _worker,candidate);
-            _prefs=prefs;_profile=profile;Package=next;
+            if(!candidate.Alive)
+            {
+                Volatile.Write(ref _worker,old);
+                candidate.Exited-=Lost;
+                await candidate.DisposeAsync();
+                throw new UserError("候选内核已退出。");
+            }
+            old.Exited-=Lost;_prefs=prefs;_profile=profile;Package=next;
             await old.DisposeAsync();
-            if(!candidate.Alive)throw new UserError("切换时内核退出，请恢复上一版本。");
         }
         finally{_transition.Release();}
     }

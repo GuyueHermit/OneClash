@@ -21,6 +21,8 @@ internal sealed record LocalReport(List<ReportItem> Items,bool PortConflict)
         string mode=settings.Mode switch {Routing.Global=>"全局",Routing.Direct=>"直连",_=>"规则"};
         string core=Version.TryParse(client.Package.Version.TrimStart('v'),out var v)?"v"+v:"版本未知";
         Item("OneClash",null,$"{ProductInfo.Version}  ·  Windows {Environment.OSVersion.Version.Build}  ·  {ProductInfo.Platform}");
+        if(client.Runtime is TunSession tun)
+            Item("服务内核",null,tun.Identity is {} instance?instance.Version+" · "+instance.Digest[..12]:"未知（旧服务）");
         Item("接入方式",null,$"{Client.Describe(settings.Transport)}  ·  {mode}  ·  "+(session==null?"未连接":"已连接"));
         try
         {

@@ -18,6 +18,7 @@ internal sealed partial record Catalog(Dictionary<string,Node> Nodes, List<Polic
     internal bool HideInitialReject { get; init; }
     public static Catalog Empty=>new([],[],[],[],0);
     public int Count=>Nodes.Values.Count(n=>!n.Group&&!n.BuiltIn);
+    internal int Usable=>Nodes.Values.Count(n=>!n.Group&&!n.BuiltIn&&n.Restriction==null);
     public string? Primary => Nodes.Values.FirstOrDefault(n=>n.Group && n.Selectable && !n.Hidden && n.Name!="GLOBAL")?.Name
         ?? Nodes.Values.FirstOrDefault(n=>n.Group && n.Name!="GLOBAL")?.Name
         ?? (Nodes.ContainsKey("GLOBAL")?"GLOBAL":null);

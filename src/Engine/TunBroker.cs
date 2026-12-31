@@ -72,11 +72,15 @@ internal static class TunBroker
                 activePort=input.Settings.Port;
                 active.Exited+=Lost;
                 if(!active.Alive)throw new UserError("虚拟网卡内核未能启动。");
-                return new(active.ProcessId,Directory(active.Catalog),Answers:scope==null?["health-v1"]:active.DnsCapable?["health-v1","dns-aaaa","nrpt-v1","family-v1"]:["health-v1","dns-aaaa","family-v1"]);
+                string[] capabilities=scope==null?["health-v1"]:["health-v1","dns-aaaa","family-v1","identity-v2"];
+                if(scope!=null&&active.DnsCapable)capabilities=[..capabilities,"nrpt-v1"];
+                return new(active.ProcessId,Directory(active.Catalog),Answers:capabilities);
             }
             var engine=active??throw new UserError("请先建立虚拟网卡连接。");
             switch(command.Action)
             {
+                case "identity-v2" when scope!=null&&command==new TunRequest("identity-v2")&&engine.Alive:
+                    return new(engine.ProcessId,Answers:[JsonSerializer.Serialize(engine.Identity)]);
                 case "view-v1" when scope!=null&&command==new TunRequest("view-v1"):
                     var (config,epoch)=await engine.TunnelState(ct);
                     return new(engine.ProcessId,Answers:[config.GetRawText(),epoch]);

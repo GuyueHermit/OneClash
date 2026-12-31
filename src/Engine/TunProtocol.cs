@@ -37,6 +37,8 @@ internal sealed record TunRequest(string Action,TunnelInput? Input=null,string? 
 internal sealed record TunReply(int Pid=0,Catalog? Nodes=null,Traffic? Traffic=null,string[]? Answers=null,
     JournalEntry[]? Log=null,string? Error=null);
 
+internal sealed record EngineIdentity(string Id,string Version,string Digest,int Pid,Guid Session,long Generation);
+
 internal static class TunProtocol
 {
     internal const string Upgrade="请在「设置 → 网络与恢复」更新虚拟网卡服务后再切换 IPv6 接管方式。";
@@ -121,6 +123,18 @@ internal sealed class TunSession : IEngineSession
     int _closing,_broken;
     public Catalog Catalog {get;private set;}=Catalog.Empty;
     public int ProcessId {get;private set;}
+    internal EngineIdentity? Identity {get;private set;}
+    async Task ReadIdentity(CancellationToken ct)
+    {
+        var reply=await Call(new("identity-v2"),ct);
+        if(reply.Pid!=ProcessId||reply.Answers is not [var json]||json.Length>1024||
+           JsonSerializer.Deserialize<EngineIdentity>(json) is not {Id:"mihomo",Generation:>=0} info||
+           !CorePackage.IsVersion(info.Version)||info.Pid!=ProcessId||info.Session==Guid.Empty||
+           !Regex.IsMatch(info.Digest,@"\A[A-F0-9]{64}\z")||
+           Identity is {} prior&&(prior.Session!=info.Session||prior.Digest!=info.Digest||prior.Generation>info.Generation))
+            throw new UserError("虚拟网卡服务返回的实例信息不一致。");
+        Identity=info;
+    }
     public bool Alive=>_closing==0 && _broken==0 && _pipe.IsConnected;
     public bool Probe=>false;
     public event Action<IEngineSession>? Exited;
@@ -174,6 +188,7 @@ internal sealed class TunSession : IEngineSession
             session._supportsDns=ready.Answers?.Contains("nrpt-v1")==true;
             session._checkHealth=ready.Answers?.Contains("health-v1")==true;
             session._queryV6=ready.Answers?.Contains("dns-aaaa")==true;
+            if(ready.Answers?.Contains("identity-v2")==true)await session.ReadIdentity(ct);
             session.Catalog=ready.Nodes with {Addresses=input.Addresses};
             await CoreSession.EnsureGlobal(session,p,settings.Mode,log,ct);
             return session;
@@ -246,6 +261,7 @@ internal sealed class TunSession : IEngineSession
         var input=await Task.Run(()=>TunnelInput.From(profile,settings,_readsAddressPolicy),ct).ConfigureAwait(false);
         var data=await Call(new(action,input),ct).ConfigureAwait(false);
         Catalog=(data.Nodes??throw new InvalidDataException()) with {Addresses=input.Addresses};
+        if(Identity!=null)await ReadIdentity(ct);
         await CoreSession.EnsureGlobal(this,profile,settings.Mode,_log,ct);
     }
     public Task ChangeMode(Routing mode,CancellationToken ct)

@@ -229,6 +229,9 @@ internal static partial class Program
             await pipe.ConnectAsync(3000,ct);
             Expect(TunService.IsPeer(pipe,(uint)Environment.ProcessId)&&!TunService.IsPeer(pipe,uint.MaxValue),"named pipe verifies the actual server PID");
             await using var client=await TunSession.Start(pipe,new Journal(),profile,settings,ct);
+            Expect(client.Identity is {Id:"mihomo",Version:ProductInfo.CoreVersion} runningEngine&&
+                runningEngine.Digest==ProductInfo.CoreSha256&&runningEngine.Pid==client.ProcessId&&runningEngine.Generation>0,
+                "v2 negotiated instance identity matches running file and PID");
             await client.ConfigureDns(true,ct);
             Expect(client.PolicyState==DnsState.Legacy,"no optional DNS verb sent to a host without the capability");
             await client.ConfigureDns(false,ct);

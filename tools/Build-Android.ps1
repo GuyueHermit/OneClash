@@ -221,6 +221,7 @@ try{
     foreach($arch in $Abi){
         $apk=Join-Path $dest "OneClash-$version-android-$arch.apk"
         $package=Join-Path $build "$arch.apk"
+        $manifestData=[ordered]@{format=1;id='mihomo';version='v1.19.36';build='OneClash Route4';variants=[ordered]@{}}
         [IO.File]::Copy("$build\base.apk",$package)
         $z=[IO.Compression.ZipFile]::Open($package,[IO.Compression.ZipArchiveMode]::Update)
         try {
@@ -229,10 +230,15 @@ try{
             }
             foreach($target in $variants.Keys){
                 if($arch -ne 'universal' -and $arch -ne $target){continue}
+                $manifestData.variants[$target]=[ordered]@{}
                 foreach($so in @('libmihomo.so','libbridge.so')){
+                    $manifestData.variants[$target][$so]=(Get-FileHash -LiteralPath "$build\lib\$target\$so").Hash.ToLowerInvariant()
                     [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z,"$build\lib\$target\$so","lib/$target/$so")
                 }
             }
+            $metadata=$manifestData|ConvertTo-Json -Depth 6 -Compress
+            $stream=$z.CreateEntry("assets/engine.json").Open()
+            try{$stream.Write([Text.Encoding]::UTF8.GetBytes($metadata))}finally{$stream.Dispose()}
         }finally{$z.Dispose()}
         Invoke-AndroidTool "$bt\zipalign.exe" @('-P','16','-f','4',$package,"$build\$arch-aligned.apk")
         Invoke-AndroidTool "$java\java.exe" @('-jar',"$bt\lib\apksigner.jar",'sign','--ks',$store,'--ks-key-alias','oneclash',
@@ -241,6 +247,15 @@ try{
         Invoke-AndroidTool "$bt\zipalign.exe" @('-c','-P','16','4',$apk)
         $archive=[IO.Compression.ZipFile]::OpenRead($apk)
         try{
+            $reader=[IO.StreamReader]::new($archive.GetEntry("assets/engine.json").Open())
+            try{if($reader.ReadToEnd() -cne $metadata){throw 'Unexpected Android engine metadata'}}finally{$reader.Dispose()}
+            foreach($target in $manifestData.variants.Keys){
+                foreach($so in $manifestData.variants[$target].Keys){
+                    $stream=$archive.GetEntry("lib/$target/$so").Open()
+                    try{if((Get-FileHash -InputStream $stream).Hash -ne $manifestData.variants[$target][$so]){throw "Invalid engine binary $target/$so"}}
+                    finally{$stream.Dispose()}
+                }
+            }
             $pins=(Get-Content "$project\vendor\geodata.json" -Raw|ConvertFrom-Json -AsHashtable).files
             foreach($entry in $pins.Keys){
                 $stream=$archive.GetEntry("assets/$entry").Open()

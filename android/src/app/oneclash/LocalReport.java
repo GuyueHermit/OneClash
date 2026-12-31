@@ -3,7 +3,6 @@ package app.oneclash;
 import android.app.NotificationManager;
 import android.net.*;
 import android.os.*;
-import java.io.File;
 import java.util.*;
 import static app.oneclash.Util.*;
 
@@ -28,9 +27,12 @@ final class LocalReport {
     static String inspect(OneClash app){return new LocalReport(app).summary();}
     LocalReport(OneClash app){
         item("OneClash",version(app)+"  ·  Android API "+Build.VERSION.SDK_INT);
-        boolean executable=new File(app.getApplicationInfo().nativeLibraryDir,"libmihomo.so").canExecute();
-        if(executable)item("Mihomo",Util.CORE_BUILD+"  ·  可执行");
-        else issue("Mihomo",Util.CORE_BUILD+"  ·  无法执行","内核可能无法启动。","请从可信来源重新安装应用。");
+        try{
+            EngineInstall installed=EngineInstall.verify(app);
+            item("Mihomo",installed.build+" · "+installed.abi+" · "+installed.sha.substring(0,12));
+        }catch(Exception e){
+            issue("Mihomo","校验失败","内核无法启动。","请重新安装通用版 APK。");
+        }
         Store.State state=app.state;
         String mode="global".equals(state.mode)?"全局":"direct".equals(state.mode)?"直连":"规则";
         ConnectionView access=ConnectionView.read(app);

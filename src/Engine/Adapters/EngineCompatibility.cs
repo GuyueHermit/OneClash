@@ -1,0 +1,92 @@
+using static OneClash.Engine.YamlTools;
+using Map=YamlDotNet.RepresentationModel.YamlMappingNode;
+
+namespace OneClash.Engine;
+
+// Keep source order and membership for display. Only the disposable execution
+// tree loses ineligible members. A missing explicit path never becomes DIRECT.
+internal static class EngineCompatibility
+{
+    static readonly HashSet<string> Basic=["name","server","type","port","username","password","udp"];
+    static string? Check(string id,Map m)
+    {
+        string type=m.Text("type");
+        if(type is "direct" or "compatible" or "pass" or "script" or "module" or "tailscale" or "easytier")
+            return "特殊出站需要单独授权";
+        if(id=="mihomo")return null;
+        if(id=="concord")
+        {
+            if(m.Children.Keys.Select(k=>k.Str()).Any(k=>!Basic.Contains(k)&&k is not
+                ("tls" or "sni" or "skip-cert-verify" or "cipher" or "uuid" or "network" or "alterId" or "servername" or
+                "client-fingerprint" or "flow" or "reality-opts" or "ws-opts" or "grpc-opts" or "alpn" or "packet-encoding")))
+                return "当前适配器尚未验证这些参数";
+            return null;
+        }
+        if(type is not ("http" or "socks5"))return "协议暂未适配";
+        if(m.Get("dialer-proxy")!=null)return "前置代理依赖尚未适配";
+        if(m.Children.Keys.Any(k=>!Basic.Contains(k.Str())))return "参数无法等价转换";
+        if((m.Text("username").Length==0)!=(m.Text("password").Length==0))return "无法保留节点认证";
+        return null;
+    }
+    internal static void Assess(string id,Map src,Catalog cat,Profile profile)
+    {
+        if(src.Seq("proxies") is {} list)
+            foreach(var m in list.Children.OfType<Map>())
+            {
+                var name=m.Text("name");
+                if(cat.Nodes.TryGetValue(name,out var node)&&Check(id,m) is {} reason)
+                    cat.Nodes[name]=node with{Restriction=reason};
+            }
+        var groups=cat.Nodes.Values.Where(n=>n.Group).ToList();
+        var solving=new HashSet<string>();var visited=new HashSet<string>();
+        bool Eligible(string name,int depth)
+        {
+            if(!cat.Nodes.TryGetValue(name,out var n)||n.Restriction!=null)return false;
+            if(n.BuiltIn)return false;
+            if(!n.Group||visited.Contains(name))return true;
+            if(depth>32||!solving.Add(name))throw EnginePlan.Unsupported("循环策略组");
+            bool any=false;
+            foreach(var member in n.Members)any|=Eligible(member,depth+1);
+            solving.Remove(name);visited.Add(name);
+            if(!any&&cat.Providers.Count==0&&!(n.Now=="DIRECT"&&profile.Selection.ContainsKey(name)))
+                cat.Nodes[name]=n with{Restriction="没有可用的代理成员"};
+            else if(n.Automatic&&id is "xray" or "singbox"&&!profile.Selection.ContainsKey(name))
+                cat.Nodes[name]=n with{Restriction="此自动策略尚无等效实现，请手选可用节点"};
+            return cat.Nodes[name].Restriction==null;
+        }
+        foreach(var n in groups)Eligible(n.Name,0);
+    }
+    internal static void Filter(Map data,Catalog cat,Profile profile,string engine)
+    {
+        if(cat.Usable==0&&cat.Providers.Count==0)throw EnginePlan.Unsupported(engine+" · 0/"+cat.Count+" 个可用节点");
+        bool Blocked(string name)=>cat.Nodes.GetValueOrDefault(name)?.Restriction!=null;
+        foreach(var (name,saved) in profile.Selection)
+            if(cat.Nodes.TryGetValue(name,out var g)&&(Blocked(name)||Blocked(cat.RestoreKey(saved,g)??saved)))
+                throw EnginePlan.Unsupported("手选节点不可用，请重选");
+        var nodes=data.Seq("proxies");
+        if(nodes!=null)foreach(var m in nodes.Children.OfType<Map>().ToList())
+        {
+            if(Blocked(m.Text("name")))nodes.Children.Remove(m);
+            else if(Blocked(m.Text("dialer-proxy")))throw EnginePlan.Unsupported("前置代理不可用");
+        }
+        var groups=data.Seq("proxy-groups")!;
+        foreach(var m in groups.Children.OfType<Map>().ToList())
+        {
+            var name=m.Text("name");
+            if(Blocked(name)){groups.Children.Remove(m);continue;}
+            if(m.Seq("proxies") is not {} seq)continue;
+            var group=cat.Nodes[name];
+            var allowed=seq.Children.Select(x=>x.Str()).Where(s=>!Blocked(s)&&(!group.Automatic||
+                cat.Nodes.TryGetValue(s,out var n)&&!n.BuiltIn)).ToArray();
+            if(group.Automatic&&allowed.Length==0)throw EnginePlan.Unsupported("自动组没有候选节点");
+            m.Set("proxies",Strings(allowed));
+            if(!group.Automatic&&Blocked(group.Now))
+                throw EnginePlan.Unsupported("默认组成员不可用，请明确选择可用节点");
+        }
+        foreach(var rule in data.Seq("rules")!.Children)
+        {
+            var parts=rule.Str().Split(',',StringSplitOptions.TrimEntries);
+            if(parts.Length>=2&&Blocked(parts[^1]=="no-resolve"?parts[^2]:parts[^1]))throw EnginePlan.Unsupported("规则引用不可用节点");
+        }
+    }
+}
