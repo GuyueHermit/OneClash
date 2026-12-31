@@ -6,12 +6,24 @@ internal sealed class NrptStore:IDnsStore,IDisposable
     static string FileAt(string name)=>Path.Combine(TunService.Data,name);
     static string Journal=>FileAt("dns-lease.json");
     internal static string Permit=>FileAt("dns-lab.txt");
+    internal static bool LabReady()
+    {
+        try
+        {
+            string armed=FileAt("dns-recovery.lab");
+            return File.Exists(Permit)&&File.Exists(armed)&&
+                !File.GetAttributes(armed).HasFlag(FileAttributes.ReparsePoint)&&
+                !File.GetAttributes(Permit).HasFlag(FileAttributes.ReparsePoint)&&
+                File.ReadAllText(armed)==ProductInfo.Version&&TunService.HasRecovery();
+        }
+        catch(Exception e) when(e is not OutOfMemoryException){return false;}
+    }
     readonly FileStream owner=new(FileAt("dns-owner.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
     public void Dispose()=>owner.Dispose();
     public DnsIntent? Load()
     {
         try{return JsonSerializer.Deserialize<DnsIntent>(File.ReadAllBytes(Journal))??throw new InvalidDataException();}
-        catch(FileNotFoundException){return null;}
+        catch(FileNotFoundException) when(!File.Exists(FileAt("dns-receipt.txt"))){return null;}
     }
     public void Save(DnsIntent? intent)
     {
@@ -25,11 +37,11 @@ internal sealed class NrptStore:IDnsStore,IDisposable
     }
     internal static async Task<bool> Recover()
     {
-        if(!Directory.Exists(TunService.Data))return true;
-        if(File.GetAttributes(TunService.Folder).HasFlag(FileAttributes.ReparsePoint)||
-            File.GetAttributes(TunService.Data).HasFlag(FileAttributes.ReparsePoint))return false;
         try
         {
+            if(!Directory.Exists(TunService.Data))return true;
+            if(File.GetAttributes(TunService.Folder).HasFlag(FileAttributes.ReparsePoint)||
+                File.GetAttributes(TunService.Data).HasFlag(FileAttributes.ReparsePoint))return false;
             using var store=new NrptStore();
             return await new DnsLease(store).Release(true);
         }
@@ -60,9 +72,17 @@ internal sealed class NrptStore:IDnsStore,IDisposable
         (@($item.Namespace).Count -eq 1 -and @($item.Namespace)[0] -eq $zone -and
          @($item.NameServers).Count -eq 1 -and [ipaddress](@($item.NameServers)[0]) -eq $ip)
       }
+      function MatchesReceipt($proof){
+        ($proof.Count -eq 4 -and $proof[0] -ceq $r.Token -and $proof[1] -ceq $r.Session -and
+         ($proof[2] -as [guid]) -and [guid]$proof[2] -ne [guid]::Empty -and $proof[3] -and
+         (!$r.Rule -or ($r.Rule -ceq $proof[2] -and $r.Snapshot -ceq $proof[3])))
+      }
+      function MatchesOwner($item){
+        ($r.Rule -and $item.Name -ceq $r.Rule -and $item.Comment -ceq $tag -and
+         $item.DisplayName -ceq $tag -and (MatchesTarget $item) -and (Snapshot $item) -ceq $r.Snapshot)
+      }
       $local=@(DnsClient\Get-DnsClientNrptRule)
       $effective=@(DnsClient\Get-DnsClientNrptPolicy -Effective)
-      $own=@($local|Where-Object {$_.Comment -ceq $tag -or $_.DisplayName -ceq $tag -or ($r.Rule -and $_.Name -eq $r.Rule)})
       if($env:OC_OP -ne 'remove'){
         $svc=Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\OneClashTunnel
         $vpn=@(Get-NetAdapter|Where-Object {$_.Status -eq 'Up' -and $_.ifIndex -ne $r.Target.Index -and
@@ -89,16 +109,16 @@ internal sealed class NrptStore:IDnsStore,IDisposable
         [Console]::WriteLine($snapshot)
         exit 0
       }
-      if(!$r.Rule -and [IO.File]::Exists('dns-receipt.txt')){
+      if([IO.File]::Exists('dns-receipt.txt')){
         $proof=[IO.File]::ReadAllLines('dns-receipt.txt')
-        if($proof.Count -ne 4 -or $proof[0] -cne $r.Token -or $proof[1] -cne $r.Session){throw 'stale receipt'}
+        if(!(MatchesReceipt $proof)){throw 'stale receipt'}
         $r.Rule=$proof[2]
         $r.Snapshot=$proof[3]
       }
+      $own=@($local|Where-Object {$_.Comment -ceq $tag -or $_.DisplayName -ceq $tag -or ($r.Rule -and $_.Name -eq $r.Rule)})
       if($own.Count){
         $item=$own[0]
-        if($own.Count -ne 1 -or !$r.Rule -or $item.Name -cne $r.Rule -or $item.Comment -cne $tag -or
-           $item.DisplayName -cne $tag -or !(MatchesTarget $item) -or (Snapshot $item) -cne $r.Snapshot){throw 'ownership'}
+        if($own.Count -ne 1 -or !(MatchesOwner $item)){throw 'ownership'}
       }
       if($env:OC_OP -eq 'check'){
         if($local.Count -ne 1 -or $own.Count -ne 1 -or $effective.Count -ne 1 -or !(MatchesTarget $effective[0])){exit 23}
@@ -106,18 +126,19 @@ internal sealed class NrptStore:IDnsStore,IDisposable
       }
       if($env:OC_OP -ne 'remove'){throw 'operation'}
       if($own.Count){
+        $latest=@(DnsClient\Get-DnsClientNrptRule -Name $item.Name)
+        if($latest.Count -ne 1 -or !(MatchesOwner $latest[0])){throw 'changed before removal'}
         DnsClient\Remove-DnsClientNrptRule -Name $item.Name -Force
       }
       if(@(DnsClient\Get-DnsClientNrptRule|Where-Object {$_.Name -eq $r.Rule -or $_.Comment -ceq $tag -or $_.DisplayName -ceq $tag}).Count){throw 'local'}
-      if(@(DnsClient\Get-DnsClientNrptPolicy -Effective|Where-Object {$_.Namespace -contains $zone -and $_.NameServers -contains $ip}).Count -and ($r.Rule -or $own.Count)){throw 'effective'}
+      if(@(DnsClient\Get-DnsClientNrptPolicy -Effective|Where-Object {$_.Namespace -contains $zone -and $_.NameServers -contains $ip}).Count){throw 'effective'}
     } finally {$lock.Dispose()}
     """;
 
     async Task<string[]> Run(string op,DnsIntent item,CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if(Load()!=item||item.Token==Guid.Empty||item.Session==Guid.Empty||
-           item.Zone!="."&&!Regex.IsMatch(item.Zone,@"\A\.oc-[a-f0-9]{32}\.example\.com\z"))throw new InvalidDataException();
+        if(!item.Valid()||Load()!=item)throw new InvalidDataException();
         var info=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe")){
             WorkingDirectory=TunService.Data,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
         foreach(string arg in new[]{"-NoLogo","-NoProfile","-NonInteractive","-Command",Script})info.ArgumentList.Add(arg);

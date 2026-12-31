@@ -5,12 +5,12 @@ $scriptText=($source -split '"""')[1]
 $issues=$null
 $ast=[Management.Automation.Language.Parser]::ParseInput($scriptText,[ref]$null,[ref]$issues)
 if($issues){throw $issues}
-# Only exercise the two pure comparison functions with mock CIM properties.
-$defs=$ast.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Snapshot','MatchesTarget'},$true)
-if($defs.Count -ne 2){throw 'Missing comparison functions'}
+# Exercise only the pure comparison functions with mock CIM properties.
+$defs=$ast.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Snapshot','MatchesTarget','MatchesOwner','MatchesReceipt'},$true)
+if($defs.Count -ne 4){throw 'Missing comparison functions'}
 foreach($def in $defs){
     foreach($call in $def.FindAll({param($n) $n -is [Management.Automation.Language.CommandAst]},$true)){
-        if($call.GetCommandName() -notin 'ConvertTo-Json','Sort-Object'){throw 'Unexpected comparison dependency'}
+        if($call.GetCommandName() -notin 'ConvertTo-Json','Sort-Object','Snapshot','MatchesTarget'){throw 'Unexpected comparison dependency'}
     }
     . ([scriptblock]::Create($def.Extent.Text))
 }
@@ -36,4 +36,31 @@ $zone='.'
 if(!(MatchesTarget $record)){throw 'Scalar scope mismatch'}
 $record.Namespace=@('.','.example.com')
 if(MatchesTarget $record){throw 'Extra scope accepted'}
-'PASS 6 offline NRPT comparisons'
+$r=[pscustomobject]@{Token=[guid]::NewGuid().ToString();Session=[guid]::NewGuid().ToString();Rule=$null;Snapshot=$null}
+$tag='OneClash/'+$r.Token
+$record.Namespace=@('.')
+$item=[pscustomobject]@{Name=[guid]::NewGuid().ToString('B');Comment=$tag;DisplayName=$tag;Namespace=$record.Namespace
+    NameServers=$ip;CimInstanceProperties=$record.CimInstanceProperties}
+if(MatchesOwner $item){throw 'A tag alone is not proof'}
+$proof=@($r.Token,$r.Session,$item.Name,(Snapshot $item))
+if(!(MatchesReceipt $proof)){throw 'Valid receipt ignored after interrupted journal commit'}
+if(MatchesReceipt $proof[0..2]){throw 'Truncated receipt accepted'}
+foreach($i in 0,1,2,3){
+    $broken=$proof.Clone()
+    $broken[$i]=@('wrong','wrong','bad-id','')[$i]
+    if(MatchesReceipt $broken){throw "Broken receipt field $i"}
+}
+$r.Rule=$proof[2]
+$r.Snapshot=$proof[3]
+if(!(MatchesOwner $item)){throw 'Recovered proof rejected'}
+foreach($k in 'Name','Comment','DisplayName'){
+    $saved=$item.$k
+    $item.$k='changed'
+    if(MatchesOwner $item){throw "Unexpected $k accepted"}
+    $item.$k=$saved
+}
+$item.CimInstanceProperties[1].Value=$false
+if(MatchesOwner $item){throw 'Changed CIM properties accepted'}
+$proof[3]='foreign'
+if(MatchesReceipt $proof){throw 'Disagreement between two protected records'}
+'PASS 19 offline NRPT comparisons'

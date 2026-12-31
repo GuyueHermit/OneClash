@@ -32,7 +32,8 @@ internal static class TunBroker
 
     internal delegate Task<CoreSession> Factory(Journal log,Profile p,Preferences prefs,CancellationToken ct);
 
-    internal static async Task Serve(NamedPipeServerStream pipe,SecurityIdentifier owner,Factory launch,CancellationToken stop,Action? endIdle=null)
+    internal static async Task Serve(NamedPipeServerStream pipe,SecurityIdentifier owner,Factory launch,CancellationToken stop,
+        Action? endIdle=null,bool recoveryRequired=false)
     {
         using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(stop);
         var ct=lifetime.Token;
@@ -153,6 +154,13 @@ internal static class TunBroker
             {
                 endIdle();
                 await TunProtocol.Write(pipe,new TunReply(Answers:["stopping"]),first.Token);
+                return;
+            }
+            // Retain the protected journal and tell the authenticated owner why
+            // startup is blocked. Never report a healthy installation in this case.
+            if(recoveryRequired)
+            {
+                await TunProtocol.Write(pipe,new TunReply(Error:DnsStatus.RepairNotice),first.Token);
                 return;
             }
             // This handshake proves the installed service can answer the desktop

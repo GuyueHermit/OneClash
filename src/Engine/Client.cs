@@ -168,6 +168,7 @@ internal sealed partial class Client : IAsyncDisposable
         }
         catch(UserError e) when(settings.Transport==Transport.Tun)
         {
+            if(e.Message==DnsStatus.RepairNotice)_dnsNeedsRepair=true;
             LastConnectionIssue=LastTunnelIssue=TunHealth.Summary(e.Message);
             throw;
         }
@@ -196,7 +197,12 @@ internal sealed partial class Client : IAsyncDisposable
                 else session=await CoreSession.Start(Package,Vault,Log,p,settings,false,ct);
                 if(session is TunSession pipe)
                 {
-                    try{await pipe.ConfigureDns(State.AutoTunDns,ct);}
+                    try
+                    {
+                        await pipe.ConfigureDns(State.AutoTunDns,ct);
+                        if(pipe.PolicyState==DnsState.Repair)throw new UserError(DnsStatus.RepairNotice);
+                        _dnsNeedsRepair=false;
+                    }
                     catch{await session.DisposeAsync();throw;}
                 }
                 break;
@@ -305,7 +311,11 @@ internal sealed partial class Client : IAsyncDisposable
         {
             old.Exited-=UnexpectedExit;
             await old.DisposeAsync();
-            if(old is TunSession{PolicyState:DnsState.Repair})Alert?.Invoke(DnsState.Repair.Describe(),true);
+            if(old is TunSession{PolicyState:DnsState.Repair})
+            {
+                _dnsNeedsRepair=true;
+                Alert?.Invoke(DnsStatus.RepairNotice,true);
+            }
             if(!old.Probe) { IdleState="已断开";ResetStats();Log.Add("已断开连接。"); }
             else
             {
@@ -371,6 +381,7 @@ internal sealed partial class Client : IAsyncDisposable
                 token.ThrowIfCancellationRequested();
                 if(simulate!=null)await simulate();
                 else await TunService.Manage(false);
+                _dnsNeedsRepair=false;
             }
             finally
             {

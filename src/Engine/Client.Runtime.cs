@@ -2,12 +2,18 @@ namespace OneClash.Engine;
 
 internal sealed partial class Client
 {
-    internal DnsState DnsPolicy=>Runtime is TunSession pipe?pipe.PolicyState:
-        State.AutoTunDns&&Prefs.Transport==Transport.Tun&&Runtime!=null?DnsState.Direct:DnsState.Off;
+    bool _dnsNeedsRepair;
+    internal (int Connection,int Resume) DnsRevision=>(Volatile.Read(ref _revision),Volatile.Read(ref _resumeGeneration));
+    internal DnsState DnsPolicy=>_dnsNeedsRepair?DnsState.Repair:Runtime is TunSession pipe?pipe.PolicyState:
+        State.AutoTunDns&&Prefs.Transport==Transport.Tun&&Connected?DnsState.Direct:DnsState.Off;
     internal Task SetAutoDns(bool value)=>Exclusive(async ct=>
     {
         await Save(State with{AutoTunDns=value});
-        if(Runtime is TunSession pipe)await pipe.ConfigureDns(value,ct);
+        if(Runtime is TunSession pipe)
+        {
+            await pipe.ConfigureDns(value,ct);
+            if(pipe.PolicyState==DnsState.Repair)Alert?.Invoke(DnsStatus.RepairNotice,true);
+        }
     });
     public Task Display(bool? cards=null,bool? illustration=null,bool? systemHeadings=null)=>Exclusive(_=>Save(State with
     {

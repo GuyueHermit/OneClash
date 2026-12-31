@@ -7,6 +7,7 @@ namespace OneClash.Engine;
 
 internal sealed record DnsTarget(string Id,int Index,string Local,string Server)
 {
+    internal bool Conflicts(HashSet<IPAddress> peers)=>peers.Contains(IPAddress.Parse(Local))||peers.Contains(IPAddress.Parse(Server));
     [DllImport("iphlpapi.dll")]
     static extern int GetBestInterface(uint destination,out int index);
 
@@ -16,26 +17,34 @@ internal sealed record DnsTarget(string Id,int Index,string Local,string Server)
         var links=all.Where(n=>TunHealth.Candidate(n.Name)).ToArray();
         if(links.Length!=1)return null;
         var link=links[0];
-        // sing-tun v0.4.30 generateGUIDByDeviceName uses these raw bytes for Wintun.
-        // Compare identity as well as alias, controller prefix, live route and DNS.
-        var expected=new Guid(System.Security.Cryptography.MD5.HashData(Encoding.UTF8.GetBytes("wintun"+TunHealth.Device)));
-        if(!Guid.TryParse(link.Id,out var id)||id!=expected||!link.Description.StartsWith("Meta Tunnel",StringComparison.OrdinalIgnoreCase))return null;
         var props=link.GetIPProperties();
         var local=props.UnicastAddresses.Where(a=>a.Address.AddressFamily==AddressFamily.InterNetwork).ToArray();
         if(local.Length!=1||props.DnsAddresses.Count!=1)return null;
         var ip=local[0].Address;
         var dns=props.DnsAddresses[0];
         var index=props.GetIPv4Properties()?.Index;
-        if(index is null or <=0||dns.AddressFamily!=AddressFamily.InterNetwork||dns.Equals(ip)||IPAddress.IsLoopback(dns)||
-           local[0].PrefixLength is <16 or >31||!SamePrefix(dns,ip,local[0].PrefixLength)||
-           GetBestInterface(BitConverter.ToUInt32(dns.GetAddressBytes()),out int route)!=0||route!=index)return null;
-        if(all.Any(n=>n.Id!=link.Id&&(n.GetIPProperties().DnsAddresses.Contains(dns)||
-            n.GetIPProperties().UnicastAddresses.Any(a=>a.Address.Equals(ip)||a.Address.Equals(dns)))))return null;
+        if(index is null or <=0||dns.AddressFamily!=AddressFamily.InterNetwork||
+           GetBestInterface(BitConverter.ToUInt32(dns.GetAddressBytes()),out int route)!=0)return null;
+        bool ambiguous=all.Any(n=>n.Id!=link.Id&&(n.GetIPProperties().DnsAddresses.Contains(dns)||
+            n.GetIPProperties().UnicastAddresses.Any(a=>a.Address.Equals(ip)||a.Address.Equals(dns))));
+        return Match(tun,link.Id,link.Description,index.Value,ip,local[0].PrefixLength,dns,route,ambiguous);
+    }
+    // sing-tun v0.4.30 generateGUIDByDeviceName uses these raw bytes for Wintun.
+    // The device GUID alone proves neither ownership nor current routing.
+    internal static readonly Guid AdapterId=new(System.Security.Cryptography.MD5.HashData(Encoding.UTF8.GetBytes("wintun"+TunHealth.Device)));
+    internal static DnsTarget? Match(JsonElement tun,string adapter,string description,int index,IPAddress ip,int prefix,
+        IPAddress dns,int route,bool ambiguous)
+    {
+        if(ambiguous||!Guid.TryParse(adapter,out var id)||id!=AdapterId||index<=0||route!=index||
+           !description.StartsWith("Meta Tunnel",StringComparison.OrdinalIgnoreCase)||
+           ip.AddressFamily!=AddressFamily.InterNetwork||dns.AddressFamily!=AddressFamily.InterNetwork||
+           dns.Equals(ip)||IPAddress.IsLoopback(dns)||dns.Equals(IPAddress.Any)||
+           prefix is <16 or >31||!SamePrefix(dns,ip,prefix))return null;
         if(tun.ValueKind!=JsonValueKind.Undefined&&
             (tun.Get("enable").ValueKind!=JsonValueKind.True||tun.Get("strict-route").ValueKind!=JsonValueKind.True||
              tun.Get("auto-route").ValueKind!=JsonValueKind.True||!TunHealth.Candidate(tun.Str("device"))||
-             !tun.Get("inet4-address").Items().Any(a=>a.ToString()==ip+"/"+local[0].PrefixLength)))return null;
-        return new(link.Id,index.Value,ip.ToString(),dns.ToString());
+             !tun.Get("inet4-address").Items().Any(a=>a.ToString()==ip+"/"+prefix)))return null;
+        return new(adapter,index,ip.ToString(),dns.ToString());
     }
     static bool SamePrefix(IPAddress a,IPAddress b,int length)=>
         (BinaryPrimitives.ReadUInt32BigEndian(a.GetAddressBytes())>>(32-length))==
@@ -44,7 +53,8 @@ internal sealed record DnsTarget(string Id,int Index,string Local,string Server)
 
 internal sealed record DnsSample(string Id,string Path,int Type,double Ms,int Code,int Count,int V4,int V6)
 {
-    internal string Label=>Code switch{0=>"成功",9501=>"NODATA",9003 or 11001=>"NXDOMAIN",9002=>"SERVFAIL",
+    internal string Label=>Code switch{0=>"成功",9501 or 11004=>"NODATA",9003=>"NXDOMAIN",9002=>"SERVFAIL",
+        11001=>"未找到主机",11002=>"暂时无法解析",
         1460 or 10060=>"超时",5 or 10013=>"拒绝访问",50=>"请更新服务",170=>"查询繁忙",_=>"错误"};
     public override string ToString()=>$"{Path}  {(Type switch{1=>"A",28=>"AAAA",65=>"HTTPS",64=>"SVCB",_=>"双栈"})}  {Ms:F2} ms  {Label} ({Code}) ×{Count}";
 }
@@ -73,9 +83,11 @@ internal static class DnsProbe
     static extern int DnsQueryEx(ref Request request,ref Result result,nint cancel);
     [DllImport("dnsapi.dll")]
     static extern void DnsRecordListFree(nint records,int kind);
-    static (int,int) Query(string host,ushort type,int index)
+    internal static (int,int) Query(string host,ushort type,int index,bool cacheOnly=false)
     {
-        var req=new Request{Version=1,Name=host+".",Type=type,Index=(uint)index,Options=index==0?0UL:8UL};
+        const ulong noWire=0x10,bypassCache=0x08;
+        var req=new Request{Version=1,Name=host+".",Type=type,Index=(uint)index,
+            Options=cacheOnly?noWire:index==0?0UL:bypassCache};
         var result=new Result{Version=1};
         int code=DnsQueryEx(ref req,ref result,0);
         try
@@ -95,14 +107,19 @@ internal static class DnsProbe
         {
             int size=b[p++];
             if(size==0)return;
-            if((size&192)==192){p++;return;}
+            if((size&192)==192)
+            {
+                int pointer=((size&63)<<8)|b[p++];
+                if(pointer<12||pointer>=p-2)throw new InvalidDataException();
+                return;
+            }
             if(size>63)throw new InvalidDataException();
             p+=size;
         }
     }
     internal static (int,int) Parse(byte[] b,byte[] question,int type)
     {
-        if(Word(b,0)!=Word(question,0)||(b[2]&0xfa)!=0x80||Word(b,4)!=1||
+        if(question.Length<17||b.Length<question.Length||Word(b,0)!=Word(question,0)||(b[2]&0xfa)!=0x80||Word(b,4)!=1||
             !b.AsSpan(12,question.Length-12).SequenceEqual(question.AsSpan(12)))throw new InvalidDataException();
         int rcode=b[3]&15;
         if(rcode!=0)return (9000+rcode,0);
@@ -110,6 +127,7 @@ internal static class DnsProbe
         for(int i=0;i<Word(b,6);i++)
         {
             SkipName(b,ref p);
+            if(p>b.Length-10)throw new InvalidDataException();
             int len=Word(b,p+8);
             if(Word(b,p)==type&&Word(b,p+2)==1)
             {

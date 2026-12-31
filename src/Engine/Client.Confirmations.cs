@@ -23,6 +23,7 @@ internal sealed partial class Client
         token.ThrowIfCancellationRequested();
         if(simulate!=null)await simulate();
         else await TunService.Manage(remove);
+        _dnsNeedsRepair=false;
     },ct);
 
     internal Task PrepareClientUpdate(AccessIntent shown,CancellationToken ct,

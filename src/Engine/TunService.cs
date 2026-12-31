@@ -210,6 +210,7 @@ internal static partial class TunService
     {
         await TunProtocol.Write(pipe,new TunRequest("version"),token);
         var result=await TunProtocol.Read<TunReply>(pipe,token);
+        if(result.Error==DnsStatus.RepairNotice)throw new UserError(DnsStatus.RepairNotice);
         // Post-install verification must acknowledge the new worker itself.
         // Normal connects may still use a compatible, older installation.
         if(result.Error!=null||result.Answers is not [ProductInfo.Version,ProductInfo.CoreVersion])
@@ -312,7 +313,8 @@ internal sealed class TunnelHost(SecurityIdentifier account) : ServiceBase
     protected override void OnStop()
     {
         _shutdown.Cancel();
-        try{_worker?.Wait(TimeSpan.FromSeconds(12));}catch(AggregateException){}
+        // Allow a bounded DNS rollback before the normal core and adapter shutdown.
+        try{_worker?.Wait(TimeSpan.FromSeconds(18));}catch(AggregateException){}
     }
     protected override void OnShutdown()=>OnStop();
     async Task RunLoop()
@@ -324,8 +326,9 @@ internal sealed class TunnelHost(SecurityIdentifier account) : ServiceBase
             var core=new CorePackage(vault);
             while(!stop.IsCancellationRequested)
             {
+                bool recoveryRequired=false;
 #if ONECLASH_TUNNEL
-                if(!await NrptStore.Recover()){ExitCode=1064;return;}
+                recoveryRequired=!await NrptStore.Recover();
 #endif
                 using var pipe=TunBroker.Listen(TunService.Channel,account);
                 using(var idle=CancellationTokenSource.CreateLinkedTokenSource(stop))
@@ -337,7 +340,7 @@ internal sealed class TunnelHost(SecurityIdentifier account) : ServiceBase
                 try
                 {
                     await TunBroker.Serve(pipe,account,
-                        (log,p,prefs,ct)=>CoreSession.Start(core,vault,log,p,prefs,false,ct),stop,()=>endIdle=true);
+                        (log,p,prefs,ct)=>CoreSession.Start(core,vault,log,p,prefs,false,ct),stop,()=>endIdle=true,recoveryRequired);
                 }
                 catch(Exception e) when(e is UnauthorizedAccessException or InvalidOperationException or Win32Exception or IOException){}
                 if(endIdle)break;

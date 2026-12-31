@@ -174,6 +174,28 @@ internal static partial class Program
             await handshake;
             Expect(launches==0,"service post-install check succeeds without sending a profile or starting a core");
         }
+        foreach(string action in new[]{"version","start"})
+        {
+            string name="OneClash.Recovery."+Guid.NewGuid().ToString("N");
+            using var check=TunBroker.Listen(name,sid);
+            var opening=check.WaitForConnectionAsync(ct);
+            using var test=TunService.NewPipe(name);
+            await test.ConnectAsync(3000,ct);await opening;
+            var handshake=TunBroker.Serve(check,sid,LocalOnly,ct,recoveryRequired:true);
+            string? message=null;
+            if(action=="version")
+            {
+                try{await TunService.VerifyVersion(test,ct);}catch(UserError e){message=e.Message;}
+            }
+            else
+            {
+                await TunProtocol.Write(test,new TunRequest("start"),ct);
+                message=(await TunProtocol.Read<TunReply>(test,ct)).Error;
+            }
+            await handshake;
+            Expect(launches==0&&message==DnsStatus.RepairNotice&&TunHealth.Summary(message)==message,
+                "unresolved DNS recovery blocks "+action+" and reports a safe repair action");
+        }
         for(int iteration=0;iteration<3;iteration++)
         {
             string name="OneClash.Test."+Guid.NewGuid().ToString("N");

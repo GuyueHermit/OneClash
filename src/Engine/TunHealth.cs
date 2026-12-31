@@ -33,7 +33,7 @@ internal static class TunHealth
         return current switch
         {
             Busy or Missing or Pending or Unavailable or Rejected or Permission or Driver or Routing
-                or LegacyTip or Disabled or ServiceBusy=>current,
+                or LegacyTip or Disabled or ServiceBusy or DnsStatus.RepairNotice=>current,
             _=>null
         };
     }

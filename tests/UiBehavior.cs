@@ -665,6 +665,13 @@ internal static partial class Program
         Press("网络与恢复");Layout();Expect(Has("虚拟网卡服务"),"network settings provide tunnel service management");
         Expect(Buttons().Count(b=>AutomationProperties.GetName(b)=="本地端口，已选中")==1&&Has("虚拟网卡")&&Has("系统代理"),
             "network settings share the active home transport");
+        Expect(Has("TUN DNS 优化")&&!client.State.AutoTunDns,"DNS experiment is off by default");
+        Press("只读诊断");Layout();
+        Expect(Has("TUN DNS 诊断")&&Texts().Any(t=>t.Text.Contains("example.com")),"explain the test domain before a manual DNS probe");
+        Press("开始检查");Layout();
+        Expect(Children<TextBox>(visual).Any(t=>t.IsReadOnly&&t.Text=="请先连接虚拟网卡。")&&
+            !client.State.AutoTunDns&&fake.Read()==original,"manual diagnostic refuses non-TUN sessions without a network or policy change");
+        Press("取消");Layout();
         Press("网卡选项");Layout();
         Expect(Has("虚拟网卡选项"),"TUN options open without modifying the network");
         Capture("33-tun-dialog");
@@ -699,7 +706,10 @@ internal static partial class Program
         Expect(Children<TextBox>(visual).Any(x=>x.Text.Contains("Permission is hereby granted")),"embedded MIT text is accessible in settings");
         Press(".NET · MIT");Layout();
         Expect(Children<TextBox>(visual).Any(x=>x.Text.Contains(".NET Foundation")&&x.Text.Length>80000),"runtime licenses and third-party notices are readable offline");
-        foreach(var (term,id) in new[]{("TUN","tun"),("虚拟网卡","tun"),("更新服务","service"),("流量提醒","usage"),("DNS 服务器","dns")})
+        Press("字体 · OFL");Layout();
+        Expect(Children<TextBox>(visual).Any(x=>x.Text.Contains("KN Maiyuan")&&x.Text.Contains("Fredoka")&&
+            x.Text.Contains("SIL OPEN FONT LICENSE")),"both desktop font notices are embedded and readable offline");
+        foreach(var (term,id) in new[]{("TUN","tun"),("虚拟网卡","tun"),("更新服务","service"),("流量提醒","usage"),("DNS 服务器","dns"),("只读诊断","nrpt")})
         {
             s.Go(Section.Home);Press("快捷操作");Layout();
             var search=Children<TextBox>(visual).Single(t=>AutomationProperties.GetAutomationId(t)=="palette.search");

@@ -241,7 +241,7 @@ internal sealed partial class CoreSession : IEngineSession
         var config=await Task.Run(()=>Configuration.Build(profile,prefs,ApiPort,_secret,_probe),ct);
         await OfflineGeo.Ensure(_process.StartInfo.WorkingDirectory,config.Yaml,ct);
 #if ONECLASH_TUNNEL
-        bool keep=_identity!=null&&prefs.StrictRoute&&DnsStatus.Independent(config.Yaml)&&
+        bool keep=_identity!=null&&prefs.StrictRoute&&DnsStatus.Independent(config.Yaml,_identity)&&
             await CurrentTarget(ct)==_identity&&PolicyState==DnsState.Effective;
         if(!keep&&!await StopDns())throw new UserError(DnsState.Repair.Describe());
 #endif

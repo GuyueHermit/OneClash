@@ -371,6 +371,7 @@ internal sealed partial class MainShell
             ("流量提醒","wave","定位设置",()=>SettingsTab(SettingsGroup.Measure,"usage")),
             ("断线恢复与保护范围","shield","定位设置",()=>SettingsTab(SettingsGroup.Network,"recovery")),
             ("DNS 服务器","nodes","定位设置",()=>SettingsTab(SettingsGroup.Network,"dns")),
+            ("TUN DNS 优化与只读诊断","diagnostics","定位设置",()=>SettingsTab(SettingsGroup.Network,"nrpt")),
             ("测速选项","speed","定位设置",()=>SettingsTab(SettingsGroup.Measure,"test")),
             ("检查软件更新","download","定位设置",()=>SettingsTab(SettingsGroup.Maintenance,"software")),
             ("检查内核更新","refresh","定位设置",()=>SettingsTab(SettingsGroup.Maintenance,"core"))

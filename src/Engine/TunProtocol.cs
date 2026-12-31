@@ -84,7 +84,7 @@ internal sealed class TunSession : IEngineSession
         if(!enabled&&PolicyState==DnsState.Off)return;
         PolicyState=DnsState.Checking;
         var result=await Call(new("nrpt-v1",Flag:enabled),ct);
-        PolicyState=result.Answers is [var s]&&Enum.TryParse<DnsState>(s,out var state)?state:DnsState.Repair;
+        PolicyState=result.Answers is [var s]&&Enum.TryParse<DnsState>(s,out var state)&&Enum.IsDefined(state)?state:DnsState.Repair;
     }
     bool _checkHealth,_readsAddressPolicy,_legacy,_queryV6;
     readonly Journal _log;
@@ -268,8 +268,10 @@ internal sealed class TunSession : IEngineSession
             return WindowsIntegration.OwnsMixedPort(port,ProcessId);
         }
         var reply=(await Call(new("health",Value:_supportsDns?"nrpt-v1":null),ct)).Answers;
-        if(_supportsDns&&reply is [_,var s]&&Enum.TryParse<DnsState>(s,out var state))PolicyState=state;
-        return reply is ["ready",..];
+        if(!_supportsDns)return reply is ["ready"];
+        if(reply is not [var health,var s]||!Enum.TryParse<DnsState>(s,out var state)||!Enum.IsDefined(state))return false;
+        PolicyState=state;
+        return health=="ready"&&state!=DnsState.Repair;
     }
     public async Task<Traffic> Stats(bool details,CancellationToken ct)=>(await Call(new("stats",Flag:details,Value:"usage-v1"),ct)).Traffic??throw new InvalidDataException();
 
@@ -279,9 +281,19 @@ internal sealed class TunSession : IEngineSession
         try
         {
             using var end=new CancellationTokenSource(TimeSpan.FromSeconds(_supportsDns?15:7));
-            if(_broken==0)await Call(new("stop"),end.Token);
+            if(_broken==0)
+            {
+                await Call(new("stop"),end.Token);
+                PolicyState=DnsState.Off;
+            }
+            else if(_supportsDns&&PolicyState is DnsState.Effective or DnsState.Checking)PolicyState=DnsState.Repair;
         }
-        catch(Exception e){if(_supportsDns&&PolicyState!=DnsState.Off)PolicyState=DnsState.Repair;_log.Add("虚拟网卡服务已关闭 · "+Journal.Friendly(e),"warning");}
+        catch(Exception e)
+        {
+            if(_supportsDns&&(PolicyState is DnsState.Effective or DnsState.Checking||e.Message==DnsStatus.RepairNotice))
+                PolicyState=DnsState.Repair;
+            _log.Add("虚拟网卡服务已关闭 · "+Journal.Friendly(e),"warning");
+        }
         finally {ClosePipe();}
     }
 }

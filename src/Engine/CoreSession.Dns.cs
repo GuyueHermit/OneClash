@@ -17,13 +17,14 @@ internal sealed partial class CoreSession
     DnsLease? _lease;
     CancellationTokenSource? _monitor;
     Task? _watch;
-    bool _strict,_independent,_requested;
+    bool _strict,_requested;
+    HashSet<IPAddress>? _peers;
     DnsTarget? _identity;
     internal void DnsConfig(Preferences prefs,string yaml)
     {
         _strict=prefs.StrictRoute;
-        try{_independent=DnsCapable&&_strict&&File.Exists(NrptStore.Permit)&&DnsStatus.Independent(yaml);}
-        catch{_independent=false;}
+        try{_peers=DnsCapable&&_strict&&File.Exists(NrptStore.Permit)?DnsStatus.FixedPeers(yaml):null;}
+        catch{_peers=null;}
     }
     internal async Task<bool> StopDns()
     {
@@ -51,19 +52,20 @@ internal sealed partial class CoreSession
         if(!await StopDns())return;
         if(!DnsCapable||!enabled)return;
         if(!_strict){PolicyState=DnsState.Strict;return;}
-        if(!File.Exists(NrptStore.Permit)||!TunService.HasRecovery()){PolicyState=DnsState.Locked;return;}
-        if(!_independent){PolicyState=DnsState.Loop;return;}
+        if(!NrptStore.LabReady()){PolicyState=DnsState.Locked;return;}
+        if(_peers==null){PolicyState=DnsState.Loop;return;}
         PolicyState=DnsState.Checking;
         try
         {
             string zone=(await File.ReadAllTextAsync(NrptStore.Permit,ct)).Trim();
-            if(zone!="."&&!Regex.IsMatch(zone,@"\A\.oc-[a-f0-9]{32}\.example\.com\z"))throw new InvalidDataException();
+            if(!DnsIntent.ValidZone(zone))throw new InvalidDataException();
             var suffix=zone=="."?"example.com":zone[1..];
             using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);
             limit.CancelAfter(14000);
             var token=limit.Token;
             var target=await CurrentTarget(token);
             if(target==null){PolicyState=DnsState.Target;return;}
+            if(target.Conflicts(_peers)){PolicyState=DnsState.Loop;return;}
             async Task<bool> Probe(bool system,CancellationToken cancel)
             {
                 var samples=await Task.WhenAll((system?new ushort[]{0,1,28,65}:new ushort[]{1,28,65})
@@ -100,7 +102,7 @@ internal sealed partial class CoreSession
                 await Task.Delay(15000,ct);
                 using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);
                 limit.CancelAfter(7000);
-                if(!TunService.HasRecovery()||await CurrentTarget(limit.Token)!=target)throw new InvalidDataException();
+                if(!NrptStore.LabReady()||await CurrentTarget(limit.Token)!=target)throw new InvalidDataException();
                 await _lease!.Apply(target,zone,async c=>await CurrentTarget(c)==target,limit.Token);
                 PolicyState=_lease.State;
                 if(PolicyState!=DnsState.Effective)return;
