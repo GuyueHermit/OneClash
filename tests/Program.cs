@@ -42,6 +42,10 @@ internal static partial class Program
         var vault=new Vault(root);
         try
         {
+            if(args is ["--engine-matrix",var folder])
+            {
+                EngineMatrix(vault,folder).GetAwaiter().GetResult();return 0;
+            }
             if(args.Length>0&&args[0]=="--check-release")
             {
                 CheckPublished(args.ElementAtOrDefault(1)).GetAwaiter().GetResult();

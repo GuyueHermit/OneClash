@@ -21,6 +21,7 @@ if ($SourceArchive) {
     $entries += 'assets/fonts/OFL-Rounded.txt','assets/fonts/OFL-Nunito.txt','assets/fonts/KNMaiyuan-Regular.ttf','assets/fonts/OFL-Fredoka.txt','assets/fonts/OFL-Maiyuan.txt','assets/fonts/latin.ttf','assets/fonts/title.ttf','assets/fonts/controls.ttf','assets/fonts/labels.txt','assets/fonts/brand.ttf','tools/Subset-Fonts.py'
     $entries += 'assets/masters/OneClash.png','assets/masters/Idle.png','assets/masters/Linking.png'
     $entries += 'vendor/geodata.json','vendor/update-key.txt','tests/OneVPN.example.yaml','tests/mihomo/udp_test.go','tools/OneClash-Check.cmd','docs/windows-startup.md','tests/mobile/Loopback.cs','tests/mobile/UiScenario.json'
+    $entries += 'vendor/engines.json'
     foreach ($folder in @('src','tests','tools','vendor','android','docs')) {
         if (!(Test-Path -LiteralPath (Join-Path $project $folder))) { continue }
         foreach ($file in (Get-ChildItem -LiteralPath (Join-Path $project $folder) -File -Recurse)) {

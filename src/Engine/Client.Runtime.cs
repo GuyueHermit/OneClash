@@ -64,7 +64,7 @@ internal sealed partial class Client
             throw new UserError("请先在设置中安装虚拟网卡服务。");
         if(reload&&settings.Transport==Transport.Tun&&wasConnected&&Active!=null&&!_sandbox&&TunService.Installed)
             TunProtocol.Verb(!restart,Active.Family,TunService.InspectHost().SupportsFamily);
-        if(reload && Active!=null) await CoreSession.Validate(Package,Vault,Active,settings,token);
+        if(reload && Active!=null) await ValidateProfile(Active,settings,token);
         try
         {
             if(reload&&Probing)await StopInternal(path);
@@ -87,7 +87,7 @@ internal sealed partial class Client
                 }
                 else if(settings.Mode!=old.Mode)
                 {
-                    if(settings.Mode==Routing.Global)
+                    if(settings.Mode==Routing.Global&&Runtime is not ManagedSession)
                     {
                         await CoreSession.EnsureGlobal(Runtime!,Active,settings.Mode,Log,token);
                         Catalog=Runtime!.Catalog;
@@ -256,6 +256,7 @@ internal sealed partial class Client
     async Task ReadDirectory(string? feed,bool rules,string? owner,CancellationToken ct)
     {
         var profile=Active??throw new UserError("请先导入一份配置。");
+        if(EngineFor(profile)!=null&&Runtime==null)throw EnginePlan.Unsupported("离线集合预览");
         if(owner!=null&&profile.Id!=owner)throw new UserError("当前订阅已变化，请重新打开集合列表。");
         var snapshot=Samples;
         var settings=Prefs;

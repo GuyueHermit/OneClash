@@ -55,6 +55,9 @@ internal static partial class Program
         Expect(v180.Supported&&v180.Modern&&v180.HasRouteGuard&&v180.HasUdpIsolation&&v180.ReadsAddressPolicy&&v180.UpdateAvailable,
             "1.8.0 service remains usable after the desktop font update");
         var v181=new TunService.HostStatus("1.8.1.0",4,false);
+        var v182=new TunService.HostStatus("1.8.2.0",4,false);
+        Expect(v182.Supported&&v182.HasRouteGuard&&v182.SupportsFamily&&v182.ReadsAddressPolicy&&v182.UpdateAvailable,
+            "1.8.2 retains explicit dual-stack verbs across the major update");
         Expect(v181.HasRouteGuard&&v181.ReadsAddressPolicy&&v181.UpdateAvailable&&!v181.SupportsFamily&&
             TunProtocol.Verb(false,TunFamily.Auto,false)=="start"&&TunProtocol.Verb(true,TunFamily.Auto,false)=="reload",
             "1.8.1 remains a Route4 host and receives the legacy verbs for automatic mode");

@@ -35,6 +35,7 @@ internal sealed partial class Client
     CancellationTokenSource BeginTest(int count,CancellationToken ct,bool latency=false)
     {
         ct.ThrowIfCancellationRequested();
+        if(EngineFor(Active)!=null)throw EnginePlan.Unsupported("当前内核的独立测速");
         lock(_samples)
         {
             if(Testing)throw new UserError("已有测速任务正在进行。");

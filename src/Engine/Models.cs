@@ -4,7 +4,7 @@ namespace OneClash.Engine;
 
 internal static class ProductInfo
 {
-    public const string Version = "1.8.2";
+    public const string Version = "2.0.0";
     public const string CoreVersion = "v1.19.36";
     // The packaged build and an official upstream binary may have the
     // same base version. Never overwrite one with the other during updates.
@@ -235,6 +235,8 @@ internal sealed record ClientState
     public string? ActiveId { get; init; }
     public List<Profile> Profiles { get; init; } = [];
     public InstalledCore? Upgrade { get; init; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public DesktopEngines? Engines {get;init;}
     [JsonIgnore] public Profile? Active => Profiles.FirstOrDefault(x=>x.Id==ActiveId);
     public ClientState Put(Profile next, bool activate = false)
     {

@@ -84,6 +84,21 @@ internal sealed class Vault
     // defaults, but an explicit null or ambiguous identity cannot be used safely.
     static void CheckStructure(ClientState state)
     {
+        if(state.Engines is {} engines)
+        {
+            if(engines.Default==null||engines.Installed==null||engines.Profiles==null||engines.Installed.Count>256||
+                engines.Installed.Any(p=>p?.Release==null||p.Digest==null||p.Seal==null)||
+                engines.Installed.Distinct().Count()!=engines.Installed.Count||
+                engines.Profiles.Any(x=>!Guid.TryParseExact(x.Key,"N",out _)||x.Value==null)||
+                engines.Profiles.Values.Append(engines.Default).Any(c=>new[]{c.Selected,c.Verified,c.Previous}
+                    .Any(p=>p!=null&&!engines.Installed.Contains(p))))
+                throw new InvalidDataException("内核选择记录不完整。");
+            foreach(var p in engines.Installed)
+            {
+                try{p.Release.Check();}
+                catch(Exception e) when(e is ArgumentException or UserError){throw new InvalidDataException("无法识别内核记录。",e);}
+            }
+        }
         if(state.Settings is not {Bypass:not null,LanUser:not null,LanPassword:not null,DnsServers:not null,
             TunStack:not null,TestUrl:not null,Level:not null} || state.Shortcuts==null || state.Profiles==null ||
             state.Upgrade is {Version:null} or {Digest:null})

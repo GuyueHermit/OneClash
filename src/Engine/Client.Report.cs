@@ -28,7 +28,8 @@ internal sealed record LocalReport(List<ReportItem> Items,bool PortConflict)
             Item("网络接口",link,link?"存在可用网络接口":"未发现可用网络，请先检查 Wi-Fi 或网线",CheckTopic.Network);
         }
         catch(NetworkInformationException){ Item("网络接口",null,"无法读取网络状态",CheckTopic.Network); }
-        bool free=session!=null?WindowsIntegration.OwnsMixedPort(settings.Port,session.ProcessId):WindowsIntegration.PortAvailable(settings.Port,settings.AllowLan);
+        bool free=session is ManagedSession?await session.Healthy(settings.Port,ct):session!=null?
+            WindowsIntegration.OwnsMixedPort(settings.Port,session.ProcessId):WindowsIntegration.PortAvailable(settings.Port,settings.AllowLan);
         bool recoverable=session==null&&!settings.FixedPort&&!free;
         Item("混合端口",recoverable?null:free,free?(session!=null?"监听正常":"端口可用"):
             recoverable?"端口被占用，连接时自动切换":"端口被占用或无法监听",CheckTopic.Port);
@@ -69,9 +70,17 @@ internal sealed record LocalReport(List<ReportItem> Items,bool PortConflict)
             if(client.LastTunnelIssue is {} error)Item("上次网卡启动",false,TunHealth.Summary(error)??"上次网卡未能启动",CheckTopic.Tunnel);
         }
         Item("全局快捷键",keysOk,keysOk switch {true=>"已注册",false=>"存在冲突或注册失败，请在设置中调整",null=>"未启用"},CheckTopic.Shortcuts);
-        try {await client.Package.Verify(ct);Item("Mihomo",true,"桌面 "+(client.State.Upgrade==null?ProductInfo.CoreBuild:core)+"  ·  SHA-256 一致",CheckTopic.Core);}
+        try
+        {
+            if(client.EngineFor(profile) is {} engine)
+            {
+                using var files=await new EngineStore(client.Vault).Lock(engine,ct);
+                Item(client.EngineName,true,"桌面 "+engine.Release.Tag+" · 官方归档 · 文件摘要一致",CheckTopic.Core);
+            }
+            else {await client.Package.Verify(ct);Item("Mihomo",true,"桌面 "+(client.State.Upgrade==null?ProductInfo.CoreBuild:core)+"  ·  SHA-256 一致",CheckTopic.Core);}
+        }
         catch(Exception e) when(!ct.IsCancellationRequested&&e is not OutOfMemoryException)
-        {Item("Mihomo",false,"无法校验内核，建议修复安装",CheckTopic.Core);}
+        {Item(client.EngineName,false,"无法校验内核，建议修复安装",CheckTopic.Core);}
         if(profile==null)Item("当前配置",false,"尚未导入配置",CheckTopic.Profile);
         else
         {
@@ -81,8 +90,8 @@ internal sealed record LocalReport(List<ReportItem> Items,bool PortConflict)
             Item("当前配置",issue==null,issue??(profile.Remote?"远程订阅":"本地配置"),CheckTopic.Profile);
             try
             {
-                var validated=await CoreSession.Validate(client.Package,client.Vault,profile,settings,ct);
-                Item("配置检查",true,"Mihomo 校验通过",CheckTopic.Profile);
+                var validated=await client.ValidateProfile(profile,settings,ct);
+                Item("配置检查",true,client.EngineName+" 校验通过",CheckTopic.Profile);
                 Item("网络协议",null,validated.AddressSummary);
                 if(settings.Transport==Transport.Tun)
                 {
@@ -96,7 +105,11 @@ internal sealed record LocalReport(List<ReportItem> Items,bool PortConflict)
         if(session!=null)
         {
             Item("网络切换",null,$"本次连接尝试重载 {client.LinkReloads} 次"+(client.SkippedLinkReload?" · 已跳过相同配置":""));
-            try {await session.Stats(false,ct);Item("本地控制器",true,"认证正常",CheckTopic.Control);}
+            try
+            {
+                if(session is ManagedSession)Item("本地入口",await session.Healthy(settings.Port,ct),"进程与端口归属检查",CheckTopic.Control);
+                else {await session.Stats(false,ct);Item("本地控制器",true,"认证正常",CheckTopic.Control);}
+            }
             catch(Exception e) when(!ct.IsCancellationRequested&&e is not OutOfMemoryException)
             {Item("本地控制器",false,"未能读取状态，请检查内核运行情况",CheckTopic.Control);}
         }

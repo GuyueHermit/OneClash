@@ -192,7 +192,9 @@ internal sealed partial class Client : IAsyncDisposable
             ct.ThrowIfCancellationRequested();
             try
             {
-                if(tun&&_sandboxTunnel!=null)session=await _sandboxTunnel(Log,p,settings,ct);
+                if(EngineFor(p) is {} desktop)
+                    session=await ManagedSession.Start(new EngineStore(Vault),desktop,p,settings,ct);
+                else if(tun&&_sandboxTunnel!=null)session=await _sandboxTunnel(Log,p,settings,ct);
                 else if(tun&&TunService.Ready)session=await TunSession.Connect(Log,p,settings,ct);
                 else session=await CoreSession.Start(Package,Vault,Log,p,settings,false,ct);
                 if(session is TunSession pipe)
@@ -228,6 +230,7 @@ internal sealed partial class Client : IAsyncDisposable
             // Commit a legacy name only after a complete live source lookup.
             var bound=session.Catalog.BindSources(p);
             var next=!ReferenceEquals(p,bound)&&Active==p?State.Put(bound):State;
+            if(session is ManagedSession live)next=ConfirmEngine(next,p,live.Package);
             // Keep source pins and unrelated settings even when the listening
             // port fails its final check. Explicit edits commit in CustomizeCore.
             if(!editing&&settings.Port!=Prefs.Port)
@@ -569,7 +572,7 @@ internal sealed partial class Client : IAsyncDisposable
             TunProtocol.Verb(true,p.Family,pipe.SupportsFamily);
         Catalog? parsed=null;
         if(runtimeChange || prior==null || prior.Body!=p.Body || prior.Overrides!=p.Overrides)
-            parsed=await CoreSession.Validate(Package,Vault,p,Prefs,ct);
+            parsed=await ValidateProfile(p,Prefs,ct);
         if(prior!=null&&prior.Body!=p.Body&&(p.Selection.Count!=0||p.Stars.Count!=0))
         {
             Catalog? previous;
@@ -590,6 +593,8 @@ internal sealed partial class Client : IAsyncDisposable
         {
             if(runtimeChange)
             {
+                if(Connected&&before!=null&&EngineFor(before)!=EngineFor(p))
+                    throw new UserError("订阅使用不同的内核，请先断开连接再切换。");
                 CancelTests();
                 if(Probing)await StopInternal();
                 if(Connected)

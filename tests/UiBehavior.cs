@@ -713,6 +713,10 @@ internal static partial class Program
         Press("取消");
         s.Go(Section.Settings);Press("维护与关于");Layout();
         Expect(Has("检查软件更新")&&Has("检查内核更新"),"client and engine release checks have separate buttons");
+        Press("内核管理");Layout();
+        Expect(Has("Concord")&&Has("sing-box")&&Has("Xray")&&Has("Mihomo"),"engine manager lists four adapters without launching or downloading them");
+        Capture("34-engines");
+        Activate("dialog.close");Layout();
         client.Log.Add("diagnostic-canary.example process-secret.exe");
         Press("运行检查");await Until(()=>Has("复制诊断摘要"));Layout();
         var disclosure=ById("diagnostics.expand");

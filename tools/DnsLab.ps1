@@ -218,7 +218,7 @@ $armed=Join-Path $data 'dns-recovery.lab'
 $name='OneClashTunnel'
 $service=Get-CimInstance Win32_Service -Filter "Name='OneClashTunnel'"
 if($service.PathName -ne ('"'+$binary+'" --tun-service '+[Security.Principal.WindowsIdentity]::GetCurrent().User.Value) -or
-   (Get-Item -LiteralPath $binary).VersionInfo.FileVersion -ne '1.8.2.0'){throw 'Install the lab build for this account first'}
+   (Get-Item -LiteralPath $binary).VersionInfo.FileVersion -ne '2.0.0.0'){throw 'Install the lab build for this account first'}
 foreach($p in $folder,$data,$binary){
     if((Get-Item -LiteralPath $p -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Unexpected link'}
 }
@@ -234,7 +234,7 @@ function Invoke-LabSc([string[]]$Options){
     }finally{$process.Dispose()}
 }
 function Get-LabState {
-    [pscustomobject]@{Build=[Environment]::OSVersion.Version.Build;Version='1.8.2';Core='1.19.36-route4'
+    [pscustomobject]@{Build=[Environment]::OSVersion.Version.Build;Version='2.0.0';Core='1.19.36-route4'
         Service=(Get-Service $name).Status.ToString();Intent=Test-Path -LiteralPath $intent
         Receipt=Test-Path -LiteralPath (Join-Path $data 'dns-receipt.txt')
         Local=@(Get-DnsClientNrptRule).Count;Effective=@(Get-DnsClientNrptPolicy -Effective).Count}
@@ -266,7 +266,7 @@ if($state.Intent -or $state.Receipt -or $state.Local -or $state.Effective){throw
 if(!(Test-Path -LiteralPath $armed)){
     $key=Get-Item "HKLM:\SYSTEM\CurrentControlSet\Services\$name"
     if($service.StartMode -ne 'Manual' -or $key.GetValue('FailureActions')){throw 'Requires unmodified demand-start lab service'}
-    [IO.File]::WriteAllText($armed,'1.8.2')
+    [IO.File]::WriteAllText($armed,'2.0.0')
     Invoke-LabSc @('failure',$name,'reset=','86400','actions=','restart/5000/restart/15000')
     Invoke-LabSc @('config',$name,'start=','auto')
 }

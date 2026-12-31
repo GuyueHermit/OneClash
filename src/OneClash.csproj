@@ -16,7 +16,7 @@
     <Company>OneClash</Company>
     <Product>OneClash</Product>
     <Description>OneClash · Mihomo 桌面客户端</Description>
-    <Version>1.8.2</Version>
+    <Version>2.0.0</Version>
     <!-- Rebuilding a source archive, including inside a different checkout,
          must not change the public version or embed a parent repository URL. -->
     <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
@@ -50,6 +50,7 @@
     <Resource Include="..\assets\mascot.png" Link="Art\mascot.png" />
     <EmbeddedResource Include="..\assets\Sketches.xml" LogicalName="OneClash.Sketches" />
     <EmbeddedResource Include="..\vendor\update-key.txt" LogicalName="OneClash.UpdateKey" />
+    <EmbeddedResource Include="..\vendor\engines.json" LogicalName="OneClash.EngineReleases" />
     <AssemblyMetadata Include="TunnelHostHash" Value="$(TunnelHostHash)" Condition="'$(TunnelHostHash)' != ''" />
     <InternalsVisibleTo Include="OneClash.Tests" />
   </ItemGroup>

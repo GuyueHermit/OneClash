@@ -157,8 +157,8 @@ internal sealed partial class MainShell
                 var name=VStack(Heading("OneClash",22),T($"版本 {ProductInfo.Version}   ·   Windows {ProductInfo.Platform}",13,"Sub").M(top:4));
                 content.Children.Add(Card(Columns("auto * auto",mark.M(right:15),name.At(Horizontal.Stretch),Badge(C.Connected?"运行中":"待机",C.Connected?"Good":"Muted",C.Connected?"Mint":"Well"))).M(0,0,2,15));
                 Add(Row("software",Setting("软件更新","",Btn("检查软件更新",CheckClientUpdates,"download","primary"))),
-                    Row("core",Setting("Mihomo  "+C.Package.Version,C.Connected?"切换内核需先断开":"",Btn("检查内核更新",CheckUpdates,"refresh"))),
-                    Setting("随附内核  "+ProductInfo.CoreBuild,"",C.State.Upgrade==null?Badge("桌面使用中","Accent","Selected"):Btn("切回随附版",()=>Run(t=>C.SwitchCore(null,t),"正在切换内核","已切回随附版"))),
+                    Row("core",Setting(C.EngineName+"  "+C.EngineVersion,C.Engines.For(C.Active).Pending?"待连接验证":"",
+                        HStack(Btn("内核管理",()=>EnginesPanel(),"settings"),Btn("检查内核更新",()=>EngineUpdate(C.EngineFor(C.Active)?.Release.Id??"mihomo"),"refresh").M(left:8)))),
                     Setting("虚拟网卡服务",TunService.Conflict?"同名服务不可用":TunService.Installed?TunService.InspectHost().Summary:"未安装",
                         Btn("查看服务",()=>SettingsTab(SettingsGroup.Network,"service"),"shield")));
                 Add(Row("diagnostics",Setting("运行诊断","",Btn("运行检查",Diagnostics,"diagnostics"))),
@@ -504,21 +504,5 @@ internal sealed partial class MainShell
     {
         if(!C.Connected){Notify("请先连接再操作");return;}
         Run(t=>call(C.Runtime!,t),"正在"+task,task+"完成");
-    }
-    void CheckUpdates()
-    {
-        Run(async token=>
-        {
-            var release=await CorePackage.Latest(token);
-            if(new Version(release.Version[1..])<=new Version(C.Package.Version[1..]))
-            { Notify("当前已是最新稳定版 · "+C.Package.Version);return; }
-            if(C.Connected){Notify("发现 "+release.Version+"，断开后可更新内核。");return;}
-            Ask("发现内核更新 "+release.Version,"从 MetaCubeX 官方 GitHub 下载 "+Size(release.Size)+"。校验完成后切换，可随时恢复随附版。","下载并切换",
-                ()=>Run(async t=>
-                {
-                    var pkg=await C.Package.Fetch(release,null,t);
-                    await C.SwitchCore(pkg,t);
-                },"正在下载并校验内核","内核更新完成"));
-        },"正在查询官方稳定版");
     }
 }
