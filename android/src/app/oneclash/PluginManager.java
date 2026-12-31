@@ -20,7 +20,7 @@ final class PluginManager {
         return "app.oneclash.core."+IDS[i]+(a.getPackageName().endsWith(".dev")?".dev":"");
     }
     private ComponentName service(int i){return new ComponentName(name(i),SERVICE);}
-    private PackageInfo verified(int i)throws PackageManager.NameNotFoundException{
+    PackageInfo verified(int i)throws PackageManager.NameNotFoundException{
         String pkg=name(i);
         PackageInfo info=packages.getPackageInfo(pkg,PackageManager.GET_SIGNING_CERTIFICATES);
         if(!pkg.equals(info.packageName)||!info.applicationInfo.enabled||info.getLongVersionCode()<1||
@@ -50,18 +50,29 @@ final class PluginManager {
         });
     }
     private void open(int i){
+        if(PluginInstall.pending(a,IDS[i]))return;
         try{verified(i);}
         catch(PackageManager.NameNotFoundException missing){
-            a.dialogs.text(NAMES[i],"暂未提供通过发行验证的独立安装包。");return;
+            a.dialogs.confirm(NAMES[i],"检查独立插件的签名目录。","检查安装包",()->PluginInstall.check(a,IDS[i]));return;
         }
         catch(Exception invalid){a.notice("插件身份校验失败");return;}
-        a.dialogs.choose(NAMES[i],Arrays.asList("检查运行环境","管理或卸载"),-1,index->{
+        a.dialogs.choose(NAMES[i],Arrays.asList("检查运行环境","检查更新","检查恢复包","卸载"),-1,index->{
             if(index==0)new Probe(i).start();
+            else if(index==1||index==2)PluginInstall.check(a,IDS[i],index==2);
             else try{
                 verified(i);
-                a.startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+name(i))));
+                a.startActivity(new Intent(Intent.ACTION_DELETE,Uri.parse("package:"+name(i))));
             }catch(Exception invalid){a.notice("请在系统设置中检查插件");}
         });
+    }
+    void installed(String id,long code,String tag){
+        int i=Arrays.asList(IDS).indexOf(id);
+        if(i<0)return;
+        try{
+            PackageInfo actual=verified(i);
+            if(actual.getLongVersionCode()!=code||!tag.equals(actual.versionName))throw new SecurityException();
+            new Probe(i).start();
+        }catch(Exception e){a.notice("系统包已变化，请重新验证插件");}
     }
     private final class Probe implements ServiceConnection {
         final int index;
