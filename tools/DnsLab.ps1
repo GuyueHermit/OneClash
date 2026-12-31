@@ -11,12 +11,37 @@ param(
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 
-if($Action -in 'Summary','Observe','Wire'){
+if($Action -in 'Summary','Observe'){
     $rows=@(Get-Content -LiteralPath $Samples|ForEach-Object {$_|ConvertFrom-Json})
     if(!$rows.Count){throw 'No samples'}
+    $sampleIds=@{}
+    foreach($row in $rows){
+        if($row.Id -cnotmatch '^[0-9a-f]{32}$' -or $sampleIds.ContainsKey($row.Id) -or
+           $row.Ms -is [string] -or $null -eq $row.Ms -or ![double]::IsFinite($row.Ms) -or $row.Ms -lt 0){
+            throw 'Invalid or duplicate DNS sample'
+        }
+        $sampleIds[$row.Id]=$true
+    }
     if($Action -eq 'Observe'){
         # Join only sanitized observer events. No packet captures or browser history.
         $events=@(Import-Csv -LiteralPath $Evidence)
+        $byId=@{}
+        $controls=@{}
+        foreach($e in $events){
+            if($e.Id -cnotmatch '^[0-9a-f]{32}$' -or $e.Family -cnotin 'IPv4','IPv6' -or
+               $e.Transport -cnotin 'UDP','TCP' -or $e.Capture -cnotin 'yes','no' -or $e.Server -cnotin 'yes','no' -or
+               $e.Kind -cnotin 'positive','upstream','blocked','local','unauthorized'){
+                throw 'UNVERIFIED malformed observation'
+            }
+            if($e.Kind -eq 'positive'){
+                if($sampleIds.ContainsKey($e.Id) -or $controls.ContainsKey($e.Id)){throw 'UNVERIFIED reused positive control'}
+                $controls[$e.Id]=$true
+            }elseif($e.Kind -in 'local','blocked' -and ($e.Capture -eq 'yes' -or $e.Server -eq 'yes')){
+                throw 'UNVERIFIED physical packet labelled local or blocked'
+            }elseif($e.Kind -in 'local','blocked','upstream'){
+                $byId[$e.Id]=$true
+            }
+        }
         foreach($family in 'IPv4','IPv6'){
             foreach($protocol in 'UDP','TCP'){
                 $group=@($events|Where-Object {$_.Family -eq $family -and $_.Transport -eq $protocol})
@@ -25,19 +50,17 @@ if($Action -in 'Summary','Observe','Wire'){
                 }
             }
         }
-        $byId=@{}
-        foreach($e in $events){if($e.Id -match '^[0-9a-f]{32}$'){$byId[$e.Id]=$true}}
         $missing=@($rows|Where-Object {!$byId.ContainsKey($_.Id)})
         $leaks=@($events|Where-Object {$_.Kind -eq 'unauthorized' -and ($_.Capture -eq 'yes' -or $_.Server -eq 'yes')})
         if($leaks.Count){throw "FAIL unauthorized physical observations $($leaks.Count)"}
-        if($missing.Count -or !($events|Where-Object {$_.Kind -eq 'upstream' -and $_.Server -eq 'yes'})){
+        if($missing.Count -or !($events|Where-Object {$_.Kind -eq 'upstream' -and $_.Capture -eq 'yes' -and $_.Server -eq 'yes'})){
             throw 'UNVERIFIED incomplete correlation or missing controlled upstream'
         }
         'No unauthorized events in supplied rows. Independently audit capture coverage, WFP and server logs.'
         return
     }
     foreach($group in ($rows|Group-Object phase,Path,Type)){
-        $ms=@($group.Group.Ms|Sort-Object)
+        $ms=@($group.Group.Ms|ForEach-Object {[double]$_}|Sort-Object)
         function Get-LabPercentile([double]$q){$ms[[math]::Ceiling($ms.Count*$q)-1]}
         [pscustomobject]@{
             Group=$group.Name;N=$ms.Count;P50=Get-LabPercentile .50;P95=Get-LabPercentile .95
@@ -137,6 +160,7 @@ function Invoke-LabSc([string[]]$Options){
 function Get-LabState {
     [pscustomobject]@{Build=[Environment]::OSVersion.Version.Build;Version='1.8.0';Core='1.19.36-route4'
         Service=(Get-Service $name).Status.ToString();Intent=Test-Path -LiteralPath $intent
+        Receipt=Test-Path -LiteralPath (Join-Path $data 'dns-receipt.txt')
         Local=@(Get-DnsClientNrptRule).Count;Effective=@(Get-DnsClientNrptPolicy -Effective).Count}
 }
 if($Action -eq 'Inspect'){Get-LabState;return}
@@ -152,7 +176,7 @@ if($Action -in 'Recover','Disarm'){
     }
     $state=Get-LabState
     $state
-    if($state.Intent -or $state.Local -or $state.Effective){throw 'Preserve records and review ownership. No bulk removal.'}
+    if($state.Intent -or $state.Receipt -or $state.Local -or $state.Effective){throw 'Preserve records and review ownership. No bulk removal.'}
     if($Action -eq 'Disarm'){
         Invoke-LabSc @('config',$name,'start=','demand')
         Invoke-LabSc @('failure',$name,'reset=','0','actions=','')
@@ -162,7 +186,7 @@ if($Action -in 'Recover','Disarm'){
 }
 if($Action -eq 'Root' -and (!$SuffixVerified -or !(Test-Path -LiteralPath $armed) -or !(Test-Path -LiteralPath $permit) -or [IO.File]::ReadAllText($permit) -notmatch '^\.oc-[a-f0-9]{32}\.example\.com$')){throw 'Complete suffix validation on this snapshot first'}
 $state=Get-LabState
-if($state.Intent -or $state.Local -or $state.Effective){throw 'Expected clean policy tables'}
+if($state.Intent -or $state.Receipt -or $state.Local -or $state.Effective){throw 'Expected clean policy tables'}
 if(!(Test-Path -LiteralPath $armed)){
     $key=Get-Item "HKLM:\SYSTEM\CurrentControlSet\Services\$name"
     if($service.StartMode -ne 'Manual' -or $key.GetValue('FailureActions')){throw 'Requires unmodified demand-start lab service'}

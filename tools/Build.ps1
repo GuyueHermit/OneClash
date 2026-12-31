@@ -87,6 +87,8 @@ try {
             )
             Invoke-OneClashTests @()
             if ($FullCheck) {
+                & (Join-Path $project 'tests\NrptModel.ps1') | Tee-Object -FilePath $report -Append
+                & (Join-Path $project 'tests\DnsEvidence.ps1') | Tee-Object -FilePath $report -Append
                 Invoke-OneClashTests @('--overlap')
                 Invoke-OneClashTests @('--ui','--load')
                 Invoke-OneClashTests @('--upstream')
