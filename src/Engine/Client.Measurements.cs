@@ -3,6 +3,7 @@ namespace OneClash.Engine;
 internal sealed record LastMeasurement(BenchmarkPlan Plan,BenchmarkReport Report,bool Cancelled,
     DateTimeOffset Started,string Path,string Reason,long Unsettled,bool Historical=false)
 {
+    internal string CoreLabel {get;init;}=ProductInfo.CoreBuild;
     internal int Completed=>Report.Rows.Count(r=>r.Completed);
     internal int Failed=>Report.Rows.Count-Completed;
     internal int NotRun=>Plan.Names.Length-Report.Rows.Count-Report.Skipped;

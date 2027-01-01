@@ -6,7 +6,11 @@ param(
     [Parameter(Mandatory)][ValidateSet('win-x64','win-arm64','arm64-v8a','armeabi-v7a','x86_64')][string]$Target,
     [switch]$BootstrapSdk,
     [switch]$Check,
-    [switch]$TcpControl
+    [switch]$TcpControl,
+    [string]$CoreOutput,
+    [ValidateRange(0,2100000000)][int]$Revision=0,
+    [ValidatePattern('^v(?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4})$')][string]$UpstreamTag,
+    [ValidatePattern('^[a-f0-9]{64}$')][string]$UpstreamSha256
 )
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
@@ -14,6 +18,19 @@ Set-StrictMode -Version Latest
 $project=Split-Path -Parent $PSScriptRoot
 $cache=Join-Path $project '.cache\mihomo'
 $version='1.19.36'
+$sourceDigest='fad45cd58fb5f1633daada332d7441a2f8235f7ae0183261ca80acadd2297f1c'
+if($UpstreamTag -or $UpstreamSha256){
+    if(!$CoreOutput -or !$UpstreamTag -or !$UpstreamSha256){throw 'Independent builds require a tag, SHA-256 and an empty output path.'}
+    $version=$UpstreamTag.Substring(1)
+    $sourceDigest=$UpstreamSha256
+}
+if($Revision -and !$CoreOutput){throw 'Revision requires a separate output.'}
+$buildId=if($Revision){"OneClash-Route4-r$Revision"}else{'OneClash-Route4'}
+if($CoreOutput){
+    $CoreOutput=[IO.Path]::GetFullPath($CoreOutput)
+    if($TcpControl -or (Test-Path -LiteralPath $CoreOutput)){throw 'Choose a new core artifact path.'}
+    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($CoreOutput))
+}
 $source=Join-Path $project "artifacts\mihomo-v$version-source.zip"
 $desktop=$Target.StartsWith('win-')
 $spec=@{
@@ -52,23 +69,20 @@ function New-OneClashUdpOverlay([string]$Module,[string]$Stage){
         throw 'Recheck the UDP session patch against the pinned Mihomo source.'
     }
     $original=[IO.File]::ReadAllText($target)
-    $anchor='if err := preHandleMetadata(metadata.Clone()); err != nil { // precheck without modify metadata'
     $replacement=@'
 	key := packet.Key()
-	// OneClash 2026-12-28 (GPL-3.0): a single UDP source can contact
-	// several HTTPS origins. A slow lookup on one must not block the
-	// other origins or reuse their first Fake-IP reply mapping.
-	// Keep endpoint-independent NAT for ordinary datagrams.
-	if (metadata.Type == C.TUN || metadata.Type == C.SOCKS5) &&
-		metadata.DstPort == 443 && checked.DNSMode == C.DNSFakeIP && metadata.DstIP.IsValid() {
-		key += "|fake443|" + metadata.DstIP.String()
+	// OneClash, 2027-01-02 (GPL-3.0). Each original destination must
+	// have its own route and reverse mapping, even when two fake IPs
+	// resolve to the same endpoint. Never share the first rule's exit.
+	if metadata.Type == C.TUN || metadata.Type == C.SOCKS5 {
+		key += "|" + metadata.Type.String() + "|" + metadata.RemoteAddress()
 	}
 '@
     $key="`tkey := packet.Key()"
-    if($original.Split($key,[StringSplitOptions]::None).Count -ne 2 -or !$original.Contains($anchor)){
+    if($original.Split($key,[StringSplitOptions]::None).Count -ne 2){
         throw 'Unexpected Mihomo UDP dispatch.'
     }
-    $patched=$original.Replace($anchor,"checked := metadata.Clone()`n`tif err := preHandleMetadata(checked); err != nil {").Replace($key,$replacement.Replace("`r`n","`n"))
+    $patched=$original.Replace($key,$replacement.Replace("`r`n","`n"))
     $dest=Join-Path $Stage 'tunnel-oneclash.go'
     [IO.File]::WriteAllText($dest,$patched)
     return @{$target=$dest}
@@ -90,6 +104,58 @@ func (l *Listener) buildAndroidRules(tunOptions *tun.Options) error {
     $changed=Join-Path $Stage 'server_android.go'
     [IO.File]::WriteAllText($changed,$original.Replace($anchor,$replacement))
     $Mapping[$target]=$changed
+
+    # A VPN gets transport endpoints, not a trusted process name. Track a
+    # consulted identity predicate in the actual rule walk (also inside a
+    # classical rule provider). A later result is safe only if both possible
+    # outcomes agree. Earlier definitive rules are not affected.
+    $tunnel=$Mapping[(Join-Path $Module 'tunnel\tunnel.go')]
+    $code=[IO.File]::ReadAllText($tunnel)
+    $before=$code.IndexOf('func match(metadata ',[StringComparison]::Ordinal)
+    $after=$code.IndexOf('func getRules(metadata ',[StringComparison]::Ordinal)
+    if($before -lt 0 -or $after -le $before){throw 'Unexpected rule engine'}
+    $body=$code.Substring($before,$after-$before)
+    $setup=@'
+    var consulted, uncertain bool
+    var possible string
+    if metadata.Type == C.TUN {
+        helper.FindProcess = func() { consulted = true }
+    }
+    var rematchChain []string
+'@
+    $check=@'
+            consulted = false
+            matched, ada := rule.Match(metadata, helper)
+            if consulted {
+                // A positive answer on an empty identity (including NOT
+                // or a wildcard), nested destinations and conflicting
+                // possible exits cannot be certified on this platform.
+                target := rule.Adapter()
+                if matched || target == "" || (uncertain && possible != target) {
+                    return proxies["REJECT"], rule, nil
+                }
+                possible, uncertain = target, true
+            }
+            if matched {
+                if uncertain && ada != possible {
+                    return proxies["REJECT"], rule, nil
+                }
+'@
+    $fallback=@'
+        if uncertain && possible != "DIRECT" {
+            return proxies["REJECT"], nil, nil
+        }
+        return proxies["DIRECT"], nil, nil
+'@
+    foreach($pair in @(
+        @('var rematchChain []string',$setup),
+        @('if matched, ada := rule.Match(metadata, helper); matched {',$check),
+        @('return proxies["DIRECT"], nil, nil',$fallback)
+    )){
+        if($body.Split($pair[0],[StringSplitOptions]::None).Count -ne 2){throw 'Recheck Android process guards.'}
+        $body=$body.Replace($pair[0],$pair[1])
+    }
+    [IO.File]::WriteAllText($tunnel,$code.Substring(0,$before)+$body+$code.Substring($after))
 }
 
 if($TcpControl -and $Target -ne 'win-x64'){throw 'Run the TCP control with native Windows x64.'}
@@ -104,7 +170,7 @@ try {
     }
     $go=Join-Path $cache 'go\bin\go.exe'
     if(!(Test-Path -LiteralPath $go)){throw 'Run the build with -BootstrapSdk first.'}
-    Get-OneClashEngineAsset "https://codeload.github.com/MetaCubeX/mihomo/zip/refs/tags/v$version" $source 'fad45cd58fb5f1633daada332d7441a2f8235f7ae0183261ca80acadd2297f1c'
+    Get-OneClashEngineAsset "https://codeload.github.com/MetaCubeX/mihomo/zip/refs/tags/v$version" $source $sourceDigest
     [IO.Compression.ZipFile]::ExtractToDirectory($source,$stage)
     $module=Join-Path $stage "mihomo-$version"
     $mapping=New-OneClashUdpOverlay $module $stage
@@ -113,7 +179,7 @@ try {
     $envs=@{GOROOT="$cache\go";GOPATH="$cache\go-path";GOCACHE="$cache\go-cache";GOTOOLCHAIN='local';GOENV='off';GOWORK='off';
         GOOS='windows';GOARCH=$spec[0];GOAMD64='v1';GOARM64='v8.0';GOEXPERIMENT='';CGO_ENABLED='0';
         GOPROXY='https://proxy.golang.org';GOSUMDB='sum.golang.org';GOFLAGS='-mod=readonly';PATH="$cache\go\bin;$env:PATH";GOTMPDIR=$stage}
-    $ld="-X github.com/metacubex/mihomo/constant.Version=v$version -X github.com/metacubex/mihomo/constant.BuildTime=OneClash-Route4 -w -s -buildid="
+    $ld="-X github.com/metacubex/mihomo/constant.Version=v$version -X github.com/metacubex/mihomo/constant.BuildTime=$buildId -w -s -buildid="
     if(!$desktop){
         Add-OneClashAndroidOverlay $mapping $module $stage
         $cc=Join-Path $project '.cache\android\ndk\android-ndk-r30\toolchains\llvm\prebuilt\windows-x86_64\bin\clang.exe'
@@ -151,7 +217,9 @@ try {
         if($LASTEXITCODE -ne 0){throw "Mihomo build failed for $Target"}
     } finally {Pop-Location}
     $digest=(Get-FileHash -LiteralPath $binary).Hash
-    if($desktop){
+    if($CoreOutput){
+        [IO.File]::Copy($binary,$CoreOutput,$false)
+    } elseif($desktop){
         $pins=[IO.File]::ReadAllText("$project\src\Engine\Models.cs")
         if($pins -notmatch ('CoreAsset="'+$spec[1]+'";\s*public const string CoreSha256\s*=\s*"'+$digest+'"')){
             throw "Unexpected $Target Mihomo executable SHA-256: $digest"
@@ -175,7 +243,7 @@ try {
     } else {
         [IO.File]::Move($binary,"$cache\core-$Target",$true)
     }
-    "Mihomo v$version · OneClash-Route4 · $Target · $digest"
+    "Mihomo v$version · $buildId · $Target · $digest"
 } finally {
     foreach($k in $prior.Keys){[Environment]::SetEnvironmentVariable($k,$prior[$k])}
     Remove-OneClashBuildStage $stage

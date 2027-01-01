@@ -125,10 +125,12 @@ internal sealed class TunSession : IEngineSession
     public bool Probe=>false;
     public event Action<IEngineSession>? Exited;
 
-    public static async Task<TunSession> Connect(Journal log,Profile p,Preferences settings,CancellationToken ct)
+    public static async Task<TunSession> Connect(Journal log,Profile p,Preferences settings,CancellationToken ct,CorePackage? package=null)
     {
         // Resolve legacy settings before opening the service's time-limited pipe.
         var host=TunService.InspectHost();
+        if(package?.Channel!=null&&host.FileVersion!=ProductInfo.Version+".0")
+            throw new UserError("使用独立内核前，请在「设置 → 网络与恢复」更新虚拟网卡服务。");
         TunProtocol.Verb(false,p.Family,host.SupportsFamily);
         bool native=host.ReadsAddressPolicy;
         if(!host.HasRouteGuard)Configuration.CheckLegacy(p,settings,true);
@@ -136,6 +138,11 @@ internal sealed class TunSession : IEngineSession
         async Task<TunSession> OpenSession()
         {
             var pipe=await TunService.Open(ct).ConfigureAwait(false);
+            try
+            {
+                if(package?.Channel!=null)await package.SendToService(pipe,ct).ConfigureAwait(false);
+            }
+            catch{pipe.Dispose();throw;}
             var session=await Start(pipe,log,p,settings,ct,input,native,host.SupportsFamily).ConfigureAwait(false);
             session._legacy=!host.HasRouteGuard;
             return session;

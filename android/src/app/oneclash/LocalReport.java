@@ -28,9 +28,10 @@ final class LocalReport {
     static String inspect(OneClash app){return new LocalReport(app).summary();}
     LocalReport(OneClash app){
         item("OneClash",version(app)+"  ·  Android API "+Build.VERSION.SDK_INT);
-        boolean executable=new File(app.getApplicationInfo().nativeLibraryDir,"libmihomo.so").canExecute();
-        if(executable)item("Mihomo",Util.CORE_BUILD+"  ·  可执行");
-        else issue("Mihomo",Util.CORE_BUILD+"  ·  无法执行","内核可能无法启动。","请从可信来源重新安装应用。");
+        boolean executable;
+        try{executable=Mihomo.executable(app,app.core).canExecute();}catch(Exception invalid){executable=false;}
+        if(executable)item("Mihomo",Mihomo.label(app)+"  ·  可执行");
+        else issue("Mihomo",Mihomo.label(app)+"  ·  无法执行","内核可能无法启动。","请从可信来源重新安装应用。");
         Store.State state=app.state;
         String mode="global".equals(state.mode)?"全局":"direct".equals(state.mode)?"直连":"规则";
         ConnectionView access=ConnectionView.read(app);

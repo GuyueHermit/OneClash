@@ -120,7 +120,7 @@ func TestOneClashUDP(t *testing.T) {
 		{"TUN-global", tunnel.Global, C.TUN, a, b, 443, true},
 		{"TUN-v6", tunnel.Rule, C.TUN, c, d, 443, true},
 		{"SOCKS5", tunnel.Rule, C.SOCKS5, a, b, 443, true},
-		{"ordinary-udp", tunnel.Rule, C.TUN, a, b, 3478, false},
+		{"ordinary-udp", tunnel.Rule, C.TUN, a, b, 3478, true},
 		{"real-address", tunnel.Rule, C.TUN, ip("203.0.113.1"), ip("203.0.113.2"), 443, false},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
@@ -162,13 +162,11 @@ func TestOneClashUDP(t *testing.T) {
 			if !tc.isolate {
 				allow()
 				send(1, tc.slow)
-				select {
-				case <-replies:
-				case <-time.After(2 * time.Second):
-					t.Fatal("second destination stalled")
-				}
-				if x.opened.Load() != 1 {
-					t.Fatal("ordinary UDP must keep endpoint-independent NAT")
+				check(1, tc.slow)
+				send(2, tc.fast)
+				check(2, tc.fast)
+				if x.opened.Load() != 2 {
+					t.Fatal("distinct real destinations must not share an exit")
 				}
 				return
 			}
@@ -190,7 +188,7 @@ func TestOneClashUDP(t *testing.T) {
 			send(7, tc.fast)
 			check(7, tc.fast)
 			if x.opened.Load() != 2 {
-				t.Fatal("expected exactly one NAT session per fake HTTPS destination")
+				t.Fatal("expected exactly one NAT session per fake destination")
 			}
 		})
 	}

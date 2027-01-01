@@ -59,8 +59,20 @@ final class SettingsScreen {
 
         LinearLayout about=section(last,"维护与关于","about");
         row(about,"update","检查软件更新",null,app::checkUpdate,"refresh");
+        row(about,"core","Mihomo 内核",Mihomo.label(app),this::cores,"download");
         row(about,"licenses","开源组件",null,dialogs::licenses,"list");
         row(about,"help","使用帮助",null,dialogs::help,"info");
+    }
+    void cores(){
+        dialogs.choose("Mihomo · "+Mihomo.label(app),Arrays.asList("检查独立内核更新","使用独立内核","切回随附版 "+CORE,"内核与分流说明"),
+            app.core==null?2:1,i->{
+            if(i==0){app.updateCore(null);return;}
+            if(i==3){dialogs.text("内核与分流说明","独立内核由 OneClash 基于 Mihomo 稳定版构建。安装组件后，选择「使用独立内核」才会切换。随附版可随时离线恢复。切换前请断开 VPN 并停止测速。\n\nAndroid 无法可靠识别进程名。进程规则可能导致不同出口时，会拒绝该连接以避免意外直连。");return;}
+            if(i==2&&app.core==null){app.notice("当前正在使用随附版");return;}
+            if(i==2){app.task("正在切回随附内核",()->Mihomo.activate(app,null),"已恢复随附内核");return;}
+            dialogs.confirm("使用独立内核","将核对已安装的 OneClash 内核组件、签名与架构，并使用当前订阅验证。首次连接失败会恢复随附版。","校验并切换",()->
+                app.task("正在验证独立内核",()->Mihomo.activate(app,Mihomo.known(app)),"已选用独立内核"));
+        });
     }
     LinearLayout section(LinearLayout parent,String name,String id){
         LinearLayout card=d.panel();d.pad(card,16,14,16,4);

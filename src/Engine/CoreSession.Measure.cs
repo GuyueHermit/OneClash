@@ -7,7 +7,7 @@ internal sealed partial class CoreSession
 {
     internal async Task<BenchmarkReport> Measure(BenchmarkPlan plan,Action<BenchmarkProgress>? progress,CancellationToken ct,IReadOnlyDictionary<string,string>? proofs=null)
     {
-        if(!_guard||!Probe)throw new UserError("综合测速仅在独立的随附内核中运行。");
+        if(!_guard||!Probe)throw new UserError("综合测速需要支持 Route4 的独立测速进程。");
         plan.Validate();
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token,ct);
         using var request=new HttpRequestMessage(HttpMethod.Post,"oneclash/measure");

@@ -4,18 +4,18 @@ namespace OneClash.Engine;
 
 internal static class ProductInfo
 {
-    public const string Version = "1.8.2";
+    public const string Version = "2.0.0";
     public const string CoreVersion = "v1.19.36";
     // The packaged build and an official upstream binary may have the
     // same base version. Never overwrite one with the other during updates.
-    public const string CoreFolder = CoreVersion+"-oneclash-route4";
+    public const string CoreFolder = CoreVersion+"-oneclash-route4-2";
     public const string CoreBuild = CoreVersion+" · OneClash Route4";
 #if ONECLASH_ARM64
     public const string Platform="ARM64", Rid="win-arm64", CoreArch="arm64", CoreAsset="arm64";
-    public const string CoreSha256="94BC6F24101D15F4FB94BC56A2185C2756A0F5D64E0D2FA2B761F021EEDF4AC7";
+    public const string CoreSha256="F10B5441A4A8C7AAA27CEF02E2667DC341DDC394576AE8991423CC1A4EB705A4";
 #else
     public const string Platform="x64", Rid="win-x64", CoreArch="amd64", CoreAsset="amd64-v1";
-    public const string CoreSha256 = "D57F3DB13D685E5998C75D48AB2EB9A0CEE66247610E2A759D46C5B0DCAEEC50";
+    public const string CoreSha256 = "58A4632F64CB069732BEF3C3AFBCE11DCBAB528C6A5273AF6D53FB6786EA1CCD";
 #endif
     public const string ReleaseApi = "https://api.github.com/repos/MetaCubeX/mihomo/releases/latest";
     public const string DefaultTestUrl = "https://www.gstatic.com/generate_204";
@@ -209,7 +209,7 @@ internal sealed record Profile
         foreach(var rule in Overrides) rule.Validate();
     }
 }
-internal sealed record InstalledCore(string Version, string Digest);
+internal sealed record InstalledCore(string Version, string Digest, string? Ticket=null);
 #if !ONECLASH_TUNNEL
 internal readonly record struct ShortcutKey(Key Key,ModifierKeys Modifiers=ModifierKeys.None,bool Global=false);
 internal sealed record PortChange(int From,int To);
@@ -235,6 +235,10 @@ internal sealed record ClientState
     public string? ActiveId { get; init; }
     public List<Profile> Profiles { get; init; } = [];
     public InstalledCore? Upgrade { get; init; }
+    public InstalledCore? PreviousCore { get; init; }
+    public string? LatestCoreTicket { get; init; }
+    public bool CoreTrial { get; init; }
+    public bool CoreStarting { get; init; }
     [JsonIgnore] public Profile? Active => Profiles.FirstOrDefault(x=>x.Id==ActiveId);
     public ClientState Put(Profile next, bool activate = false)
     {

@@ -4,6 +4,7 @@ param(
     [switch]$BootstrapSdk,
     [switch]$Release,
     [switch]$EmulatorCheck,
+    [string]$CoreFixture,
     [ValidateSet('arm64-v8a','armeabi-v7a','x86_64','universal')][string[]]$Abi=@('arm64-v8a','armeabi-v7a','x86_64','universal')
 )
 Set-StrictMode -Version Latest
@@ -14,6 +15,7 @@ $parts=$version.Split('.')
 $code=1000000*[int]$parts[0]+1000*[int]$parts[1]+[int]$parts[2]
 $root=Join-Path $project 'android'
 $ca=Join-Path $project '.cache\android'
+if($CoreFixture -and !$EmulatorCheck){throw 'Core fixtures require an emulator-only build.'}
 if($EmulatorCheck -and $Release){throw 'Emulator tests are development-only.'}
 $kind=if($Release){'android'}elseif($EmulatorCheck){'android-tests'}else{'android-debug'}
 $dest=Join-Path $project "artifacts\$version\$kind"
@@ -186,6 +188,10 @@ try{
         Copy-Item -LiteralPath "$project\vendor\$file" -Destination "$build\common"
     }
     if($EmulatorCheck){
+        if($CoreFixture){
+            Copy-Item -LiteralPath "$CoreFixture\test-public.txt" -Destination "$build\common\update-key.txt" -Force
+            Copy-Item -LiteralPath "$CoreFixture\mihomo.json" -Destination "$build\common\mihomo-test.json"
+        }
         Copy-Item -LiteralPath "$project\tests\OneVPN.example.yaml","$project\tests\mobile\UiScenario.json" -Destination "$build\common"
     }
     Invoke-AndroidTool "$bt\aapt2.exe" @('compile','--dir',"$build\res",'-o',"$build\res.zip")
@@ -211,7 +217,11 @@ try{
         [void][IO.Directory]::CreateDirectory($lib)
         Invoke-AndroidTool $clang @("--target=$data",'-fPIC','-Oz','-shared','-Werror','-Wall','-Wl,-s,-z,max-page-size=16384,-z,relro,-z,now',
             '-o',"$lib\libbridge.so","$root\native\bridge.c")
-        Copy-Item -LiteralPath "$project\.cache\mihomo\core-$target" -Destination "$lib\libmihomo.so"
+        $seed="$project\.cache\mihomo\core-$target"
+        if($EmulatorCheck -and $CoreFixture -and $target -eq 'x86_64' -and (Test-Path -LiteralPath "$CoreFixture\test-seed-x86_64")){
+            $seed="$CoreFixture\test-seed-x86_64"
+        }
+        Copy-Item -LiteralPath $seed -Destination "$lib\libmihomo.so"
     }
     $env:OC_APKSIGN=[Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($secret),$null,'CurrentUser'))
     if(!$Release -and !(Test-Path -LiteralPath $store)){

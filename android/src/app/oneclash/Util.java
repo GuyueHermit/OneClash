@@ -93,6 +93,10 @@ final class Util {
         for(int i=0;i<6;i++){
             call.check();
             if(onlyHttps&&!"https".equals(target.getProtocol()))throw new Problem("下载地址需要 HTTPS");
+            if("OneClash-Mihomo".equals(agent)&&((target.getPort()!=-1&&target.getPort()!=443)||
+                !Arrays.asList("github.com","raw.githubusercontent.com","release-assets.githubusercontent.com",
+                    "objects.githubusercontent.com").contains(target.getHost().toLowerCase(Locale.ROOT))))
+                throw new Problem("内核下载跳转地址不可信");
             HttpURLConnection c=(HttpURLConnection)target.openConnection(Proxy.NO_PROXY);
             c.setInstanceFollowRedirects(false);c.setUseCaches(false);c.setConnectTimeout(15000);c.setReadTimeout(35000);
             c.setRequestProperty("User-Agent",agent);c.setRequestProperty("Accept-Encoding","identity");

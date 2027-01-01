@@ -20,7 +20,7 @@ internal static class DownloadTest
         try
         {
             var scratch=new Vault(dir);
-            var engine=package.Bundled?package:new CorePackage(scratch);
+            var engine=package.SupportsRoute4?package:new CorePackage(scratch);
             await using var probe=await CoreSession.Start(engine,scratch,new Journal(),profile,settings,true,token,measurement:true);
             return await probe.Measure(plan,progress,token,proofs);
         }

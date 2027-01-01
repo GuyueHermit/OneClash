@@ -225,7 +225,7 @@ public final class MobileChecks extends Activity {
         cacheChecks(body);
         byte[] packageData=Util.bytes("test-package");
         String sha=Util.hex(java.security.MessageDigest.getInstance("SHA-256").digest(packageData));
-        Updates.Release expected=new Updates.Release("2.0.0","","test.apk",sha,packageData.length);
+        Updates.Release expected=new Updates.Release("2.0.1","","test.apk",sha,packageData.length);
         java.io.ByteArrayOutputStream output=new java.io.ByteArrayOutputStream();
         Updates.copyForInstall(new java.io.ByteArrayInputStream(packageData),output,expected);
         ok(Arrays.equals(packageData,output.toByteArray()),"transfer exact verified bytes to installer");
@@ -470,6 +470,56 @@ public final class MobileChecks extends Activity {
         try{Updates.verifyArchive(current,next,version);throw new AssertionError("accepted "+what);}
         catch(Util.Problem e){ok(e.getMessage().contains(cause),"reject "+what);}
     }
+    private void cores()throws Exception{
+        MobileRegression mobile=new MobileRegression(this,app);
+        mobile.stop();
+        Store.State before=app.state;
+        try{
+            serial(()->Mihomo.activate(app,null));
+            String yaml="proxies:\n  - {name: A, type: http, server: 127.0.0.1, port: 18901}\n"+
+                "  - {name: B, type: http, server: 127.0.0.1, port: 18902}\n"+
+                "proxy-groups:\n  - {name: Main, type: select, proxies: [A, B]}\n";
+            Profile p=mobile.profile("Core",yaml+"rules: ['MATCH,Main']\n");
+            p.selected.put("Main","B");
+            mobile.install(p);mobile.start();
+            String seed=app.connected.get("/version",3000).getString("version");
+            ok("verified 18902".equals(mobile.call("vpn/seed")),"factory "+seed+" forwards through B");
+            mobile.stop();
+            String signed=Util.asset(app,"mihomo-test.json");
+            Mihomo release=Mihomo.remember(app,signed);
+            try{Mihomo.remember(app,signed.replaceFirst("payload","bad"));throw new AssertionError("bad ticket accepted");}
+            catch(Exception expected){ok(true,"invalid manifest rejected");}
+            serial(()->Mihomo.activate(app,release));
+            ok(app.core==release,"installed signed APK verified and selected");
+            serial(()->Mihomo.restore(app));
+            ok(app.core!=null&&release.hash.equals(app.core.hash),"signed choice survives reloading storage");
+            mobile.start();
+            String running=app.connected.get("/version",3000).getString("version");
+            ok(running.equals(release.tag)&&"verified 18902".equals(mobile.call("vpn/switched")),
+                "standalone "+running+" VPN forwards through B");
+            try{Mihomo.activate(app,null);throw new AssertionError("live switch allowed");}
+            catch(Util.Problem expected){ok(app.online()&&app.core!=null,"cannot change an active VPN");}
+            ok("B".equals(app.store.load().active().selected.get("Main")),"saved selection preserved");
+            mobile.testNames(Arrays.asList("B"),false,true,false);
+            mobile.stop();
+            Profile ambiguous=mobile.profile("Unknown identity",yaml+"rules: ['PROCESS-NAME,steam.exe,Main','MATCH,DIRECT']\n");
+            mobile.install(ambiguous);mobile.start();
+            ok("BLOCKED".equals(mobile.call("vpn/process")),"unresolved process must not fall through to direct");
+            mobile.stop();
+            Profile safe=mobile.profile("Identical exits",yaml+"rules: ['PROCESS-NAME,steam.exe,Main','MATCH,Main']\n");
+            safe.selected.put("Main","B");mobile.install(safe);mobile.start();
+            ok("verified 18902".equals(mobile.call("vpn/known")),"unambiguous route remains usable");
+            mobile.stop();mobile.install(p);
+            serial(()->Mihomo.activate(app,null));
+            mobile.start();
+            ok(app.core==null&&seed.equals(app.connected.get("/version",3000).getString("version"))&&
+                "verified 18902".equals(mobile.call("vpn/back")),"offline rollback restores factory "+seed+" and B");
+        }finally{
+            mobile.stop();
+            serial(()->{Mihomo.activate(app,null);app.save(before);mobile.releaseFixtures(before);});
+        }
+        android.util.Log.i("OneClashQA","CORE DONE");
+    }
     void runChecks(){new Thread(this::check,"emulator-tests").start();}
     void check(){
         try{
@@ -478,6 +528,7 @@ public final class MobileChecks extends Activity {
             app=(OneClash)getApplication();
             waitFor(()->app.working.isEmpty(),30);
             if(app.failed)throw new IllegalStateException();
+            if(getIntent().getBooleanExtra("core",false)){cores();return;}
             if(getIntent().hasExtra("control")){
                 android.util.Log.i("OneClashQA","PROTECTION run "+getIntent().getStringExtra("run"));
                 new ProtectionChecks(new MobileRegression(this,app)).execute(getIntent().getStringExtra("control"));

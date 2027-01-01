@@ -43,7 +43,7 @@ internal static partial class TunService
     // v1 pipe compatibility is independent of the new optional member
     // proofs. Older services keep route guards and UDP isolation.
     private static bool SupportsRouteGuard(string? version)=>version==ProductInfo.Version+".0"||
-        version is "1.3.7.0" or "1.4.0.0" or "1.5.0.0" or "1.6.0.0" or "1.7.0.0" or "1.7.1.0" or "1.8.0.0" or "1.8.1.0";
+        version is "1.3.7.0" or "1.4.0.0" or "1.5.0.0" or "1.6.0.0" or "1.7.0.0" or "1.7.1.0" or "1.8.0.0" or "1.8.1.0" or "1.8.2.0";
     private static bool SupportsUdpIsolation(string? version)=>SupportsRouteGuard(version)||version is "1.3.5.0" or "1.3.6.0";
     internal static bool SupportsIdleExit(string? version)=>SupportsUdpIsolation(version)||
         version is "1.3.0.0" or "1.3.1.0" or "1.3.2.0" or "1.3.3.0" or "1.3.4.0";
@@ -64,7 +64,7 @@ internal static partial class TunService
         internal bool Modern=>SupportsIdleExit(FileVersion);
         internal bool HasUdpIsolation=>SupportsUdpIsolation(FileVersion);
         internal bool HasRouteGuard=>SupportsRouteGuard(FileVersion);
-        internal bool SupportsFamily=>FileVersion==ProductInfo.Version+".0";
+        internal bool SupportsFamily=>FileVersion=="1.8.2.0"||FileVersion==ProductInfo.Version+".0";
         internal bool ReadsAddressPolicy=>HasUdpIsolation||FileVersion=="1.3.4.0";
         internal bool UpdateAvailable=>Supported&&FileVersion!=ProductInfo.Version+".0";
         internal bool LegacyGeo=>Supported&&Version.TryParse(FileVersion,out var v)&&v<new Version(1,2,6,0);
@@ -324,7 +324,6 @@ internal sealed class TunnelHost(SecurityIdentifier account) : ServiceBase
         try
         {
             var vault=new Vault(TunService.Data);
-            var core=new CorePackage(vault);
             while(!stop.IsCancellationRequested)
             {
                 bool recoveryRequired=false;
@@ -340,8 +339,9 @@ internal sealed class TunnelHost(SecurityIdentifier account) : ServiceBase
                 bool endIdle=false;
                 try
                 {
+                    var core=new CorePackage(vault); // one selection per authenticated lease
                     await TunBroker.Serve(pipe,account,
-                        (log,p,prefs,ct)=>CoreSession.Start(core,vault,log,p,prefs,false,ct),stop,()=>endIdle=true,recoveryRequired);
+                        (log,p,prefs,ct)=>CoreSession.Start(core,vault,log,p,prefs,false,ct),stop,()=>endIdle=true,recoveryRequired,core);
                 }
                 catch(Exception e) when(e is UnauthorizedAccessException or InvalidOperationException or Win32Exception or IOException){}
                 if(endIdle)break;

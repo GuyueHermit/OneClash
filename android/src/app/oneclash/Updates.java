@@ -213,18 +213,22 @@ final class Updates {
             if(c.pending==update){c.pending=null;c.packageIssue="更新包无法使用，请重新检查更新";}
             throw invalid;
         }
+        handoff(c,release,f,false);
+    }
+    static void handoff(OneClash c,Release release,File f,boolean core)throws Exception{
         PackageInstaller installer=c.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams params=new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
-        params.setAppPackageName(c.getPackageName());params.setSize(release.size);
+        params.setAppPackageName(core?Mihomo.PACKAGE:c.getPackageName());params.setSize(release.size);
         if(Build.VERSION.SDK_INT>=31)params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED);
         int id=installer.createSession(params);
-        Installation operation=new Installation(id,release);
+        Installation operation=new Installation(id,release,core);
         try(PackageInstaller.Session session=installer.openSession(id)){
             try(InputStream in=new FileInputStream(f);OutputStream out=session.openWrite("base.apk",0,release.size)){
                 copyForInstall(in,out,release);session.fsync(out);
             }
             PendingIntent pending=PendingIntent.getBroadcast(c,id,operation.receiver(c),
                 PendingIntent.FLAG_UPDATE_CURRENT|(Build.VERSION.SDK_INT>=31?PendingIntent.FLAG_MUTABLE:0));
+            if(core)Mihomo.idle(c);
             operation.save(c);
             c.installation=operation;
             session.commit(pending.getIntentSender());

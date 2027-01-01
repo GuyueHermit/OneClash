@@ -47,6 +47,11 @@ internal static partial class Program
                 CheckPublished(args.ElementAtOrDefault(1)).GetAwaiter().GetResult();
                 return 0;
             }
+            if(args is ["--core-channel",var directory])
+            {
+                CheckCoreChannel(vault,directory).GetAwaiter().GetResult();
+                Console.WriteLine($"PASS {passed} core update checks");return 0;
+            }
             if(args is ["--crash-owner"])
             {
                 RunCrashOwner(vault).GetAwaiter().GetResult();return 0;

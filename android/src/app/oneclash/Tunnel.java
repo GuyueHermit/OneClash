@@ -249,7 +249,13 @@ public final class Tunnel extends VpnService {
         if(device==null||closing)throw new Problem("VPN 已关闭");
         Engine old=app.connected;
         if(old!=null)app.closeEngine(old);
-        Engine next=Engine.start(app,s.active(),s,device);
+        boolean trial=Mihomo.trial(app);
+        Engine next;
+        try{next=Engine.start(app,s.active(),s,device);}
+        catch(Exception failure){
+            if(trial||app.core!=null&&!app.core.available(app))Mihomo.fallback(app);
+            throw failure;
+        }
         if(closing){next.close();throw new Problem("连接已取消");}
         try{
             Profile active=s.active(),bound=next.index.bind(active);
@@ -261,9 +267,10 @@ public final class Tunnel extends VpnService {
             if(closing)throw new Problem("连接已取消");
             synchronized(this){
                 if(closing||app.service!=this)throw new Problem("连接已取消");
+                if(trial)Mihomo.confirmed(app);
                 app.continueTraffic(next);
             }
-        }catch(Exception failure){next.close();throw failure;}
+        }catch(Exception failure){next.close();if(trial)Mihomo.fallback(app);throw failure;}
     }
     synchronized void requestStop(){
         if(closing)return;

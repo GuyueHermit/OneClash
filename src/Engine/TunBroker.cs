@@ -33,7 +33,7 @@ internal static class TunBroker
     internal delegate Task<CoreSession> Factory(Journal log,Profile p,Preferences prefs,CancellationToken ct);
 
     internal static async Task Serve(NamedPipeServerStream pipe,SecurityIdentifier owner,Factory launch,CancellationToken stop,
-        Action? endIdle=null,bool recoveryRequired=false)
+        Action? endIdle=null,bool recoveryRequired=false,CorePackage? serviceCore=null)
     {
         using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(stop);
         var ct=lifetime.Token;
@@ -175,6 +175,21 @@ internal static class TunBroker
             {
                 await TunProtocol.Write(pipe,new TunReply(Answers:[ProductInfo.Version,ProductInfo.CoreVersion]),first.Token);
                 return;
+            }
+            if(request.Action=="route4-v1")
+            {
+                if(serviceCore==null||request.Value is not {Length:>0 and <=CoreChannel.Limit} ticket||
+                    request!=new TunRequest("route4-v1",Value:ticket))return;
+                using var transfer=CancellationTokenSource.CreateLinkedTokenSource(ct);
+                transfer.CancelAfter(TimeSpan.FromSeconds(60));
+                try{await serviceCore.ReceiveFromOwner(pipe,ticket,transfer.Token);}
+                catch(Exception e) when(e is UserError or IOException or UnauthorizedAccessException)
+                {
+                    await TunProtocol.Write(pipe,new TunReply(Error:e is UserError?e.Message:"虚拟网卡服务无法保存内核。"),transfer.Token);
+                    return;
+                }
+                request=await TunProtocol.Read<TunRequest>(pipe,transfer.Token);
+                if(!VerifyOwner(pipe,owner))return;
             }
             while(!ct.IsCancellationRequested)
             {

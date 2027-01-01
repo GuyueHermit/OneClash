@@ -1,5 +1,6 @@
 <Project>
   <ItemGroup>
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\vendor\update-key.txt" LogicalName="OneClash.UpdateKey" />
     <PackageReference Include="YamlDotNet" Version="18.1.2" />
     <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.16" />
     <EmbeddedResource Condition="'$(RuntimeIdentifier)' != 'win-arm64'" Include="$(MSBuildThisFileDirectory)..\.cache\mihomo\win-x64.br" LogicalName="OneClash.PackedCore" />

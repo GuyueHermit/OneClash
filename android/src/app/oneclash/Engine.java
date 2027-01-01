@@ -28,7 +28,7 @@ final class Engine implements AutoCloseable {
     volatile Config.Index index;
     private final AtomicReference<IOException> writeError=new AtomicReference<>();
 
-    private Engine(Context c,File dir,Profile p,Store.State prefs,ParcelFileDescriptor tunnel,boolean check)throws Exception{
+    private Engine(OneClash c,File dir,Profile p,Store.State prefs,ParcelFileDescriptor tunnel,boolean check,Mihomo selection)throws Exception{
         profileId=p.id;
         if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException();
         if(check)port=0;
@@ -38,7 +38,7 @@ final class Engine implements AutoCloseable {
         String configText=Config.build(p,prefs,port,secret,tunnel!=null,path);
         OfflineGeo.ensure(c,dir,configText);
         byte[] data=bytes(configText);
-        File bin=new File(c.getApplicationInfo().nativeLibraryDir,"libmihomo.so");
+        File bin=Mihomo.executable(c,selection);
         if(!bin.canExecute())throw new Problem("系统未解压对应架构内核，请安装通用版 APK");
         final ParcelFileDescriptor[] config,logs;
         // Serialize pipe creation and fork, including concurrent probes.
@@ -95,17 +95,22 @@ final class Engine implements AutoCloseable {
         return new Problem("内核未能启动，请检查配置或设备兼容性（"+status+"）");
     }
     static void validate(OneClash app,Profile p,Store.State state)throws Exception{
-        validateIn(app,p,state,app.store.dir(p.id,"check"),null);
+        validateIn(app,p,state,app.store.dir(p.id,"check"),null,app.core);
     }
     static void preflight(OneClash app,Profile p,Store.State state,Request call)throws Exception{
         File scratch=new File(app.getCacheDir(),"validate-"+UUID.randomUUID());
-        try{call.check();validateIn(app,p,state,scratch,call);}
+        try{call.check();validateIn(app,p,state,scratch,call,app.core);}
         finally{deletePrivate(scratch);}
     }
-    private static void validateIn(OneClash app,Profile p,Store.State state,File dir,Request call)throws Exception{
+    static void checkCore(OneClash app,Profile p,Mihomo selected)throws Exception{
+        File scratch=new File(app.getCacheDir(),"validate-"+UUID.randomUUID());
+        try{validateIn(app,p,app.state,scratch,null,selected);}
+        finally{deletePrivate(scratch);}
+    }
+    private static void validateIn(OneClash app,Profile p,Store.State state,File dir,Request call,Mihomo selected)throws Exception{
         p.index=Config.index(p);
         if(call!=null)call.check();
-        try(Engine child=new Engine(app,dir,p,state,null,true)){
+        try(Engine child=new Engine(app,dir,p,state,null,true,selected)){
             long end=SystemClock.elapsedRealtime()+45000;
             while(child.reap(0)==-2){
                 if(call!=null)call.check();
@@ -147,7 +152,8 @@ final class Engine implements AutoCloseable {
     static Engine start(OneClash app,Profile p,Store.State state,ParcelFileDescriptor tunnel,Probe job)throws Exception{
         if(p.index==null)throw new Problem("此配置需要重新导入");
         if(job!=null)job.check();
-        Engine core=new Engine(app,app.store.dir(p.id,tunnel==null?"probe":"main"),p,state,tunnel,false);
+        Mihomo selected=app.core;
+        Engine core=new Engine(app,app.store.dir(p.id,tunnel==null?"probe":"main"),p,state,tunnel,false,selected);
         try{
             if(job!=null)job.attach(core);
             core.guarded=tunnel!=null&&"global".equals(state.mode);
@@ -182,6 +188,8 @@ final class Engine implements AutoCloseable {
                 }
                 interval=Math.min(1000,interval*2);
             }
+            if(selected!=null&&!selected.tag.equals(core.get("/version",5000).optString("version")))
+                throw new Problem("实际启动的内核版本与选择不符");
             if(tunnel!=null&&!core.get("/configs",5000).getJSONObject("tun").optBoolean("enable"))
                 throw new Problem("内核未启用 VPN 接口");
             for(Map.Entry<String,String> kv:p.selected.entrySet()){

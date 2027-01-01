@@ -157,10 +157,14 @@ internal sealed partial class MainShell
                 var name=VStack(Heading("OneClash",22),T($"版本 {ProductInfo.Version}   ·   Windows {ProductInfo.Platform}",13,"Sub").M(top:4));
                 content.Children.Add(Card(Columns("auto * auto",mark.M(right:15),name.At(Horizontal.Stretch),Badge(C.Connected?"运行中":"待机",C.Connected?"Good":"Muted",C.Connected?"Mint":"Well"))).M(0,0,2,15));
                 Add(Row("software",Setting("软件更新","",Btn("检查软件更新",CheckClientUpdates,"download","primary"))),
-                    Row("core",Setting("Mihomo  "+C.Package.Version,C.Connected?"切换内核需先断开":"",Btn("检查内核更新",CheckUpdates,"refresh"))),
-                    Setting("随附内核  "+ProductInfo.CoreBuild,"",C.State.Upgrade==null?Badge("桌面使用中","Accent","Selected"):Btn("切回随附版",()=>Run(t=>C.SwitchCore(null,t),"正在切换内核","已切回随附版"))),
+                    Row("core",Setting("Mihomo  "+C.Package.Label,C.State.CoreTrial?"首次连接失败将自动回退":C.Connected?"断开后可切换内核":"独立更新，无需升级客户端",Btn("检查内核更新",CheckUpdates,"refresh"))),
+                    Setting("上游原版 · 仅桌面","适用于简单静态订阅，虚拟网卡服务使用随附版",Btn("选择版本",UpstreamDialog,"download")),
+                    Setting("随附内核  "+ProductInfo.CoreBuild,"",C.State.Upgrade==null?Badge("使用中","Accent","Selected"):Btn("切回随附版",()=>Run(t=>C.SwitchCore(null,t),"正在切换内核","已切回随附版"))),
                     Setting("虚拟网卡服务",TunService.Conflict?"同名服务不可用":TunService.Installed?TunService.InspectHost().Summary:"未安装",
                         Btn("查看服务",()=>SettingsTab(SettingsGroup.Network,"service"),"shield")));
+                if(C.State.PreviousCore is {} previous&&previous!=C.State.Upgrade)
+                    Add(Setting("上一内核  "+previous.Version,previous.Ticket==null?"上游原版":"独立版 Route4",
+                        Btn("回退",()=>Run(t=>C.SwitchCore(previous,t),"正在验证上一内核","已回退"))));
                 Add(Row("diagnostics",Setting("运行诊断","",Btn("运行检查",Diagnostics,"diagnostics"))),
                     Setting("重启内核",C.Connected?"将断开当前连接":"",Btn("重启",()=>{if(!C.Connected){Notify("当前尚未连接");return;}Run(C.Restart,"正在重启内核","内核已重新启动");},"power")),
                     Setting("内核日志级别",(prefs.Level=="debug"?"调试日志可能包含访问记录。":"")+(C.Runtime is TunSession?"下次连接生效":""),Choice(LogOptions,prefs.Level,value=>ApplySettings(C.Prefs with{Level=value}),145)));
@@ -302,7 +306,7 @@ internal sealed partial class MainShell
         string action=installed?"修复":"安装";
         string text=installed
             ?"Windows 将请求一次管理员授权，用当前版本修复虚拟网卡服务，更新网卡检测和退出清理。保留订阅、收藏和应用设置。"
-            :"Windows 将请求一次管理员授权，把 OneClash 服务安装到 Program Files。服务绑定当前账户，使用随附的 Mihomo "+ProductInfo.CoreVersion+"。";
+            :"Windows 将请求一次管理员授权，把 OneClash 服务安装到 Program Files。服务绑定当前账户，使用随附或通过 OneClash 签名验证的独立内核。";
         text+="服务按需启动，日常连接无需重复授权或重启。";
         if(connect)text+="完成后将接管网络路由与 DNS。";
         return (action+"虚拟网卡服务",text,action+(connect?"并连接":""));
@@ -505,20 +509,50 @@ internal sealed partial class MainShell
         if(!C.Connected){Notify("请先连接再操作");return;}
         Run(t=>call(C.Runtime!,t),"正在"+task,task+"完成");
     }
+    void UpstreamDialog()
+    {
+        var input=Identify(EditBox(),"settings.core.version","官方 Mihomo 稳定版本号，留空获取最新版");
+        Modal("MetaCubeX 官方原版",VStack(P("仅用于系统代理和本地端口。原版不含 Route4 选线保护，无法安全恢复手选节点时会拒绝切换。原版可能在多个 UDP 目标间复用出口，建议日常使用独立版。",14,"Sub"),
+            Label("稳定版本号 · 例如 v1.19.36，留空获取最新版").M(top:15),input),()=>
+        {
+            var tag=input.Text.Trim();
+            if(tag.Length>0&&!tag.StartsWith('v'))tag="v"+tag;
+            if(tag.Length>0&&!CorePackage.IsVersion(tag)){Notify("请填写完整的稳定版本号。",true);return;}
+            Dismiss();
+            Run(async token=>
+            {
+                var release=await CorePackage.Latest(token,tag.Length==0?null:tag);
+                if(new Version(release.Version[1..])<new Version(ProductInfo.CoreVersion[1..]))
+                    throw new UserError("当前最低支持 "+ProductInfo.CoreVersion+"。");
+                if(!C.Package.SupportsRoute4&&release.Version==C.Package.Version){Notify("已使用该官方版本。");return;}
+                OfferCore(release);
+            },"正在查询官方稳定版");
+        },"查询版本",460,focus:input);
+    }
     void CheckUpdates()
     {
         Run(async token=>
         {
-            var release=await CorePackage.Latest(token);
-            if(new Version(release.Version[1..])<=new Version(C.Package.Version[1..]))
-            { Notify("当前已是最新稳定版 · "+C.Package.Version);return; }
-            if(C.Connected){Notify("发现 "+release.Version+"，断开后可更新内核。");return;}
-            Ask("发现内核更新 "+release.Version,"从 MetaCubeX 官方 GitHub 下载 "+Size(release.Size)+"。校验完成后切换，可随时恢复随附版。","下载并切换",
-                ()=>Run(async t=>
-                {
-                    var pkg=await C.Package.Fetch(release,null,t);
-                    await C.SwitchCore(pkg,t);
-                },"正在下载并校验内核","内核更新完成"));
-        },"正在查询官方稳定版");
+            var channel=await CorePackage.Compatible(token);
+            C.CheckChannel(channel);
+            if(C.Package.Channel?.Digest==channel.Digest){Notify("已是最新独立版 · "+channel.Label);return;}
+            OfferCore(channel.Asset);
+        },"正在检查 Mihomo 独立更新");
+    }
+    void OfferCore(ReleaseInfo release)
+    {
+        var name=release.Channel?.Label??release.Version+" · 上游原版";
+        if(C.Connected||C.Testing){Notify("可用 "+name+"。请先断开连接并结束测速。");return;}
+        string note=release.Channel==null?"从 MetaCubeX 发布页下载并核对摘要。仅更换桌面内核。":
+            "从 OneClash 发布页下载签名验证的独立包，供桌面和 2.0.0 虚拟网卡服务使用。";
+        if(release.Version==C.Package.Version)note+="与当前内核的上游版本相同。";
+        else if(new Version(release.Version[1..])<new Version(C.Package.Version[1..]))note+="所选版本低于当前版本。";
+        Ask("切换至 "+name,note+"下载量 "+Size(release.Size)+"。可随时切回随附版。","下载并切换",
+            ()=>Run(async t=>
+            {
+                if(release.Channel!=null)C.CheckChannel(release.Channel);
+                var pkg=await C.Package.Fetch(release,null,t);
+                await C.SwitchCore(pkg,t);
+            },"正在下载并校验内核","已切换至 "+name));
     }
 }

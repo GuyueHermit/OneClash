@@ -75,7 +75,7 @@ internal sealed partial class Client : IAsyncDisposable
         _sandboxTunnel=tunnel;
         Proxy=new ProxyLease(vault,backend??new InternetOptions(),!_sandbox);
         Package=new CorePackage(vault);
-        Package.Choose(State.Upgrade);
+        try {Package.Choose(State.Upgrade);}catch(UserError){Package.Choose(null);}
     }
 
     public async Task Initialize()
@@ -89,13 +89,13 @@ internal sealed partial class Client : IAsyncDisposable
         if(Vault.Recovered) Alert?.Invoke("已从最近的备份恢复配置。",false);
         if(State.Upgrade!=null)
         {
-            try { await Package.Verify(_close.Token); }
-            catch
+            try
             {
-                Package.Choose(null);
-                await Save(State with{Upgrade=null});
-                Alert?.Invoke("本地升级包无法验证，已恢复随附内核。",true);
+                if(State.CoreStarting)throw new UserError("上次尝试启动内核时中断。");
+                Package.Choose(State.Upgrade);
+                await Package.Verify(_close.Token);
             }
+            catch(Exception e) when(e is not OperationCanceledException){await RestoreCore();}
         }
         if(!_sandbox && Prefs.Autostart!=WindowsIntegration.StartupEnabled)
             State=State with{ Settings=Prefs with{Autostart=WindowsIntegration.StartupEnabled} };
@@ -160,7 +160,16 @@ internal sealed partial class Client : IAsyncDisposable
             Connecting=true;
             Changed?.Invoke();
             start.Token.ThrowIfCancellationRequested();
-            var live=await OpenCore(p,settings,start.Token,expectedProxy,editing);
+            bool trial=State.CoreTrial&&(Package.Channel!=null||settings.Transport!=Transport.Tun);
+            if(trial)await Save(State with{CoreStarting=true});
+            Preferences live;
+            try{live=await OpenCore(p,settings,start.Token,expectedProxy,editing);}
+            catch when(trial)
+            {
+                if(start.IsCancellationRequested)await Save(State with{CoreTrial=true,CoreStarting=false});
+                else await RestoreCore();
+                throw;
+            }
             if(settings.Transport==Transport.Tun)LastTunnelIssue=null;
             LastConnectionIssue=null;
             if(!editing)ReportPort(settings.Port,live.Port);
@@ -193,8 +202,8 @@ internal sealed partial class Client : IAsyncDisposable
             try
             {
                 if(tun&&_sandboxTunnel!=null)session=await _sandboxTunnel(Log,p,settings,ct);
-                else if(tun&&TunService.Ready)session=await TunSession.Connect(Log,p,settings,ct);
-                else session=await CoreSession.Start(Package,Vault,Log,p,settings,false,ct);
+                else if(tun&&TunService.Ready)session=await TunSession.Connect(Log,p,settings,ct,Package);
+                else session=await CoreSession.Start(tun&&!Package.SupportsRoute4?new CorePackage(Vault):Package,Vault,Log,p,settings,false,ct);
                 if(session is TunSession pipe)
                 {
                     try
@@ -228,6 +237,7 @@ internal sealed partial class Client : IAsyncDisposable
             // Commit a legacy name only after a complete live source lookup.
             var bound=session.Catalog.BindSources(p);
             var next=!ReferenceEquals(p,bound)&&Active==p?State.Put(bound):State;
+            if(next.CoreStarting)next=next with{CoreStarting=false,CoreTrial=false};
             // Keep source pins and unrelated settings even when the listening
             // port fails its final check. Explicit edits commit in CustomizeCore.
             if(!editing&&settings.Port!=Prefs.Port)

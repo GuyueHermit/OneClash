@@ -2,10 +2,10 @@
 
 ## Mihomo v1.19.36
 
-OneClash 在 Windows 和 Android 上均从 MetaCubeX 的 v1.19.36 源码构建随附内核，标识为 `OneClash-Route4`。Mihomo 作为独立子进程运行。OneClash 通过标准输入传递配置，使用回环地址的 [REST API](https://wiki.metacubex.one/api/) 管理进程。Windows 用户手动更新桌面内核时下载的是上游发布的版本，虚拟网卡服务仍使用随附版本。
+OneClash 在 Windows 和 Android 上均从 MetaCubeX 的 v1.19.36 源码构建随附内核，标识为 `OneClash-Route4`。Mihomo 作为独立子进程运行。OneClash 通过标准输入传递配置，使用回环地址的 [REST API](https://wiki.metacubex.one/api/) 管理进程。OneClash 独立发布的 Route4 内核包由同一构建脚本生成，可供 Windows 桌面、2.0.0 虚拟网卡服务和 Android 使用。Windows 另保留上游原版桌面内核入口。
 
 - [官方发布页](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.36) · [上游代码](https://github.com/MetaCubeX/mihomo/tree/v1.19.36) · [GPL 第 3 版全文](vendor/LICENSE-mihomo.txt)
-- 本版附带未修改的 [Mihomo 源码存档](https://github.com/GuyueHermit/OneClash/releases/download/v1.8.2/mihomo-v1.19.36-source.zip)，依赖见其中的 `go.mod` 和 `go.sum`。也可从[上游下载](https://codeload.github.com/MetaCubeX/mihomo/zip/refs/tags/v1.19.36)。
+- 本版附带未修改的 [Mihomo 源码存档](https://github.com/GuyueHermit/OneClash/releases/download/v2.0.0/mihomo-v1.19.36-source.zip)，依赖见其中的 `go.mod` 和 `go.sum`。也可从[上游下载](https://codeload.github.com/MetaCubeX/mihomo/zip/refs/tags/v1.19.36)。
 - 修改随本仓库源码分发，包括[构建脚本](tools/Build-Mihomo.ps1)、[选线补丁](tools/Build-Guard.ps1)、[Go 源码](tools/mihomo/)与[内核测试](tests/mihomo/udp_test.go)。所有对 Mihomo 的修改与内核一同按 GPL 第 3 版分发。许可也包含在应用内。
 
 ### 随附版本的修改
@@ -16,7 +16,7 @@ OneClash 在 Windows 和 Android 上均从 MetaCubeX 的 v1.19.36 源码构建�
 - Route2 增加 [独立测速](tools/mihomo/measure.go)和[流量汇总](tools/mihomo/usage.go)。前者仅在独立探测子进程开启，复用同一出站适配器和全批预算。后者按连接绑定节点、集合与可识别进程，随内核统计快照返回累计字节。两者都使用鉴权控制器。
 - 沿用 Route1，以来源区分集合成员。在每次建立连接时重新解析手选项，缺失时拒绝转发。通过受原控制器鉴权保护的选线接口返回精简目录、集合版本和配置代次，客户端恢复选择并确认本代配置后，才处理外部应用的全局和规则分流请求。控制接口在内核仅允许内部连接时先返回未就绪状态。Windows 用轻量请求确认转发状态，Android 在同一接口获取目录。只有内核进入可处理外部连接的状态，才接受配置确认。内核用于拉取集合的内部连接仍可建立。未固定的自动策略继续由内核选择。
 
-- `tunnel/tunnel.go` 对虚拟网卡及 SOCKS5 入口发往 Fake IP 的 UDP 443 数据报，在原有 NAT 键中加入虚拟目标地址。隔离不同地址的解析队列和回包映射。同一目标仍顺序发送，其他流量沿用原有逻辑。
+- `tunnel/tunnel.go` 在虚拟网卡和 SOCKS5 入口按原始目标地址及端口区分 UDP 会话，分隔解析队列、出口和回包映射。同一目标仍顺序发送。Android 在同一文件的规则匹配处记录未能确定的进程身份。候选出口冲突时拒绝该连接，避免误直连。
 - Android 另在 `listener/sing_tun/server_android.go` 的 `buildAndroidRules` 增加条件判断。Android VpnService 已提供有效文件描述符且关闭内核自动路由时，由系统 VPN 负责应用排除和路由配置，跳过需要系统权限的包列表读取。
 
 按 [README 中的构建步骤](README.md#从源码构建)运行脚本。脚本校验源存档，通过 Go overlay 应用上述修改。使用 Go 1.26.12、`-trimpath`、`-buildvcs=false` 和 `with_gvisor` 标签，Windows 关闭 CGO，Android 启用 CGO 并使用 NDK r30。下表为原始压缩包和本次各平台随附内核的 SHA-256。
@@ -25,11 +25,11 @@ OneClash 在 Windows 和 Android 上均从 MetaCubeX 的 v1.19.36 源码构建�
 | --- | --- |
 | 上游源码 ZIP | `fad45cd58fb5f1633daada332d7441a2f8235f7ae0183261ca80acadd2297f1c` |
 | gVisor 依赖 ZIP | `6679b838ea3de94250bd6c29ecf3008029992e54ca7a6bb3f762dd1d8276b680` |
-| Windows x64 内核 | `d57f3db13d685e5998c75d48ab2eb9a0cee66247610e2a759d46c5b0dcaeec50` |
-| Windows ARM64 内核 | `94bc6f24101d15f4fb94bc56a2185c2756a0f5d64e0d2fa2b761f021eedf4ac7` |
-| Android arm64-v8a 内核 | `c4f459887b4d4ee78e20f9894b06c251af528384b994a194b25ca9358f699387` |
-| Android armeabi-v7a 内核 | `1710fa10783cef1c69b0cd163e2a85719128ac8b7e4b63569eb8208cbe3d2987` |
-| Android x86_64 内核 | `5e98b763b385268655ac85a922fe1409f64d0795c11a758f674f186d6e118b35` |
+| Windows x64 内核 | `58a4632f64cb069732bef3c3afbce11dcbab528c6a5273af6d53fb6786ea1ccd` |
+| Windows ARM64 内核 | `f10b5441a4a8c7aaa27cef02e2667dc341ddc394576ae8991423cc1a4eb705a4` |
+| Android arm64-v8a 内核 | `235d6ad565e44360fb6c68932c67a8e74c984085284a5d7c4ec31f988a2db564` |
+| Android armeabi-v7a 内核 | `61668b96164cec3ba4ff7436dc18aca340f76d97fe24cbfdc223ab043eb08c33` |
+| Android x86_64 内核 | `c018e73dbfcccf99df35d43edd1e49a2ef4f25e61ddded964c3c9392667a0342` |
 
 ## GeoIP、GeoSite 与 ASN 数据
 

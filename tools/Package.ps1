@@ -20,7 +20,7 @@ if ($SourceArchive) {
     $entries = @('README.md','THIRD-PARTY.md','.gitignore','global.json','assets/Sketches.xml','assets/mark.png','assets/mark_idle.png','assets/mark_linking.png','assets/OneClash.ico','assets/Idle.ico','assets/Linking.ico','assets/morning.png','assets/night.png','assets/masters/Breeze.png','assets/mascot.png')
     $entries += 'assets/fonts/OFL-Rounded.txt','assets/fonts/OFL-Nunito.txt','assets/fonts/KNMaiyuan-Regular.ttf','assets/fonts/OFL-Fredoka.txt','assets/fonts/OFL-Maiyuan.txt','assets/fonts/latin.ttf','assets/fonts/title.ttf','assets/fonts/controls.ttf','assets/fonts/labels.txt','assets/fonts/brand.ttf','tools/Subset-Fonts.py'
     $entries += 'assets/masters/OneClash.png','assets/masters/Idle.png','assets/masters/Linking.png'
-    $entries += 'vendor/geodata.json','vendor/update-key.txt','tests/OneVPN.example.yaml','tests/mihomo/udp_test.go','tools/OneClash-Check.cmd','docs/windows-startup.md','tests/mobile/Loopback.cs','tests/mobile/UiScenario.json'
+    $entries += 'vendor/geodata.json','vendor/update-key.txt','updates/mihomo.json','tests/OneVPN.example.yaml','tests/mihomo/udp_test.go','tools/OneClash-Check.cmd','docs/windows-startup.md','tests/mobile/Loopback.cs','tests/mobile/UiScenario.json'
     foreach ($folder in @('src','tests','tools','vendor','android','docs')) {
         if (!(Test-Path -LiteralPath (Join-Path $project $folder))) { continue }
         foreach ($file in (Get-ChildItem -LiteralPath (Join-Path $project $folder) -File -Recurse)) {

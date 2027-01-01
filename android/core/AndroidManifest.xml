@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.oneclash.mihomo">
+    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="36"/>
+    <!-- Package Manager owns the immutable executable. No entry points, data
+         sharing, services, application code or network permissions. -->
+    <application android:label="OneClash · Mihomo" android:hasCode="false"
+        android:allowBackup="false" android:extractNativeLibs="true"/>
+</manifest>

@@ -19,7 +19,6 @@ internal sealed record LocalReport(List<ReportItem> Items,bool PortConflict)
         var settings=client.Prefs;
         var profile=client.Active;
         string mode=settings.Mode switch {Routing.Global=>"全局",Routing.Direct=>"直连",_=>"规则"};
-        string core=Version.TryParse(client.Package.Version.TrimStart('v'),out var v)?"v"+v:"版本未知";
         Item("OneClash",null,$"{ProductInfo.Version}  ·  Windows {Environment.OSVersion.Version.Build}  ·  {ProductInfo.Platform}");
         Item("接入方式",null,$"{Client.Describe(settings.Transport)}  ·  {mode}  ·  "+(session==null?"未连接":"已连接"));
         try
@@ -69,7 +68,7 @@ internal sealed record LocalReport(List<ReportItem> Items,bool PortConflict)
             if(client.LastTunnelIssue is {} error)Item("上次网卡启动",false,TunHealth.Summary(error)??"上次网卡未能启动",CheckTopic.Tunnel);
         }
         Item("全局快捷键",keysOk,keysOk switch {true=>"已注册",false=>"存在冲突或注册失败，请在设置中调整",null=>"未启用"},CheckTopic.Shortcuts);
-        try {await client.Package.Verify(ct);Item("Mihomo",true,"桌面 "+(client.State.Upgrade==null?ProductInfo.CoreBuild:core)+"  ·  SHA-256 一致",CheckTopic.Core);}
+        try {await client.Package.Verify(ct);Item("Mihomo",true,"桌面 "+client.Package.Label+"  ·  SHA-256 一致",CheckTopic.Core);}
         catch(Exception e) when(!ct.IsCancellationRequested&&e is not OutOfMemoryException)
         {Item("Mihomo",false,"无法校验内核，建议修复安装",CheckTopic.Core);}
         if(profile==null)Item("当前配置",false,"尚未导入配置",CheckTopic.Profile);

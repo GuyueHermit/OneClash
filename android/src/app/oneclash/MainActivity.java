@@ -241,7 +241,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
         currentNotice=Toast.makeText(this,message,Toast.LENGTH_SHORT);currentNotice.show();
     }
     boolean canPresent(Installation event){
-        return app.installation==event&&event!=null&&event.waiting()&&event.matches(app.pending)&&
+        return app.installation==event&&event!=null&&event.waiting()&&(event.core?app.service==null&&!app.pendingStart()&&!app.testing:event.matches(app.pending))&&
             !app.restoring&&app.screen==this&&!app.covered&&foreground&&resumed&&!touching&&
             !isFinishing()&&!isDestroyed()&&page==4&&dialogs.visible==null&&app.download==null&&
             app.working.isEmpty()&&requestedHash.isEmpty();
@@ -262,7 +262,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
     private void review(Installation event){
         if(event!=app.installation||app.covered||dialogs.visible!=null)return;
         if(canPresent(event)){present(event);return;}
-        dialogs.confirm("系统安装 · "+event.version,"仅撤销这次安装请求。已下载的更新仍可在设置中查看。",
+        dialogs.confirm("系统安装 · "+event.version,event.core?"撤销本次内核安装，保留现用版本。":"仅撤销这次安装请求。已下载的更新仍可在设置中查看。",
             "撤销安装请求",()->app.cancelInstallation(event));
     }
     private void transferDetails(Util.Request transfer){
@@ -290,8 +290,8 @@ public final class MainActivity extends Activity implements OneClash.Events {
         if(page!=4)return;
         LinearLayout bar=ui.col();ui.pad(bar,margin,0,margin,8);
         if(event!=null){
-            String label=event.waiting()&&event.matches(local)?"继续系统确认":"系统安装待处理";
-            TextView pending=ui.button(label+" · "+event.version,false,()->review(event));
+            String label=event.waiting()&&(event.core||event.matches(local))?"继续系统确认":"系统安装待处理";
+            TextView pending=ui.button(label+(event.core?" · Mihomo ":" · ")+event.version,false,()->review(event));
             pending.setTag("update.session");ui.put(bar,pending,0);
         }else if(!app.installing&&!app.restoring){
             boolean available=local!=null&&local.available(app,offer);
@@ -340,6 +340,27 @@ public final class MainActivity extends Activity implements OneClash.Events {
             return;
         }
         app.installUpdate(update);
+    }
+    void offerCore(Mihomo release,boolean installed){
+        if(app.screen!=this||!foreground||app.covered||page!=4||!resumed||dialogs.visible!=null)return;
+        if(installed){
+            if(app.core!=null&&app.core.hash.equals(release.hash)){notice("已是最新独立版 · "+release.label);return;}
+            dialogs.confirm("Mihomo "+release.label,"已安装此组件，可直接验证并切换。请先断开 VPN 并停止测速。","使用独立内核",()->
+                app.task("正在验证独立内核",()->Mihomo.activate(app,release),"已选用独立内核"));
+            return;
+        }
+        dialogs.confirm("Mihomo "+release.label,"组件大小 "+size(release.size)+"。只更新内核，无需更换 OneClash。"+
+            (release.tag.equals(app.core==null?CORE:app.core.tag)?"与当前内核的上游版本相同。":"")+
+            "请断开 VPN，按系统提示安装后回到这里选择「使用独立内核」。", "下载并安装",()->{
+                if(!canInstall()){
+                    try{
+                        notice("请授权安装来源，返回后再次检查内核更新");
+                        startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName())));
+                    }catch(Exception e){notice("请在系统设置中允许 OneClash 安装更新");}
+                    return;
+                }
+                app.updateCore(release);
+            });
     }
     private boolean canInstall(){
         try{return getPackageManager().canRequestPackageInstalls();}

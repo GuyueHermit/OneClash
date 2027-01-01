@@ -133,7 +133,7 @@ internal sealed partial class MainShell
         var skipped=plan.Names.TakeLast(report.Skipped).ToHashSet(StringComparer.Ordinal);
         var list=VStack(T($"{BinaryBytes(report.Used)} / {BinaryBytes(plan.Budget)}",23,"Accent",true),
             P((last.Reason.Length>0?last.Reason+" · ":"")+$"完成 {last.Completed} · 失败 {last.Failed} · 预算跳过 {report.Skipped} · 未执行 {last.NotRun}",13,"Sub").M(top:6),
-            P($"{last.Started.LocalDateTime:MM-dd HH:mm} · {last.Path} · 随附 {ProductInfo.CoreBuild} · 超时 {plan.Timeout} 毫秒",12.5,"Muted").M(top:5));
+            P($"{last.Started.LocalDateTime:MM-dd HH:mm} · {last.Path} · {last.CoreLabel} · 超时 {plan.Timeout} 毫秒",12.5,"Muted").M(top:5));
         if(last.Historical)list.Children.Add(P("历史报告 · 来源或测试条件已变化",13,"Warn").M(top:6));
         if(last.Unsettled>0)list.Children.Add(P($"未结算正文最多 {BinaryBytes(last.Unsettled)}，包含在全批上限内。",13,"Warn").M(top:6));
         var method=VStack(plan.DownloadOnly?null:P("响应取成功样本的中位数，波动取相邻成功样本绝对差的中位数。两阶段各成功至少 2 次才计算差值。").M(top:6),

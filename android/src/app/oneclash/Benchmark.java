@@ -78,6 +78,7 @@ final class Benchmark {
     }
     static final class Report {
         final String profile;
+        String coreLabel=CORE_BUILD;
         final Benchmark plan;
         final List<JSONObject> rows=new ArrayList<>();
         final long started=System.currentTimeMillis();
@@ -142,7 +143,7 @@ final class Benchmark {
         }
         String context(){
             return since(started)+" · "+(online?"VPN 在线":"离线")+" · "+(plan.download?"下载":"综合")+
-                "\n"+CORE_BUILD+" · "+path.describe()+(networkChanged?" · 网络已变化":"")+
+                "\n"+coreLabel+" · "+path.describe()+(networkChanged?" · 网络已变化":"")+
                 "\n"+host(plan.address)+" · 单项 "+binary(plan.cap)+" · 超时 "+plan.timeout+" ms"+
                 (plan.download?"":"\n响应 · "+host(plan.target))+(conditionsChanged?" · 条件已变化":"");
         }

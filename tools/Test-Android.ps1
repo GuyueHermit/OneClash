@@ -6,6 +6,7 @@ param(
     [ValidateRange(1024,65535)][int]$AdbPort=5037,
     [string]$Adb='adb.exe',
     [switch]$Regression,
+    [string]$CoreFixture,
     [switch]$Overlap,
     [switch]$PrepareProtection,
     [ValidateRange(0,86400)][int]$SoakSeconds=0,
@@ -13,6 +14,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 if($SoakSeconds -ne 0 -and ($SoakSeconds -lt 60 -or $Regression)){throw 'Soak requires at least 60 seconds and a separate invocation.'}
+if($CoreFixture -and ($Overlap -or $SoakSeconds -or $Regression -or $PrepareProtection)){throw 'Run the core fixture separately.'}
 if($Overlap -and ($SoakSeconds -or $Regression -or $PrepareProtection)){throw 'Use Overlap separately.'}
 $project=Split-Path -Parent $PSScriptRoot
 $ca=Join-Path $project '.cache\android'
@@ -31,7 +33,7 @@ $fixture=$null
 $oldPath=$env:Path
 Push-Location $project
 try{
-    & "$PSScriptRoot\Build-Android.ps1" -BootstrapSdk:$BootstrapSdk -Abi x86_64 -EmulatorCheck
+    & "$PSScriptRoot\Build-Android.ps1" -BootstrapSdk:$BootstrapSdk -Abi x86_64 -EmulatorCheck -CoreFixture $CoreFixture
     $java=Join-Path (Get-ChildItem "$ca\jdk" -Directory|Select-Object -First 1).FullName 'bin'
     $env:Path="$java;$oldPath"
     $bt="$ca\sdk\build-tools\android-16"
@@ -55,7 +57,7 @@ try{
     }finally{$env:OC_APKSIGN=$null}
     Invoke-TestDevice install -r "$fixture\fixture.apk"
     $listener=$null
-    if($Regression -or $Overlap -or $SoakSeconds){
+    if($Regression -or $Overlap -or $SoakSeconds -or $CoreFixture){
         Add-Type -Path "$project\tests\mobile\Loopback.cs"
         $listener=[OneClash.Tests.AndroidLoopback]::new()
         Invoke-TestDevice shell am start -n app.oneclash.fixture/.Fixture --ei hostPort $listener.Port
@@ -66,6 +68,7 @@ try{
         Invoke-TestDevice shell am start -n app.oneclash.sandbox/app.oneclash.MobileChecks --es control prepare
     }
     elseif($SoakSeconds){Invoke-TestDevice shell am start -n app.oneclash.sandbox/app.oneclash.MobileChecks --ei soak $SoakSeconds}
+    elseif($CoreFixture){Invoke-TestDevice shell am start -n app.oneclash.sandbox/app.oneclash.MobileChecks --ez core true}
     elseif($Overlap){Invoke-TestDevice shell am start -n app.oneclash.sandbox/app.oneclash.MobileChecks --ez overlap true}
     elseif($Regression){Invoke-TestDevice shell am start -n app.oneclash.sandbox/app.oneclash.MobileChecks --ez regression true}
     else{Invoke-TestDevice shell am start -n app.oneclash.sandbox/app.oneclash.MobileChecks}
@@ -130,6 +133,11 @@ try{
                 return
             }
             continue
+        }
+        if($CoreFixture -and $lines -cmatch 'OneClashQA\s*:\s*CORE DONE'){
+            $lines
+            if($listener.Ids.Count -or $lines -cmatch 'REGRESSION MISS'){throw 'Unexpected direct connection or core regression.'}
+            return
         }
         if($Overlap -and $lines -cmatch 'OneClashQA\s*:\s*OVERLAP DONE'){
             $lines

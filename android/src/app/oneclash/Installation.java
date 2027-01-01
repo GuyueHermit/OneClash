@@ -11,18 +11,21 @@ final class Installation {
     static final String ACTION="app.oneclash.INSTALL";
     private static final String STATE="OneClash.update-session";
     final int id;
+    final boolean core;
     final String version,hash;
     private final String token;
     private Intent consent;
     private boolean shown;
-    Installation(int id,Updates.Release release){this(id,release.version,release.hash,nonce());}
-    private Installation(int id,String version,String hash,String token){
+    Installation(int id,Updates.Release release){this(id,release,false);}
+    Installation(int id,Updates.Release release,boolean core){this(id,release.version,release.hash,nonce(),core);}
+    private Installation(int id,String version,String hash,String token,boolean core){
+        this.core=core;
         this.id=id;this.version=version;this.hash=hash;this.token=token;
     }
     private static SharedPreferences preferences(Context c){return c.getSharedPreferences(STATE,Context.MODE_PRIVATE);}
     void save(Context c)throws Problem{
         if(!preferences(c).edit().clear().putInt("id",id).putString("version",version)
-            .putString("hash",hash).putString("token",token).commit())
+            .putBoolean("core",core).putString("hash",hash).putString("token",token).commit())
             throw new Problem("无法保存安装状态，请稍后重试");
     }
     static Installation saved(Context c){
@@ -30,8 +33,9 @@ final class Installation {
         try{
             int id=p.getInt("id",-1);
             String v=p.getString("version",""),sha=p.getString("hash",""),key=p.getString("token","");
-            if(id>=0&&Updates.code(v)>Updates.code(Util.version(c))&&sha.matches("[0-9a-fA-F]{64}")&&key.matches("[a-f0-9]{48}"))
-                return new Installation(id,v,sha,key);
+            boolean component=p.getBoolean("core",false);
+            if(id>=0&&Updates.code(v)>(component?-1:Updates.code(Util.version(c)))&&sha.matches("[0-9a-fA-F]{64}")&&key.matches("[a-f0-9]{48}"))
+                return new Installation(id,v,sha,key,component);
         }catch(RuntimeException ignored){}
         if(p.contains("id"))p.edit().clear().apply();
         return null;
@@ -43,10 +47,10 @@ final class Installation {
     boolean live(Context c){
         PackageInstaller.SessionInfo info=c.getPackageManager().getPackageInstaller().getSessionInfo(id);
         return info!=null&&c.getPackageName().equals(info.getInstallerPackageName())&&
-            c.getPackageName().equals(info.getAppPackageName());
+            (core?Mihomo.PACKAGE:c.getPackageName()).equals(info.getAppPackageName());
     }
     boolean matches(Updates.Pending local){
-        return local!=null&&version.equals(local.release.version)&&hash.equalsIgnoreCase(local.release.hash);
+        return !core&&local!=null&&version.equals(local.release.version)&&hash.equalsIgnoreCase(local.release.hash);
     }
     private Uri key(){
         return new Uri.Builder().scheme("oneclash-internal").authority("install").appendPath(Integer.toString(id))
@@ -57,7 +61,7 @@ final class Installation {
         if(callback==null||!ACTION.equals(callback.getAction())||!key().equals(callback.getData())||
             callback.getIntExtra(PackageInstaller.EXTRA_SESSION_ID,-1)!=id)return false;
         String target=callback.getStringExtra(PackageInstaller.EXTRA_PACKAGE_NAME);
-        return target==null||packageName.equals(target);
+        return target==null||(core?Mihomo.PACKAGE:packageName).equals(target);
     }
     synchronized boolean pending(Intent next){
         if(next==null||consent!=null||shown)return false;

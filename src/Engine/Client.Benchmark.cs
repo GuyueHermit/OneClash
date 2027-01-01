@@ -51,6 +51,7 @@ internal sealed partial class Client
         long used=0;int skipped=0;
         var started=DateTimeOffset.Now;
         var path=SamplePath;
+        string engine=Package.SupportsRoute4?Package.Label:ProductInfo.CoreBuild;
         using var test=BeginTest(plan.Names.Length,ct);
         BeginDownload(plan);
         long Allowance()=>Math.Min(plan.Budget-used,Math.Min(2,plan.Names.Length-rows.Count)*plan.Cap);
@@ -81,7 +82,7 @@ internal sealed partial class Client
             },test.Token,proofs);
             await CheckMeasurementPath(force:true);
             test.Token.ThrowIfCancellationRequested();
-            CompleteDownload(scope,new(plan,result,false,started,path,"",0));
+            CompleteDownload(scope,new(plan,result,false,started,path,"",0){CoreLabel=engine});
             return result;
         }
         catch(Exception ex) when(ex is not OutOfMemoryException)
@@ -89,7 +90,7 @@ internal sealed partial class Client
             var cancelled=test.IsCancellationRequested||ex is OperationCanceledException;
             var reason=TestEndReason??(cancelled?"已取消":"意外中断");
             var report=new BenchmarkReport(rows.OrderBy(row=>Array.IndexOf(plan.Names,row.Name)).ToArray(),used,skipped);
-            CompleteDownload(scope,new(plan,report,cancelled,started,path,reason,TestAllowance));
+            CompleteDownload(scope,new(plan,report,cancelled,started,path,reason,TestAllowance){CoreLabel=engine});
             throw;
         }
         finally {EndTest(test);}

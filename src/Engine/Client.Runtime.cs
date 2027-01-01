@@ -126,21 +126,60 @@ internal sealed partial class Client
         }
     },ct);
 
+    internal void CheckChannel(CoreChannel next)
+    {
+        next.CheckNewer(State.LatestCoreTicket is {} current?CoreChannel.Read(current):null);
+    }
     public Task SwitchCore(InstalledCore? installed,CancellationToken ct=default)=>Exclusive(async token=>
     {
-        if(Connected) throw new UserError("请断开连接后更新内核。");
+        if(Connected||Testing)throw new UserError("请先断开连接并结束测速，再切换内核。");
         if(Runtime!=null)await StopInternal();
+        if(installed==State.Upgrade)return;
+        var latest=State.LatestCoreTicket;
+        bool rollback=installed!=null&&installed==State.PreviousCore;
         try
         {
             Package.Choose(installed);
+            if(Package.Channel is {} selected&&!rollback)
+            {
+                CheckChannel(selected);
+                latest=selected.Ticket;
+            }
             await Package.Verify(token);
-            if(Active!=null) await CoreSession.Validate(Package,Vault,Active,Prefs,token);
-            await Save(State with{ Upgrade=installed });
+            if(Active!=null&&installed!=null)
+            {
+                if(!Package.SupportsRoute4)Configuration.CheckLegacy(Active,Prefs,false);
+                await CoreSession.Validate(Package,Vault,Active,Prefs,token);
+            }
+            token.ThrowIfCancellationRequested();
+            await Save(State with { Upgrade=installed,LatestCoreTicket=latest,
+                PreviousCore=State.CoreTrial&&!rollback?State.PreviousCore:State.Upgrade,
+                CoreTrial=installed!=null,CoreStarting=false });
             ResetMeasurements();
-            Log.Add("已切换至 Mihomo "+Package.Version);
+            Log.Add("已切换至 Mihomo "+Package.Label);
         }
         catch { Package.Choose(State.Upgrade); throw; }
     },ct);
+
+    async Task RestoreCore()
+    {
+        var previous=State.PreviousCore;
+        try
+        {
+            Package.Choose(previous);
+            await Package.Verify(_close.Token);
+        }
+        catch(Exception e) when(e is not OperationCanceledException)
+        {
+            previous=null;
+            Package.Choose(null);
+        }
+        await Save(State with{Upgrade=previous,PreviousCore=null,CoreTrial=false,CoreStarting=false});
+        ResetMeasurements();
+        string note="内核校验或首次连接未完成，已恢复 "+Package.Label+"。";
+        Log.Add(note,"warning");
+        Alert?.Invoke(note,true);
+    }
 
     // This signal is about a saved choice only. The current mode and
     // selected chain determine whether any traffic actually reaches it.

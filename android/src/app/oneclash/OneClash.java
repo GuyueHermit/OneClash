@@ -115,7 +115,7 @@ public final class OneClash extends Application {
         connectionTicket.incrementAndGet();requestedStart=null;awaitingPermission=false;
     }
     synchronized long beginStart(){
-        if(service!=null||pendingStart()||loading||failed||state.active()==null||!working.isEmpty())return 0;
+        if(service!=null||pendingStart()||loading||failed||state.active()==null||!working.isEmpty()||coreTransfer||(installation!=null&&installation.core))return 0;
         requestedStart=new StartPlan(state.active(),measuring());
         long token=connectionTicket.incrementAndGet();
         change();return token;
@@ -160,6 +160,8 @@ public final class OneClash extends Application {
     volatile long flowsAt;
     volatile boolean failed,covered,loading=true;
     QuickTile listening;
+    volatile Mihomo core;
+    volatile boolean coreTransfer;
     volatile Updates.Pending pending;
     volatile boolean restoring=true,installing;
     volatile Installation installation;
@@ -173,6 +175,11 @@ public final class OneClash extends Application {
         if(event!=installation)return;
         releaseInstallation(event);
         attention.resolve(Attention.Source.INSTALL);
+        if(event.core){
+            notice(success?"内核已安装，请在「设置 → Mihomo 内核」选择使用独立内核":"内核安装未完成，已保留当前版本");
+            if(success)serial.execute(()->{if(service==null&&core!=null)Mihomo.restore(this);change();});
+            return;
+        }
         if(success)pending=null;
         else notice(pending!=null&&pending.available(this,offer)?"安装未完成，已保留当前版本和下载包":"安装未完成，已保留当前版本");
     }
@@ -219,6 +226,39 @@ public final class OneClash extends Application {
         tick();
     }
     private final ExecutorService updater=Executors.newSingleThreadExecutor();
+    synchronized void updateCore(Mihomo install){
+        if(installing||download!=null||restoring){notice("正在处理上一项更新");return;}
+        if(install!=null)try{Mihomo.idle(this);}catch(Problem busy){notice(busy.getMessage());return;}
+        Request request=new Request();checkingUpdate=install==null;coreTransfer=true;
+        transferText="正在准备内核下载";download=request;change();
+        updater.execute(()->{
+            ScheduledFuture<?> deadline=watch.schedule(request::stop,install==null?45:480,TimeUnit.SECONDS);
+            try{
+                if(install==null){
+                    Mihomo release=Mihomo.latest(this,request);
+                    boolean installed=release.available(this);
+                    request.check();attention.resolve(Attention.Source.CHECK);
+                    main.post(()->{if(!request.stopped()&&screen instanceof MainActivity)((MainActivity)screen).offerCore(release,installed);});
+                }else{
+                    installing=true;
+                    install.download(this,request);
+                    attention.resolve(Attention.Source.DOWNLOAD);
+                }
+            }catch(Exception e){
+                if(request.stopped())notice(deadline.isDone()?"内核更新超时":"已取消内核更新");
+                else attention.show(install==null?Attention.Source.CHECK:Attention.Source.DOWNLOAD,problem(e));
+            }finally{
+                deadline.cancel(false);
+                synchronized(this){
+                    if(installation==null)installing=false;
+                    coreTransfer=false;download=null;
+                }
+                change();
+                main.post(()->{if(screen instanceof MainActivity&&installation!=null&&installation.core)
+                    ((MainActivity)screen).present(installation);});
+            }
+        });
+    }
     synchronized void checkUpdate(){
         if(installing){notice("更新包正在交给系统安装");return;}
         if(download!=null){notice(checkingUpdate?"正在检查更新":"已经在下载更新");return;}
@@ -280,7 +320,7 @@ public final class OneClash extends Application {
     String downloadStatus(){
         Request request=download;
         if(request==null)return "";
-        if(checkingUpdate)return request.stopped()?"正在取消检查…":"正在检查软件更新";
+        if(checkingUpdate)return request.stopped()?"正在取消检查…":coreTransfer?"正在检查内核更新":"正在检查软件更新";
         return request.stopped()?"正在取消下载…":transferText;
     }
     @Override public void onCreate(){
@@ -299,7 +339,7 @@ public final class OneClash extends Application {
         });
         serial.execute(()->{
             try{
-                state=store.load();usage=new Usage(store);record("本机配置已就绪");
+                state=store.load();usage=new Usage(store);Mihomo.restore(this);record("本机配置已就绪");
                 if(state.invalidTest)attention.show(Attention.Source.MEASURE,"原响应地址无效，已恢复默认值，可在测速地址中修改");
                 RefreshJob.schedule(this);loading=false;working="";change();
             }catch(Exception e){failed=true;loading=false;working="";attention.show(Attention.Source.CONFIG,"无法打开加密配置，已保留原始数据");}

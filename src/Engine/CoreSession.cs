@@ -83,7 +83,7 @@ internal sealed partial class CoreSession : IEngineSession
     public static async Task<Catalog> Validate(CorePackage pkg,Vault vault,Profile profile,Preferences prefs,CancellationToken ct)
     {
         var config=await Task.Run(()=>Configuration.Build(profile,prefs),ct);
-        await pkg.Verify(ct);
+        using var executable=await pkg.OpenVerified(ct);
         await OfflineGeo.Ensure(vault.EngineFolder,config.Yaml,ct);
         using var job=new ChildJob();
         using var p=NewProcess(pkg.PathToExe,vault.EngineFolder,true);
@@ -130,16 +130,16 @@ internal sealed partial class CoreSession : IEngineSession
         if(!probe && prefs.Transport==Transport.Tun && !WindowsIntegration.IsAdministrator)
             throw new UserError("虚拟网卡服务尚未就绪，请前往设置中的网络页安装服务。");
         if(!probe&&prefs.Transport==Transport.Tun)await TunHealth.WaitForRelease(ct);
-        if(!pkg.Bundled)Configuration.CheckLegacy(profile,prefs,false);
-        await pkg.Verify(ct);
+        if(!pkg.SupportsRoute4)Configuration.CheckLegacy(profile,prefs,false);
+        using var executable=await pkg.OpenVerified(ct);
         int port;
         do { port=WindowsIntegration.FreePort(); } while(port==prefs.Port);
         var secret=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         var config=await Task.Run(()=>Configuration.Build(profile,prefs,port,secret,probe,measurement),ct);
         await OfflineGeo.Ensure(vault.EngineFolder,config.Yaml,ct);
         var session=new CoreSession(pkg.PathToExe,vault.EngineFolder,log,port,secret,probe,config.Catalog);
-        session._guard=pkg.Bundled;
-        if(pkg.Bundled)session._client.DefaultRequestHeaders.Add("X-OneClash-Scope",profile.MeasurementScope??ProofScope);
+        session._guard=pkg.SupportsRoute4;
+        if(pkg.SupportsRoute4)session._client.DefaultRequestHeaders.Add("X-OneClash-Scope",profile.MeasurementScope??ProofScope);
         try
         {
             session._tun=!probe&&prefs.Transport==Transport.Tun;
@@ -155,6 +155,8 @@ internal sealed partial class CoreSession : IEngineSession
             timeout.CancelAfter(TimeSpan.FromSeconds(95));
             await WriteInput(session._process,config.Yaml,timeout.Token);
             await session.WaitReady(prefs,timeout.Token,profile.Family);
+            if(!pkg.Factory&&await session.ReportedVersion(timeout.Token)!=pkg.Version)
+                throw new UserError("正在运行的内核版本与选择不一致。");
             await session.Sync(profile,prefs.Mode,timeout.Token);
             await session.ConfirmFamily(profile,prefs,config,timeout.Token);
             return session;
@@ -265,6 +267,7 @@ internal sealed partial class CoreSession : IEngineSession
 #endif
     }
 
+    internal async Task<string> ReportedVersion(CancellationToken ct)=>(await Get("version",ct)).Str("version");
     async Task<JsonElement> Get(string route,CancellationToken ct)=>await Send(HttpMethod.Get,route,null,ct);
     async Task<JsonElement> Send(HttpMethod method,string route, object? data, CancellationToken ct)
     {

@@ -121,7 +121,7 @@ internal sealed partial class Client
             var scratch=new Vault(temp);
             // Do not reuse even a warm catalog core. Its controller and cache
             // may be released at any time by Connect or by maintenance.
-            await using var session=await CoreSession.Start(Package.Bundled?Package:new CorePackage(scratch),
+            await using var session=await CoreSession.Start(Package.SupportsRoute4?Package:new CorePackage(scratch),
                 scratch,new Journal(),profile,prefs,true,token,measurement:true);
             token.ThrowIfCancellationRequested();
             if(!subject.Matches(this))throw new OperationCanceledException();

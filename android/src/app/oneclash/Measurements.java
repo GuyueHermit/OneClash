@@ -69,7 +69,7 @@ final class Measurements {
             if(node==null||node.group||Config.BUILT_INS.contains(key)||app.index().directAlias(key))
                 throw new Problem("测速节点已变化，请重新选择");
         }
-        Benchmark.Report report=new Benchmark.Report(p.id,plan);
+        Benchmark.Report report=new Benchmark.Report(p.id,plan);report.coreLabel=Mihomo.label(app);
         report.scope=new MeasurementScope(app,plan.names);report.online=app.online();
         Engine.Probe job=begin(plan.names.size(),false,Benchmark.binary(0));
         app.measurements.execute(()->download(snapshot,p,job,report));

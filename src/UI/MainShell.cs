@@ -308,7 +308,7 @@ internal sealed partial class MainShell : Window
         _kernelState=T("Mihomo "+(C.Connected?"运行中":C.Testing?"测速中":C.ProviderLoading?"读取中":"待机"),15.5,"Sub");
         var footer=Click(rail?Icon("info",20,"Sub").At(Horizontal.Center):
             HStack(Dot(C.Connected?"Track":C.Testing?"Accent":"Switch",7).M(right:8),_kernelState),
-            ()=>SettingsTab(SettingsGroup.Maintenance,"software"),height:40,padding:Pad(compact?4:10),tip:(C.Runtime is TunSession?ProductInfo.CoreVersion:C.Package.Version)+" · 版本与更新");
+            ()=>SettingsTab(SettingsGroup.Maintenance,"software"),height:40,padding:Pad(compact?4:10),tip:(C.Runtime is TunSession&&C.Package.Channel==null?ProductInfo.CoreBuild:C.Package.Label)+" · 版本与更新");
         var lower=VStack(Nav(Areas[^1]),Line().M(0,1,0,9),footer).M(0,0,0,13);
         double edge=rail?8:compact?8:12;
         _side.Child=Rows(rail?"64 * auto":"80 * auto",heading,Scroll(items.M(top:4)),lower).M(edge,0,edge);
