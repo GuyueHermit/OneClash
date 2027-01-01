@@ -12,7 +12,10 @@ final class Config {
         final List<String> members;
         final boolean group,manual,automatic,hidden;
         volatile String now;
-        String proof; // transient, only from the authenticated local directory
+        String restriction;
+        List<String> originalMembers;
+        List<String> displayed(){return originalMembers==null?members:originalMembers;}
+        String proof; // transient identity of source, effective name and frozen bytes
         byte[] definition; // static declaration, never persisted or displayed
         Node(String n,String t,JSONArray list,String choice,boolean hide) {
             this(n,t,list,choice,hide,null);
@@ -51,9 +54,15 @@ final class Config {
         final LinkedHashMap<String,Node> nodes=new LinkedHashMap<>();
         final List<String> groups=new ArrayList<>(),rules=new ArrayList<>(),sets=new ArrayList<>(),providers=new ArrayList<>();
         Map<String,Long> versions=Collections.emptyMap();
-        boolean ipv4Exit,ipv4Dns;
+        boolean ipv4Exit,ipv4Dns,fakeIp,redirHost,processRules,guarded;
         String globalDefault="";
-        int count;
+        int count,restricted;
+        volatile boolean restored,checking;
+        volatile String reviewIssue="";
+        String summary(){return restricted==0?count+" 个节点":(count-restricted)+" / "+count+" 个兼容";}
+        boolean blocked(String key){
+            Node n=nodes.get(key);return n!=null&&n.restriction!=null;
+        }
         String storeKey(String key){
             Node n=nodes.get(key);
             return !providers.isEmpty()&&n!=null&&n.provider==null&&!n.group&&!BUILT_INS.contains(key)?"⟦⟧ "+key:key;
@@ -185,6 +194,7 @@ final class Config {
             for(int i=0;i<16;i++){
                 Node n=nodes.get(name);
                 if(n==null||BUILT_INS.contains(name))return !requireProxy;
+                if(n.restriction!=null)return false;
                 if(!n.group)return !requireProxy||!(directAlias(name)||"reject".equalsIgnoreCase(n.type)
                     ||"reject-drop".equalsIgnoreCase(n.type));
                 // Never recover a removed exit through a transient winner. A
@@ -257,7 +267,7 @@ final class Config {
             options.setAllowDuplicateKeys(false);options.setAllowRecursiveKeys(false);
             options.setMaxAliasesForCollections(120);options.setNestingDepthLimit(45);options.setCodePointLimit(MAX_CONFIG);
             Object source=new Yaml(new SafeConstructor(options)).load(input);
-            if(source instanceof Map)return (JSONObject)copy(source,0,new int[]{220000,10*1024*1024});
+            if(source instanceof Map)return (JSONObject)copy(source,0,new int[]{600000,14*1024*1024});
         }catch(Problem e){throw e;}
         catch(Exception e){throw new Problem("无法解析订阅，请检查 YAML 格式和缩进");}
         throw new Problem("需要 Clash / Mihomo 配置或受支持的节点链接");
@@ -265,18 +275,30 @@ final class Config {
     static void remove(JSONObject obj,String... blocked) {
         for(String key:names(obj))for(String b:blocked)if(b.equalsIgnoreCase(key))obj.remove(key);
     }
+    private static long providerNumber(JSONObject item,String key,long maximum)throws Problem{
+        if(!item.has(key))return 0;
+        String value=item.optString(key);
+        if(!value.matches("[0-9]{1,18}"))throw new Problem("集合的 "+key+" 应为非负整数");
+        long parsed=Long.parseLong(value);
+        if(parsed>maximum)throw new Problem("集合的 "+key+" 超出范围");
+        return parsed;
+    }
     static void providers(JSONObject sets,boolean proxy)throws Exception{
         if(sets==null)return;
         for(String name:names(sets)){
             if(name.trim().isEmpty()||name.length()>512||name.matches(".*[\\p{Cntrl}].*"))throw new Problem("集合名称无效");
             JSONObject provider=sets.getJSONObject(name);
             String type=provider.optString("type"),url=provider.optString("url");
+            long limit=providerNumber(provider,"size-limit",Long.MAX_VALUE);
             remove(provider,"type","url","path","size-limit");
             if("http".equals(type)){
                 // A loopback feed cannot be fetched through the very group it
                 // supplies. Keep any explicit upstream, including RULES.
                 if("127.0.0.1".equals(secure(url).getHost())&&!provider.has("proxy"))provider.put("proxy","DIRECT");
-                provider.put("url",url);provider.put("size-limit",(proxy?8:32)*1024*1024);
+                if(provider.has("interval"))provider.put("interval",providerNumber(provider,"interval",Integer.MAX_VALUE));
+                if(provider.has("proxy")&&!(provider.opt("proxy") instanceof String))throw new Problem("集合的下载代理无效");
+                int maximum=(proxy?8:32)*1024*1024;
+                provider.put("url",url);provider.put("size-limit",limit==0?maximum:Math.min(limit,maximum));
             }else if(!"inline".equals(type))throw new Problem("集合只支持 inline 和 HTTP 订阅，不能引用本机文件");
             provider.put("type",type);
         }
@@ -291,13 +313,15 @@ final class Config {
     static JSONObject base(Profile profile)throws Exception{
         JSONObject source=parse(profile.body),out=new JSONObject();
         for(String key:KEYS)if(!source.isNull(key))out.put(key,source.get(key));
+        // Never interpret file or process options inside a subscription.
+        NativeGraph.checkFields(out,0);
         out.put("ipv6",!disabled(source));
         JSONObject prov=out.optJSONObject("proxy-providers");
         providers(prov,true);providers(out.optJSONObject("rule-providers"),false);
         JSONArray proxies=out.optJSONArray("proxies"),groups=out.optJSONArray("proxy-groups");
         if(proxies==null)proxies=new JSONArray();
         if(proxies.length()==0&&(prov==null||prov.length()==0))throw new Problem("配置中没有可用节点，请使用 Clash 格式订阅");
-        if(proxies.length()>10000||(groups!=null&&groups.length()>1500))throw new Problem("节点或分组太多");
+        if(proxies.length()>30000||(groups!=null&&groups.length()>1500))throw new Problem("节点或分组太多");
         if(groups==null||groups.length()==0){
             JSONArray members=new JSONArray();
             for(int i=0;i<proxies.length();i++)members.put(proxies.getJSONObject(i).getString("name"));
@@ -329,10 +353,19 @@ final class Config {
     static Index index(Profile p)throws Exception{
         JSONObject data=base(p);Index result=new Index();
         result.ipv4Exit=disabled(data);
+        result.fakeIp=VpnSafety.affected(data.optJSONObject("dns"));
+        result.redirHost=data.optJSONObject("dns")!=null&&"redir-host".equalsIgnoreCase(data.optJSONObject("dns").optString("enhanced-mode").trim());
         result.ipv4Dns=disabled(data.optJSONObject("dns"));
         result.sets.addAll(names(data.optJSONObject("rule-providers")));
         result.providers.addAll(names(data.optJSONObject("proxy-providers")));
         result.rules.addAll(strings(data.optJSONArray("rules")));
+        result.processRules=VpnSafety.processRules(data);
+        for(String custom:p.rules)if(VpnSafety.process(custom)){result.processRules=true;break;}
+        if(result.processRules){
+            JSONObject checked=new JSONObject(data.toString());
+            JSONArray combined=new JSONArray(p.rules);for(String rule:result.rules)combined.put(rule);
+            result.guarded=VpnSafety.guarded(checked.put("rules",combined))!=null;
+        }
         java.security.MessageDigest digest=java.security.MessageDigest.getInstance("SHA-256");
         byte[] resolver=digest.digest(bytes(new JSONArray().put(data.opt("hosts")).put(data.opt("dns")).toString()));
         for(String key:Arrays.asList("proxy-groups","proxies")){
@@ -376,30 +409,18 @@ final class Config {
     }
     static String build(Profile p,Store.State settings,int port,String secret,boolean tun,NetworkPath path)throws Exception{
         JSONObject out=base(p);
-        // The implicit GLOBAL starts on DIRECT. Hold new flows on REJECT
-        // until Engine restores child groups and selects the global route.
-        // Explicit groups create same-name providers in Mihomo.
-        JSONObject providers=out.optJSONObject("proxy-providers");
-        if(tun&&"global".equals(settings.mode)&&(providers==null||!providers.has("GLOBAL"))){
-            JSONArray all=globalMembers(out);
-            JSONArray groups=out.getJSONArray("proxy-groups");
-            if(all!=null)groups.put(object("name","GLOBAL","type","select","proxies",all));
-            else for(int i=0;i<groups.length();i++){
-                JSONObject group=groups.getJSONObject(i);
-                if(!"GLOBAL".equals(group.optString("name"))||!"select".equalsIgnoreCase(group.optString("type")))continue;
-                List<String> members=strings(group.optJSONArray("proxies"));
-                if(members.isEmpty())break;
-                members.remove("REJECT");members.add(0,"REJECT");
-                group.put("proxies",new JSONArray(members));
-                break;
-            }
-        }
+        JSONArray global=globalMembers(out);
+        if(global!=null)out.getJSONArray("proxy-groups").put(object("name","GLOBAL","type","select","proxies",global));
+        out.put("geo-auto-update",false);
         JSONArray rules=new JSONArray(p.rules);
         for(String item:strings(out.optJSONArray("rules")))rules.put(item);
         out.put("rules",rules);out.put("mode",settings.mode);out.put("log-level","info");
         boolean ipv6=path.allow6()&&(!disabled(out)||path==NetworkPath.IPV6);
         out.put("ipv6",ipv6);out.put("allow-lan",false);out.put("mixed-port",0);
-        out.put("tcp-concurrent",true);out.put("find-process-mode","off");
+        out.put("tcp-concurrent",true);
+        // VpnService traffic enters over a private local socket. The sender
+        // of that socket is not the app that originated the request.
+        out.put("find-process-mode","off");
         out.put("profile",object("store-selected",false,"store-fake-ip",false));
         if(port>0){out.put("external-controller","127.0.0.1:"+port);out.put("secret",secret);}
         // VpnService owns routes and DNS. Neither the subscription nor the
@@ -416,10 +437,6 @@ final class Config {
             dns.put("default-nameserver",new JSONArray().put("system"));
         if(!dns.has("nameserver"))dns.put("nameserver",new JSONArray(Arrays.asList("https://dns.alidns.com/dns-query","https://doh.pub/dns-query")));
         out.put("dns",dns);
-        if(tun){
-            out.put("tun",object("enable",true,"file-descriptor",3,"stack","gvisor","auto-route",false,"auto-detect-interface",false,
-                "mtu",1500,"dns-hijack",new JSONArray(Arrays.asList("any:53","tcp://any:53"))));
-        }
         // Android's JSONStringer escapes slashes. Mihomo's YAML decoder
         // treats that JSON escape as invalid, including in tcp://any:53.
         return out.toString().replace("\\/", "/");

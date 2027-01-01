@@ -30,6 +30,10 @@ function Remove-OneClashBuildStage([Parameter(Mandatory)][string]$Path){
 }
 
 function Get-OneClashDevelopmentKeys {
+    if($env:ONECLASH_DEV_KEYS){
+        if(![IO.Path]::IsPathFullyQualified($env:ONECLASH_DEV_KEYS)){throw 'Use an absolute test signing directory.'}
+        return [IO.Path]::GetFullPath($env:ONECLASH_DEV_KEYS)
+    }
     # Do not silently replace an existing developer's signing identity.
     $legacy=Join-Path (Split-Path -Parent $PSScriptRoot) '.cache\android'
     if((Test-Path -LiteralPath "$legacy\OneClash.p12") -or (Test-Path -LiteralPath "$legacy\android-password.dpapi")){

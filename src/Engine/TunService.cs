@@ -12,6 +12,7 @@ internal static partial class TunService
 {
     internal const string Name="OneClashTunnel";
     internal const string Channel="OneClash.Tunnel.v1";
+    internal const string Channel2="OneClash.Tunnel.v2";
     internal static string Folder=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"OneClash Tunnel");
     internal static string Binary=>Path.Combine(Folder,"OneClash.Tunnel.exe");
     internal static string Data=>Path.Combine(Folder,"ServiceData");
@@ -43,7 +44,7 @@ internal static partial class TunService
     // v1 pipe compatibility is independent of the new optional member
     // proofs. Older services keep route guards and UDP isolation.
     private static bool SupportsRouteGuard(string? version)=>version==ProductInfo.Version+".0"||
-        version is "1.3.7.0" or "1.4.0.0" or "1.5.0.0" or "1.6.0.0" or "1.7.0.0" or "1.7.1.0" or "1.8.0.0" or "1.8.1.0";
+        version is "1.3.7.0" or "1.4.0.0" or "1.5.0.0" or "1.6.0.0" or "1.7.0.0" or "1.7.1.0" or "1.8.0.0" or "1.8.1.0" or "1.8.2.0";
     private static bool SupportsUdpIsolation(string? version)=>SupportsRouteGuard(version)||version is "1.3.5.0" or "1.3.6.0";
     internal static bool SupportsIdleExit(string? version)=>SupportsUdpIsolation(version)||
         version is "1.3.0.0" or "1.3.1.0" or "1.3.2.0" or "1.3.3.0" or "1.3.4.0";
@@ -64,7 +65,10 @@ internal static partial class TunService
         internal bool Modern=>SupportsIdleExit(FileVersion);
         internal bool HasUdpIsolation=>SupportsUdpIsolation(FileVersion);
         internal bool HasRouteGuard=>SupportsRouteGuard(FileVersion);
-        internal bool SupportsFamily=>FileVersion==ProductInfo.Version+".0";
+        // A known service binary permits attempting negotiation. It does not
+        // imply support for an engine, its network stack or an address family.
+        internal bool HasV2=>FileVersion=="2.0.0.0";
+        internal bool SupportsFamily=>FileVersion=="1.8.2.0"||FileVersion==ProductInfo.Version+".0";
         internal bool ReadsAddressPolicy=>HasUdpIsolation||FileVersion=="1.3.4.0";
         internal bool UpdateAvailable=>Supported&&FileVersion!=ProductInfo.Version+".0";
         internal bool LegacyGeo=>Supported&&Version.TryParse(FileVersion,out var v)&&v<new Version(1,2,6,0);
@@ -214,16 +218,23 @@ internal static partial class TunService
         if(result.Error==DnsStatus.RepairNotice)throw new UserError(DnsStatus.RepairNotice);
         // Post-install verification must acknowledge the new worker itself.
         // Normal connects may still use a compatible, older installation.
-        if(result.Error!=null||result.Answers is not [ProductInfo.Version,ProductInfo.CoreVersion])
+        if(result.Error!=null||result.Answers is not [ProductInfo.Version,var installed]||installed!=ProductInfo.CoreVersion)
             throw new UserError("虚拟网卡服务版本不匹配，请在网络设置中修复。");
     }
-    static async Task CheckInstalled()
+    static async Task CheckInstalled(string? challenge=null)
     {
         try
         {
-            using var pipe=await Open(CancellationToken.None);
+            using var pipe=await Open(CancellationToken.None,true);
             using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(8));
-            await VerifyVersion(pipe,timeout.Token);
+            await TunProtocol.Negotiate(pipe,null,timeout.Token);
+            if(challenge!=null)
+            {
+                await TunProtocol.Write(pipe,new TunRequest("verify-install-v2",Value:challenge),timeout.Token);
+                var result=await TunProtocol.Read<TunReply>(pipe,timeout.Token,1024);
+                if(result.Answers is not ["verified"]||result.Error!=null||!IsPeer(pipe,(uint)result.Pid))
+                    throw new UserError(TunInventory.Changed);
+            }
         }
         catch(Exception e) when(e is OperationCanceledException or IOException or JsonException or InvalidDataException)
         { throw new UserError("虚拟网卡服务已安装，但通信检查失败。请在网络设置中修复。",e); }
@@ -261,9 +272,14 @@ internal static partial class TunService
         }
     }
 
-    public static async Task<NamedPipeClientStream> Open(CancellationToken cancel)
+    public static async Task<NamedPipeClientStream> Open(CancellationToken cancel,bool v2=false)
     {
         if(!Ready)throw new UserError("请先安装或更新虚拟网卡服务。");
+        if(v2&&!InspectHost().HasV2)throw new UserError(TunProtocol.UpgradeService);
+#if !ONECLASH_TUNNEL
+        using var distributed=v2?await Task.Run(OpenWorker,cancel):null;
+        using var trusted=distributed!=null?await Task.Run(()=>VerifyWorker(distributed),cancel):null;
+#endif
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancel);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
         var ct=timeout.Token;
@@ -284,7 +300,7 @@ internal static partial class TunService
                 }
                 else if(state.State==4)
                 {
-                    var pipe=await ConnectToHost(Channel,state.Pid,()=>RunningPid(service),900,ct).ConfigureAwait(false);
+                    var pipe=await ConnectToHost(v2?Channel2:Channel,state.Pid,()=>RunningPid(service),900,ct).ConfigureAwait(false);
                     if(pipe!=null)return pipe;
                 }
                 await Task.Delay(100,ct);
@@ -307,6 +323,31 @@ internal sealed class TunnelHost(SecurityIdentifier account) : ServiceBase
 {
     readonly CancellationTokenSource _shutdown=new();
     Task? _worker;
+
+    // Listen on both *names* but serve exactly one client across them.
+    // Close the losing endpoint before reading a single configuration byte.
+    internal static async Task<(NamedPipeServerStream Pipe,bool V2)> Accept(string legacy,string modern,
+        SecurityIdentifier sid,CancellationToken ct)
+    {
+        using var wait=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        NamedPipeServerStream? first=null,second=null;
+        try
+        {
+            first=TunBroker.Listen(legacy,sid);
+            second=TunBroker.Listen(modern,sid);
+            var a=first.WaitForConnectionAsync(wait.Token);
+            var b=second.WaitForConnectionAsync(wait.Token);
+            var ready=await Task.WhenAny(a,b);
+            wait.Cancel();
+            try{await (ready==a?b:a);}catch(OperationCanceledException){}
+            await ready;
+            ct.ThrowIfCancellationRequested();
+            var winner=ready==a?first:second;
+            if(ready==a)first=null;else second=null;
+            return(winner,ready==b);
+        }
+        finally{first?.Dispose();second?.Dispose();}
+    }
     protected override void OnStart(string[] args)
     {
         _worker=Task.Run(RunLoop);
@@ -323,25 +364,26 @@ internal sealed class TunnelHost(SecurityIdentifier account) : ServiceBase
         var stop=_shutdown.Token;
         try
         {
-            var vault=new Vault(TunService.Data);
-            var core=new CorePackage(vault);
+            var ledger=TunLedger.Open();
+            ledger.Recover();
             while(!stop.IsCancellationRequested)
             {
                 bool recoveryRequired=false;
 #if ONECLASH_TUNNEL
                 recoveryRequired=!await NrptStore.Recover();
 #endif
-                using var pipe=TunBroker.Listen(TunService.Channel,account);
-                using(var idle=CancellationTokenSource.CreateLinkedTokenSource(stop))
-                {
-                    idle.CancelAfter(TimeSpan.FromSeconds(15));
-                    await pipe.WaitForConnectionAsync(idle.Token);
-                }
+                using var idle=CancellationTokenSource.CreateLinkedTokenSource(stop);
+                idle.CancelAfter(TimeSpan.FromSeconds(15));
+                var opened=await Accept(TunService.Channel,TunService.Channel2,account,idle.Token);
+                using var pipe=opened.Pipe;
+                var lease=opened.V2?new TunLease(ledger,
+                    async (package,log,p,prefs,ct)=>await CoreSession.Start(EngineStore.ProtectedReplica(),package,p,prefs,ct,log),
+                    (package,p,prefs,ct)=>EngineWorker.Validate(EngineStore.ProtectedReplica(),package??MihomoLock.Factory,p,prefs,ct)):null;
                 bool endIdle=false;
                 try
                 {
                     await TunBroker.Serve(pipe,account,
-                        (log,p,prefs,ct)=>CoreSession.Start(core,vault,log,p,prefs,false,ct),stop,()=>endIdle=true,recoveryRequired);
+                        (log,p,prefs,ct)=>CoreSession.Start(EngineStore.ProtectedReplica(),MihomoLock.Factory,p,prefs,ct,log),stop,()=>endIdle=true,recoveryRequired,lease);
                 }
                 catch(Exception e) when(e is UnauthorizedAccessException or InvalidOperationException or Win32Exception or IOException){}
                 if(endIdle)break;

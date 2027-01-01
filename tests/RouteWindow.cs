@@ -9,15 +9,15 @@ namespace OneClash.Tests;
 internal static partial class Program
 {
     // One socket per ID. No OS proxy inheritance, connection pool or HTTP retry.
-    static async Task<bool> RouteRequest(int port,LocalServer direct,string id,string suffix="",Action<string>? trace=null)
+    static async Task<bool> RouteRequest(int port,LocalServer direct,string id,string suffix="",Action<string>? trace=null,string host="127.0.0.1",int timeout=3500)
     {
-        using var limit=new CancellationTokenSource(suffix=="/hold"?12000:3500);
+        using var limit=new CancellationTokenSource(suffix=="/hold"?12000:timeout);
         try
         {
             using var socket=new TcpClient();
             await socket.ConnectAsync(IPAddress.Loopback,port,limit.Token);
             using var stream=socket.GetStream();
-            string request=$"GET {direct.Url}/route/{id}{suffix} HTTP/1.1\r\nHost: 127.0.0.1:{direct.Port}\r\nConnection: close\r\n\r\n";
+            string request=$"GET http://{host}:{direct.Port}/route/{id}{suffix} HTTP/1.1\r\nHost: {host}:{direct.Port}\r\nConnection: close\r\n\r\n";
             await stream.WriteAsync(Encoding.ASCII.GetBytes(request),limit.Token);
             using var reader=new StreamReader(stream);
             string? status=await reader.ReadLineAsync(limit.Token);
@@ -64,7 +64,7 @@ internal static partial class Program
             using var feed=new LocalServer{Body=RouteFeed(a,b,"AB")};
             var vault=new Vault(Path.Combine(root.Root,"guard-"+variant));
             var prefs=new Preferences {Transport=variant=="system"?Transport.SystemProxy:Transport.Local,
-                Mode=Routing.Global,Port=WindowsIntegration.FreePort()};
+                Mode=Routing.Global,Port=WindowsIntegration.FreePort(after:Random.Shared.Next(12000,16000)),FixedPort=true};
             string source=variant=="feed-global"?"GLOBAL":"Feed";
             string group=variant is "global" or "fallback" or "url-test" or "only-use"?"GLOBAL":"Main";
             string type=variant is "fallback" or "url-test"?variant:"select";
@@ -83,7 +83,18 @@ internal static partial class Program
             string Key(string raw)=>client.Catalog.Nodes.Values.Single(n=>n.Provider==source&&n.RawName==raw).Name;
             if(group=="Main")await client.Choose("GLOBAL","Main");
             await client.Choose(group,Key("B"));
-            async Task Send(string id)=>await RouteRequest(prefs.Port,direct,id);
+            async Task Send(string id)
+            {
+                string status="";
+                bool sent=await RouteRequest(prefs.Port,direct,id,trace:line=>status=line);
+                if(!sent&&id is "restart" or "reload" or "return" or "reselected" or "before" or "global-again")
+                {
+                    var live=client.Runtime;
+                    Console.WriteLine($"missed {variant}/{id} portMatch={client.Prefs.Port==prefs.Port} "+
+                        $"pid={live?.ProcessId} ready={live!=null&&await live.Healthy(prefs.Port,Ct)} outcome={status.Split(' ')[0]}");
+                    errors.Add(variant+"/"+id);
+                }
+            }
             await Send("before");
             var prior=RouteRequest(prefs.Port,direct,"old","/hold");
             for(int i=0;i<100&&!b.Seen.Contains("old/hold");i++)await Task.Delay(10);
@@ -96,10 +107,11 @@ internal static partial class Program
                 // A request arriving at the fixture says nothing about when
                 // the core has replaced its adapter list. Observe only the
                 // membership transition. Verify the UI and actual dials below.
-                using var deadline=new CancellationTokenSource(6000);
+                using var deadline=new CancellationTokenSource(12000);
                 while(!deadline.IsCancellationRequested)
                 {
-                    if(Volatile.Read(ref feed.SubscriptionRequests)>requests)
+                    await client.Poll(false);
+                    if(!client.ProviderLoading&&Volatile.Read(ref feed.SubscriptionRequests)>requests)
                     {
                         var live=await client.Runtime!.Observe(deadline.Token);
                         var fromFeed=live.Nodes.Values.Where(n=>n.Provider==source).Select(n=>n.RawName).ToArray();

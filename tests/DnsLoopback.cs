@@ -7,7 +7,7 @@ namespace OneClash.Tests;
 
 internal static partial class Program
 {
-    // Fixed, verified Route4. No TUN, system lookup, platform policy or public upstream.
+    // Verified factory image. No TUN, system lookup, platform policy or public upstream.
     static async Task CheckLoopback(Vault vault,int rounds,bool export)
     {
         var pkg=new CorePackage(vault);
@@ -19,7 +19,7 @@ internal static partial class Program
             Directory.CreateDirectory(dir);
             int port=WindowsIntegration.FreePort();
             using var job=new ChildJob();
-            using var process=CoreSession.NewProcess(pkg.PathToExe,dir,false);
+            using var process=PacketProcess(pkg.PathToExe,dir,false);
             process.Start();job.Assign(process);
             process.BeginOutputReadLine();process.BeginErrorReadLine();
             string enable=dual?"true":"false";
@@ -66,7 +66,7 @@ internal static partial class Program
                         synthesized=answer;
                     }
                 }
-                if(!export)Expect(true,$"Route4 {phase} UDP/TCP A, AAAA (synthetic={synthesized}), SVCB, HTTPS; isolated listener");
+                if(!export)Expect(true,$"{pkg.Version} {phase} UDP/TCP A, AAAA (synthetic={synthesized}), SVCB, HTTPS; isolated listener");
             }
             finally
             {

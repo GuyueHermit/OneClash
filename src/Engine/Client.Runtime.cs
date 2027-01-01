@@ -49,7 +49,7 @@ internal sealed partial class Client
             (old.Transport==Transport.SystemProxy && old.Bypass!=settings.Bypass) ||
             settings.AllowLan&&(old.LanUser!=settings.LanUser||old.LanPassword!=settings.LanPassword);
         bool tun=old.Transport==Transport.Tun&&
-            (settings.StrictRoute!=old.StrictRoute||settings.TunStack!=old.TunStack||settings.Mtu!=old.Mtu);
+            (settings.TunRealDns!=old.TunRealDns||settings.StrictRoute!=old.StrictRoute||settings.TunStack!=old.TunStack||settings.Mtu!=old.Mtu);
         bool path=tun||settings.DnsServers!=old.DnsServers||settings.TcpConcurrent!=old.TcpConcurrent||
             settings.Sniff!=old.Sniff||settings.UnifiedDelay!=old.UnifiedDelay||
             old.Transport!=settings.Transport&&(old.Transport==Transport.Tun||settings.Transport==Transport.Tun);
@@ -64,7 +64,11 @@ internal sealed partial class Client
             throw new UserError("请先在设置中安装虚拟网卡服务。");
         if(reload&&settings.Transport==Transport.Tun&&wasConnected&&Active!=null&&!_sandbox&&TunService.Installed)
             TunProtocol.Verb(!restart,Active.Family,TunService.InspectHost().SupportsFamily);
-        if(reload && Active!=null) await CoreSession.Validate(Package,Vault,Active,settings,token);
+        if(reload&&Active!=null)
+        {
+            if(wasConnected&&Engines.Choice(Active,settings).RequiresConfirmation)throw new UserError(ReviewMessage);
+            await ValidateProfile(Active,settings,token,continuing:wasConnected&&!restart);
+        }
         try
         {
             if(reload&&Probing)await StopInternal(path);
@@ -87,19 +91,24 @@ internal sealed partial class Client
                 }
                 else if(settings.Mode!=old.Mode)
                 {
-                    if(settings.Mode==Routing.Global)
+                    if(settings.Mode==Routing.Global&&Runtime is not CoreSession)
                     {
                         await CoreSession.EnsureGlobal(Runtime!,Active,settings.Mode,Log,token);
                         Catalog=Runtime!.Catalog;
                     }
                     attempted=true;
                     await Runtime!.ChangeMode(settings.Mode,token);
+                    if(Runtime is CoreSession)Catalog=Runtime.Catalog;
                 }
             }
             if(!reload&&wasConnected&&settings.Level!=old.Level&&Runtime is CoreSession local)
                 await local.SetLogLevel(settings.Level,token);
             if(startup&&!_sandbox) WindowsIntegration.SetStartup(settings.Autostart,settings.Silent);
-            await Save(State.WithSettings(settings,requestedPort));
+            var changed=State.WithSettings(settings,requestedPort);
+            if(wasConnected&&restart&&Connected)
+                changed=changed with{LastEngine=EngineVisit.Seen(settings.Transport,
+                    settings.Transport==Transport.Tun&&Runtime is CoreSession,RunningPackage(Runtime))};
+            await Save(changed);
             ReportPort(requestedPort,settings.Port);
             if(path)ResetMeasurements(keepReport:true);
             else if(target)
@@ -124,22 +133,6 @@ internal sealed partial class Client
             }
             throw;
         }
-    },ct);
-
-    public Task SwitchCore(InstalledCore? installed,CancellationToken ct=default)=>Exclusive(async token=>
-    {
-        if(Connected) throw new UserError("请断开连接后更新内核。");
-        if(Runtime!=null)await StopInternal();
-        try
-        {
-            Package.Choose(installed);
-            await Package.Verify(token);
-            if(Active!=null) await CoreSession.Validate(Package,Vault,Active,Prefs,token);
-            await Save(State with{ Upgrade=installed });
-            ResetMeasurements();
-            Log.Add("已切换至 Mihomo "+Package.Version);
-        }
-        catch { Package.Choose(State.Upgrade); throw; }
     },ct);
 
     // This signal is about a saved choice only. The current mode and
@@ -182,7 +175,8 @@ internal sealed partial class Client
         !value.Historical(Connected,DateTimeOffset.Now)?value.Value:null;
     public Task Choose(string group,string name,CancellationToken ct=default,bool confirmAlias=false)=>ForMember(name,async token=>
     {
-        if(Active is not {} p || !Catalog.Nodes.TryGetValue(group,out var g) || !g.Accepts(name))
+        if(Active is not {} p || !Catalog.Nodes.TryGetValue(group,out var g) || !g.Accepts(name)||
+            g.Restriction!=null||Catalog.Nodes.GetValueOrDefault(name)?.Restriction!=null)
             throw new UserError("此组不支持选择该节点。");
         var selection=new Dictionary<string,string>(p.Selection);
         bool direct=Catalog.DirectAlias(name);
@@ -194,18 +188,27 @@ internal sealed partial class Client
         if(name.Length!=0&&g.Now==name&&p.Selection.TryGetValue(group,out var saved)&&
             Catalog.RestoreKey(saved,g)==name&&Catalog.Granted(saved)==direct)return;
         if(name.Length==0&&!p.Selection.ContainsKey(group))return;
-        var after=p with {Selection=selection};
+        var after=p with {Selection=selection,ProxySnapshot=p.ProxySnapshot?.Forget(group)};
         if(Runtime is {Alive:true} session)
         {
             token.ThrowIfCancellationRequested();
             // Reject unsupported pins before touching the old service. No
             // compensating selection should run if there was no first write.
             session.ValidateSelection(group,selection.GetValueOrDefault(group,""));
-            try
+            if(session is CoreSession local)
+            {
+                // The old worker remains locked and available for rollback
+                // until the user's selection has reached durable storage.
+                await local.Change(local.Package,after,Prefs,token,bound=>Save(State.Put(bound)),()=>RestoredChanges++);
+                Catalog=local.Catalog;
+                CheckMissingChoice();
+            }
+            else try
             {
                 // Cancellation may arrive after the controller accepted a switch.
                 await session.Select(group,direct?Catalog.AllowAlias(name):name,token);
                 var updated=await session.Nodes(token);
+                if(updated.Frozen)after=updated.BindSources(after);
                 await Save(State.Put(after));
                 Catalog=updated;
                 CheckMissingChoice();
@@ -236,11 +239,13 @@ internal sealed partial class Client
         }
         else
         {
-            await Save(State.Put(after));
             var nodes=new Dictionary<string,Node>(Catalog.Nodes) {
                 [group]=g with {Now=name}
             };
-            Catalog=Catalog with {Nodes=nodes};
+            var updated=Catalog with {Nodes=nodes};
+            if(updated.Frozen)after=updated.BindSources(after);
+            await Save(State.Put(after));
+            Catalog=updated;
         }
         Log.Add(name.Length==0?"已恢复策略组自动选择。":"已更改策略组选择。");
     },ct);
@@ -253,7 +258,7 @@ internal sealed partial class Client
     public Task RefreshProvider(string name,bool rules,CancellationToken ct=default,string? profileId=null)
         =>ReadDirectory(name,rules,profileId,ct);
 
-    async Task ReadDirectory(string? feed,bool rules,string? owner,CancellationToken ct)
+    async Task ReadDirectory(string? feed,bool rules,string? owner,CancellationToken ct,IReadOnlySet<string>? also=null)
     {
         var profile=Active??throw new UserError("请先导入一份配置。");
         if(owner!=null&&profile.Id!=owner)throw new UserError("当前订阅已变化，请重新打开集合列表。");
@@ -264,59 +269,39 @@ internal sealed partial class Client
         using var load=CancellationTokenSource.CreateLinkedTokenSource(_close.Token,ct);
         if(Interlocked.CompareExchange(ref _previewLoad,load,null)!=null)throw new UserError("正在读取集合。");
         _previewDone=new(TaskCreationOptions.RunContinuationsAsynchronously);
-        string? folder=null;
-        CoreSession? child=null;
         try
         {
             Changed?.Invoke();
-            IEngineSession session;
-            if(prior is {Alive:true})session=prior;
-            else
+            if(_sandbox&&BeforePreview!=null)await BeforePreview(load.Token);
+            load.Token.ThrowIfCancellationRequested();
+            var package=EngineFor(profile);
+            var next=profile;
+            if(feed!=null)
             {
-                if(_sandbox&&BeforePreview!=null)await BeforePreview(load.Token);
-                load.Token.ThrowIfCancellationRequested();
-                folder=Bootstrap.CheckDirectory();
-                session=child=await CoreSession.Start(Package,new Vault(folder),Log,profile,settings,true,load.Token);
+                if(rules)
+                {
+                    if(!Catalog.RuleSets.Contains(feed))throw EnginePlan.Unsupported("规则集合已变化");
+                    next=profile with{RuleSnapshot=await EngineRules.Capture(profile,feed,load.Token,context:Fetch(profile),also:also)};
+                }
+                else next=profile with{ProxySnapshot=await ProviderSnapshot.Capture(profile,feed,load.Token,Fetch(profile),also)};
             }
-            if(feed!=null)await session.RefreshProvider(feed,rules,load.Token);
-            var catalog=await session.Nodes(load.Token);
+            if(ExternalInputs.Missing(next))next=await ExternalInputs.First(next,load.Token,Fetch(profile));
             await Exclusive(async token=>
             {
                 token.ThrowIfCancellationRequested();
-                if(intent!=StopVersion||prior!=Runtime||!snapshot.Matches(this)||!session.Alive||
-                    settings.Mode!=Prefs.Mode||Active?.Selection!=profile.Selection)throw new OperationCanceledException();
-                if(child!=null)
-                {
-                    if(prior!=null)await StopInternal(false);
-                    if(Active is not {} current)throw new OperationCanceledException();
-                    var bound=catalog.BindSources(current);
-                    if(!ReferenceEquals(current,bound))await Save(State.Put(bound));
-                    token.ThrowIfCancellationRequested();
-                    if(!session.Alive)throw new UserError("读取集合时内核已退出。");
-                    Runtime=child;child.Exited+=UnexpectedExit;
-                    _previewRoot=folder;child=null;folder=null;
-                }
-                _probeUsed=DateTimeOffset.Now;
-                Catalog=catalog;
-                Counts[profile.Id]=catalog.Count;
-                CheckMissingChoice();
-                if(feed!=null)Log.Add(rules?"规则集合已更新。":"代理集合已更新。");
+                if(intent!=StopVersion||prior!=Runtime||Active!=profile||EngineFor(profile)!=package||
+                    !snapshot.Matches(this)||settings!=Prefs||prior is {Alive:false})
+                    throw new OperationCanceledException();
+                await CommitFrozen(profile,next,prior,package,token);
+                if(feed!=null)Log.Add(rules?"规则快照已更新。":"代理快照已更新。");
             },load.Token);
         }
         finally
         {
-            try
-            {
-                if(child!=null)await child.DisposeAsync();
-                if(folder!=null)await Task.Run(()=>Bootstrap.CleanupTemp(folder));
-            }
-            finally
-            {
-                var finished=_previewDone;_previewDone=null;
-                Interlocked.CompareExchange(ref _previewLoad,null,load);
-                finished.TrySetResult();
-                if(!_stopping)Changed?.Invoke();
-            }
+            var finished=_previewDone;_previewDone=null;
+            Interlocked.CompareExchange(ref _previewLoad,null,load);
+            finished.TrySetResult();
+            if(!_stopping)Changed?.Invoke();
         }
     }
     internal Func<CancellationToken,Task>? BeforePreview {get;set;}
@@ -377,6 +362,7 @@ internal sealed partial class Client
             }
             if(!_stopping)Tick?.Invoke();
             await FlushUsage(false);
+            if(!Stale())ScheduleFrozenRefresh(now);
         }
         catch(Exception e) when(e is OperationCanceledException or ObjectDisposedException or HttpRequestException or UserError or IOException or JsonException)
         {

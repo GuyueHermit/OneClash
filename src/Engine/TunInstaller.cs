@@ -33,19 +33,23 @@ internal static partial class TunService
             dacl.InsertAce(dacl.Count,new CommonAce(AceFlags.None,AceQualifier.AccessAllowed,0x14,user,false,null));
         return sd;
     }
-    static void GrantStart(ServiceHandle service,SecurityIdentifier user)
+    static byte[] ServiceAcl(ServiceHandle service)
     {
         QueryServiceObjectSecurity(service,4,null,0,out int size);
         if(size is <=0 or >65536)throw new Win32Exception(Marshal.GetLastWin32Error());
         var buffer=new byte[size];
         if(!QueryServiceObjectSecurity(service,4,buffer,size,out _))throw new Win32Exception(Marshal.GetLastWin32Error());
-        var result=AddStartPermission(buffer,user);
+        return buffer;
+    }
+    static void GrantStart(ServiceHandle service,SecurityIdentifier user,byte[]? acl)
+    {
+        var result=AddStartPermission(acl??ServiceAcl(service),user);
         var encoded=new byte[result.BinaryLength];
         result.GetBinaryForm(encoded,0);
         if(!SetServiceObjectSecurity(service,4,encoded))throw new Win32Exception(Marshal.GetLastWin32Error());
     }
 
-    static void ProtectDirectory(string path,bool readable)
+    internal static void ProtectDirectory(string path,bool readable)
     {
         var entry=new DirectoryInfo(path);
         if(entry.Exists&&entry.Attributes.HasFlag(FileAttributes.ReparsePoint))throw new InvalidDataException();
@@ -66,10 +70,12 @@ internal static partial class TunService
     internal static ProcessStartInfo Request(bool remove,string executable,string user)
     {
         // runas is used only for an explicitly requested install/repair or uninstall.
+        var id=new SecurityIdentifier(user);
+        if(id.Value!=user||!AccountAllowed(id))throw new UserError(TunHealth.Permission);
         return new ProcessStartInfo(executable)
         {
             UseShellExecute=true,Verb="runas",WindowStyle=ProcessWindowStyle.Hidden,
-            Arguments=(remove?"--tun-uninstall ":"--tun-install ")+new SecurityIdentifier(user).Value,
+            Arguments=(remove?"--tun-uninstall ":"--tun-install ")+id.Value,
             WorkingDirectory=Environment.SystemDirectory
         };
     }
@@ -103,7 +109,8 @@ internal static partial class TunService
         {
             using var verified=await Task.Run(OpenWorker);
             using var process=Process.Start(Request(remove,verified.Name,Sid))??throw new UserError("无法启动服务管理程序。");
-            await process.WaitForExitAsync();
+            if(remove)await process.WaitForExitAsync();
+            else await MonitorInstallation(process);
             if(process.ExitCode!=0)
                 throw new UserError(process.ExitCode switch{
                     42=>"服务由其他账户或应用管理，未做更改。",
@@ -112,6 +119,7 @@ internal static partial class TunService
                     45=>"服务安装目录不符合安全要求，未继续操作。",
                     47=>"DNS 策略待修复，已保留服务和恢复记录。",
                     46=>"服务仍在启动或停止，请稍后重试。",
+                    53 or 54=>MaintenanceError(process.ExitCode).Message,
                     _=>"无法管理 Windows 服务，错误码 "+process.ExitCode+"。"
                 });
             if(!remove&&!Ready)throw new UserError("安装后未找到匹配的虚拟网卡服务，请尝试修复。");
@@ -136,9 +144,11 @@ internal static partial class TunService
                 return NrptStore.Recover().GetAwaiter().GetResult()?0:47;
             }
             if(!WindowsIntegration.IsAdministrator || action is not ("--tun-install" or "--tun-uninstall"))return 43;
+            using var maintenance=MaintenanceLock();
             return Install(user,action=="--tun-uninstall");
         }
         catch(InvalidDataException){return 45;}
+        catch(UserError){return 45;}
         catch(UnauthorizedAccessException){return 43;}
         catch(Win32Exception e){return e.NativeErrorCode==5?43:1000+e.NativeErrorCode;}
         catch(IOException){return 44;}
@@ -151,6 +161,7 @@ internal static partial class TunService
         var image=ImagePath(account.Value);
         var registered=RegisteredPath;
         if(registered!=null&&!registered.Equals(image,StringComparison.OrdinalIgnoreCase))return 42;
+        TunPermissions.CheckParents(Folder);
         if(Directory.Exists(Folder)&&File.GetAttributes(Folder).HasFlag(FileAttributes.ReparsePoint))return 45;
         if(Directory.Exists(Data)&&File.GetAttributes(Data).HasFlag(FileAttributes.ReparsePoint))return 45;
         if(File.Exists(Binary)&&File.GetAttributes(Binary).HasFlag(FileAttributes.ReparsePoint))return 45;
@@ -158,74 +169,86 @@ internal static partial class TunService
         if(registered==null&&Directory.Exists(Folder)&&Directory.EnumerateFileSystemEntries(Folder).Any())return 45;
         if(!remove&&(!Bundled||Environment.ProcessPath==null))return 45;
         using var scm=OpenSCManagerW(null,null,3);scm.Check();
+        int priorStart=3,priorError=1;
+        string priorDisplay=Display;
+        byte[]? priorAcl=null;
         if(registered!=null)
         {
-            using var controller=new ServiceController(Name);
-            if(controller.Status==ServiceControllerStatus.StartPending)
-                controller.WaitForStatus(ServiceControllerStatus.Running,TimeSpan.FromSeconds(15));
-            if(controller.Status!=ServiceControllerStatus.Stopped)
-            {
-                using var handle=OpenServiceW(scm,Name,4);handle.Check();
-                var pid=Status(handle).Pid;
-                // Stopped may be reported briefly before Windows releases the image.
-                Process? worker=null;
-                if(pid>0)
-                {
-                    try {worker=Process.GetProcessById((int)pid);}
-                    catch(ArgumentException){}
-                }
-                using var running=worker;
-                if(controller.Status!=ServiceControllerStatus.StopPending)controller.Stop(false);
-                controller.WaitForStatus(ServiceControllerStatus.Stopped,TimeSpan.FromSeconds(20));
-                if(running!=null&&!running.WaitForExit(5000))return 46;
-            }
+            using var existing=Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\"+Name);
+            if(existing?.GetValue("Type") is not 16||existing.GetValue("ObjectName") is not "LocalSystem"||
+                existing.GetValue("Start") is not int mode||mode is <2 or >4||existing.GetValue("ErrorControl") is not int level)return 42;
+            priorStart=mode;priorError=level;
+            priorDisplay=existing.GetValue("DisplayName") as string??Name;
+            using var priorService=OpenServiceW(scm,Name,Rights);
+            priorService.Check();
+            priorAcl=ServiceAcl(priorService);
+            if(Directory.Exists(Folder))TunPermissions.Verify(new DirectoryInfo(Folder),true,true);
+            if(File.Exists(Binary))TunPermissions.Verify(new FileInfo(Binary),readable:true);
+            if(Directory.Exists(Data))TunPermissions.VerifyRoot();
+            StopRegistered(scm);
         }
         if(registered!=null&&!NrptStore.Recover().GetAwaiter().GetResult())return 47;
         if(registered!=null&&File.Exists(NrptStore.Permit))File.Delete(NrptStore.Permit);
         if(remove)
         {
-            using var service=OpenServiceW(scm,Name,Rights);service.Check();
-            if(!DeleteService(service))throw new Win32Exception(Marshal.GetLastWin32Error());
+            if(Directory.Exists(Data))TunPermissions.PrivateTree(Data);
+            Unregister(scm);
             if(File.Exists(Binary))File.Delete(Binary);
-            if(Directory.Exists(Data))
-            {
-                // Only the fixed, service-owned private cache under Program Files.
-                var owned=Path.GetFullPath(Data);
-                if(Path.GetDirectoryName(owned)!=Folder || Path.GetFileName(owned)!="ServiceData" ||
-                   new DirectoryInfo(owned).Attributes.HasFlag(FileAttributes.ReparsePoint))return 45;
-                Directory.Delete(owned,true);
-            }
-            if(Directory.Exists(Folder)&&!Directory.EnumerateFileSystemEntries(Folder).Any())Directory.Delete(Folder);
+            RemovePrivateData();
             return 0;
         }
 
         ProtectDirectory(Folder,true);
         ProtectDirectory(Data,false);
+        TunPermissions.VerifyRoot();
+        foreach(string pending in new[]{ProbeRequest,ProbeReceipt})
+            if(File.Exists(pending)){TunPermissions.Verify(new FileInfo(pending),readable:pending==ProbeRequest);File.Delete(pending);}
         string staged=Path.Combine(Folder,Guid.NewGuid().ToString("N")+".tmp");
         string prior=staged+".prior";
         bool previous=File.Exists(Binary);
+        bool created=false;
         try
         {
-            File.Copy(Environment.ProcessPath!,staged);
+            using(var source=File.Open(Environment.ProcessPath!,FileMode.Open,FileAccess.Read,FileShare.Read))
+            using(var output=File.Open(staged,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None))
+            {
+                source.CopyTo(output);output.Flush(true);
+                source.Position=0;output.Position=0;
+                if(!System.Security.Cryptography.SHA256.HashData(source).SequenceEqual(System.Security.Cryptography.SHA256.HashData(output)))
+                    return 45;
+            }
+            TunPermissions.Verify(new FileInfo(staged),readable:true);
             if(FileVersionInfo.GetVersionInfo(staged).FileVersion!=ProductInfo.Version+".0")return 45;
             if(previous)File.Replace(staged,Binary,prior);
             else File.Move(staged,Binary);
-            try
+            void Register()
             {
+                TunPermissions.Verify(new FileInfo(Binary),readable:true);
                 using var svc=registered==null
                     ?CreateServiceW(scm,Name,Display,Rights,16,3,1,image,null,IntPtr.Zero,null,null,null)
                     :OpenServiceW(scm,Name,Rights);
                 svc.Check();
+                created=registered==null;
                 if(registered!=null&&!ChangeServiceConfigW(svc,16,3,1,image,null,IntPtr.Zero,null,"LocalSystem",null,Display))
                     throw new Win32Exception(Marshal.GetLastWin32Error());
-                try {GrantStart(svc,account);}
-                catch {if(registered==null)DeleteService(svc);throw;}
+                GrantStart(svc,account,priorAcl);
             }
-            catch
+            void Undo()
             {
+                if(created||registered!=null)StopRegistered(scm);
+                if(created)Unregister(scm);
                 if(previous)File.Move(prior,Binary,true);else File.Delete(Binary);
-                throw;
+                if(registered==null)RemovePrivateData();
+                else
+                {
+                    using var old=OpenServiceW(scm,Name,Rights);old.Check();
+                    if(!ChangeServiceConfigW(old,16,priorStart,priorError,image,null,IntPtr.Zero,null,"LocalSystem",null,priorDisplay)||
+                       priorAcl==null||!SetServiceObjectSecurity(old,4,priorAcl))
+                        throw new Win32Exception(Marshal.GetLastWin32Error());
+                }
             }
+            int status=CompleteRegistration(Register,()=>VerifyRegisteredService(account),Undo);
+            if(status!=0)return status;
             if(File.Exists(prior))File.Delete(prior);
             return 0;
         }

@@ -34,6 +34,14 @@ public final class UiSamples extends Activity {
         app=(OneClash)getApplication();end=SystemClock.uptimeMillis()+45000;
         start();
     }
+    static void afterReport(MainActivity a,Runnable next){
+        awaitReport(a,next,SystemClock.uptimeMillis()+10000);
+    }
+    private static void awaitReport(MainActivity a,Runnable next,long end){
+        if(SystemClock.uptimeMillis()>end)throw new AssertionError("diagnostic timeout");
+        if(a.dialogs.visible!=null&&dialog(a).findViewWithTag("diagnostics.expand")!=null)next.run();
+        else a.app.main.postDelayed(()->awaitReport(a,next,end),30);
+    }
     void retry(Runnable action){
         if(SystemClock.uptimeMillis()>end)throw new AssertionError("fixture timeout "+scene);
         app.main.postDelayed(action,50);
@@ -50,7 +58,7 @@ public final class UiSamples extends Activity {
             app.usage=new Usage(app.store);
             if(!live&&app.state.active()!=null){
                 JSONObject row=Util.object("Node",data.getString("selected"),"Down",data.getLong("down"),"Up",data.getLong("up"));
-                app.usage.observe(new Object(),"sample",Util.object("Usage",new JSONArray().put(row)),java.time.LocalDate.now());
+                app.usage.observe(new Object(),"sample",Util.object("downloadTotal",row.getLong("Down"),"uploadTotal",row.getLong("Up")),java.time.LocalDate.now());
             }
         }catch(Exception e){throw new AssertionError(e);}
         if(live){
@@ -214,19 +222,26 @@ public final class UiSamples extends Activity {
             UiChecks.check(all(dialog(a),TextView.class).stream().anyMatch(t->t.getText().toString().contains("canary.example")),
                 "local logs remain searchable and separate");
             tap(dialog(a),"运行诊断");
-            View fold=dialog(a).findViewWithTag("diagnostics.expand");
-            tap(dialog(a),"展开详情");
-            UiChecks.check(fold==dialog(a).findViewWithTag("diagnostics.expand")&&fold.isSelected()&&
-                "收起详情".contentEquals(fold.getContentDescription()),"A11 report toggle keeps its accessible target");
-            tap(dialog(a),"复制诊断摘要");
-            TextView summary=dialog(a).findViewWithTag("diagnostics.summary");
-            String copy=summary.getText().toString();
-            UiChecks.check(copy.contains("Mihomo")&&!copy.contains(app.state.active().title)&&!copy.contains("source.invalid")&&
-                !copy.contains("demo.exe")&&!copy.contains("canary")&&!copy.contains("secret")&&!copy.contains("127.0.0.1"),
-                "A11 summary preview excludes host, process, source, log, token and profile");
-            tap(dialog(a),"返回诊断");tap(dialog(a),"收起详情");
+            afterReport(a,()->{
+                View fold=dialog(a).findViewWithTag("diagnostics.expand");
+                tap(dialog(a),"展开详情");
+                UiChecks.check(fold==dialog(a).findViewWithTag("diagnostics.expand")&&fold.isSelected()&&
+                    "收起详情".contentEquals(fold.getContentDescription()),"A11 report toggle keeps its accessible target");
+                tap(dialog(a),"复制诊断摘要");
+                TextView summary=dialog(a).findViewWithTag("diagnostics.summary");
+                String copy=summary.getText().toString();
+                UiChecks.check(copy.contains("Mihomo")&&!copy.contains(app.state.active().title)&&!copy.contains("source.invalid")&&
+                    !copy.contains("demo.exe")&&!copy.contains("canary")&&!copy.contains("secret")&&!copy.contains("127.0.0.1"),
+                    "A11 summary preview excludes host, process, source, log, token and profile");
+                tap(dialog(a),"返回诊断");tap(dialog(a),"收起详情");
+                afterFrame(a.root,()->log("READY "+scene));
+            });
+            return;
         }
-        if(scene.equals("diagnose-empty")){app.state=new Store.State();a.dialogs.diagnostics();}
+        if(scene.equals("diagnose-empty")){
+            app.state=new Store.State();a.dialogs.diagnostics();
+            afterReport(a,()->afterFrame(a.root,()->log("READY "+scene)));return;
+        }
         if(scene.equals("check-flows")){
             try{checkFlows(a);}catch(Exception ex){throw new AssertionError(ex);}
         }
@@ -243,6 +258,7 @@ public final class UiSamples extends Activity {
         }
         if(scene.equals("check-import")){new ImportChecks(app).start(a);return;}
         if(scene.equals("check-data")){new DataChecks(a).start();return;}
+        if(scene.equals("check-selection")){new SelectionUiChecks(a).start();return;}
         if(scene.equals("check-retry")){new RetryChecks(a).start();return;}
         if(scene.equals("check-drafts")){new DraftChecks(a).start();return;}
         if(scene.equals("check-forms")){new FormChecks(a).start();return;}

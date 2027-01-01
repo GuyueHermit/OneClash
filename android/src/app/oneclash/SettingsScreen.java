@@ -58,6 +58,10 @@ final class SettingsScreen {
         row(appearance,"quick","快捷开关",(QuickTile.added(a)?"已添加":"未添加")+tile,()->QuickTile.add(a),"power");
 
         LinearLayout about=section(last,"维护与关于","about");
+        Engine active=app.connected;
+        String version=active!=null&&app.online()?(active.runtime.isEmpty()?"内置版 ":"官方版 ")+active.version:
+            s.active()!=null&&s.active().updated()?"官方版 · 待连接核验":"内置版 "+CORE;
+        row(about,"engines","内核更新",version,()->new CoreUpdates(a).list(),"settings");
         row(about,"update","检查软件更新",null,app::checkUpdate,"refresh");
         row(about,"licenses","开源组件",null,dialogs::licenses,"list");
         row(about,"help","使用帮助",null,dialogs::help,"info");

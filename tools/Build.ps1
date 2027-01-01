@@ -3,6 +3,9 @@
 param(
     [switch]$BootstrapSdk,
     [switch]$Test,
+    [switch]$FastCheck,
+    [switch]$PrepareFastCheck,
+    [switch]$Offline,
     [switch]$FullCheck,
     [switch]$Screens,
     [switch]$Arm64,
@@ -12,6 +15,11 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+if($PrepareFastCheck -and ($Offline -or $FastCheck)){throw 'PrepareFastCheck populates the cache for a separate FastCheck run.'}
+if(($FastCheck -or $PrepareFastCheck) -and ($Test -or $FullCheck -or $Screens -or $Arm64 -or $LegacyWindows -or $SourceArchive)){
+    throw 'FastCheck builds the x64 worker and runs the x64 test driver. Use Test or FullCheck to build installers.'
+}
+if($Offline -and !$FastCheck){throw 'Offline mode is supported for FastCheck.'}
 if (-not $IsWindows -or ![Environment]::Is64BitOperatingSystem) {
     throw 'OneClash requires 64-bit Windows.'
 }
@@ -28,6 +36,7 @@ foreach ($key in $variables) { $prior[$key] = [Environment]::GetEnvironmentVaria
 function Get-VerifiedAsset([string]$Uri,[string]$File,[string]$Digest,[string]$Algorithm='SHA256') {
     $download = ![IO.File]::Exists($File)
     $item = if ($download) { "$File.part" } else { $File }
+    if ($download -and $Offline) { Write-Output 'Required SDK archive is missing.';exit 2 }
     if ($download) {
         & curl.exe --fail --location --silent --show-error --retry 3 --proto '=https' --proto-redir '=https' --output $item $Uri
         if ($LASTEXITCODE -ne 0) { throw "Download failed for $Uri" }
@@ -46,6 +55,7 @@ function Invoke-OneClashTests([string[]]$Options) {
     $results = & $exe @Options 2>&1
     $status = $LASTEXITCODE
     $results | Tee-Object -FilePath $report -Append
+    if ($status -eq 2) { Write-Output 'Test evidence is incomplete.';exit 2 }
     if ($status -ne 0) { throw "Tests failed, exit $status" }
 }
 . (Join-Path $PSScriptRoot 'BuildScratch.ps1')
@@ -74,10 +84,39 @@ try {
     if (!(Get-Command dotnet.exe -ErrorAction SilentlyContinue) -or !(dotnet.exe --list-sdks | Select-String '^10\.0\.4\d\d ')) {
         throw 'Use -BootstrapSdk or install the .NET 10.0.405 SDK for Windows x64.'
     }
-    & (Join-Path $PSScriptRoot 'GeoData.ps1') -PackWindows
-    & (Join-Path $PSScriptRoot 'Build-Mihomo.ps1') -Target win-x64 -BootstrapSdk:$BootstrapSdk -Check:($FullCheck -or $Test)
-    if ($Test -or $FullCheck -or $Screens) {
-        Invoke-OneClashDotNet @('build','tests','-c','Release','-p:RestoreLockedMode=true')
+    & (Join-Path $PSScriptRoot 'Test-MihomoScope.ps1')
+    if($LASTEXITCODE -ne 0){throw 'Mihomo production scope failed'}
+    if($SourceArchive -or $FastCheck){
+        & (Join-Path $PSScriptRoot 'Package.ps1') -CheckSourceList
+    }
+    & (Join-Path $PSScriptRoot 'GeoData.ps1') -PackWindows -Offline:$Offline
+    if($LASTEXITCODE -eq 2){exit 2}
+    & (Join-Path $PSScriptRoot 'Build-Mihomo.ps1') -Target win-x64 -BootstrapSdk:$BootstrapSdk -Check:($FastCheck -or $FullCheck -or $Test) -Offline:$Offline
+    if($LASTEXITCODE -eq 2){exit 2}
+    if($PrepareFastCheck){
+        Invoke-OneClashDotNet @('restore','tests','--locked-mode','-p:NuGetAudit=false')
+        Invoke-OneClashDotNet @('restore','tools/TunnelHost','-r','win-x64','--locked-mode','-p:NuGetAudit=false')
+        return
+    }
+    if ($FastCheck -or $Test -or $FullCheck -or $Screens) {
+        . (Join-Path $PSScriptRoot 'MihomoIdentity.ps1')
+        $inputs=Get-OneClashEvidenceSource $project
+        $buildArgs=@('-c','Release','-p:RestoreLockedMode=true')
+        if($Offline){
+            if(!(Test-Path -LiteralPath $env:NUGET_PACKAGES)){'No local NuGet package cache.';exit 2}
+            $buildArgs+=@('--source',$env:NUGET_PACKAGES,'-p:NuGetAudit=false')
+        }
+        # The worker compiles a smaller source set and must never depend on the WPF client.
+        Invoke-OneClashDotNet (@('build','tools/TunnelHost','-r','win-x64',"-p:Version=$version")+$buildArgs)
+        Invoke-OneClashDotNet (@('build','tests')+$buildArgs)
+        Write-OneClashEvidenceBinding $project $inputs
+        if($FastCheck){
+            Set-Content -LiteralPath $report -Encoding utf8 -Value 'Mihomo x64 · local regression · no installed network takeover'
+            Invoke-OneClashTests @('--fast')
+            Invoke-OneClashTests @('--profile-contracts')
+            Invoke-OneClashTests @('--evidence-self-test')
+            return
+        }
         if ($Test -or $FullCheck) {
             Set-Content -LiteralPath $report -Encoding utf8 -Value @(
                 "OneClash x64 · $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz') · SDK $(dotnet.exe --version)"

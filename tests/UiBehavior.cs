@@ -22,7 +22,7 @@ internal static partial class Program
         for(int i=0;i<VisualTreeHelper.GetChildrenCount(obj);i++)
             foreach(var c in Children<T>(VisualTreeHelper.GetChild(obj,i)))yield return c;
     }
-    static void RunWpfChecks(Vault vault,string outputs,bool load,int stability=0,bool keyboard=false,bool editors=false,bool nodes=false,bool flows=false)
+    static void RunWpfChecks(Vault vault,string outputs,bool load,int stability=0,bool keyboard=false,bool editors=false,bool nodes=false,bool flows=false,Func<Task>? inspect=null)
     {
         Directory.CreateDirectory(outputs);
         var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
@@ -36,7 +36,8 @@ internal static partial class Program
         {
             try
             {
-                if(flows){Ui.Palette(Appearance.Light);await CheckFlowViews(vault);}
+                if(inspect!=null)await inspect();
+                else if(flows){Ui.Palette(Appearance.Light);await CheckFlowViews(vault);}
                 else if(nodes){Ui.Palette(Appearance.Light);await CheckNodeNavigation(vault);await CheckReportViews(vault);}
                 else if(editors){Ui.Palette(Appearance.Light);await CheckEditors(vault);}
                 else if(keyboard){Ui.Palette(Appearance.Light);await CheckKeyboard(vault);}
@@ -713,6 +714,28 @@ internal static partial class Program
         Press("取消");
         s.Go(Section.Settings);Press("维护与关于");Layout();
         Expect(Has("检查软件更新")&&Has("检查内核更新"),"client and engine release checks have separate buttons");
+        Press("内核更新");Layout();
+        Expect(Has("MetaCubeX / Mihomo")&&Has("指定版本")&&Has("导入官方 ZIP")&&Has("全局默认")&&
+            Has(ProductInfo.CoreVersion+" · 出厂")&&(Has("服务副本")||Has("管理员直启")),
+            "Mihomo update dialog shows the desktop and protected roles without a download");
+        Capture("34-engines");
+        var stateBeforeReview=client.State;
+        var connectionBeforeReview=client.Runtime;
+        Activate("core.factory.repair");Layout();
+        Expect(Has("修复桌面出厂文件")&&Has("核对并修复")&&Texts().Any(t=>t.Text.Contains("离线核对桌面文件")),
+            "factory repair identifies the offline source and requires confirmation");
+        Press("取消");Layout();
+        Expect(ReferenceEquals(stateBeforeReview,client.State)&&ReferenceEquals(connectionBeforeReview,client.Runtime),
+            "cancelled factory repair keeps both loaded state and connection");
+        Press("内核更新");Layout();
+        Press("查看影响");
+        await Until(()=>Has("返回内核更新"));Layout();
+        Expect(Has("仅读取本地存档，不刷新订阅。预检通过后仍需在连接时验证。")&&
+            !Has("保存选择")&&ReferenceEquals(stateBeforeReview,client.State)&&ReferenceEquals(connectionBeforeReview,client.Runtime),
+            "read-only engine impact dialog cannot change the live or queued role");
+        Capture("35-engine-impact");
+        Press("返回内核更新");Layout();
+        Activate("dialog.close");Layout();
         client.Log.Add("diagnostic-canary.example process-secret.exe");
         Press("运行检查");await Until(()=>Has("复制诊断摘要"));Layout();
         var disclosure=ById("diagnostics.expand");
@@ -737,7 +760,8 @@ internal static partial class Program
         Expect(Children<TextBox>(visual).Any(x=>x.Text.Contains("Apache License")&&x.Text.Contains("Google Inc.")),"gVisor license and notices are readable offline");
         Press("GEO 数据");Layout();
         Expect(Children<TextBox>(visual).Any(x=>x.Text.Contains("MetaCubeX")&&x.Text.Contains("ASN.mmdb")),"offline GEO sources and licenses are readable");
-        Press("YamlDotNet · MIT");Layout();
+        Press("YAML / Zstd · MIT");Layout();
+        Expect(CorePackage.License("DataLibraries").Contains("ZstdSharp.Port"),"Zstd license available offline");
         Expect(Children<TextBox>(visual).Any(x=>x.Text.Contains("Permission is hereby granted")),"embedded MIT text is accessible in settings");
         Press(".NET · MIT");Layout();
         Expect(Children<TextBox>(visual).Any(x=>x.Text.Contains(".NET Foundation")&&x.Text.Length>80000),"runtime licenses and third-party notices are readable offline");

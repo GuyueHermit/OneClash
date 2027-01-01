@@ -192,13 +192,19 @@ final class Updates {
     // Recheck the bytes transferred into the system session. Android can
     // evict a cache file between archive validation and opening the stream.
     static void copyForInstall(InputStream in,OutputStream out,Release release)throws Exception{
+        copyForInstall(in,out,release,null);
+    }
+    static void copyForInstall(InputStream in,OutputStream out,Release release,Request call)throws Exception{
+        if(call!=null)call.check();
         MessageDigest sha=MessageDigest.getInstance("SHA-256");
         byte[] buf=new byte[65536];long count=0;
         for(int n;(n=in.read(buf))!=-1;){
+            if(call!=null)call.check();
             count+=n;
             if(count>release.size)throw new Problem("安装包长度已变化，请重新检查更新");
             sha.update(buf,0,n);out.write(buf,0,n);
         }
+        if(call!=null)call.check();
         if(count!=release.size||!hex(sha.digest()).equalsIgnoreCase(release.hash))
             throw new Problem("安装包内容已变化，请重新检查更新");
     }

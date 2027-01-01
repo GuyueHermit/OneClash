@@ -1,13 +1,14 @@
 #requires -Version 7.2
-# Run Test-Android.ps1 -PrepareProtection first. Only the disposable emulator
-# user changes VPN settings. The script never edits system policy.
+# Run Test-Android.ps1 -PrepareProtection first. Supports manual controls in a disposable AVD.
+# The script never edits system policy.
 [CmdletBinding(DefaultParameterSetName='Action')]
 param(
     [Parameter(Mandatory)][ValidatePattern('^emulator-\d+$')][string]$Serial,
     [ValidateRange(1024,65535)][int]$AdbPort=5037,
     [string]$Adb='adb.exe',
     [Parameter(Mandatory,ParameterSetName='Action')]
-    [ValidateSet('start','stop','check','direct','proxy','exhaust','retry','roam','prompt','crash')][string]$Action,
+    [ValidateSet('prepare','start','stop','check','release','launch','storage','restore','component','direct','proxy','exhaust','retry','roam','prompt','crash')][string]$Action,
+    [Parameter(ParameterSetName='Action')][string]$Receipt,
     [Parameter(Mandatory,ParameterSetName='Probe')]
     [ValidateSet('DIRECT','B','BLOCKED','Guarded')][string]$Expect,
     [Parameter(ParameterSetName='Probe')][ValidateRange(1,30)][int]$Samples=1,
@@ -24,16 +25,22 @@ foreach($pair in @(@('ro.kernel.qemu','1'),@('ro.hardware','ranchu'),@('ro.produ
 }
 if($Action){
     $id=[guid]::NewGuid().ToString('N').Substring(0,12)
-    Invoke-ProtectionDevice shell am start -n app.oneclash.sandbox/app.oneclash.MobileChecks --es control $Action --es run $id
+    $options=@('shell','am','start','-n','app.oneclash.sandbox/app.oneclash.MobileChecks','--es','control',$Action,'--es','run',$id)
+    if($Action -cin 'component','launch'){
+        if(!$Receipt -or (Get-Item -LiteralPath $Receipt).Length -gt 12KB){throw 'Need the signed lab receipt.'}
+        $options+=@('--es','receipt',[Convert]::ToBase64String([IO.File]::ReadAllBytes($Receipt)))
+    }
+    Invoke-ProtectionDevice @options|Out-Null
     $end=[datetime]::UtcNow.AddSeconds(55)
     do{
         Start-Sleep -Milliseconds 270
         $log=Invoke-ProtectionDevice logcat -d -s OneClashQA:I AndroidRuntime:E
-        $start=($log | Select-String -SimpleMatch "PROTECTION run $id" | Select-Object -Last 1).LineNumber
+        $start=$log | Select-String -SimpleMatch "PROTECTION run $id" | Select-Object -Last 1
         if(!$start){continue}
-        $part=$log | Select-Object -Skip ($start-1)
+        $part=$log | Select-Object -Skip ($start.LineNumber-1)
         if($part -cmatch 'OneClashQA\s*:\s*FAILED\b|AndroidRuntime\s*:\s*FATAL EXCEPTION\b'){$part;throw 'Protection check failed.'}
-        if($part -cmatch "PROTECTION $Action READY\b|PROTECTION crash STOPPING"){
+        $terminal=if($Action -ceq 'crash'){'PROTECTION crash STOPPING'}else{"PROTECTION $Action READY\b"}
+        if($part -cmatch $terminal){
             $part
             return
         }

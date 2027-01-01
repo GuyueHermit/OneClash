@@ -13,6 +13,10 @@ final class UpdateTransfer {
     // Only the transport may be retried. Parse and authenticate the manifest
     // once, after leaving this loop. Never append to a partial metadata file.
     static byte[] manifest(Source source,Request call)throws Exception{
+        return metadata(source,call,LIMIT);
+    }
+    static byte[] metadata(Source source,Request call,int limit)throws Exception{
+        if(limit<1||limit>2*1024*1024)throw new IllegalArgumentException();
         for(int attempt=0;;attempt++){
             call.check();
             HttpURLConnection c=null;
@@ -22,10 +26,10 @@ final class UpdateTransfer {
                     throw new Problem("更新清单不完整，请重试");
                 long expected=c.getContentLengthLong();
                 boolean gzip="gzip".equalsIgnoreCase(c.getContentEncoding());
-                if(expected>LIMIT)throw new Problem("更新清单大小异常");
+                if(expected>limit)throw new Problem("更新清单大小异常");
                 byte[] data;
                 try(InputStream in=c.getInputStream()){
-                    data=read(gzip?new java.util.zip.GZIPInputStream(in):in,LIMIT);
+                    data=read(gzip?new java.util.zip.GZIPInputStream(in):in,limit);
                 }
                 call.check();
                 if(!gzip&&expected>=0&&data.length>expected)throw new Problem("更新清单大小异常");

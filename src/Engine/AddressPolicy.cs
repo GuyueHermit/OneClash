@@ -125,6 +125,8 @@ internal readonly record struct AddressRules(bool Allow6,bool AllowDns6,bool Nee
         };
     }
 
+    internal AddressRules Effective(bool realDns)=>realDns?this with{Fake=false,NeedsPool=false,Pool=null}:this;
+
     internal AddressPlan Plan(AddressPolicy network,bool tun,TunFamily family=TunFamily.Auto)
     {
         // Preserve 1.8.1 for unknown connectivity and for every non-TUN operation.

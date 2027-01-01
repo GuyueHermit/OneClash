@@ -18,6 +18,8 @@ internal sealed partial record Catalog(Dictionary<string,Node> Nodes, List<Polic
     internal bool HideInitialReject { get; init; }
     public static Catalog Empty=>new([],[],[],[],0);
     public int Count=>Nodes.Values.Count(n=>!n.Group&&!n.BuiltIn);
+    internal int Usable=>Nodes.Values.Count(n=>!n.Group&&!n.BuiltIn&&n.Restriction==null&&!DirectAlias(n.Name)&&
+        n.Type.ToLowerInvariant() is not ("reject" or "reject-drop"));
     public string? Primary => Nodes.Values.FirstOrDefault(n=>n.Group && n.Selectable && !n.Hidden && n.Name!="GLOBAL")?.Name
         ?? Nodes.Values.FirstOrDefault(n=>n.Group && n.Name!="GLOBAL")?.Name
         ?? (Nodes.ContainsKey("GLOBAL")?"GLOBAL":null);
@@ -29,7 +31,7 @@ internal sealed partial record Catalog(Dictionary<string,Node> Nodes, List<Polic
     {
         if(!Nodes.TryGetValue("GLOBAL",out var global)||!global.Selectable||global.Automatic)return null;
         var saved=profile.Selection.GetValueOrDefault("GLOBAL");
-        if(saved!=null&&LocalKey(saved)&&RestoreKey(saved,global)==null)return null;
+        if(saved!=null&&RestoreKey(saved,global)==null&&(LocalKey(saved)||Providers.Count>0||Qualified(saved)))return null;
         if(saved!=null)saved=RestoreKey(saved,global)??saved;
         // The synthetic GLOBAL starts on REJECT before an old static
         // choice is resolved. Preserve guarded provider and type changes.
@@ -97,7 +99,7 @@ internal static partial class Configuration
         var source=ShareLinks.Parse(p.Body);
         var addresses=network??AddressPolicy.Inspect();
         bool tun=!probe && prefs.Transport==Transport.Tun;
-        var policy=AddressRules.Read(source).Plan(addresses,tun,p.Family);
+        var policy=AddressRules.Read(source).Effective(tun&&prefs.TunRealDns).Plan(addresses,tun,p.Family);
         policy.Validate(addresses,network==null);
         var result=new Mapping();
         // Imports cannot set listeners, management/tunnel ports, file paths, scripts or UI updates.
@@ -236,7 +238,12 @@ internal static partial class Configuration
         if(tun)
         {
             dns.Set("enable",B(true));
-            if(dns.Get("enhanced-mode")==null)dns.Set("enhanced-mode",S("fake-ip"));
+            if(prefs.TunRealDns)
+            {
+                RemoveKeys(dns,"enhanced-mode","fake-ip-range","fake-ip-range6","fake-ip-filter","fake-ip-filter-mode","fake-ip-ttl");
+                dns.Set("enhanced-mode",S("redir-host"));
+            }
+            else if(dns.Get("enhanced-mode")==null)dns.Set("enhanced-mode",S("fake-ip"));
             if(dns.Get("nameserver")==null)dns.Set("nameserver",Strings(["https://dns.alidns.com/dns-query","https://doh.pub/dns-query"]));
         }
         if(policy.Family==TunFamily.Dual)

@@ -47,6 +47,7 @@ internal sealed partial record Catalog
     {
         if(n.Now!="REJECT"||!p.Selection.TryGetValue(n.Name,out var pin)||pin=="REJECT")return false;
         string? resolved=RestoreKey(pin,n);
+        if(Replaced(p,n.Name,resolved))return true;
         return ChangedType(pin,resolved)||resolved==null;
     }
     internal bool NeedsChoice(Profile p)=>Nodes.Values.Any(n=>n.Group&&IsHeld(n,p));
@@ -117,8 +118,12 @@ internal sealed partial record Catalog
             if(old!=value)(changes??=new(profile.Selection))[group]=value;
         }
         var stars=profile.Stars.Select(old=>Qualified(old)?old:RestoreKey(old) is {} name?StoreKey(name):Missing(old)).ToList();
-        if(changes==null&&profile.Stars.SequenceEqual(stars))return profile;
-        return profile with {Selection=changes??profile.Selection,Stars=stars};
+        if(changes!=null||!profile.Stars.SequenceEqual(stars))
+            profile=profile with {Selection=changes??profile.Selection,Stars=stars};
+#if !ONECLASH_TUNNEL
+        if(Frozen)return BindProofs(profile);
+#endif
+        return profile;
     }
 }
 

@@ -55,6 +55,9 @@ internal static partial class Program
         Expect(v180.Supported&&v180.Modern&&v180.HasRouteGuard&&v180.HasUdpIsolation&&v180.ReadsAddressPolicy&&v180.UpdateAvailable,
             "1.8.0 service remains usable after the desktop font update");
         var v181=new TunService.HostStatus("1.8.1.0",4,false);
+        var v182=new TunService.HostStatus("1.8.2.0",4,false);
+        Expect(v182.Supported&&v182.HasRouteGuard&&v182.SupportsFamily&&v182.ReadsAddressPolicy&&v182.UpdateAvailable,
+            "1.8.2 retains explicit dual-stack verbs across the major update");
         Expect(v181.HasRouteGuard&&v181.ReadsAddressPolicy&&v181.UpdateAvailable&&!v181.SupportsFamily&&
             TunProtocol.Verb(false,TunFamily.Auto,false)=="start"&&TunProtocol.Verb(true,TunFamily.Auto,false)=="reload",
             "1.8.1 remains a Route4 host and receives the legacy verbs for automatic mode");
@@ -104,6 +107,7 @@ internal static partial class Program
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(65));
         var ct=limit.Token;
         await CheckTunStartup(sid,ct);
+        await CheckTunNegotiation(vault,sid,ct);
         var start=TunnelInput.From(profile,settings with{FixedPort=true});
         await Reject(()=>Task.Run(()=>(start with{Settings=settings with{Transport=Transport.Local}}).AsProfile()),"service rejects a non-TUN launch");
         await Reject(()=>Task.Run(()=>(start with{Settings=settings with{TunStack="bogus"}}).AsProfile()),"service enforces the allowed tunnel stacks");
@@ -226,6 +230,9 @@ internal static partial class Program
             await pipe.ConnectAsync(3000,ct);
             Expect(TunService.IsPeer(pipe,(uint)Environment.ProcessId)&&!TunService.IsPeer(pipe,uint.MaxValue),"named pipe verifies the actual server PID");
             await using var client=await TunSession.Start(pipe,new Journal(),profile,settings,ct);
+            Expect(client.Identity is {Id:"mihomo"} runningEngine&&runningEngine.Version==ProductInfo.CoreVersion&&
+                runningEngine.Digest==ProductInfo.CoreSha256&&runningEngine.Pid==client.ProcessId&&runningEngine.Generation>0,
+                "v2 negotiated instance identity matches running file and PID");
             await client.ConfigureDns(true,ct);
             Expect(client.PolicyState==DnsState.Legacy,"no optional DNS verb sent to a host without the capability");
             await client.ConfigureDns(false,ct);
@@ -243,6 +250,7 @@ internal static partial class Program
                     Expect(blocked&&client.Alive,"idle shutdown cannot take over a live service pipe");
                 }
                 await client.Select("手动","节点 A",ct);
+                Expect((await client.Observe(ct)).CurrentNode(Routing.Rule)=="节点 A","first observation sees the directory replaced by selection");
                 Expect((await client.Nodes(ct)).CurrentNode(Routing.Rule)=="节点 A","service supports explicit proxy switching");
                 await Reject(()=>client.Select("手动","不存在",ct),"unknown proxy denied without dropping service session");
                 await Reject(()=>client.Select("手动","",ct),"manual group cannot be cleared through the tunnel protocol");
@@ -252,8 +260,9 @@ internal static partial class Program
                 var payload=await http.GetByteArrayAsync("http://broker-test.invalid/payload",ct);
                 var stats=await client.Stats(true,ct);
                 Expect(payload.Length==1048576&&stats.Down>0,"service communication with real proxy traffic and counters");
-                Expect(stats.Usage is {Epoch:>0} snapshot&&snapshot.Values.Any(x=>x.Node=="节点 A"&&x.Down>=1048576)&&
-                    snapshot.Values.Sum(x=>x.Down)==stats.Down,"authenticated service exports the actual node on request");
+                Expect(stats.Usage is {Epoch:>0} snapshot&&snapshot.Values.All(x=>x.Node is "" or "节点 A")&&
+                    snapshot.Values.Sum(x=>x.Down)==stats.Down&&snapshot.Values.Sum(x=>x.Up)==stats.Up,
+                    "service attributes observed streams and keeps unobserved closed bytes unknown");
                 await Task.WhenAll(Enumerable.Range(0,9).Select(_=>client.Stats(false,ct)));
                 Expect(client.Alive,"concurrent UI commands remain serialized");
                 await client.DisposeAsync();
@@ -278,6 +287,7 @@ internal static partial class Program
                 _=>"a crashed service session releases resources"});
         }
         Expect(launches==3,"connect, disconnect and reconnect use one desktop process");
+        await CheckModernLease(vault,sid,profile,settings,LocalOnly,ct);
         // Exercise the old caller shape against the real new broker. A v1
         // reader rejects any extra JSON member, even when its value is null.
         {

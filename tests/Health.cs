@@ -29,8 +29,13 @@ internal static partial class Program
         app.Resumed();
         Expect(app.Connected&&app.Runtime?.ProcessId==pid&&app.History.Count==0,"wake keeps a working session alive and resets stale rate history");
         int spare=WindowsIntegration.FreePort();
-        await session.Reload(profile,mode with{Port=spare},Ct);
-        Expect(session.Alive&&!await session.Healthy(port,Ct)&&await session.Healthy(spare,Ct),
+        // Fault injection only. A normal reload commits a different PID and
+        // would not exercise the still-responsive original controller.
+        var worker=(EngineWorker)typeof(CoreSession).GetField("_worker",
+            System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(session)!;
+        await worker.Expose(mode with{Port=spare},Ct);
+        Expect(session.Alive&&!await session.Healthy(port,Ct)&&WindowsIntegration.OwnsMixedPort(spare,pid)&&
+            (await worker.CheckEntry(spare,false,false,Ct)).Num("mixed-port")==spare,
             "detect a live controller whose expected proxy listener disappeared");
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(25));
         var blocked=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

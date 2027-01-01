@@ -13,8 +13,8 @@ import javax.net.ssl.HttpsURLConnection;
 import org.json.*;
 
 final class Util {
-    static final String CORE="v1.19.36", TEST_URL="https://www.gstatic.com/generate_204";
-    static final String CORE_BUILD=CORE+" · OneClash Route4";
+    static final String CORE=FactoryBuild.TAG, TEST_URL="https://www.gstatic.com/generate_204";
+    static final String CORE_BUILD=CORE+" · "+FactoryBuild.FLAVOR;
     static final int MAX_CONFIG=6*1024*1024;
     static final class Problem extends IOException {
         Problem(String message){super(message);}
@@ -89,14 +89,37 @@ final class Util {
         return open(address,agent,onlyHttps,0,null,new Request());
     }
     static HttpURLConnection open(String address,String agent,boolean onlyHttps,long offset,Profile conditional,Request call)throws IOException{
+        return open(address,agent,onlyHttps,offset,conditional,call,Collections.emptyMap(),Proxy.NO_PROXY);
+    }
+    static HttpURLConnection open(String address,String agent,boolean onlyHttps,long offset,Profile conditional,Request call,
+                                  Map<String,List<String>> headers,Proxy route)throws IOException{
+        return open(address,agent,onlyHttps,offset,conditional,call,headers,route,false);
+    }
+    static HttpURLConnection open(String address,String agent,boolean onlyHttps,long offset,Profile conditional,Request call,
+                                  Map<String,List<String>> headers,Proxy route,boolean officialAsset)throws IOException{
         URL target=secure(address);
+        URL origin=target;
         for(int i=0;i<6;i++){
             call.check();
+            if(officialAsset&&(target.getUserInfo()!=null||target.getPort()!=-1&&target.getPort()!=443||
+               !(i==0?"github.com".equals(target.getHost()):"release-assets.githubusercontent.com".equals(target.getHost())||
+                    "objects.githubusercontent.com".equals(target.getHost()))))throw new Problem("官方文件跳转地址不符");
             if(onlyHttps&&!"https".equals(target.getProtocol()))throw new Problem("下载地址需要 HTTPS");
-            HttpURLConnection c=(HttpURLConnection)target.openConnection(Proxy.NO_PROXY);
+            HttpURLConnection c=(HttpURLConnection)target.openConnection(route);
             c.setInstanceFollowRedirects(false);c.setUseCaches(false);c.setConnectTimeout(15000);c.setReadTimeout(35000);
             c.setRequestProperty("User-Agent",agent);c.setRequestProperty("Accept-Encoding","identity");
             if(!onlyHttps)c.setRequestProperty("Accept","application/yaml, text/yaml, text/plain, application/octet-stream, */*;q=0.5");
+            if(!headers.isEmpty()){
+                if(!origin.getHost().equalsIgnoreCase(target.getHost())||!origin.getProtocol().equals(target.getProtocol())||
+                    origin.getPort()!=target.getPort())throw new Problem("拒绝将私有请求头转发给其他站点");
+                for(Map.Entry<String,List<String>> header:headers.entrySet()){
+                    boolean first=true;
+                    for(String value:header.getValue()){
+                        if(first)c.setRequestProperty(header.getKey(),value);else c.addRequestProperty(header.getKey(),value);
+                        first=false;
+                    }
+                }
+            }
             if(offset>0)c.setRequestProperty("Range","bytes="+offset+"-");
             boolean cached=i==0&&conditional!=null&&(!conditional.etag.isEmpty()||!conditional.modified.isEmpty());
             if(cached){

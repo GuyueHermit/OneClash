@@ -33,15 +33,22 @@ internal static class TunBroker
     internal delegate Task<CoreSession> Factory(Journal log,Profile p,Preferences prefs,CancellationToken ct);
 
     internal static async Task Serve(NamedPipeServerStream pipe,SecurityIdentifier owner,Factory launch,CancellationToken stop,
-        Action? endIdle=null,bool recoveryRequired=false)
+        Action? endIdle=null,bool recoveryRequired=false,TunLease? lease=null)
     {
         using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(stop);
         var ct=lifetime.Token;
-        CoreSession? active=null;
+        ITunInstance? active=null;
         int activePort=0;
         var queries=new Dictionary<bool,(string Id,Task<(int Code,int Count)> Result)>();
         string? scope=null;
-        Catalog Directory(Catalog c)=>scope==null?c with{MemberProofs=null}:c;
+        // Compare observations with the last directory sent over this pipe. A selection
+        // may have replaced the entire process and catalog between two observations.
+        Catalog? published=null;
+        Catalog Directory(Catalog c)
+        {
+            published=c;
+            return scope==null?c with{MemberProofs=null}:c;
+        }
         var log=new Journal();
         Task<TunRequest>? next=null;
         void Lost(IEngineSession _)
@@ -59,6 +66,17 @@ internal static class TunBroker
         async Task<TunReply> Handle(TunRequest command)
         {
             var input=command.Input;
+            if(lease==null&&input?.Snapshots!=null)throw new UserError(TunProtocol.UpgradeService);
+#if ONECLASH_TUNNEL
+            if(lease!=null&&active==null&&command.Action=="verify-install-v2")
+                return TunService.Acknowledge(command);
+#endif
+            if(lease!=null&&(command.Action=="check-v2"||active==null&&command.Action is "choose-v2" or "rollback-v2" or "cancel-v2"))
+                return await lease.Prepare(command,ct);
+            if(lease!=null&&command.Action is "start-v2" or "start-dual-v2" or "start-v4-v2")
+                command=command with{Action=command.Action switch{
+                    "start-v2"=>"start","start-dual-v2"=>"start-dual-v1",_=>"start-v4-v1"}};
+            else if(lease!=null&&active==null)throw new UserError(TunInventory.Changed);
             if(command.Action is "start" or "start-dual-v1" or "start-v4-v1" && input!=null && active==null)
             {
                 // Older clients reject unknown fields. Send proofs only to a client
@@ -66,32 +84,45 @@ internal static class TunBroker
                 if(command.Value is {Length:41} key&&key.StartsWith("scope-v1/",StringComparison.Ordinal)&&
                     Guid.TryParseExact(key[9..],"N",out _))scope=key[9..];
                 var family=TunProtocol.Decode(command.Action);
-                if(family!=TunFamily.Auto&&scope==null)throw new UserError(TunProtocol.Upgrade);
-                var profile=input.AsProfile(family) with{MeasurementScope=scope};
-                active=await launch(log,profile,input.Settings,ct);
+                if((family!=TunFamily.Auto||lease!=null)&&scope==null)throw new UserError(TunProtocol.Upgrade);
+                if(lease!=null&&(command.Name==null||command!=new TunRequest(command.Action,input,command.Name,command.Value)))
+                    throw new UserError(TunInventory.Changed);
+                var profile=input.AsProfile(family);
+                active=lease==null?await launch(log,profile,input.Settings,ct):
+                    await lease.Start(launch,command.Name!,log,profile,input.Settings,ct);
                 activePort=input.Settings.Port;
                 active.Exited+=Lost;
                 if(!active.Alive)throw new UserError("虚拟网卡内核未能启动。");
-                return new(active.ProcessId,Directory(active.Catalog),Answers:scope==null?["health-v1"]:active.DnsCapable?["health-v1","dns-aaaa","nrpt-v1","family-v1"]:["health-v1","dns-aaaa","family-v1"]);
+                string[] capabilities=scope==null?["health-v1"]:["health-v1","identity-v2"];
+                if(scope!=null&&active is CoreSession)capabilities=[..capabilities,"dns-aaaa"];
+                if(scope!=null&&active.HasFamily)capabilities=[..capabilities,"family-v1"];
+                if(scope!=null&&active.DnsCapable)capabilities=[..capabilities,"nrpt-v1"];
+                return new(active.ProcessId,Directory(active.Catalog),Answers:capabilities);
             }
             var engine=active??throw new UserError("请先建立虚拟网卡连接。");
+            if(lease?.AwaitingCommit==true&&command.Action is not ("identity-v2" or "commit-v2"))
+                throw new UserError(TunInventory.Changed);
             switch(command.Action)
             {
+                case "commit-v2" when lease!=null:
+                    await lease.Confirm(engine,command,activePort,ct);
+                    return new(engine.ProcessId,Answers:["committed"]);
+                case "identity-v2" when scope!=null&&command==new TunRequest("identity-v2")&&engine.Alive:
+                    return new(engine.ProcessId,Answers:[JsonSerializer.Serialize(engine.Identity)]);
                 case "view-v1" when scope!=null&&command==new TunRequest("view-v1"):
                     var (config,epoch)=await engine.TunnelState(ct);
                     return new(engine.ProcessId,Answers:[config.GetRawText(),epoch]);
                 case "reload-dual-v1" or "reload-v4-v1" when input!=null&&scope!=null:
                 case "reload" when input!=null:
-                    var profile=input.AsProfile(TunProtocol.Decode(command.Action)) with {MeasurementScope=scope};
+                    var profile=input.AsProfile(TunProtocol.Decode(command.Action));
                     await engine.Reload(profile,input.Settings,ct);
                     activePort=input.Settings.Port;
                     return new(engine.ProcessId,Directory(engine.Catalog));
                 case "nodes":
                     return new(Nodes:Directory(await engine.Nodes(ct)));
                 case "observe":
-                    var prior=engine.Catalog;
                     var current=await engine.Observe(ct);
-                    return new(Nodes:ReferenceEquals(prior,current)?null:Directory(current));
+                    return new(Nodes:ReferenceEquals(published,current)?null:Directory(current));
                 case "nrpt-v1" when scope!=null&&engine.DnsCapable&&command==new TunRequest("nrpt-v1",Flag:command.Flag):
                     await engine.ConfigureDns(command.Flag,ct);
                     return new(Answers:[engine.PolicyState.ToString()]);
@@ -117,7 +148,8 @@ internal static class TunBroker
                     await engine.RefreshProvider(command.Name,command.Flag,ct);break;
                 case "flush": await engine.Flush(command.Flag,ct);break;
                 case "geo":await engine.UpdateGeo(ct);break;
-                case "drop" when command.Name==null || Guid.TryParse(command.Name,out _):
+                case "drop" when command.Name==null || Guid.TryParse(command.Name,out _)||
+                    command.Name.Split('/') is [var ownerId,var flowId]&&Guid.TryParseExact(ownerId,"N",out _)&&Guid.TryParseExact(flowId,"D",out _):
                     await engine.Drop(command.Name,ct);break;
                 case "dns-check" when scope!=null&&engine.DnsCapable&&command.Name is {} name&&
                     Regex.IsMatch(name,@"\Aoc-[a-f0-9]{32}\.example\.com\z"):
@@ -149,7 +181,7 @@ internal static class TunBroker
         {
             using var first=CancellationTokenSource.CreateLinkedTokenSource(ct);
             first.CancelAfter(TimeSpan.FromSeconds(12));
-            next=TunProtocol.Read<TunRequest>(pipe,first.Token);
+            next=lease!=null?TunProtocol.Read<TunRequest>(pipe,first.Token,512):TunProtocol.Read<TunRequest>(pipe,first.Token);
             var request=await next;
             // Impersonation identifies the writer of the last pipe message. No operations
             // or filesystem access take place under the impersonated token.
@@ -171,13 +203,31 @@ internal static class TunBroker
             }
             // This handshake proves the installed service can answer the desktop
             // without starting Mihomo, sending a profile or changing routing.
-            if(request==new TunRequest("version"))
+            if(lease==null&&request==new TunRequest("version"))
             {
                 await TunProtocol.Write(pipe,new TunReply(Answers:[ProductInfo.Version,ProductInfo.CoreVersion]),first.Token);
                 return;
             }
+            if(lease!=null)
+            {
+                if(request!=new TunRequest("hello-v2"))return;
+                var hello=lease.Hello();
+                await TunProtocol.Write(pipe,new TunReply(Environment.ProcessId,Answers:[JsonSerializer.Serialize(hello)]),first.Token);
+                next=TunProtocol.Read<TunRequest>(pipe,first.Token);
+                request=await next;
+                if(!VerifyOwner(pipe,owner))return;
+            }
             while(!ct.IsCancellationRequested)
             {
+                if(lease!=null&&active!=null&&!lease.AwaitingCommit)
+                {
+                    if(request.Proof!=active.Identity.Proof)
+                    {
+                        await TunProtocol.Write(pipe,new TunReply(Error:TunInventory.Changed),ct);
+                        return;
+                    }
+                    request=request with{Proof=null};
+                }
                 if(request.Action=="stop")
                 {
                     var ending=active;
@@ -205,6 +255,11 @@ internal static class TunBroker
                 {
                     reply=new(Error:e is UserError?Journal.Clean(e.Message):"虚拟网卡操作失败，请检查服务和配置。");
                 }
+                if(lease!=null&&active!=null&&TunProtocol.ChangesProcess(request.Action))
+                {
+                    if(!active.Alive)return;
+                    reply=reply with{Pid=active.ProcessId,Instance=active.Identity};
+                }
                 var notes=log.Drain();
                 using(var send=CancellationTokenSource.CreateLinkedTokenSource(ct))
                 {
@@ -212,15 +267,25 @@ internal static class TunBroker
                     await TunProtocol.Write(pipe,reply with {Log=notes.Length>0?notes:null},send.Token);
                 }
                 if(active==null)return;
-                request=await next;
+                if(lease?.AwaitingCommit==true)
+                {
+                    try{request=await next.WaitAsync(TimeSpan.FromSeconds(12),ct);}
+                    catch(TimeoutException){return;}
+                }
+                else request=await next;
+                if(!VerifyOwner(pipe,owner))return;
             }
         }
         catch(Exception e) when(e is OperationCanceledException or IOException or InvalidDataException or JsonException or ObjectDisposedException){}
         finally
         {
             lifetime.Cancel();
-            await Shutdown();
-            if(next!=null)try{await next;}catch{}
+            try{await Shutdown();}
+            finally
+            {
+                lease?.Abort();
+                if(next!=null)try{await next;}catch{}
+            }
         }
     }
 }

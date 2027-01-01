@@ -15,7 +15,29 @@ final class Measurements {
     private volatile long network;
     private volatile NetworkPath family=NetworkPath.UNKNOWN;
     Measurements(OneClash app){this.app=app;}
-    Benchmark.Report lastValid(){return valid.get(app.state.activeId);}
+    final MeasurementHistory history=new MeasurementHistory();
+    Benchmark.Report lastValid(){
+        Benchmark.Report live=valid.get(app.state.activeId);
+        return live==null?history.last(app.state.active()):live;
+    }
+    void restore(){
+        history.open(app.store,app.state);
+        app.lastLatency=history.delays(app.state.active());
+    }
+    void clear(Profile owner)throws Problem{
+        synchronized(app){
+            Profile current=app.state.active();
+            if(current==null||!current.id.equals(owner.id)||!current.url.equals(owner.url)||app.testing)
+                throw new Problem("请先停止测速并确认当前订阅");
+        }
+        if(!history.update(app.store,app.state,owner,null,null))throw new Problem(history.warning);
+        synchronized(app){
+            valid.remove(owner.id);attempts.remove(owner.id);
+            if(owner.id.equals(app.state.activeId)){
+                app.renewSamples();app.results=null;app.lastLatency=null;
+            }
+        }
+    }
     Benchmark.Report lastAttempt(){return attempts.get(app.state.activeId);}
     void changedPath(){
         for(Benchmark.Report report:attempts.values())report.networkChanged=true;
@@ -28,17 +50,21 @@ final class Measurements {
         if(recent!=null)recent.conditionsChanged=true;
     }
     void retire(Store.State old,Store.State next){
+        boolean removed=false;
         for(Profile prior:old.profiles){
             Profile replaced=next.profile(prior.id);
             if(replaced==null||!replaced.url.equals(prior.url)){
-                valid.remove(prior.id);attempts.remove(prior.id);
+                valid.remove(prior.id);attempts.remove(prior.id);removed=true;
             }
         }
+        if(removed)app.serial.execute(()->history.update(app.store,next,null,null,null));
     }
-    void observeNetwork(){
+    private void observeNetwork(){observeNetwork(0);}
+    void observeNetwork(long signal){
         long now=NetworkPath.underlay(app);NetworkPath type=NetworkPath.detect(app);
         synchronized(app){
-            if(now!=0&&network!=0&&network!=now||type!=NetworkPath.UNKNOWN&&family!=NetworkPath.UNKNOWN&&family!=type)
+            boolean switched=network!=0&&(now!=0?now!=network:signal==network);
+            if(switched||type!=NetworkPath.UNKNOWN&&family!=NetworkPath.UNKNOWN&&family!=type)
                 app.networkBoundary("网络已切换");
             if(now!=0)network=now;
             if(type!=NetworkPath.UNKNOWN)family=type;
@@ -55,6 +81,14 @@ final class Measurements {
         if(app.pendingParameters)app.renewSamples();
         app.benchmarkProgress="";app.measurement=null;app.testing=false;app.change();
     }
+    private void save(Engine.Probe job,Profile owner,Benchmark.Report report,LatencyBatch latency){
+        // Do not hold the app monitor during Keystore or disk I/O. Complete
+        // only after persistence so a restart after completion can read it.
+        app.serial.execute(()->{
+            try{history.update(app.store,app.state,owner,report,latency);}
+            finally{synchronized(app){end(job);}}
+        });
+    }
     private void guard(Engine.Probe job,MeasurementScope scope)throws InterruptedIOException{
         job.check();
         if(app.measurement!=job||!scope.current(app))throw new InterruptedIOException();
@@ -66,7 +100,7 @@ final class Measurements {
             throw new Problem("订阅已变化，请重新选择节点");
         for(String key:plan.names){
             Config.Node node=app.index().nodes.get(key);
-            if(node==null||node.group||Config.BUILT_INS.contains(key)||app.index().directAlias(key))
+            if(node==null||node.restriction!=null||node.group||Config.BUILT_INS.contains(key)||app.index().directAlias(key))
                 throw new Problem("测速节点已变化，请重新选择");
         }
         Benchmark.Report report=new Benchmark.Report(p.id,plan);
@@ -108,19 +142,23 @@ final class Measurements {
         }catch(Exception failure){report.outcome=problem(failure);}
         finally{
             synchronized(app){
+                boolean keep=false;
                 Profile current=app.state.profile(profile.id);
                 if(app.measurement==job&&current!=null&&current.url.equals(profile.url)){
                     if(job.stopped()&&!report.end)report.outcome=job.reason;
                     report.networkChanged=report.scope.path!=app.pathRevision;
                     report.conditionsChanged=app.pendingParameters||report.scope.revision!=app.measurementRevision;
                     attempts.put(profile.id,report);
-                    if(report.valid())valid.put(profile.id,report);
+                    if(report.valid()){
+                        valid.put(profile.id,report);
+                        keep=report.end&&!job.stopped()&&report.invalid.isEmpty()&&!report.networkChanged&&!report.conditionsChanged;
+                    }
                     if(profile.id.equals(app.state.activeId)){
                         app.results=report;
                         app.notice(report.outcome+" · 已计 "+Benchmark.binary(report.used)+"，可查看结果");
                     }
                 }
-                end(job);
+                if(keep)save(job,profile,report,null);else end(job);
             }
         }
     }
@@ -128,6 +166,11 @@ final class Measurements {
         if(app.testing||app.state.active()==null||!app.working.isEmpty())return;
         Store.State snapshot=app.state;Profile p=snapshot.active();
         List<String> requests=new ArrayList<>(new LinkedHashSet<>(names));
+        Config.Index index=app.index();
+        if(index!=null&&!preview){
+            requests.removeIf(index::blocked);
+            if(requests.isEmpty()){app.notice("所选节点在此版本不可用");return;}
+        }
         MeasurementScope request=new MeasurementScope(app,requests);
         Engine.Probe job=begin(requests.size(),preview,"");
         boolean online=app.online();
@@ -139,6 +182,7 @@ final class Measurements {
     }
     private Sample ping(Engine probe,Engine.Probe job,MeasurementScope scope,String name,String target)throws Exception{
         guard(job,scope);
+        if(probe.index.blocked(name))return new Sample(name,Status.RESTRICTED,null);
         if(!probe.index.nodes.containsKey(name))return new Sample(name,Status.MISSING,null);
         if(!scope.sameMember(probe.index,name)||!scope.matches(app,name))return new Sample(name,Status.STALE,null);
         int ms=probe.delay(name,target);
@@ -192,12 +236,15 @@ final class Measurements {
             pool.shutdownNow();
             try{pool.awaitTermination(1200,TimeUnit.MILLISECONDS);}catch(InterruptedException ex){Thread.currentThread().interrupt();}
             synchronized(app){
+                boolean keep=false;
                 if(app.measurement==job&&!job.preview&&p.id.equals(app.state.activeId)&&p.url.equals(app.state.active().url)){
                     if(job.stopped())report.reason=job.reason;
                     app.lastLatency=report;
+                    keep=report.reason.isEmpty()&&!job.stopped()&&report.completed()==report.rows.size()&&
+                        report.count(Status.OK)>0&&report.scope.current(app);
                     if(report.reason.isEmpty()||job.stopped())app.notice(report.summary());
                 }
-                end(job);
+                if(keep)save(job,p,null,report);else end(job);
             }
         }
     }

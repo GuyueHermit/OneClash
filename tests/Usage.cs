@@ -97,9 +97,10 @@ internal static partial class Program
         var today=Today();
         Console.WriteLine("Usage "+JsonSerializer.Serialize(today));
         Expect(today.Total.Down==client.Traffic.Down&&today.Total.Up==client.Traffic.Up&&today.Total.Down>=6*16384+8192&&
-            today.Nodes.Count==2&&today.Nodes.Any(x=>x.Key.Contains("One")&&x.Value.Down>=6*16384)&&
-            today.Nodes.Any(x=>x.Key.Contains("Two")&&x.Value.Down>=8192)&&today.Apps.Values.Sum(x=>x.Sum)==today.Total.Sum,
-            "real closed flows at both providers reconcile exactly with the core counters");
+            today.Nodes.Values.Sum(x=>x.Sum)==today.Total.Sum&&today.Apps.Values.Sum(x=>x.Sum)==today.Total.Sum&&
+            today.Nodes.Keys.All(k=>k==UsageLedger.Unknown||k.Contains("One")||k.Contains("Two"))&&
+            a.Seen.Count==6&&b.Seen.Count==1&&target.Seen.IsEmpty,
+            "two real providers receive all seven requests, totals reconcile and closed-only bytes are not guessed");
         string caller=Path.GetFileName(Environment.ProcessPath!);
         Expect(today.Apps.Keys.All(name=>name==UsageLedger.Unknown||name.Equals(caller,StringComparison.OrdinalIgnoreCase)),
             "OS app attribution is the originating process or explicitly unknown");
@@ -125,7 +126,7 @@ internal static partial class Program
         await RouteRequest(prefs.Port,target,"post-swap","/chunk/2048");
         await client.Poll(false);
         var switched=Today();
-        Expect(client.Runtime!.ProcessId==original&&switched.Nodes.Count==2&&switched.Total.Down-before.Down is >=2048 and <4096,
+        Expect(client.Runtime!.ProcessId!=original&&switched.Nodes.Values.Sum(x=>x.Sum)==switched.Total.Sum&&switched.Total.Down-before.Down is >=2048 and <4096,
             "a hot profile replacement has its own epoch even for an identical provider and node");
     }
 }

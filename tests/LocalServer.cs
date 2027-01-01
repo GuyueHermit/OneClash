@@ -11,9 +11,13 @@ internal sealed class LocalServer : IDisposable
     public int Port=>((IPEndPoint)listener.LocalEndpoint).Port;
     public string Url=>$"http://127.0.0.1:{Port}";
     public volatile string Body="";
+    public byte[]? Binary;
+    public int Requests,Conditional,ProxyAuthHeaders;
+    public Func<string,string>? AuthBody;
     public readonly System.Collections.Concurrent.ConcurrentQueue<string> Seen=new();
     public int ProxyRequests,SubscriptionRequests,HeadRequests,PayloadRequests;
     public Func<string,Task>? BeforeReply;
+    public Func<int,Task>? RequestOwner;
     public string? LastRange;
     public long RoutedWireBytes;
     public volatile int FeedPause;
@@ -41,15 +45,22 @@ internal sealed class LocalServer : IDisposable
             using var reader=new StreamReader(stream,Encoding.UTF8,false,4096,true);
             string? line=await reader.ReadLineAsync();
             if(line==null) return;
+            Interlocked.Increment(ref Requests);
             LastRequest=line;
+            if(RequestOwner is {} observe&&client.Client.RemoteEndPoint is IPEndPoint from&&IPAddress.IsLoopback(from.Address))
+                await observe(from.Port);
+            string credential="";
             async Task SkipHeaders(StreamReader src)
             {
                 int size=0;
                 while(await src.ReadLineAsync() is {Length:>0} header)
                     if(header.StartsWith("Content-Length:",StringComparison.OrdinalIgnoreCase))int.TryParse(header[15..].Trim(),out size);
+                    else if(header.StartsWith("Proxy-Authorization:",StringComparison.OrdinalIgnoreCase))Interlocked.Increment(ref ProxyAuthHeaders);
+                    else if(header.StartsWith("Authorization:",StringComparison.OrdinalIgnoreCase))credential=header[14..].Trim();
                     else if(header.StartsWith("Range:",StringComparison.OrdinalIgnoreCase))LastRange=header[6..].Trim();
                     else if(header.StartsWith("User-Agent:",StringComparison.OrdinalIgnoreCase))LastAgent=header[11..].Trim();
                     else if(header.StartsWith("Accept:",StringComparison.OrdinalIgnoreCase))LastAccept=header[7..].Trim();
+                    else if(header.StartsWith("If-",StringComparison.OrdinalIgnoreCase))Interlocked.Increment(ref Conditional);
                 if(size>0&&size<=2*1024*1024)await src.ReadBlockAsync(new char[size],0,size);
             }
             await SkipHeaders(reader);
@@ -77,7 +88,7 @@ internal sealed class LocalServer : IDisposable
                 if(FeedPause>0)await Task.Delay(FeedPause);
                 extra="subscription-userinfo: upload=5; download=23; total=512; expire=2100000000\r\nETag: \"stable\"\r\n";
                 if(line.Contains("/subscription/bare"))extra="";
-                content=Body;
+                content=AuthBody?.Invoke(credential)??Body;
             }
             if(line.Contains("/generic"))extra+="Content-Type: text/html; charset=utf-8\r\n";
             if(line.Contains("/redirect-page")){status="302 Found";extra="Location: /bad\r\n";}
@@ -92,7 +103,7 @@ internal sealed class LocalServer : IDisposable
             if(line.Contains("/chunk/") && int.TryParse(line.Split("/chunk/")[1].Split(' ')[0],out var length))
                 content=new string('a',Math.Clamp(length,0,2*1024*1024));
             if(Unavailable&&line.Contains("/subscription")){status="503 Service Unavailable";content="offline";}
-            var bytes=Encoding.UTF8.GetBytes(content);
+            var bytes=Binary!=null&&!Unavailable&&line.Contains("/subscription")?Binary:Encoding.UTF8.GetBytes(content);
             var header=Encoding.ASCII.GetBytes("HTTP/1.1 "+status+"\r\nContent-Length: "+bytes.Length+"\r\n"+extra+"Connection: close\r\n\r\n");
             if(line.Contains("/route/")) Interlocked.Add(ref RoutedWireBytes,header.Length+bytes.Length);
             await stream.WriteAsync(header);

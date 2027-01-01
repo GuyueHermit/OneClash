@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.oneclash">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="36" />
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES"/>
+    <queries>
+        <package android:name="app.oneclash.kernel.a"/>
+        <package android:name="app.oneclash.kernel.b"/>
+        <package android:name="app.oneclash.kernel.c"/>
+    </queries>
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -37,11 +43,12 @@
         <service android:name=".Tunnel" android:permission="android.permission.BIND_VPN_SERVICE"
             android:exported="true" android:stopWithTask="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Active, user-initiated local VPN routing through Mihomo"/>
+                android:value="Active, user-initiated local VPN routing through the selected OneClash engine"/>
             <intent-filter><action android:name="android.net.VpnService"/></intent-filter>
             <meta-data android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON" android:value="true" />
         </service>
         <service android:name=".RefreshJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true"/>
         <receiver android:name=".InstallResult" android:exported="false"/>
+        <receiver android:name=".CoreInstall" android:exported="false"/>
     </application>
 </manifest>

@@ -376,7 +376,8 @@ internal sealed partial class MainShell
             ("TUN DNS 优化与只读诊断","diagnostics","定位设置",()=>SettingsTab(SettingsGroup.Network,"nrpt")),
             ("测速选项","speed","定位设置",()=>SettingsTab(SettingsGroup.Measure,"test")),
             ("检查软件更新","download","定位设置",()=>SettingsTab(SettingsGroup.Maintenance,"software")),
-            ("检查内核更新","refresh","定位设置",()=>SettingsTab(SettingsGroup.Maintenance,"core"))
+            ("检查内核更新","refresh","定位设置",()=>SettingsTab(SettingsGroup.Maintenance,"core")),
+            ("内核更新","refresh","Mihomo · 桌面和虚拟网卡版本",()=>EnginesPanel())
         };
         commands.AddRange(Areas.Select(a=>("前往"+a.Label,a.Icon,NavigationHint(a.Key),(Action)(()=>Go(a.Key)))));
         commands.AddRange(Modes.Select(m=>("切换到"+m.Label+"模式","rules",Hint(ShortcutMap.ForMode(m.Key)),(Action)(()=>WithSession(()=>SelectMode(m.Key))))));

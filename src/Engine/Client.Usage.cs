@@ -3,12 +3,6 @@ using System.Security.Cryptography;
 
 namespace OneClash.Engine;
 
-internal readonly record struct UsageBytes(long Down,long Up)
-{
-    public long Sum=>Down+Up;
-    public static UsageBytes operator +(UsageBytes a,UsageBytes b)=>new(a.Down+b.Down,a.Up+b.Up);
-}
-
 internal sealed class UsagePeriod
 {
     public UsageBytes Total {get;set;}

@@ -87,6 +87,10 @@ internal static partial class Program
             Invoke("OpenGroup","Group",false);visit.Here.Sort="延迟优先";visit.Here.Top();
             var runtime=typeof(Client).GetProperty(nameof(Client.Runtime))!;
             runtime.SetValue(c,new DisplaySession(catalog));
+            bool blocked=false;
+            try{_=c.EngineFor(c.Active);}catch(UserError){blocked=true;}
+            Expect(c.EngineVersion=="版本未核实"&&c.KnownEngineFor(c.Active)==null&&blocked,
+                "T03 unidentified live session remains visible without granting access to the default engine");
             var stamp=DateTimeOffset.Now;
             var dates=DelayTimes(c);
             var clock=typeof(MainShell).GetField("_snapshotAt",instance)!;

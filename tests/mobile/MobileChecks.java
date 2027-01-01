@@ -3,9 +3,12 @@ package app.oneclash;
 import android.app.*;
 import android.content.*;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.net.VpnService;
 import android.os.*;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import java.util.*;
 import java.util.function.BooleanSupplier;
 import java.util.concurrent.TimeUnit;
@@ -24,6 +27,41 @@ public final class MobileChecks extends Activity {
         if(!success)throw new AssertionError(description);
         android.util.Log.i("OneClashQA","PASS "+description);checks++;
     }
+    private void processSafety()throws Exception{
+        String text="PROCESS-NAME,steam.exe,OneVPN";
+        org.json.JSONObject plan=Util.object("mode","rule","dns",Util.object("enhanced-mode","redir-host"),
+            "rules",new org.json.JSONArray().put(text));
+        String original=plan.toString();
+        boolean denied=false;
+        try{VpnSafety.check(plan,false);}catch(Util.Problem refusal){denied=VpnSafety.PROCESS.equals(refusal.getMessage());}
+        ok(denied&&plan.toString().equals(original),"S06 refuse unsupported PROCESS lookup without editing the original rule");
+        VpnSafety.check(plan,true);
+        org.json.JSONObject safe=new org.json.JSONObject(original);
+        safe.getJSONArray("rules").put("DOMAIN,example.invalid,DIRECT").put("MATCH,OneVPN");
+        String guard=VpnSafety.guarded(safe).toString();
+        ok(guard.contains("example.invalid,REJECT")&&guard.contains("MATCH,OneVPN")&&safe.toString().contains("example.invalid,DIRECT"),
+            "process ambiguity cannot bypass the selected route or edit the subscription");
+        VpnSafety.check(plan.put("mode","global"),false);
+        VpnSafety.check(plan.put("mode","direct"),false);
+        VpnSafety.checkMode("rule",false,false);
+        ok(!VpnSafety.process("DOMAIN,PROCESS-NAME,DIRECT")&&!VpnSafety.process("MATCH,PROCESS-PATH"),
+            "S06 non-process names, global, explicit direct and independent rules remain available");
+        for(String kind:new String[]{"NAME","PATH","NAME-REGEX","PATH-REGEX","NAME-WILDCARD","PATH-WILDCARD"}){
+            String row="and,((NETWORK,TCP),( process-"+kind+" ,abc)),REJECT";
+            ok(VpnSafety.process(row),"S06 logical process dependency "+kind);
+        }
+        org.json.JSONArray rules=new org.json.JSONArray().put(text);
+        ok(VpnSafety.processRules(Util.object("sub-rules",Util.object("child",rules)))&&
+            VpnSafety.processRules(Util.object("rule-providers",Util.object("set",Util.object("behavior","classical","payload",rules)))),
+            "S06 inline and sub-rule process dependencies");
+        byte[] yaml=Util.bytes("payload:\n  - \"PRO\\u0043ESS-PATH,temporary\"\n");
+        ok(VpnSafety.processFile("yaml",yaml)&&VpnSafety.processFile("text",Util.bytes("# name\n PROCESS-NAME,abc\n"))&&
+            !VpnSafety.processFile("mrs",yaml)&&!VpnSafety.processFile("text",Util.bytes("# PROCESS-NAME,abc\nDOMAIN,abc")),
+            "S06 inspect classical rules, retain opaque binary bytes");
+        denied=false;
+        try{VpnSafety.checkMode("rule",true,false);}catch(Util.Problem refusal){denied=VpnSafety.PROCESS.equals(refusal.getMessage());}
+        ok(denied,"S06 hot switch cannot enable rules requiring process identity");
+    }
     private void waitFor(BooleanSupplier ready,int seconds)throws Exception{
         long deadline=SystemClock.elapsedRealtime()+seconds*1000L;
         while(!ready.getAsBoolean()){
@@ -34,9 +72,31 @@ public final class MobileChecks extends Activity {
     private void serial(OneClash.Task task)throws Exception{
         app.serial.submit(()->{task.run();return true;}).get(75,TimeUnit.SECONDS);
     }
+    // Returning from the real node page may recreate the stopped test
+    // Activity under memory pressure. Do not start a second trial or stop
+    // the first one's VPN from the recreated screen.
+    private static volatile String loadRun;
+    private static volatile MobileChecks loadScreen;
+    static MobileChecks loadScreen(String run){
+        MobileChecks window=loadScreen;
+        if(window==null||!run.equals(loadRun))throw new IllegalStateException("missing load activity");
+        return window;
+    }
+    @Override protected void onDestroy(){
+        if(loadScreen==this)loadScreen=null;
+        super.onDestroy();
+    }
     @Override protected void onCreate(Bundle args){
         super.onCreate(args);
         if(!"app.oneclash.sandbox".equals(getPackageName())||!Build.HARDWARE.equals("ranchu")){finish();return;}
+        String load=getIntent().getStringExtra("load");
+        if(load!=null){
+            if(!load.matches("[0-9a-f]{32}")){finish();return;}
+            loadScreen=this;
+            if(load.equals(loadRun))return;
+            if(args!=null||loadRun!=null){finish();return;}
+            loadRun=load;
+        }
         Intent allow=VpnService.prepare(this);
         if(allow==null)runChecks();
         else startActivityForResult(allow,8);
@@ -44,6 +104,16 @@ public final class MobileChecks extends Activity {
     @Override protected void onActivityResult(int req,int result,Intent data){
         super.onActivityResult(req,result,data);
         if(result==RESULT_OK)runChecks();else finish();
+    }
+    private boolean pinned(Engine runtime,String group,String key)throws Exception{
+        org.json.JSONObject result=runtime.get("/proxies/"+android.net.Uri.encode(group),2500);
+        return "Selector".equalsIgnoreCase(result.getString("type"))&&key.equals(result.getString("now"))&&
+            result.getJSONArray("all").length()==1&&key.equals(result.getJSONArray("all").getString(0));
+    }
+    private boolean automatic(Engine runtime,String group)throws Exception{
+        org.json.JSONObject result=runtime.get("/proxies/"+android.net.Uri.encode(group),2500);
+        return ("Fast".equals(group)?"URLTest":"Fallback").equalsIgnoreCase(result.getString("type"))&&
+            result.getJSONArray("all").length()>1&&!runtime.graph.fixed.containsKey(group);
     }
     void storageChecks(String name,String previous,Engine live)throws Exception{
         serial(()->{
@@ -61,11 +131,11 @@ public final class MobileChecks extends Activity {
                     "failed storage write rolls back a live Android node switch");
                 try{app.choose("Fast","");throw new AssertionError("reset write should fail");}
                 catch(java.io.IOException expected){}
-                ok(previous.equals(live.get("/proxies/Fast",2500).optString("fixed"))&&
+                ok(pinned(live,"Fast",previous)&&
                     previous.equals(app.state.active().selected.get("Fast")),"rollback restores the previous automatic-group pin");
                 try{app.choose("Backup",previous);throw new AssertionError("pin write should fail");}
                 catch(java.io.IOException expected){}
-                ok(live.get("/proxies/Backup",2500).getString("fixed").isEmpty()&&
+                ok(automatic(live,"Backup")&&
                     !app.state.active().selected.containsKey("Backup"),"rollback restores automatic selection, not the transient winner");
                 try{app.mode("global");throw new AssertionError("mode write should fail");}
                 catch(java.io.IOException expected){}
@@ -89,17 +159,19 @@ public final class MobileChecks extends Activity {
         ok(groups.length()==2&&"GLOBAL".equals(groups.getJSONObject(1).getString("name"))&&
             "REJECT".equals(groups.getJSONObject(1).getJSONArray("proxies").getString(0)),"global startup blocks until selection has been restored");
         try{
+            try{Engine.validate(app,p,settings);throw new AssertionError("removed provider GLOBAL accepted");}
+            catch(Util.Problem expected){ok(expected.getMessage().contains("手选"),"a missing provider GLOBAL cannot expose a route");}
+            p.selected.put("GLOBAL","Main");
             Engine.validate(app,p,settings);
             try(Engine probe=Engine.start(app,p,settings,null)){
                 String member="⟦测试来源⟧ 集合节点 A";
                 ok("测试来源".equals(probe.index.nodes.get(member).provider)&&probe.delay(member,origin+"delay")>0,
                     "provider nodes use their own encoded health-check endpoint");
-                ok("REJECT".equals(probe.get("/proxies/GLOBAL",2500).getString("now"))&&probe.index.needsChoice(p),
-                    "an unresolved legacy GLOBAL waits for a choice when a provider can change its members");
-                p.selected.put("GLOBAL","Main");probe.restoreGlobal(p,true);
                 ok("Main".equals(probe.get("/proxies/GLOBAL",2500).getString("now"))&&member.equals(probe.index.selected("global")),
                     "an explicitly chosen provider-backed primary group still routes normally");
-                p.selected.put("GLOBAL","DIRECT");probe.restoreGlobal(p,true);
+            }
+            p.selected.put("GLOBAL","DIRECT");
+            try(Engine probe=Engine.start(app,p,settings,null)){
                 ok("DIRECT".equals(probe.get("/proxies/GLOBAL",2500).getString("now")),"explicit GLOBAL DIRECT is preserved");
             }
             p.body="proxies: [{name: A, type: http, server: 127.0.0.1, port: 18901}]\n"+
@@ -107,25 +179,18 @@ public final class MobileChecks extends Activity {
                 "  - {name: GLOBAL, type: select, proxies: [DIRECT]}\n";
             p.selected.put("GLOBAL","Removed");
             groups=new org.json.JSONObject(Config.build(p,settings,0,"",true,NetworkPath.DUAL)).getJSONArray("proxy-groups");
-            ok(groups.length()==2&&"REJECT".equals(groups.getJSONObject(1).getJSONArray("proxies").getString(0)),
-                "a static subscription GLOBAL is guarded without a duplicate group");
-            Engine.validate(app,p,settings);
-            try(Engine probe=Engine.start(app,p,settings,null)){
-                try{probe.restoreGlobal(p,true);throw new AssertionError("stale global route became DIRECT");}
-                catch(Util.Problem expected){ok(expected.getMessage().contains("GLOBAL"),"no implicit DIRECT when every proxy is gone");}
-            }
+            ok(groups.length()==2,"a static subscription GLOBAL has no duplicate group");
+            try{Engine.validate(app,p,settings);throw new AssertionError("stale global route became DIRECT");}
+            catch(Util.Problem expected){ok(expected.getMessage().contains("手选"),"no implicit DIRECT when every proxy is gone");}
             p.body="proxies:\n  - {name: A, type: http, server: 127.0.0.1, port: 18901}\n"+
                 "proxy-groups:\n  - {name: Main, type: select, proxies: [DIRECT, A]}\n";
             p.selected.put("GLOBAL","Main");p.selected.put("Main","Gone");
-            Engine.validate(app,p,settings);
-            try(Engine probe=Engine.start(app,p,settings,null)){
-                ok("REJECT".equals(p.index.selected("global"))&&"REJECT".equals(probe.index.selected("global"))&&
-                    p.index.needsChoice(p)&&probe.index.needsChoice(p)&&"Gone".equals(p.selected.get("Main")),
-                    "deleted nested selection stays blocked offline and online until reselected");
-            }
+            try{Engine.validate(app,p,settings);throw new AssertionError("stale nested route accepted");}
+            catch(Util.Problem expected){ok(expected.getMessage().contains("手选")&&"Gone".equals(p.selected.get("Main")),
+                "deleted nested selection stays blocked offline until reselected");}
             p.body="proxy-providers:\n  feed: {type: http, url: '"+origin+"provider'}\n"+
                 "proxy-groups:\n  - {name: Main, type: select, use: [feed]}\n";
-            p.selected.clear();Engine.validate(app,p,settings);
+            p.selected.clear();ProviderFiles.capture(app,p,new Util.Request(),true);Engine.validate(app,p,settings);
             try(Engine probe=Engine.start(app,p,settings,null)){
                 ok(probe.delay("⟦feed⟧ FirstProvider",origin+"delay")>0,"wait for HTTP provider on first uncached probe");
             }
@@ -144,25 +209,25 @@ public final class MobileChecks extends Activity {
         try{
             if(!work.mkdirs())throw new AssertionError("fresh GEO test directory");
             try(java.io.FileOutputStream f=new java.io.FileOutputStream(database)){f.write(new byte[]{10,1});}
-            Engine.validate(app,p,app.state);
+            OfflineGeo.ensure(app,work,p.body);Engine.validate(app,p,app.state);
             ok(database.length()>1000000 && p.index.rules.get(3872).equals("GEOIP,telegram,Telegram,no-resolve"),
                 "GEOIP telegram at 3872, truncated cache recovered, no rule substitution");
             try(Engine probe=Engine.start(app,p,app.state,null)){
-                ok(new java.io.File(app.store.dir(p.id,"probe"),"GeoSite.dat").length()>1000000&&
+                ok(new java.io.File(probe.files.home,"GeoSite.dat").length()>1000000&&
                    probe.index.nodes.containsKey("Telegram"),"GEO assets in isolated Android probe");
             }
             java.io.File asn=new java.io.File(work,"ASN.mmdb");
             java.nio.file.Files.delete(asn.toPath());
             String node="proxies:\n  - {name: Local, type: http, server: 127.0.0.1, port: 18899}\n";
             p.body=node+"rules:\n  - IP-ASN,13335,Local,no-resolve\n  - SRC-IP-ASN,13335,Local\n  - MATCH,REJECT\n";
-            Engine.validate(app,p,app.state);
+            OfflineGeo.ensure(app,work,p.body);Engine.validate(app,p,app.state);
             ok(asn.length()>1000000,"ASN-only rules on Android");
             java.nio.file.Files.delete(database.toPath());
             p.body=node+"dns:\n  fallback: [127.0.0.2]\nrules:\n  - MATCH,REJECT\n";
-            Engine.validate(app,p,app.state);
+            OfflineGeo.ensure(app,work,p.body);Engine.validate(app,p,app.state);
             ok(database.length()>1000000,"DNS fallback uses offline data without a GEOIP rule");
             p.body="geodata-mode: true\n"+input;
-            Engine.validate(app,p,app.state);
+            OfflineGeo.ensure(app,work,p.body);Engine.validate(app,p,app.state);
             ok(new java.io.File(work,"GeoIP.dat").length()>1000000,"GEOIP DAT and GEOSITE on Android");
             java.io.File main=app.store.dir(p.id,"main");
             if(!main.mkdirs())throw new AssertionError("fresh main home");
@@ -172,7 +237,85 @@ public final class MobileChecks extends Activity {
         ok(!app.store.profileDir(p).exists()&&new java.io.File(app.getNoBackupFilesDir(),"geo/geoip.metadb").isFile(),
             "clearing profile cache preserves the read-only GEO seed");
     }
+    private org.json.JSONObject readReply(String json)throws Exception{
+        return ControlReply.read("GET",new java.io.ByteArrayInputStream(Util.bytes(json)));
+    }
+    private void controlChecks()throws Exception{
+        ok(CoreInstall.validTag("v1.19.36")&&!CoreInstall.validTag("v1.19.36-rc")&&!CoreInstall.validTag("../x"),
+            "T02 official release tags only");
+        EngineInstall seed=EngineInstall.verify(app);
+        ok(seed.sha.equals(new org.json.JSONObject(CoreFiles.asset(app,"official.json")).getJSONObject("Android")
+            .getJSONObject(seed.abi).getString("Executable")),"T02 factory image is the official attachment's executable");
+        String api="https://api.github.com/repos/MetaCubeX/mihomo/releases/";
+        String web="https://github.com/MetaCubeX/mihomo/releases/";
+        String abi=CoreInstall.preferredAbi(), tag=FactoryBuild.TAG;
+        JSONObject pin=new JSONObject(CoreFiles.asset(app,"official.json")).getJSONObject("Android").getJSONObject(abi);
+        String name="mihomo-android-"+(abi.equals("x86_64")?"amd64":abi.equals("arm64-v8a")?"arm64-v8":"armv7")+"-"+tag+".gz";
+        JSONObject file=new JSONObject().put("id",9).put("state","uploaded").put("size",pin.getLong("Size")).put("name",name)
+            .put("url",api+"assets/9").put("browser_download_url",web+"download/"+tag+"/"+name).put("digest","sha256:"+pin.getString("Sha256"));
+        JSONObject release=new JSONObject().put("tag_name",tag).put("id",8).put("draft",false).put("prerelease",false)
+            .put("url",api+"8").put("html_url",web+"tag/"+tag).put("assets",new JSONArray().put(file));
+        CoreInstall.Offer official=new CoreInstall.Offer(release,tag);
+        for(int i=0;i<6;i++){
+            JSONObject changed=new JSONObject(release.toString());
+            JSONObject entry=changed.getJSONArray("assets").getJSONObject(0);
+            if(i==0)changed.put("prerelease",true);
+            if(i==1)entry.put("digest","sha256:deadbeef");
+            if(i==2)entry.put("browser_download_url","https://example.invalid/"+name);
+            if(i==3)changed.getJSONArray("assets").put(entry);
+            if(i==5)entry.put("digest","sha256:"+seed.sha);
+            try{
+                CoreInstall.Offer other=new CoreInstall.Offer(changed,i==4?"v0.0.1":tag);
+                if(i==5)other.bind(app);
+                throw new AssertionError("untrusted release accepted");
+            }
+            catch(Util.Problem expected){}
+        }
+        ok(official.hash.equals(pin.getString("Sha256"))&&official.asset.equals(name)&&official.bind(app),"T02 reject mismatched, duplicate and unofficial assets");
+        for(String input:new String[]{"","null","[]","1","{","{}{}","{\"a\":1,\"\\u0061\":1}","{\"a\":{\"b\":null,\"b\":1}}"}){
+            try{readReply(input);throw new AssertionError("invalid read accepted");}
+            catch(Util.Problem expected){}
+        }
+        ok(true,"T03 controller rejects empty, duplicate and malformed responses");
+        for(int code:new int[]{204,206,301,400,401,408,429,504}){
+            try{ControlReply.status("GET",code);throw new AssertionError("invalid read status accepted");}
+            catch(Util.Problem expected){}
+        }
+        ControlReply.status("PATCH",204);
+        ok(ControlReply.read("DELETE",new java.io.ByteArrayInputStream(new byte[0])).length()==0,
+            "T03 GET requires 200 and empty action replies remain valid");
+        String state="{\"mode\":\"rule\",\"mixed-port\":0,\"port\":0,\"socks-port\":0,\"redir-port\":0,\"tproxy-port\":0,"+
+            "\"allow-lan\":false,\"tun\":{\"enable\":false},\"future\":[null,{},0.25]}";
+        ok("rule".equals(ControlReply.gatedMode(readReply(state))),"T03 closed gates with optional future fields");
+        for(String field:new String[]{"mode","mixed-port","port","socks-port","redir-port","tproxy-port","allow-lan","tun","enable"}){
+            try{ControlReply.gatedMode(readReply(state.replace("\""+field+"\"","\"new\"")));throw new AssertionError("missing "+field);}
+            catch(Util.Problem expected){}
+        }
+        try{ControlReply.gatedMode(readReply(state.replace(":false",":\"false\"")));throw new AssertionError("coerced Boolean");}
+        catch(Util.Problem expected){}
+        ok(true,"T03 missing listener or coerced Boolean blocks VPN");
+        ok(ControlReply.single(readReply("{\"now\":\"123\",\"all\":[\"123\"]}"),"123")&&
+            !ControlReply.single(readReply("{\"now\":123,\"all\":[\"123\"]}"),"123")&&
+            !ControlReply.single(readReply("{\"now\":\"123\",\"all\":[123]}"),"123")&&
+            !ControlReply.single(readReply("{\"now\":\"123\",\"all\":[\"x\",\"123\"]}"),"123"),
+            "T03 numeric names require exact strings and a single selected member");
+        String totals="{\"downloadTotal\":0,\"uploadTotal\":0,\"connections\":null,\"new\":{}}";
+        for(String invalid:new String[]{"\"0\"","0.1","0e0","-1","null","false","9223372036854775808"}){
+            try{ControlReply.gatedMode(readReply(state.replace("\"port\":0","\"port\":"+invalid)));throw new AssertionError("unsafe port "+invalid);}
+            catch(Util.Problem expected){}
+            try{ControlReply.totals(readReply(totals.replace("\"uploadTotal\":0","\"uploadTotal\":"+invalid)));throw new AssertionError("unsafe count "+invalid);}
+            catch(Util.Problem expected){}
+        }
+        for(String data:new String[]{totals.replace("connections","missing"),totals.replace("null","{}")}){
+            try{ControlReply.totals(readReply(data));throw new AssertionError("missing connections");}
+            catch(Util.Problem expected){}
+        }
+        ok(ControlReply.totals(readReply(totals)).isNull("connections")&&
+            ExactJson.count(readReply("{\"n\":9223372036854775807}"),"n")==Long.MAX_VALUE,
+            "T03 integer precision, optional fields and null connection list");
+    }
     private void manifestChecks()throws Exception{
+        controlChecks();
         String actual=Util.version(app);
         Updates.Release cached=new Updates.Release("0.0.1","","","",1);
         ok(!cached.newer(app)&&cached.currentNotice(app).contains(actual)&&!cached.currentNotice(app).contains("最新"),
@@ -236,6 +379,59 @@ public final class MobileChecks extends Activity {
             }catch(Util.Problem rejected){ok(true,"block changed staging bytes of length "+bad.length);}
         }
     }
+    private void componentTransferChecks(Context isolated,Updates.Release release)throws Exception{
+        java.io.File part=java.io.File.createTempFile("core-",".part.apk",isolated.getCacheDir());
+        java.io.File keep=java.io.File.createTempFile("core-user-",".part.apk",isolated.getCacheDir());
+        java.io.File link=new java.io.File(isolated.getCacheDir(),"core-41234.part.apk");
+        CoreInstall.Transfer first=CoreInstall.begin(app,"准备");
+        try{
+            java.nio.file.Files.createSymbolicLink(link.toPath(),keep.toPath());
+            CoreInstall.tidy(isolated);
+            first.report(UpdateTransfer.status(5,10,0));
+            ok(part.exists()&&CoreInstall.active()==first&&first.status().contains("50%"),
+                "component progress retains an active APK and its transfer identity");
+            java.io.ByteArrayOutputStream target=new java.io.ByteArrayOutputStream();
+            java.io.ByteArrayInputStream source=new java.io.ByteArrayInputStream(new byte[4]){
+                @Override public int read(byte[] data,int off,int len){first.stop();return super.read(data,off,len);}
+            };
+            try{Updates.copyForInstall(source,target,release,first.call);throw new AssertionError("cancelled component copied");}
+            catch(java.io.InterruptedIOException expected){ok(target.size()==0,"cancelled copy cannot enter the system installer");}
+            try{first.handOff();throw new AssertionError("cancelled component submitted");}
+            catch(java.io.InterruptedIOException expected){ok(true,"cancellation wins before handoff");}
+            first.finish();
+            CoreInstall.Transfer next=CoreInstall.begin(app,"核验");
+            try{
+                first.stop();
+                ok(CoreInstall.active()==next&&!next.call.stopped(),"stale component cancellation leaves the next transfer running");
+                next.handOff();next.stop();
+                ok(!next.call.stopped()&&!next.canStop(),"only Android handles cancellation after handoff");
+            }finally{next.finish();}
+            CoreInstall.tidy(isolated);
+            ok(!part.exists()&&keep.exists()&&java.nio.file.Files.isSymbolicLink(link.toPath()),
+                "remove only abandoned private component partials without following links");
+        }finally{first.finish();part.delete();link.delete();keep.delete();}
+    }
+    private void installerRecovery(Context isolated)throws Exception{
+        PackageInstaller manager=app.getPackageManager().getPackageInstaller();
+        PackageInstaller.SessionParams args=new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+        args.setAppPackageName(CoreLink.packageName(app,"a"));
+        int abandoned=manager.createSession(args),unrelated=-1;
+        try{
+            args.setAppPackageName(app.getPackageName());
+            unrelated=manager.createSession(args);
+            try(PackageInstaller.Session active=manager.openSession(abandoned)){
+                CoreInstall.tidy(isolated);
+                ok(manager.getSessionInfo(abandoned)!=null,"active installation ticket is not abandoned");
+            }
+            waitFor(()->!manager.getSessionInfo(abandoned).isActive(),5);
+            CoreInstall.tidy(isolated);
+            waitFor(()->manager.getSessionInfo(abandoned)==null,5);
+            ok(manager.getSessionInfo(unrelated)!=null,"reclaim only an inactive uncommitted component installation ticket");
+        }finally{
+            for(int sid:new int[]{abandoned,unrelated})if(sid>=0&&manager.getSessionInfo(sid)!=null)
+                manager.abandonSession(sid);
+        }
+    }
     private void cacheChecks(String unsigned)throws Exception{
         waitFor(()->!app.restoring,8);
         java.io.File dir=java.nio.file.Files.createTempDirectory(app.getCacheDir().toPath(),"pending-").toFile();
@@ -245,6 +441,8 @@ public final class MobileChecks extends Activity {
         java.io.File apk=new java.io.File(dir,"update.apk"),metadata=new java.io.File(dir,"update.json");
         java.io.File temp=java.io.File.createTempFile("oc-update-",".part.json",dir);
         try{
+            componentTransferChecks(isolated,new Updates.Release("2.0.0","","test.apk","",4));
+            installerRecovery(isolated);
             java.nio.file.Files.write(metadata.toPath(),Util.bytes(unsigned));
             Updates.tidy(isolated);
             ok(!metadata.exists()&&!temp.exists()&&Updates.restore(isolated)==null,"clean abandoned metadata when system evicts APK");
@@ -478,6 +676,31 @@ public final class MobileChecks extends Activity {
             app=(OneClash)getApplication();
             waitFor(()->app.working.isEmpty(),30);
             if(app.failed)throw new IllegalStateException();
+            if(getIntent().hasExtra("load")){
+                new MobileProviderLoad(new MobileRegression(this,app)).run(getIntent());return;
+            }
+            if(getIntent().hasExtra("first")){
+                new FirstRequests(new MobileRegression(this,app)).run(getIntent());return;
+            }
+            if(getIntent().hasExtra("handoff")){
+                new HandoffChecks(new MobileRegression(this,app)).run(getIntent());return;
+            }
+            if(getIntent().hasExtra("profiles")){
+                new MobileProfiles(new MobileRegression(this,app)).run(getIntent());return;
+            }
+            if(getIntent().hasExtra("stack")){
+                new MobileTransport(new MobileRegression(this,app)).run(getIntent());return;
+            }
+            if(getIntent().hasExtra("datagrams")){
+                try(MobileDatagrams udp=new MobileDatagrams(new MobileRegression(this,app),getIntent().getStringExtra("datagrams"))){udp.run();}
+                return;
+            }
+            if(getIntent().hasExtra("selection")){
+                String before=app.state.json().toString();
+                MobileSelection.builtIn(app);
+                ok(before.equals(app.state.json().toString())&&before.equals(app.store.load().json().toString()),"selection preserves stored data");
+                android.util.Log.i("OneClashQA","SELECTION DONE "+getIntent().getStringExtra("selection"));return;
+            }
             if(getIntent().hasExtra("control")){
                 android.util.Log.i("OneClashQA","PROTECTION run "+getIntent().getStringExtra("run"));
                 new ProtectionChecks(new MobileRegression(this,app)).execute(getIntent().getStringExtra("control"));
@@ -492,15 +715,24 @@ public final class MobileChecks extends Activity {
                     "overlap suite restored sandbox profiles");
                 android.util.Log.i("OneClashQA","OVERLAP DONE");return;
             }
-            if(getIntent().getBooleanExtra("regression",false)){
+            boolean providersOnly=getIntent().getBooleanExtra("providers",false);
+            if(providersOnly||getIntent().getBooleanExtra("regression",false)){
                 String priorProfiles=app.state.json().toString();
-                new MobileRegression(this,app).run();
+                new MobileRegression(this,app).run(providersOnly);
                 ok(priorProfiles.equals(app.state.json().toString())&&priorProfiles.equals(app.store.load().json().toString()),
                     "regression restores original sandbox profiles in memory and on disk");
-                android.util.Log.i("OneClashQA","REGRESSION DONE");
+                android.util.Log.i("OneClashQA",providersOnly?"PROVIDERS DONE":"REGRESSION DONE");
                 return;
             }
+            VpnSafety.check(new org.json.JSONObject(),false);
+            ok(VpnSafety.affected(new org.json.JSONObject().put("enhanced-mode","FAKE-IP")),"recognize Fake-IP for the isolated VPN adapter");
+            VpnSafety.check(new org.json.JSONObject().put("dns",new org.json.JSONObject().put("enhanced-mode","redir-host")),false);
+            ok(VpnSafety.laboratory(app),"real-address control unaffected and only disposable test variant may collect failure evidence");
+            processSafety();
             archiveChecks();
+            HistoryChecks.run(app);
+            ok(true,"S05 new and prior snapshot formats agree, blocked tampered and oversized resources");
+            ok(true,"M1 encrypted display-only history, bounded retention, purpose isolation and safe recovery");
             manifestChecks();
             android.graphics.drawable.AdaptiveIconDrawable launcher=(android.graphics.drawable.AdaptiveIconDrawable)
                 app.getDrawable(R.mipmap.ic_launcher);
@@ -565,6 +797,16 @@ public final class MobileChecks extends Activity {
                 !exit4.getJSONObject("dns").has("fake-ip-range6")&&only6.getBoolean("ipv6")&&
                 only6.getJSONObject("dns").has("fake-ip-range6")&&Config.index(restricted).ipv4Exit,
                 "OneVPN v4 exit overrides a dual LAN while a v6-only uplink remains allowed");
+            NetworkPath.Changes wake=new NetworkPath.Changes();
+            wake.observe(10,NetworkPath.DUAL,NetworkPath.DUAL);
+            ok(!wake.due(20),"idle family poll sleeps");
+            wake.notified();
+            ok(wake.due(20)&&!wake.observe(20,NetworkPath.DUAL,NetworkPath.IPV4),"link change wakes idle family poll");
+            wake.notified();
+            ok(!wake.due(3000)&&wake.due(3020)&&wake.observe(3020,NetworkPath.DUAL,NetworkPath.IPV4),
+                "link notifications cannot bypass family debounce");
+            wake.notified();
+            ok(!wake.due(33000)&&wake.due(33020),"handoff backoff survives repeated notifications");
             NetworkPath.Changes paths=new NetworkPath.Changes();
             ok(!paths.observe(1,NetworkPath.IPV4,NetworkPath.IPV6)&&!paths.due(500)&&
                 !paths.observe(3001,NetworkPath.IPV4,NetworkPath.UNKNOWN)&&
@@ -583,6 +825,7 @@ public final class MobileChecks extends Activity {
             ok(example.index.nodes.get("稳定优先").members.subList(0,2).equals(Arrays.asList("Naive HTTPS","Naive QUIC")),
                 "OneVPN fallback tries both Naive transports before other nodes");
             if(!getPackageName().equals("app.oneclash.sandbox"))throw new AssertionError();
+            new ComponentChecks(new MobileRegression(this,app)).release();
             for(Profile p:app.state.profiles)if(!p.url.startsWith(origin))throw new IllegalStateException("fixture profiles only");
             if(app.service!=null){app.service.requestStop();waitFor(()->app.service==null,15);}
             // A cancelled run can leave the A -> C revision staged. In the
@@ -613,22 +856,23 @@ public final class MobileChecks extends Activity {
             runOnUiThread(()->startForegroundService(Tunnel.connect(this,app.ticket())));
             waitFor(()->app.online(),55);
             ok(app.statusMark()==R.drawable.mark,"active tunnel uses logo F");
-            Engine old=app.connected;
-            ok(old.index.nodes.containsKey("回环节点 A"),"measurement fixture A exists after a previous interrupted run");
-            ok(old.index.selected(app.state.mode).equals(b),"selected B after reloading encrypted state");
-            ok(b.equals(old.get("/proxies/Fast",2500).getString("fixed")),"automatic group pin survives Android startup");
-            storageChecks(name,b,old);
+            Engine initial=app.connected;
+            ok(initial.index.nodes.containsKey("回环节点 A"),"measurement fixture A exists after a previous interrupted run");
+            ok(initial.index.selected(app.state.mode).equals(b),"selected B after reloading encrypted state");
+            ok(pinned(initial,"Fast",b),"automatic group pin survives Android startup");
+            storageChecks(name,b,initial);
             serial(()->{
                 try{app.choose("Balance",b);throw new AssertionError("live load balance accepted selection");}
                 catch(Util.Problem expected){ok(!app.state.active().selected.containsKey("Balance"),"live load balance is read-only");}
                 for(String group:new String[]{"Fast","Backup"}){
                     app.choose(group,b);
-                    ok(b.equals(old.get("/proxies/"+group,2500).getString("fixed")),group+" accepts a manual pin");
+                    ok(pinned(app.connected,group,b),group+" accepts a manual pin");
                     app.choose(group,"");
-                    ok(old.get("/proxies/"+group,2500).getString("fixed").isEmpty()&&!app.store.load().active().selected.containsKey(group),
+                    ok(automatic(app.connected,group)&&!app.store.load().active().selected.containsKey(group),
                         group+" reset clears both engine and encrypted preferences");
                 }
             });
+            Engine old=app.connected;
             serial(()->app.rules(other,Collections.singletonList("DOMAIN,isolated.example,REJECT")));
             ok(old==app.connected&&app.state.active().rules.isEmpty()&&app.state.profile(other).rules.size()==1,
                 "inactive rule edit does not reconnect or affect subscription A");
@@ -656,7 +900,7 @@ public final class MobileChecks extends Activity {
                 "subscription-scoped overrides, favorites, manual choices and refresh");
             serial(()->app.favorite(b));
             String report=LocalReport.inspect(app);
-            ok(report.contains("已连接")&&report.contains("Mihomo")&&!report.contains(b)&&!report.contains(origin)&&!report.contains("OneVPN")&&
+            ok(report.contains("已连接")&&report.contains("Mihomo")&&report.contains(old.identity())&&!report.contains(b)&&!report.contains(origin)&&!report.contains("OneVPN")&&
                 !report.contains("127.0.0.1")&&!report.contains("18899"),"diagnostic summary has no host, port, node or subscription details");
             transferChecks();
             refreshChecks(first,other,old);
@@ -680,11 +924,12 @@ public final class MobileChecks extends Activity {
             if(!getPackageName().equals("app.oneclash.sandbox"))throw new AssertionError();
             Engine running=app.connected;
             Tunnel owner=app.service;
-            ok(running.ready(),"restarted engine confirms TUN via its authenticated API");
-            java.lang.reflect.Method request=Engine.class.getDeclaredMethod("request",String.class,String.class,org.json.JSONObject.class,int.class);
-            request.setAccessible(true);
-            request.invoke(running,"PATCH","/configs",Util.object("tun",Util.object("enable",false)),3500);
-            ok(running.alive()&&!running.ready(),"simulate live controller with a disabled Android TUN");
+            ok(running.ready(),"restarted engine and authenticated VPN adapter are ready");
+            java.lang.reflect.Field relay=Engine.class.getDeclaredField("relay"),child=Engine.class.getDeclaredField("child");
+            relay.setAccessible(true);child.setAccessible(true);
+            CoreProcess adapter=(CoreProcess)relay.get(running),core=(CoreProcess)child.get(running);
+            adapter.close();
+            ok(core.alive()&&!adapter.alive()&&!running.ready(),"live official controller cannot mask the loss of the Android VPN adapter");
             waitFor(()->app.connected!=running&&app.online(),70);
             ok(app.connected.ready()&&app.service==owner&&app.since==started&&app.connected.index.selected("rule").equals(b)&&
                 app.state.active().staged,"mobile health check recovers the interface without replacing the service, timer or node");
@@ -702,7 +947,12 @@ public final class MobileChecks extends Activity {
         }catch(Throwable e){android.util.Log.e("OneClashQA","FAILED",e);}
         finally{
             if(!getIntent().hasExtra("control")&&app!=null&&app.service!=null)app.service.requestStop();
-            runOnUiThread(this::finish);
+            runOnUiThread(()->{
+                if(getIntent().hasExtra("load")&&getIntent().getStringExtra("load").equals(loadRun)){
+                    loadRun=null;
+                    if(loadScreen!=null)loadScreen.finish();
+                }else finish();
+            });
         }
     }
 }

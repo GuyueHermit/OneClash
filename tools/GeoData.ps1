@@ -1,7 +1,7 @@
 #requires -Version 7.2
 # Build inputs are immutable. "latest" must never change a published client's data.
 [CmdletBinding()]
-param([switch]$PackWindows)
+param([switch]$PackWindows,[switch]$Offline)
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 $vendor=Join-Path (Split-Path -Parent $PSScriptRoot) 'vendor'
@@ -15,6 +15,7 @@ foreach($name in 'geoip.metadb','GeoIP.dat','GeoSite.dat','ASN.mmdb'){
     if($expected -cnotmatch '^[a-f0-9]{64}$'){throw "Invalid GEO digest for $name"}
     $dest=Join-Path $dir $name
     if([IO.File]::Exists($dest) -and (Get-FileHash -LiteralPath $dest).Hash -eq $expected){continue}
+    if($Offline){"Offline GEO input missing or corrupted: $name";exit 2}
     $upstream=if($name -ceq 'ASN.mmdb'){'GeoLite2-ASN.mmdb'}else{$name.ToLowerInvariant()}
     $url="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/$revision/$upstream"
     $part=$dest+'.'+[Guid]::NewGuid().ToString('N')+'.part'

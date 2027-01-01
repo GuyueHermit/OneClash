@@ -57,6 +57,25 @@ function New-OneClashBridge([string]$Rid,[string]$Payload,[string]$Installer){
     [IO.File]::Move($part,$zip,$true)
 }
 
+function Get-OneClashSetupReceipt([string]$Rid,[string]$Payload,[string]$Installer){
+    $entries=@(Get-ChildItem -LiteralPath $Payload -Recurse -File)
+    $programs=@($entries | Where-Object Extension -eq '.exe' | Sort-Object Name | Select-Object -ExpandProperty Name)
+    if(($programs -join ',') -cne 'createdump.exe,OneClash.exe,OneClash.TunnelHost.exe' -or
+        @($entries|Where-Object Name -Match 'concord|sing-box|singbox|xray|libcronet|\.(zip|apk|br|7z)$').Count){
+        throw 'Unexpected contents in the host package'
+    }
+    # Measure-Object uses a floating-point accumulator. Counts in the strict
+    # evidence schema must be JSON integers, including in PowerShell 7.
+    [ordered]@{
+        rid=$Rid;executables=$programs;count=$entries.Count;bytes=[long]($entries|Measure-Object Length -Sum).Sum
+        client=(Get-FileHash -LiteralPath "$Payload\OneClash.exe").Hash
+        assembly=(Get-FileHash -LiteralPath "$Payload\OneClash.dll").Hash
+        worker=(Get-FileHash -LiteralPath "$Payload\OneClash.TunnelHost.exe").Hash
+        setup=(Get-FileHash -LiteralPath $Installer).Hash.ToLowerInvariant()
+        length=(Get-Item -LiteralPath $Installer).Length
+    }
+}
+
 function Publish-OneClash([ValidateSet('win-x64','win-arm64')][string]$Rid){
     $arch=if($Rid -eq 'win-x64'){'x64'}else{'ARM64'}
     $machine=if($Rid -eq 'win-x64'){0x8664}else{0xaa64}
@@ -95,6 +114,11 @@ function Publish-OneClash([ValidateSet('win-x64','win-arm64')][string]$Rid){
         if($Test -or $FullCheck){Add-Content -LiteralPath $report -Value 'PASS self-contained isolated service worker and tamper rejection'}
     }
     New-OneClashInstaller -Payload $payload -Target $file -Arch $arch
+    if($Test -or $FullCheck){
+        [void][IO.Directory]::CreateDirectory("$output\evidence")
+        Get-OneClashSetupReceipt $Rid $payload $file|ConvertTo-Json|
+            Set-Content -LiteralPath "$output\evidence\$Rid.json" -Encoding utf8NoBOM
+    }
     if($LegacyWindows){New-OneClashBridge $Rid $payload $file}
     if($Rid -eq 'win-x64'){
         $p=Start-Process -FilePath $file -ArgumentList '--verify-setup' -WindowStyle Hidden -PassThru -Wait

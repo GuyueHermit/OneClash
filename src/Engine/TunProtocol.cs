@@ -10,6 +10,13 @@ namespace OneClash.Engine;
 internal sealed record TunnelInput(string Body, Dictionary<string,string> Selection, List<OverrideRule> Overrides, Preferences Settings)
 {
     internal AddressPolicy Addresses { get; init; }
+    internal sealed record Inputs(string Id,string Origin,ProviderSnapshot? Proxies,EngineRules? Rules);
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public Inputs? Snapshots {get;init;}
+    internal TunnelInput Bind(Profile p)
+    {
+        if(Body!=p.Body||ExternalInputs.Missing(p))throw new UserError("虚拟网卡需要完整的本地集合快照。");
+        return this with{Snapshots=new(p.Id,p.SourceOrigin,p.ProxySnapshot,p.RuleSnapshot)};
+    }
     public static TunnelInput From(Profile p,Preferences prefs,bool readsAddressPolicy=false,AddressPolicy? network=null)
     {
         var policy=network??AddressPolicy.Inspect();
@@ -27,18 +34,88 @@ internal sealed record TunnelInput(string Body, Dictionary<string,string> Select
             Overrides.Count>50000||Selection.Count>2000)
             throw new UserError("虚拟网卡配置无效或过大。");
         var p=new Profile{Title="OneClash",Family=family,Body=Body,Selection=Selection,Overrides=Overrides};
+        if(Snapshots is {} s)
+        {
+            if(!Guid.TryParseExact(s.Id,"N",out _)||s.Origin==null||s.Origin.Length!=0&&!EngineRelease.ValidHash(s.Origin)||
+                s.Proxies is {Feeds:null} or {Pins:null}||s.Proxies?.Feeds.Count>64||s.Proxies?.Pins.Count>2000||
+                s.Rules is {Values:null}||s.Rules?.Files?.Count>128||s.Rules?.Values.Count>128)
+                throw new UserError("服务收到的集合快照字段无效。");
+            p=p with{Id=s.Id,SealedOrigin=s.Origin,ProxySnapshot=s.Proxies,RuleSnapshot=s.Rules};
+            if(ExternalInputs.Missing(p))throw new UserError("虚拟网卡缺少必要集合。");
+            string revision=EngineRules.Fingerprint(p);
+            if(s.Proxies!=null&&s.Proxies.Revision!=revision||s.Rules!=null&&s.Rules.Revision!=revision)
+                throw new UserError("集合版本与当前订阅不一致。");
+        }
         p.Check();
         return p;
     }
 }
 
+internal sealed record TunProof(Guid Session,long Generation);
 internal sealed record TunRequest(string Action,TunnelInput? Input=null,string? Name=null,string? Value=null,
-    bool Flag=false, Routing Mode=Routing.Rule);
+    bool Flag=false, Routing Mode=Routing.Rule)
+{
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public TunProof? Proof {get;init;}
+}
 internal sealed record TunReply(int Pid=0,Catalog? Nodes=null,Traffic? Traffic=null,string[]? Answers=null,
-    JournalEntry[]? Log=null,string? Error=null);
+    JournalEntry[]? Log=null,string? Error=null)
+{
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public EngineIdentity? Instance {get;init;}
+}
+
+internal sealed record EngineIdentity(string Id,string Version,string Digest,int Pid,Guid Session,long Generation)
+{
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public string? Archive {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public string? Seal {get;init;}
+    internal TunProof Proof=>new(Session,Generation);
+    internal void VerifyChange(EngineIdentity prior,int pid,EnginePackage package)
+    {
+        Verify(pid,package);
+        if(Session!=prior.Session||this!=prior&&Generation!=prior.Generation+1)
+            throw new UserError(TunInventory.Changed);
+    }
+    // An absent selection means factory only when the service actually
+    // identifies that image. V1 may serve a different build with the same tag.
+    internal EnginePackage? MatchedImage(int pid,EnginePackage? selection)
+    {
+        if(pid<=0||Pid!=pid||Session==Guid.Empty||Generation<1)return null;
+        var expected=selection??MihomoLock.Factory;
+        if(Id!=expected.Release.Id||Version!=expected.Release.Tag||Digest!=expected.Digest.ToUpperInvariant())return null;
+        if(selection==null&&Archive==null&&Seal==null)return expected;
+        return Archive==expected.Release.Sha256&&Seal==expected.Seal?expected:null;
+    }
+    internal void Verify(int pid,EnginePackage? package,bool legacy=false)
+    {
+        bool matches=legacy&&package==null?
+            Id=="mihomo"&&CorePackage.IsVersion(Version)&&pid>0&&Pid==pid&&Session!=Guid.Empty&&Generation>=1:
+            MatchedImage(pid,package)!=null;
+        if(!matches||Digest==null||!Regex.IsMatch(Digest,@"\A[A-F0-9]{64}\z"))
+            throw new UserError("虚拟网卡服务返回的实例信息不一致。");
+    }
+}
 
 internal static class TunProtocol
 {
+    internal static bool ChangesProcess(string action)=>action is "reload" or "reload-dual-v1" or "reload-v4-v1" or "mode" or "select";
+    internal const string UpgradeService="请在「设置 → 网络与恢复」更新虚拟网卡服务。需要 2.0.0 服务才能核验并运行官方内核。";
+    internal static async Task<TunHello> Negotiate(NamedPipeClientStream pipe,EnginePackage? expected,CancellationToken ct)
+    {
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(8));
+        await Write(pipe,new TunRequest("hello-v2"),timeout.Token);
+        var reply=await Read<TunReply>(pipe,timeout.Token,512*1024);
+        if(reply.Error==DnsStatus.RepairNotice)throw new UserError(DnsStatus.RepairNotice);
+        if(reply.Error!=null||reply.Pid<=0||!TunService.IsPeer(pipe,(uint)reply.Pid)||
+           reply.Answers is not [var json]||JsonSerializer.Deserialize<TunHello>(json,Json) is not {} info)
+            throw new UserError(UpgradeService);
+        info.Verify(expected);
+        return info;
+    }
+    internal static string StartVerb(TunFamily family)=>family switch
+    {
+        TunFamily.Auto=>"start-v2",TunFamily.Dual=>"start-dual-v2",TunFamily.V4=>"start-v4-v2",
+        _=>throw new UserError(Upgrade)
+    };
     internal const string Upgrade="请在「设置 → 网络与恢复」更新虚拟网卡服务后再切换 IPv6 接管方式。";
     internal static string Verb(bool reload,TunFamily family,bool supported)
     {
@@ -62,7 +139,7 @@ internal static class TunProtocol
     const int Maximum=48*1024*1024;
     static readonly JsonSerializerOptions Json=new()
     {
-        MaxDepth=24,IgnoreReadOnlyProperties=true,
+        MaxDepth=24,IgnoreReadOnlyProperties=true,AllowDuplicateProperties=false,
         UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow,
         DefaultIgnoreCondition=JsonIgnoreCondition.WhenWritingNull,
         Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping
@@ -78,12 +155,12 @@ internal static class TunProtocol
         await stream.WriteAsync(payload,ct).ConfigureAwait(false);
         await stream.FlushAsync(ct).ConfigureAwait(false);
     }
-    public static async Task<T> Read<T>(Stream stream,CancellationToken ct) where T:class
+    public static async Task<T> Read<T>(Stream stream,CancellationToken ct,int limit=Maximum) where T:class
     {
         byte[] head=new byte[4];
         await stream.ReadExactlyAsync(head,ct).ConfigureAwait(false);
         int size=BinaryPrimitives.ReadInt32LittleEndian(head);
-        if(size is <=0 or >Maximum)throw new InvalidDataException("服务消息大小无效。");
+        if(size is <=0 or >Maximum||size>limit)throw new InvalidDataException("服务消息大小无效。");
         var data=new byte[size];
         await stream.ReadExactlyAsync(data,ct).ConfigureAwait(false);
         return JsonSerializer.Deserialize<T>(data,Json)??throw new InvalidDataException();
@@ -99,7 +176,7 @@ internal sealed class TunSession : IEngineSession
     internal bool SupportsFamily {get;private set;}
     internal async Task<(TunView? View,string Epoch)> Observation(CancellationToken ct)
     {
-        if(!SupportsFamily)return (null,"");
+        if(!SupportsFamily||Package!=null)return (null,"");
         var reply=await Call(new("view-v1"),ct);
         if(reply.Pid!=ProcessId||reply.Answers is not [var json,var epoch])return (null,"");
         return (TunView.Find(JsonSerializer.Deserialize<JsonElement>(json)),epoch);
@@ -121,22 +198,52 @@ internal sealed class TunSession : IEngineSession
     int _closing,_broken;
     public Catalog Catalog {get;private set;}=Catalog.Empty;
     public int ProcessId {get;private set;}
+    internal EngineIdentity? Identity {get;private set;}
+    internal EnginePackage? Package {get;private set;}
+    internal EnginePackage? VerifiedPackage=>Identity?.MatchedImage(ProcessId,Package);
+    int _port;
+    internal bool Negotiated=>_negotiated;
+    internal async Task CheckCandidate(TunRequest request,CancellationToken ct)
+    {
+        if(!_negotiated||request.Action!="check-v2"||request.Input?.Snapshots!=null&&!_sealed)throw new UserError(TunProtocol.UpgradeService);
+        ConfirmCheck(await Call(request,ct),request.Name);
+    }
+    internal static void ConfirmCheck(TunReply reply,string? key)
+    {
+        if(reply.Error!=null)throw new UserError(reply.Error);
+        if(reply.Answers is not ["checked",var id]||key!=id)throw new UserError(TunInventory.Changed);
+    }
+    bool _negotiated,_sealed;
+    Catalog Loaded(Catalog nodes,AddressPolicy policy)=>nodes with{Addresses=policy,Frozen=_sealed};
+    async Task ReadIdentity(CancellationToken ct)
+    {
+        var reply=await Call(new("identity-v2"),ct);
+        if(reply.Pid!=ProcessId||reply.Answers is not [var json]||json.Length>1024||
+           JsonSerializer.Deserialize<EngineIdentity>(json) is not {} info||
+           Identity is {} prior&&(prior.Session!=info.Session||prior.Digest!=info.Digest||prior.Generation>info.Generation))
+            throw new UserError("虚拟网卡服务返回的实例信息不一致。");
+        info.Verify(ProcessId,Package,!_negotiated);
+        Identity=info;
+    }
     public bool Alive=>_closing==0 && _broken==0 && _pipe.IsConnected;
     public bool Probe=>false;
     public event Action<IEngineSession>? Exited;
 
-    public static async Task<TunSession> Connect(Journal log,Profile p,Preferences settings,CancellationToken ct)
+    public static async Task<TunSession> Connect(Journal log,Profile p,Preferences settings,CancellationToken ct,
+        EnginePackage? package=null)
     {
         // Resolve legacy settings before opening the service's time-limited pipe.
         var host=TunService.InspectHost();
+        if(!host.HasV2)throw new UserError(TunProtocol.UpgradeService);
+        if(package is {Release.Id:not "mihomo"})throw new UserError(TunInventory.Missing);
         TunProtocol.Verb(false,p.Family,host.SupportsFamily);
         bool native=host.ReadsAddressPolicy;
         if(!host.HasRouteGuard)Configuration.CheckLegacy(p,settings,true);
         var input=await Task.Run(()=>TunnelInput.From(p,settings,native),ct).ConfigureAwait(false);
         async Task<TunSession> OpenSession()
         {
-            var pipe=await TunService.Open(ct).ConfigureAwait(false);
-            var session=await Start(pipe,log,p,settings,ct,input,native,host.SupportsFamily).ConfigureAwait(false);
+            var pipe=await TunService.Open(ct,host.HasV2).ConfigureAwait(false);
+            var session=await Start(pipe,log,p,settings,ct,input,native,host.SupportsFamily,host.HasV2,package).ConfigureAwait(false);
             session._legacy=!host.HasRouteGuard;
             return session;
         }
@@ -147,15 +254,25 @@ internal sealed class TunSession : IEngineSession
         }
     }
     internal static async Task<TunSession> Start(NamedPipeClientStream pipe,Journal log,Profile p,Preferences settings,CancellationToken ct,
-        TunnelInput? prepared=null,bool readsAddressPolicy=false,bool supportsFamily=false)
+        TunnelInput? prepared=null,bool readsAddressPolicy=false,bool supportsFamily=false,bool v2=false,EnginePackage? package=null)
     {
-        var session=new TunSession(pipe,log);
+        var session=new TunSession(pipe,log){Package=package,_negotiated=v2,_port=settings.Port};
         try
         {
             session._readsAddressPolicy=readsAddressPolicy;
             var input=prepared??TunnelInput.From(p,settings,readsAddressPolicy);
-            var action=TunProtocol.Verb(false,p.Family,supportsFamily);
-            var ready=await session.Call(new(action,input,Value:"scope-v1/"+CoreSession.ProofScope),ct);
+            if(!v2&&package!=null)throw new UserError(TunProtocol.UpgradeService);
+            if(v2)
+            {
+                var hello=await TunProtocol.Negotiate(pipe,package,ct);
+                session._sealed=hello.Operations.Contains("sealed-input-v1");
+                if(session._sealed)input=input.Bind(p);
+            }
+            if(!session._sealed&&(p.ProxySnapshot!=null||p.RuleSnapshot!=null||ExternalInputs.Missing(p)))
+                throw new UserError(TunProtocol.UpgradeService);
+            _=session.Receive();
+            var action=v2?TunProtocol.StartVerb(p.Family):TunProtocol.Verb(false,p.Family,supportsFamily);
+            var ready=await session.Call(new(action,input,v2?TunInventory.Key(package):null,"scope-v1/"+Guid.NewGuid().ToString("N")),ct);
             if(ready.Pid<=0||ready.Nodes==null)throw new UserError("虚拟网卡服务没有返回内核状态。");
             session.ProcessId=ready.Pid;
             // Older helpers verified only TCP. Do not publish a half-open
@@ -174,8 +291,15 @@ internal sealed class TunSession : IEngineSession
             session._supportsDns=ready.Answers?.Contains("nrpt-v1")==true;
             session._checkHealth=ready.Answers?.Contains("health-v1")==true;
             session._queryV6=ready.Answers?.Contains("dns-aaaa")==true;
-            session.Catalog=ready.Nodes with {Addresses=input.Addresses};
-            await CoreSession.EnsureGlobal(session,p,settings.Mode,log,ct);
+            if(ready.Answers?.Contains("identity-v2")==true)await session.ReadIdentity(ct);
+            if(v2)
+            {
+                if(session.Identity==null)throw new UserError(TunInventory.Changed);
+                var commit=await session.Call(new("commit-v2",Value:session.Identity.Session.ToString("N")),ct);
+                if(commit.Pid!=session.ProcessId||commit.Answers is not ["committed"])throw new UserError(TunInventory.Changed);
+            }
+            session.Catalog=session.Loaded(ready.Nodes,input.Addresses);
+            if(!v2&&package==null)await CoreSession.EnsureGlobal(session,p,settings.Mode,log,ct);
             return session;
         }
         catch {session.ClosePipe();throw;}
@@ -183,7 +307,6 @@ internal sealed class TunSession : IEngineSession
     TunSession(NamedPipeClientStream pipe,Journal log)
     {
         _pipe=pipe;_log=log;
-        _=Receive();
     }
     void ClosePipe()
     {
@@ -223,8 +346,25 @@ internal sealed class TunSession : IEngineSession
             TunReply result;
             try
             {
+                if(_negotiated&&Identity!=null&&request.Action!="commit-v2")
+                    request=request with{Proof=Identity.Proof};
                 await TunProtocol.Write(_pipe,request,deadline.Token).ConfigureAwait(false);
                 result=await waiting.Task.WaitAsync(deadline.Token).ConfigureAwait(false);
+                if(_negotiated&&Identity!=null&&TunProtocol.ChangesProcess(request.Action))
+                {
+                    var next=result.Instance??throw new UserError(TunInventory.Changed);
+                    if(Package==null&&!_sealed)
+                    {
+                        next.Verify(ProcessId,null);
+                        if(next.Session!=Identity.Session||next.Generation<Identity.Generation)
+                            throw new UserError(TunInventory.Changed);
+                    }
+                    else next.VerifyChange(Identity,result.Pid,Package??MihomoLock.Factory);
+                    int port=result.Error==null&&request.Input!=null?request.Input.Settings.Port:_port;
+                    if(!WindowsIntegration.OwnsMixedPort(port,next.Pid))
+                        throw new UserError(TunSafety.Lost);
+                    Identity=next;ProcessId=next.Pid;_port=port;
+                }
             }
             catch
             {
@@ -244,9 +384,13 @@ internal sealed class TunSession : IEngineSession
         string action=TunProtocol.Verb(true,profile.Family,SupportsFamily);
         if(_legacy)Configuration.CheckLegacy(profile,settings,true);
         var input=await Task.Run(()=>TunnelInput.From(profile,settings,_readsAddressPolicy),ct).ConfigureAwait(false);
+        if(_sealed)input=input.Bind(profile);
+        else if(profile.ProxySnapshot!=null||profile.RuleSnapshot!=null||ExternalInputs.Missing(profile))
+            throw new UserError(TunProtocol.UpgradeService);
         var data=await Call(new(action,input),ct).ConfigureAwait(false);
-        Catalog=(data.Nodes??throw new InvalidDataException()) with {Addresses=input.Addresses};
-        await CoreSession.EnsureGlobal(this,profile,settings.Mode,_log,ct);
+        Catalog=Loaded(data.Nodes??throw new InvalidDataException(),input.Addresses);
+        if(Identity!=null)await ReadIdentity(ct);
+        if(!_negotiated&&Package==null)await CoreSession.EnsureGlobal(this,profile,settings.Mode,_log,ct);
     }
     public Task ChangeMode(Routing mode,CancellationToken ct)
     {
@@ -287,10 +431,10 @@ internal sealed class TunSession : IEngineSession
     {
         if(_legacy)return await Nodes(ct);
         var nodes=(await Call(new("observe"),ct)).Nodes;
-        if(nodes!=null)Catalog=nodes with{Addresses=Catalog.Addresses};
+        if(nodes!=null)Catalog=Loaded(nodes,Catalog.Addresses);
         return Catalog;
     }
-    public async Task<Catalog> Nodes(CancellationToken ct)=>Catalog=((await Call(new("nodes"),ct)).Nodes??throw new InvalidDataException()) with {Addresses=Catalog.Addresses};
+    public async Task<Catalog> Nodes(CancellationToken ct)=>Catalog=Loaded((await Call(new("nodes"),ct)).Nodes??throw new InvalidDataException(),Catalog.Addresses);
     public async Task<bool> Healthy(int port,CancellationToken ct)
     {
         if(!_checkHealth)

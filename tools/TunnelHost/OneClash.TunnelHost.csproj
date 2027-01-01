@@ -28,6 +28,9 @@
   <Import Project="..\..\src\Engine.props" />
   <ItemGroup>
     <Compile Include="..\..\src\GlobalUsings.cs;..\..\src\Distribution.cs" />
-    <Compile Include="..\..\src\Engine\*.cs" Exclude="..\..\src\Engine\Client*.cs;..\..\src\Engine\Backup.cs;..\..\src\Engine\ImportLink.cs;..\..\src\Engine\DownloadTest.cs;..\..\src\Engine\FolderBundle.cs;..\..\src\Engine\Setup*.cs" />
+    <Compile Include="..\..\src\Engine\*.cs" Exclude="..\..\src\Engine\Client*.cs;..\..\src\Engine\Backup.cs;..\..\src\Engine\ImportLink.cs;..\..\src\Engine\DownloadTest.cs;..\..\src\Engine\MeasurementHistory.cs;..\..\src\Engine\FolderBundle.cs;..\..\src\Engine\Setup*.cs" />
+    <!-- The same native plan and process as desktop, with the protected store. -->
+    <PackageReference Include="ZstdSharp.Port" Version="0.9.1" />
+    <Compile Include="..\..\src\Engine\Adapters\*.cs" Exclude="..\..\src\Engine\Adapters\Client*.cs;..\..\src\Engine\Adapters\EngineProbe.cs;..\..\src\Engine\Adapters\EngineLatency.cs" />
   </ItemGroup>
 </Project>

@@ -46,7 +46,7 @@ internal static partial class Program
         if(!WindowsIntegration.IsAdministrator||TunHealth.Inspect()!=TunLink.Absent||
            family is not ("Auto" or "Dual" or "V4")||strict is not ("on" or "off")||
            args is not ["--dns-series" or "--dns-tls",_,_,_,_,_]||!File.Exists(file))
-        {Console.Error.WriteLine("Need an idle disposable VM, admin, fixture and explicit policy.");return 3;}
+        {Console.Error.WriteLine("Need an idle disposable VM, admin, fixture and explicit policy.");return 2;}
         try
         {
             if(!ValidArguments(args))return 2;
@@ -60,7 +60,7 @@ internal static partial class Program
             return await ReadOnlyLab(args,core);
         }
         catch(Exception e) when(e is not OutOfMemoryException)
-        {Console.Error.WriteLine("Fixture unavailable. No verified session. "+e.GetType().Name);return 3;}
+        {Console.Error.WriteLine("Fixture unavailable. No verified session. "+e.GetType().Name);return 2;}
     }
 
     static bool ValidArguments(string[] args)
@@ -72,7 +72,7 @@ internal static partial class Program
     }
 
     // This entry never opens the service pipe, starts a TUN or applies configuration.
-    // It attaches only to a pre-existing disposable Route4 lab controller.
+    // It attaches only to a pre-existing disposable Mihomo lab controller.
     static async Task<int> ReadOnlyLab(string[] args,CoreSession? fixture=null)
     {
         static string? Env(string suffix)=>Environment.GetEnvironmentVariable("ONECLASH_LAB_"+suffix);
@@ -84,39 +84,59 @@ internal static partial class Program
         string? secret=Env("SECRET");
         if(fixture==null&&(!int.TryParse(Env("PID"),out pid)||pid<=0||!int.TryParse(Env("PORT"),out port)||
             port is <1024 or >65535||secret is not {Length:>=16}))
-        {Console.Error.WriteLine("Missing isolated Route4 controller PID, port or secret. No queries sent.");return 3;}
+        {Console.Error.WriteLine("Missing isolated Mihomo controller PID, port or secret. No queries sent.");return 2;}
         using var quit=new CancellationTokenSource();
-        Console.CancelKeyPress+=(_,e)=>{e.Cancel=true;quit.Cancel();};
+        void Cancel(object? _,ConsoleCancelEventArgs e){e.Cancel=true;quit.Cancel();}
+        Console.CancelKeyPress+=Cancel;
         var ct=quit.Token;
+        bool observed=false;
         try
         {
             using var process=Process.GetProcessById(pid);
-            using(var file=File.OpenRead(process.MainModule!.FileName))
-                if(Convert.ToHexString(await SHA256.HashDataAsync(file,ct))!=ProductInfo.CoreSha256)
-                    throw new InvalidOperationException();
-            using var client=new HttpClient(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false})
-                {BaseAddress=new Uri($"http://127.0.0.1:{port}/"),Timeout=Timeout.InfiniteTimeSpan};
+            using var file=File.OpenRead(process.MainModule!.FileName);
+            string digest=Convert.ToHexStringLower(await SHA256.HashDataAsync(file,ct));
+            var image=fixture?.Package??ReplayKits().Single(k=>digest.Equals(k.Digest,StringComparison.OrdinalIgnoreCase));
+            if(!digest.Equals(image.Digest,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException();
+            async ValueTask<Stream> Connect(SocketsHttpConnectionContext context,CancellationToken token)
+            {
+                if(context.DnsEndPoint.Host!="127.0.0.1"||context.DnsEndPoint.Port!=port)throw new IOException();
+                var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);
+                try
+                {
+                    await socket.ConnectAsync(IPAddress.Loopback,port,token);
+                    if(process.HasExited||!WindowsIntegration.OwnsPort(port,pid))throw new IOException();
+                    return new NetworkStream(socket,true);
+                }
+                catch{socket.Dispose();throw;}
+            }
+            using var client=new HttpClient(new SocketsHttpHandler{UseProxy=false,UseCookies=false,
+                AllowAutoRedirect=false,ConnectCallback=Connect})
+                {BaseAddress=new Uri($"http://127.0.0.1:{port}/"),Timeout=Timeout.InfiniteTimeSpan,MaxResponseContentBufferSize=4*1024*1024};
             if(fixture==null)client.DefaultRequestHeaders.Authorization=new("Bearer",secret);
             async Task<JsonElement> Get(string path,CancellationToken token)
             {
                 if(process.HasExited||!WindowsIntegration.OwnsPort(port,pid))throw new InvalidOperationException();
                 return JsonSerializer.Deserialize<JsonElement>(await client.GetByteArrayAsync(path,token));
             }
-            async Task<(TunView View,long Epoch)> Observe()
+            async Task<(TunView View,string Stamp)> Observe()
             {
                 using var check=CancellationTokenSource.CreateLinkedTokenSource(ct);
                 check.CancelAfter(8000);
                 if(fixture!=null)
                 {
                     var state=await fixture.TunnelState(check.Token);
-                    return (TunView.Find(state.Tun)??throw new InvalidOperationException(),long.Parse(state.Epoch));
+                    return (TunView.Find(state.Tun)??throw new InvalidOperationException(),state.Epoch);
                 }
-                long epoch=(await Get("oneclash",check.Token)).Num("epoch");
+                // This read-only path has no host lease. Compare snapshots
+                // of the official API on this PID before and after each pair.
+                if((await Get("version",check.Token)).Str("version")!=image.Release.Tag)throw new InvalidOperationException();
                 var config=await Get("configs",check.Token);
-                if(epoch<=0||!WindowsIntegration.OwnsMixedPort((int)config.Num("mixed-port"),pid)||
-                    TunView.Find(config.Get("tun")) is not {} view||(await Get("oneclash",check.Token)).Num("epoch")!=epoch)
+                if(config.Num("mixed-port") is not (>=1 and <=65535)||
+                    !WindowsIntegration.OwnsMixedPort((int)config.Num("mixed-port"),pid)||
+                    config.Get("tun").Get("enable").ValueKind!=JsonValueKind.True||
+                    TunView.Find(config.Get("tun")) is not {} view||process.HasExited)
                     throw new InvalidOperationException();
-                return (view,epoch);
+                return (view,Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(config.GetRawText()))));
             }
             async Task<(int,int)> Query(string name,ushort type,CancellationToken token)
             {
@@ -128,6 +148,7 @@ internal static partial class Program
                 return (count==0?9501:0,count);
             }
             var first=await Observe();
+            observed=true;
             var view=first.View;
             var session=Guid.NewGuid().ToString("N");
             var methods=Matrix(view).ToArray();
@@ -172,7 +193,7 @@ internal static partial class Program
                                 Console.WriteLine(JsonSerializer.Serialize(new{at,session,phase,round=i,order,pair,contrast,arm.Arm,cache,NameId=nameId,
                                     Id=cache=="cold"?nameId:row.Id,row.Path,row.Type,row.Options,transport,family,row.Ms,row.Code,row.Status,row.Count,row.V4,row.V6,
                                     row.Types,row.Rcode,row.Censored,dual=view.V6!=null,view.Strict,os=Environment.OSVersion.Version.Build,
-                                    version=ProductInfo.Version,core=ProductInfo.CoreBuild,physical="unverified"}));
+                                    version=ProductInfo.Version,core=image.Release.Tag,sha256=digest,physical="unverified"}));
                                 ct.ThrowIfCancellationRequested();
                             }
                         }
@@ -183,9 +204,13 @@ internal static partial class Program
             }
             return 0;
         }
-        catch(OperationCanceledException) when(ct.IsCancellationRequested){Console.Error.WriteLine("Sampling cancelled");return 4;}
+        catch(OperationCanceledException) when(ct.IsCancellationRequested){Console.Error.WriteLine("Sampling cancelled");return 2;}
         catch(Exception e) when(e is not OutOfMemoryException)
-        {Console.Error.WriteLine("Unverified Route4 session, controller, adapter, DNS or route. Discard incomplete group. "+e.GetType().Name);return 3;}
+        {
+            Console.Error.WriteLine("Unverified Mihomo session, controller, adapter, DNS or route. Discard incomplete group. "+e.GetType().Name);
+            return observed?1:2;
+        }
+        finally{Console.CancelKeyPress-=Cancel;}
     }
 
     static async Task TlsAttempt(string zone,string phase,TunView view,IPNetwork pool,bool synthetic,CancellationToken token)

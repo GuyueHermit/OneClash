@@ -38,10 +38,70 @@ internal static partial class Program
     [STAThread]
     static int Main(string[] args)
     {
+        if(args is ["--profile-caller",var profileEntry,var destinationPort,var requestNumber])
+            return ProfileCaller(profileEntry,destinationPort,requestNumber).GetAwaiter().GetResult();
+        if(args is ["--lease-owner",var leasePath])return LeaseOwner(leasePath);
         string root=Path.GetFullPath(Path.Combine(Path.GetTempPath(),"OneClash-test-"+Guid.NewGuid().ToString("N")));
         var vault=new Vault(root);
         try
         {
+            if(args is ["--mobile-profile-peer",var peerPath])
+                return AndroidProfilePeer.Run(vault,peerPath).GetAwaiter().GetResult();
+            if(args is ["--evidence-selection",var selectCache,var selectOutput,var selectPeer])
+                return RecordSelection(vault,selectCache,selectOutput,selectPeer);
+            if(args is ["--evidence-selection",_,_]){Console.WriteLine("A verified test-only server archive is required.");return 2;}
+            if(args is ["--evidence-profiles",var profilesCache,var profilesOut,var fixturePeer])
+                return RecordProfiles(vault,profilesCache,profilesOut,fixturePeer).GetAwaiter().GetResult();
+            if(args is ["--evidence-profiles",_,_]){Console.WriteLine("A verified test-only server archive is required.");return 2;}
+            if(args is ["--evidence-self-test"])return MihomoEvidence.SelfTest();
+            if(args is ["--evidence-self-test",var example])return MihomoEvidence.SelfTest(example);
+            if(args is ["--evidence-transport",var wireCache,var wireOutput])
+                return RecordTransport(vault,wireCache,wireOutput).GetAwaiter().GetResult();
+            if(args is ["--evidence-probes",var probeCache,var probeOutput])
+                return RecordRouteFamily(vault,"probes",probeCache,probeOutput).GetAwaiter().GetResult();
+            if(args is ["--evidence-upgrade",var upgradeCache,var upgradeOutput])
+                return RecordRouteFamily(vault,"upgrade",upgradeCache,upgradeOutput).GetAwaiter().GetResult();
+            if(args is ["--evidence-first",var firstCache,var firstOutput])
+                return RecordFirst(vault,firstCache,firstOutput).GetAwaiter().GetResult();
+            if(args is ["--evidence-release",var runs,var indexHash,var resultDir,var productDir])
+                return MihomoEvidence.Aggregate(runs,indexHash,resultDir,true,productDir);
+            if(args is [("--evidence-release" or "--evidence-desktop"),var bundle,var fingerprint,var destination])
+                return MihomoEvidence.Aggregate(bundle,fingerprint,destination,args[0]=="--evidence-release");
+            if(args is ["--evidence-verify",var traceFolder,var binding,var reportFolder])
+                return MihomoEvidence.Verify(traceFolder,binding,reportFolder);
+            if(args is ["--frozen-host",var sourceKind,var targetOutput])
+                return FrozenUpgrade(vault,sourceKind,targetOutput).GetAwaiter().GetResult();
+            if(args is ["--official-process",var processCache,var callerExe,var processOutput])
+                return OfficialProcess(vault,processCache,callerExe,processOutput).GetAwaiter().GetResult();
+            if(args is ["--evidence-load",var loadCache,var loadOutput])
+                return CheckProviderLoad(vault,loadCache,loadOutput);
+            if(args is ["--evidence-load",..])return 2;
+            if(args is ["--mihomo-control"]){CheckControlResponses();return 0;}
+            if(args is ["--mihomo-transfer"] or ["--mihomo-transfer",_])
+                return CheckTransfers(vault,args.Length==2?args[1]:null).GetAwaiter().GetResult();
+            if(args is ["--profile-contracts"])
+                return ProfileContracts(vault).GetAwaiter().GetResult();
+            if(args is ["--fixture-check"])return FixtureCheck();
+            if(args is ["--official-routes",var routeCache,var routeOutput])
+                return OfficialRoutes(vault,routeCache,routeOutput).GetAwaiter().GetResult();
+            if(args is ["--official-route-edges",var edgeCache,var edgeOutput])
+                return OfficialRoutes(vault,edgeCache,edgeOutput,true).GetAwaiter().GetResult();
+            if(args is ["--evidence-verify-dns",var dnsSource,var dnsBinding,var dnsReport])
+                return VerifyDns(dnsSource,dnsBinding,dnsReport);
+            if(args is ["--evidence-dns",var dnsCache,var dnsOutput])
+                return ObserveDnsMatrix(vault,dnsCache,dnsOutput).GetAwaiter().GetResult();
+            if(args is ["--udp-policy",var udpCache,var udpOutput])
+                return TunUpstream(vault,udpCache,udpOutput,true).GetAwaiter().GetResult();
+            if(args is ["--udp-policy",..])return 2;
+            if(args is ["--tun-upstream",var cacheFolder,var outputFolder])
+                return TunUpstream(vault,cacheFolder,outputFolder).GetAwaiter().GetResult();
+            if(args is ["--tun-native",var nativeCache,var nativeOutput])
+                return TunNativeChecks(vault,nativeCache,nativeOutput).GetAwaiter().GetResult();
+            if(args is ["--engine-review"]){CheckEngineReview(vault).GetAwaiter().GetResult();return 0;}
+            if(args is ["--engine-lease"])
+                return CheckEngineLease(vault).GetAwaiter().GetResult();
+            if(args is ["--latest-mihomo"] or ["--upstream"] or ["--compatibility"])
+                return CompareUpstream(vault,args[0]=="--compatibility").GetAwaiter().GetResult();
             if(args.Length>0&&args[0]=="--check-release")
             {
                 CheckPublished(args.ElementAtOrDefault(1)).GetAwaiter().GetResult();
@@ -64,6 +124,7 @@ internal static partial class Program
             }
             if(args is ["--dns-policy"])
             {
+                CheckDnsMatrix();
                 CheckDnsLease().GetAwaiter().GetResult();
                 CheckLoopback(vault,1,false).GetAwaiter().GetResult();
                 Console.WriteLine($"PASS {passed} DNS policy checks");return 0;
@@ -72,7 +133,7 @@ internal static partial class Program
             {
                 if(!System.Text.RegularExpressions.Regex.IsMatch(zone,@"\A(?:[a-z0-9-]{1,63}\.)+[a-z]{2,63}\z")||zone.Length>200)return 2;
                 var target=DnsTarget.Find();
-                if(target==null){Console.Error.WriteLine("No unique IPv4 TUN DNS target");return 3;}
+                if(target==null){Console.Error.WriteLine("No unique IPv4 TUN DNS target");return 2;}
                 using var limit=new CancellationTokenSource(21000);
                 var samples=DnsProbe.Run(zone,target,limit.Token).GetAwaiter().GetResult();
                 Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(samples));
@@ -200,12 +261,6 @@ internal static partial class Program
                 Console.WriteLine($"PASS {passed} WPF checks");
                 return 0;
             }
-            if(args.Length>0 && args[0]=="--upstream")
-            {
-                Upstream(vault).GetAwaiter().GetResult();
-                Console.WriteLine($"PASS {passed} upstream checks");
-                return 0;
-            }
             if(args is ["--ui-samples",string output,..])
             {
                 string? Comparison(string key)=>Array.IndexOf(args,key) is var index&&index>=2?args[index+1]:null;
@@ -222,6 +277,10 @@ internal static partial class Program
                 CheckTunnel(vault).GetAwaiter().GetResult();
                 Console.WriteLine($"PASS {passed} service checks");return 0;
             }
+            if(args is ["--pipe-window"]){PipeWindows(vault).GetAwaiter().GetResult();return 0;}
+            if(args is ["--startup-window"]){StartupWindows(vault).GetAwaiter().GetResult();return 0;}
+            if(args is ["--updates"]){CheckUpdates(vault).GetAwaiter().GetResult();return 0;}
+            if(args.Length>0&&args is not (["--desktop"] or ["--fast"])) { Console.Error.WriteLine("Unknown or incomplete test scope.");return 2; }
             CheckAddressPolicy(vault);
             CheckControlConnections().GetAwaiter().GetResult();
             CheckDesktop(vault);
@@ -309,6 +368,10 @@ internal static partial class Program
         Expect(built.Yaml.Contains("mixed-port: 0") && built.Yaml.Contains("127.0.0.1:18231"),"probe config binds no inbound");
         var state=new ClientState{ Settings=prefs }.Put(sample);
         await CheckDurability(vault,state);
+        await CheckVaultMigration(vault);
+        await CheckEngineReview(vault);
+        CheckControlResponses();
+        await CheckTransfers(vault);
         await CheckProxyRecovery(vault,port);
         vault.Save(state);
         var decoded=vault.Load();

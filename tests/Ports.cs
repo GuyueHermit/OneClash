@@ -27,7 +27,9 @@ internal static partial class Program
         string error="";
         app.AfterPortSave=async session=>
         {
-            candidate=vault.Load().Settings.Port;
+            var staged=vault.Load();
+            candidate=staged.Settings.Port;
+            Expect(staged.LastEngine==null&&app.State.LastEngine==null,"W04 provisional port is not a visit "+cause);
             Expect(app.Prefs.Port==busy&&app.State.LastPortChange==earlier,"W04 candidate stays private until the final check");
             Expect(candidate!=busy&&fake.Read().Server=="127.0.0.1:"+candidate&&
                 WindowsIntegration.OwnsMixedPort(candidate,session.ProcessId),"W04 saved candidate before "+cause);
@@ -42,7 +44,7 @@ internal static partial class Program
         finally {denyReplace?.Dispose();app.AfterPortSave=null;}
         var disk=vault.Load();
         int saved=disk.Settings.Port;
-        Expect(disk.NodeCards&&disk.ActiveId==p.Id&&disk.LastPortChange==app.State.LastPortChange&&
+        Expect(disk.LastEngine==null&&app.State.LastEngine==null&&disk.NodeCards&&disk.ActiveId==p.Id&&disk.LastPortChange==app.State.LastPortChange&&
             (cause=="locked"||disk.LastPortChange==earlier),"W04 retain prior settings and history on rollback "+cause);
         int expected=cause=="locked"?candidate:busy;
         bool restored=failed&&candidate!=0&&app.Runtime==null&&fake.Read()==original&&app.PortChanges==0&&
@@ -50,6 +52,50 @@ internal static partial class Program
             (cause!="locked"?Vault.Read<ClientState>(vault.Data+".bak").Settings.Port==busy:error.Contains(candidate.ToString()));
         Console.WriteLine($"W04 {cause} requested={busy} candidate={candidate} saved={saved} memory={app.Prefs.Port} proxy={fake.Read()==original} notices={notices.Count}");
         return restored;
+    }
+
+    // A core can exit between controller verification and the end of the
+    // DPAPI write even when the mixed port is unchanged.
+    static async Task CheckConnectionVisit(Vault root,Profile p,CancellationToken ct)
+    {
+        var vault=new Vault(Path.Combine(root.Root,"visit-fixed"));
+        var prefs=new Preferences{Transport=Transport.Local,Port=WindowsIntegration.FreePort(),FixedPort=true};
+        var earlier=EngineVisit.Seen(Transport.SystemProxy,false,MihomoLock.Factory);
+        vault.Save(new ClientState{Settings=prefs,LastEngine=earlier}.Put(p,true));
+        var data=File.ReadAllBytes(vault.Data);
+        try
+        {
+            vault.SaveConnection(vault.Load() with{LastEngine=null},false,()=>throw new OperationCanceledException());
+            throw new Exception("Cancelled write completed");
+        }
+        catch(OperationCanceledException)
+        {
+            Expect(data.SequenceEqual(File.ReadAllBytes(vault.Data))&&!File.Exists(vault.Data+".bak")&&
+                !Directory.EnumerateFiles(vault.Root,"*.tmp").Any(),
+                "W01 cancellation after flush preserves the encrypted original and leaves no candidate");
+        }
+        await using(var app=new Client(vault,new FakeInternet()))
+        {
+            await app.Initialize();
+            bool reached=false;
+            app.BeforeConnectionCommit=async (session,_)=>
+            {
+                reached=true;
+                await session.DisposeAsync();
+            };
+            await Reject(()=>app.Connect(ct),"W01 fixed-port worker exits before connection commit");
+            Expect(reached&&app.Runtime==null&&WindowsIntegration.PortAvailable(prefs.Port)&&
+                app.State.LastEngine==earlier&&vault.Load().LastEngine==earlier,
+                "W01 failed fixed-port visit does not replace the last successful role");
+        }
+        await using var reopened=new Client(vault,new FakeInternet());
+        await reopened.Initialize();
+        Expect(reopened.State.LastEngine==earlier,"W01 prior visit survives reopen");
+        await reopened.Connect(ct);
+        await reopened.Disconnect();
+        var expected=EngineVisit.Seen(Transport.Local,false,MihomoLock.Factory);
+        Expect(reopened.State.LastEngine==expected&&vault.Load().LastEngine==expected,
+            "W01 successful fixed-port visit advances the role exactly once");
     }
 
     static async Task CheckPorts(Vault root,Profile p,CancellationToken ct)
@@ -85,6 +131,7 @@ internal static partial class Program
         fake.RejectWrites=false;
         Expect(app.Runtime==null&&app.PortChanges==0&&app.Prefs.Port==busy&&vault.Load().Settings.Port==busy&&
             !File.Exists(vault.CrashRecord),"failed start publishes no port or stale restoration record");
+        await CheckConnectionVisit(root,p,ct);
         bool cancel=await LatePortFailure("cancel",root,p,prefs,ct);
         bool exit=await LatePortFailure("exit",root,p,prefs,ct);
         bool locked=await LatePortFailure("locked",root,p,prefs,ct);
@@ -95,6 +142,10 @@ internal static partial class Program
             WindowsIntegration.OwnsMixedPort(working,app.Runtime!.ProcessId)&&fake.Read().Server=="127.0.0.1:"+working&&
             notices.Count(n=>n.Contains(busy.ToString())&&n.Contains(working.ToString()))==1,
             "auto connect applies, announces and saves the listening TCP and UDP port once");
+        var old=Vault.Read<ClientState>(vault.Data+".bak");
+        Expect(old.Settings.Port==busy&&old.LastEngine==null&&app.State.LastEngine==vault.Load().LastEngine&&
+            app.State.LastEngine==EngineVisit.Seen(Transport.SystemProxy,false,MihomoLock.Factory),
+            "W04 successful port and visit retain the prior backup");
         var session=app.Runtime;
         await app.Customize(app.Prefs with{FixedPort=true},ct);
         await Reject(()=>app.Customize(app.Prefs with{Port=udpPort},ct),"busy UDP fixed port rejected before restart");

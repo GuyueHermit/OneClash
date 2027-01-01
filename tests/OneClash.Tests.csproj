@@ -9,7 +9,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <None Update="fixtures\previous.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="OneVPN.example.yaml" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="fixtures\onevpn\*.yaml" CopyToOutputDirectory="PreserveNewest" />
     <None Update="mobile\UiScenario.json" TargetPath="UiScenario.json" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="..\src\OneClash.csproj" />
   </ItemGroup>

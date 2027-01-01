@@ -8,6 +8,7 @@ internal static partial class Program
 {
     static async Task CheckBenchmarks(Vault root)
     {
+        await CheckMeasurementHistory(root);
         using var a=new LocalServer();
         using var b=new LocalServer();
         using var c=new LocalServer();

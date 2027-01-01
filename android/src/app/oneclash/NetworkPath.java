@@ -3,6 +3,7 @@ package app.oneclash;
 import android.content.Context;
 import android.net.*;
 import java.net.*;
+import java.util.concurrent.atomic.AtomicLong;
 
 // Inspect the app's underlying network, never the routes of our own VPN.
 // A missing snapshot (roaming, VPN transition, restricted device) is not
@@ -50,14 +51,42 @@ enum NetworkPath {
             return v4?(v6?DUAL:IPV4):(v6?IPV6:UNKNOWN);
         }catch(RuntimeException ignored){return UNKNOWN;}
     }
+    // One callback for the lifetime of this application process. It only
+    // wakes the next regular health sample. Binder threads must not read
+    // routes, alter the VPN, or cancel a job based on a stale notification.
+    static final class Signals extends ConnectivityManager.NetworkCallback {
+        private final AtomicLong pending=new AtomicLong();
+        void attach(Context app){
+            try{
+                // While a VPN is active its default callback can stay on the
+                // VPN network across both Wi-Fi and mobile transitions.
+                NetworkRequest request=new NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build();
+                app.getSystemService(ConnectivityManager.class).registerNetworkCallback(request,this);
+            }catch(RuntimeException ignored){/* normal polling remains available */}
+        }
+        @Override public void onAvailable(Network n){pending.compareAndSet(0,-1);}
+        @Override public void onLinkPropertiesChanged(Network n,LinkProperties link){pending.compareAndSet(0,-1);}
+        @Override public void onCapabilitiesChanged(Network n,NetworkCapabilities caps){
+            if(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))pending.compareAndSet(0,-1);
+        }
+        @Override public void onLost(Network n){pending.set(n.getNetworkHandle());}
+        long take(){return pending.getAndSet(0);}
+    }
     static final class Changes {
-        private long next;
+        private long next,retryAfter;
         private NetworkPath pending=UNKNOWN;
         boolean due(long now){return now>=next;}
+        void notified(){
+            // Expedite an idle poll only. Keep both the three-second
+            // confirmation and the backoff after a failed handoff.
+            if(pending==UNKNOWN)next=retryAfter;
+        }
         boolean observe(long now,NetworkPath active,NetworkPath sample){
             if(sample==UNKNOWN||active==sample){pending=UNKNOWN;next=now+10000;return false;}
             if(sample!=pending){pending=sample;next=now+3000;return false;}
-            pending=UNKNOWN;next=now+30000;return true;
+            pending=UNKNOWN;retryAfter=next=now+30000;return true;
         }
     }
 }

@@ -55,7 +55,7 @@ internal static partial class Program
                   - {name: A, type: http, server: 127.0.0.1, port: {{a.Port}}}
                   - {name: B, type: http, server: 127.0.0.1, port: {{b.Port}}}
                 proxy-groups:
-                  - {name: Auto, type: fallback, proxies: [A, DIRECT], url: '{{prefs.TestUrl}}', interval: 86400}
+                  - {name: Auto, type: fallback, proxies: [A, DIRECT], url: '{{prefs.TestUrl}}', interval: 1, lazy: false, timeout: 1000}
                   - {name: GLOBAL, type: select, proxies: [B, Auto, A, DIRECT]}
                 rules: ['MATCH,GLOBAL']
                 """) with {Selection=new(){{"GLOBAL","B"}}};
@@ -81,12 +81,23 @@ internal static partial class Program
             a.FailHealth=true;
             var core=(CoreSession)app.Runtime!;
             int delay=await core.Test(app.Catalog.Nodes["A"],prefs,Ct);
-            await Task.Delay(450);
+            // Independent probes must not alter the working instance's
+            // health. Wait for its own scheduled health check to fail.
+            async Task<Catalog> Winner(string expected)
+            {
+                using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                while(true)
+                {
+                    var observed=await app.Runtime!.Observe(limit.Token);
+                    if(observed.Nodes["Auto"].Now==expected)return observed;
+                    await Task.Delay(100,limit.Token);
+                }
+            }
+            var catalog=await Winner("DIRECT");
             await RouteRequest(prefs.Port,direct,"auto-failed");
-            var catalog=await core.Nodes(Ct);
             a.FailHealth=false;
             int restored=await core.Test(app.Catalog.Nodes["A"],prefs,Ct);
-            await Task.Delay(350);
+            await Winner("A");
             await RouteRequest(prefs.Port,direct,"healthy");
             await app.Edit(p.Id,x=>x with{Body=p.Body});
             await RouteRequest(prefs.Port,direct,"back");
@@ -101,7 +112,7 @@ internal static partial class Program
             await Task.Delay(300);
             a.FailHealth=true;
             await ((CoreSession)app.Runtime!).Test(app.Catalog.Nodes["A"],prefs,Ct);
-            await Task.Delay(350);
+            await Winner("DIRECT");
             await RouteRequest(prefs.Port,direct,"explicit-auto");
             Expect(direct.Seen.SequenceEqual(["explicit-auto"]),"an explicit fallback remains automatic in "+mode);
         }
@@ -297,7 +308,7 @@ internal static partial class Program
         using var b=new LocalServer();
         using var direct=new LocalServer();
         using var first=new LocalServer{Body=RouteFeed(a,b,"AB")};
-        using var next=new LocalServer{Body=RouteFeed(a,b,"A")};
+        using var gate=new LocalServer();
         var vault=new Vault(Path.Combine(root.Root,"rule-window"));
         var prefs=new Preferences{Transport=Transport.Local,Mode=Routing.Rule,Port=WindowsIntegration.FreePort()};
         var p=Single($$"""
@@ -331,10 +342,17 @@ internal static partial class Program
         }
         await Window(first,app.Connect(),"opening");
         await RouteRequest(prefs.Port,direct,"ready");
-        await Window(next,app.Edit(p.Id,x=>x with{Body=x.Body.Replace(first.Url,next.Url)}),"reload");
+        first.Body=RouteFeed(a,b,"A");
+        first.BeforeReply=async line=>
+        {
+            if(!line.Contains("/subscription"))return;
+            gate.Arrived.TrySetResult(true);
+            await gate.Hold.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        };
+        await Window(gate,app.RefreshProvider("Feed",false),"reload");
         await RouteRequest(prefs.Port,direct,"missing");
         bool held=app.Catalog.NeedsChoice(app.Active!);
-        next.Body=RouteFeed(a,b,"AB");
+        first.Body=RouteFeed(a,b,"AB");
         await app.RefreshProvider("Feed",false);
         await RouteRequest(prefs.Port,direct,"back");
         await app.Choose("Main","DIRECT");
@@ -426,7 +444,13 @@ internal static partial class Program
             }
         }
         finally {feed.Hold.TrySetResult(true);}
-        await startup;
+        await Reject(()=>startup,"an incomplete initial snapshot cannot be committed");
+        Expect(!listening&&!app.Connected&&WindowsIntegration.PortAvailable(prefs.Port)&&
+            app.Active!.ProxySnapshot==null&&a.Seen.IsEmpty&&b.Seen.IsEmpty&&direct.Seen.IsEmpty,
+            "an unavailable required source leaves the public gate closed");
+        missing.Body=RouteFeed(a,b,"");
+        missing.Unavailable=false;
+        await app.Connect();
         await RouteRequest(prefs.Port,direct,"ready");
         Console.WriteLine($"startup listening={listening} elapsed={clock.ElapsedMilliseconds}ms failed={missing.SubscriptionRequests} A={a.Seen.Count} B={string.Join(',',b.Seen)} direct={string.Join(',',direct.Seen)}");
         Expect(missing.SubscriptionRequests>0&&b.Seen.Contains("ready")&&direct.Seen.IsEmpty&&a.Seen.IsEmpty,
@@ -450,52 +474,75 @@ internal static partial class Program
         using var direct=new LocalServer();
         using var source=new LocalServer{Body=RouteFeed(a,b,"AB")};
         var vault=new Vault(Path.Combine(root.Root,"pipe-window"));
-        var pkg=new CorePackage(vault);
+        var ledger=TunLedger.Isolated(root);
+        var store=new EngineStore(vault);
+        using var rules=new LocalServer{Binary=Convert.FromBase64String(RuleMirrors["onevpn-geosite-cn"])};
         var prefs=new Preferences{Transport=Transport.Tun,Mode=Routing.Global,Port=WindowsIntegration.FreePort()};
         var p=Single($$"""
             proxy-providers:
               Feed: {type: http, proxy: DIRECT, url: '{{source.Url}}/subscription'}
             proxy-groups:
               - {name: Main, type: select, proxies: [DIRECT], use: [Feed], filter: '^(A|B)$'}
-            rules: ['MATCH,Main']
-            """) with {Selection=new(){{"GLOBAL","Main"},{"Main","⟦Feed⟧ B"}}};
+            rule-providers:
+              Domain: {type: http, format: mrs, behavior: domain, url: '{{rules.Url}}/subscription', proxy: DIRECT, interval: 86400}
+            rules: ['RULE-SET,Domain,Main','MATCH,Main']
+            """) with {Url=source.Url+"/never-send-subscription-token",Selection=new(){{"GLOBAL","Main"},{"Main","⟦Feed⟧ B"}}};
+        p=await ExternalInputs.First(p,Ct);
+        rules.Unavailable=true;
+        var wire=TunnelInput.From(p,prefs,true).Bind(p);
+        await Reject(()=>Task.Run(()=>(wire with{Body=p.Body+"\n# altered"}).AsProfile()),"W2 stale dependency version rejected");
         Task<CoreSession> Local(Journal log,Profile profile,Preferences config,CancellationToken token)
         {
             if(config.Transport!=Transport.Tun)throw new InvalidOperationException();
-            return CoreSession.Start(pkg,vault,log,profile,config with{Transport=Transport.Local,AllowLan=false},false,token);
+            if(profile.Url!=""||profile.SourceOrigin!=p.SourceOrigin||profile.Id!=p.Id||profile.RuleSnapshot==null||
+                profile.ProxySnapshot==null)throw new InvalidDataException("snapshot or caller identity");
+            return CoreSession.Start(store,MihomoLock.Factory,profile,config with{Transport=Transport.Local,AllowLan=false},token,log);
         }
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var ct=timeout.Token;
-        for(int turn=0;turn<2;turn++)
+        // The stub confines the transport to local mode. A real TUN reload
+        // cannot be applied to it. Use a fresh lease for every changed input,
+        // and exercise a genuine PID transition via the in-session mode verb.
+        for(int turn=0;turn<4;turn++)
         {
+            if(turn is 1 or 3)
+            {
+                source.Body=RouteFeed(a,b,turn==1?"A":"AB");
+                p=p with{ProxySnapshot=await ProviderSnapshot.Capture(p,"Feed",ct)};
+            }
             string id="OneClash.PipeTest."+Guid.NewGuid().ToString("N");
             using var listener=TunBroker.Listen(id,sid);
             using var pipe=TunService.NewPipe(id);
             var pending=listener.WaitForConnectionAsync(ct);
             await pipe.ConnectAsync(3000,ct);
             await pending;
-            var serving=TunBroker.Serve(listener,sid,Local,ct);
-            await using(var engine=await TunSession.Start(pipe,new Journal(),p,prefs,ct))
+            var lease=new TunLease(ledger,(_,_,_,_,_)=>throw new InvalidOperationException(),
+                (_,_,_,_)=>throw new InvalidOperationException());
+            var serving=TunBroker.Serve(listener,sid,Local,ct,lease:lease);
+            await using(var engine=await TunSession.Start(pipe,new Journal(),p,prefs,ct,readsAddressPolicy:true,v2:true))
             {
                 if(turn==0)
                 {
                     await RouteRequest(prefs.Port,direct,"pipe-before");
-                    source.Body=RouteFeed(a,b,"A");
-                    await engine.RefreshProvider("Feed",false,ct);
+                    var previous=engine.Identity!;
+                    await engine.ChangeMode(Routing.Rule,ct);
+                    Expect(engine.VerifiedPackage==MihomoLock.Factory&&engine.Identity!.Generation==previous.Generation+1&&engine.ProcessId!=previous.Pid&&
+                        engine.Catalog.Frozen,"W2 factory generation and owning PID advance after mode change");
+                    await RouteRequest(prefs.Port,direct,"rule-mode");
+                    p=engine.Catalog.BindSources(p);
                 }
-                await RouteRequest(prefs.Port,direct,"lost-"+turn);
-                Expect((await engine.Observe(ct)).NeedsChoice(p),"pipe reports missing pin on "+(turn==0?"update":"new service session"));
-                if(turn==1)
+                else if(turn==3)await RouteRequest(prefs.Port,direct,"returned");
+                else
                 {
-                    source.Body=RouteFeed(a,b,"AB");
-                    await engine.RefreshProvider("Feed",false,ct);
-                    await RouteRequest(prefs.Port,direct,"returned");
+                    await RouteRequest(prefs.Port,direct,"lost-"+turn);
+                    Expect((await engine.Observe(ct)).NeedsChoice(p),"pipe reports missing pin after "+(turn==1?"refresh":"reconnection"));
                 }
             }
             await serving.WaitAsync(ct);
         }
+        Expect(rules.Requests==1&&source.Requests==3,"W2 validated binary reaches both sessions without a privileged fetch");
         Console.WriteLine($"TUN pipe A={a.Seen.Count} B={string.Join(',',b.Seen)} direct={string.Join(',',direct.Seen)}");
-        Expect(a.Seen.IsEmpty&&b.Seen.SequenceEqual(["pipe-before","returned"])&&direct.Seen.IsEmpty,
+        Expect(a.Seen.IsEmpty&&b.Seen.SequenceEqual(["pipe-before","rule-mode","returned"])&&direct.Seen.IsEmpty,
             "TUN service protocol across loss, disconnect and reconnection (local transport stub)");
     }
 }

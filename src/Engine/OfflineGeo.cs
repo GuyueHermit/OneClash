@@ -20,8 +20,11 @@ internal static class OfflineGeo
     static bool Required(string yaml)=>yaml.Contains("geoip",StringComparison.OrdinalIgnoreCase)
         || yaml.Contains("geosite",StringComparison.OrdinalIgnoreCase)
         || yaml.Contains("ip-asn",StringComparison.OrdinalIgnoreCase)
-        || yaml.Contains("rule-providers",StringComparison.OrdinalIgnoreCase)
-        || yaml.Contains("fallback",StringComparison.OrdinalIgnoreCase);
+        || yaml.Contains("rule-providers",StringComparison.OrdinalIgnoreCase)&&yaml.Contains("classical",StringComparison.OrdinalIgnoreCase)
+        // The selector's empty-fallback and the fallback policy type have
+        // no GEO dependency. Only a DNS fallback list adds a GeoIP lookup.
+        || Regex.IsMatch(yaml,"(?:^|[\\s{,])['\"]?fallback(?:-filter)?['\"]?\\s*:",
+            RegexOptions.IgnoreCase|RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
 
     public static bool DownloadFailed(string message)=>message.Contains("can't download MMDB",StringComparison.OrdinalIgnoreCase)
         || message.Contains("can't download ASN",StringComparison.OrdinalIgnoreCase)
@@ -70,6 +73,27 @@ internal static class OfflineGeo
         if(Inspected.Count>96)Inspected.Clear();
         Inspected[path]=stamp;
         return true;
+    }
+
+    // Provision a durable read-only source once per user (or protected service
+    // identity). Workers receive separate files so a failed update or parser
+    // cannot change the databases of a running session.
+    internal static async Task Prepare(string home,string dir,string yaml,CancellationToken ct)
+    {
+        if(!Required(yaml))return;
+        if(File.GetAttributes(home).HasFlag(FileAttributes.ReparsePoint))throw new UserError("规则库目录不可为链接。");
+        await Ensure(home,yaml,ct);
+        foreach(var name in Names)
+        {
+            ct.ThrowIfCancellationRequested();
+            var source=Path.Combine(home,name);
+            if(name=="geoip.metadb")
+                source=new[]{"Country.mmdb","geoip.db",name}.Select(n=>Path.Combine(home,n)).First(File.Exists);
+            if(File.GetAttributes(source).HasFlag(FileAttributes.ReparsePoint))throw new UserError("规则库文件不可为链接。");
+            await using var file=File.Open(source,FileMode.Open,FileAccess.Read,FileShare.Read);
+            await using var target=File.Open(Path.Combine(dir,name),FileMode.CreateNew,FileAccess.Write,FileShare.None);
+            await file.CopyToAsync(target,ct);
+        }
     }
 
     internal static async Task Ensure(string home,string yaml,CancellationToken ct)

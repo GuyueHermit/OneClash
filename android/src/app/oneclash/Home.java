@@ -189,7 +189,7 @@ final class Home {
         active.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         if(names.getOrientation()==LinearLayout.VERTICAL)d.put(names,active,0);
         else d.stretch(names,active,WRAP);
-        String info=profile.staged?"待生效":index!=null&&index.count>0?index.count+" 个节点":"";
+        String info=profile.staged?"待生效":index!=null&&index.count>0?index.summary():"";
         if(profile.staged){
             TextView pending=d.label(info,13,d.warn,true);pending.setTag("home.pending");
             pending.setMaxLines(2);
@@ -216,6 +216,10 @@ final class Home {
         });
         for(int i=0;i<modes.getChildCount();i++)modes.getChildAt(i).setContentDescription("代理模式 · "+a.modeLabels[i]);
         d.put(panel,modes,8);
+        if(index!=null&&index.processRules){
+            TextView warning=d.body(index.guarded?VpnSafety.GUARDED:VpnSafety.PROCESS,d.warn);
+            warning.setTag("home.processWarning");d.put(panel,warning,8);
+        }
         return panel;
     }
     private LinearLayout connections(){

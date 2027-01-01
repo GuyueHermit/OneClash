@@ -20,7 +20,7 @@ internal static class TunSummary
     {
         var network=await Task.Run(AddressPolicy.Inspect,ct);
         var rules=await Task.Run(()=>AddressRules.Read(ShareLinks.Parse(p.Body)),ct);
-        var plan=rules.Plan(network,true,p.Family);
+        var plan=rules.Effective(prefs.TunRealDns).Plan(network,true,p.Family);
         string Intent(bool? v)=>v==null?"缺省":v==true?"开":"关";
         var result=new List<string>
         {
@@ -28,7 +28,7 @@ internal static class TunSummary
             "路由提示 · "+((network.V4,network.V6) switch
                 {(true,true)=>"双栈",(true,false)=>"IPv4",(false,true)=>"IPv6",_=>"未知"}),
             $"订阅 · IPv6 {Intent(rules.GlobalIntent)} · DNS IPv6 {Intent(rules.DnsIntent)} · "+(rules.Fake?"Fake-IP":"真实解析"),
-            $"本地 · {p.Family.Label()} · 严格路由{(prefs.StrictRoute?"开":"关")}",
+            $"本地 · {p.Family.Label()} · 严格路由{(prefs.StrictRoute?"开":"关")}"+(prefs.TunRealDns?" · 真实解析":""),
             "TUN 预期 · "+(plan.Outbound?"双栈":"IPv4")+" · IPv6 虚拟池"+(plan.Pool==null?"无":rules.Pool==null?"默认":"订阅")
         };
         if(p.Family==TunFamily.Auto&&!plan.Outbound&&network.Source6)

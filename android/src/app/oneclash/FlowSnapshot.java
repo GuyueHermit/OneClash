@@ -35,11 +35,13 @@ final class FlowSnapshot {
         try{
             JSONObject result=reader.read(engine);
             JSONArray rows=result.optJSONArray("connections");
-            if(rows==null&&!result.has("connections"))throw new Problem("未收到连接列表");
+            if(rows==null&&result.opt("connections")!=JSONObject.NULL)throw new Problem("未收到连接列表");
             if(!current(app))return this;
             return new FlowSnapshot(this,rows==null?new JSONArray():rows,System.currentTimeMillis(),false);
         }catch(Exception unavailable){
-            FlowSnapshot keep=prior.current(app)&&prior.time>=time?prior:this;
+            // A newer background poll has never been displayed in this
+            // panel. A failed manual refresh must keep the visible rows.
+            FlowSnapshot keep=prior.current(app)&&prior.time>0?prior:this;
             return new FlowSnapshot(keep,keep.entries,keep.time,true);
         }
     }
@@ -59,7 +61,7 @@ final class FlowSnapshot {
             JSONArray hops=data.optJSONArray("chains");StringJoiner route=new StringJoiner("  ›  ");
             if(hops!=null)for(int i=hops.length()-1;i>=0;i--)if(!hops.isNull(i))route.add(hops.optString(i));
             chain=route.toString();started=value(data,"start");
-            down=data.optLong("download",-1);up=data.optLong("upload",-1);
+            down=ExactJson.count(data,"download");up=ExactJson.count(data,"upload");
         }
         boolean usable(){return !id.isEmpty()&&!id.equals(".")&&!id.equals("..")&&!started.isEmpty()&&
             (!host.isEmpty()||!address.isEmpty());}

@@ -21,7 +21,7 @@ final class MobileSoak {
         if(data.length()!=92||data.charAt(30)!='/'||data.charAt(61)!='/')throw new IOException("bad proxy receipts");
         for(int step=0;step<30;step++){
             char route=data.charAt(step),payload=data.charAt(step+31),confirm=data.charAt(step+62);
-            char wanted=step>=8&&step<=10?'.':step==15||step==16?'A':'B';
+            char wanted=step==15||step==16?'A':'B';
             if(route=='A')arrivalsA++;
             if(route=='B')arrivalsB++;
             if(payload=='B')arrivalsPayload++;
@@ -39,7 +39,10 @@ final class MobileSoak {
         lab.log("SOAK_MISS "+id+" "+result+" check="+confirm+" "+reason);
     }
     long start,peak,childPeak,body,down,up,previousDown,previousUp;
-    long deltaBefore,deltaAfter,tail,shownStart;
+    long deltaBefore,deltaAfter,tail;
+    // The process-local counter resets on each choice and restart. Compare
+    // independent cumulative reads against the actual encrypted usage ledger.
+    long unobserved(){return down-(total()-ledgerStart)-tail;}
     long ledgerStart;
     long total(){
         return app.usage.read(java.time.LocalDate.now(),true).total.down;
@@ -64,7 +67,9 @@ final class MobileSoak {
         Collections.sort(copy);int n=copy.size();
         return n+"/"+copy.get((n-1)/2)+"/"+copy.get((int)Math.ceil(n*.95)-1);
     }
+    Engine watched;
     void sample(Engine core)throws Exception{
+        if(watched!=core){previousDown=0;previousUp=0;watched=core;}
         JSONObject stats=core.stats();
         long d=stats.optLong("downloadTotal"),u=stats.optLong("uploadTotal");
         down+=Math.max(0,d-previousDown);up+=Math.max(0,u-previousUp);previousDown=d;previousUp=u;
@@ -83,6 +88,7 @@ final class MobileSoak {
             .put("coreCurrentFd",child==null?0:handles(child))
             .put("down",down).put("up",up).put("ledger",total()-ledgerStart).put("displayed",app.down)
             .put("normalBefore",deltaBefore).put("normalAfter",deltaAfter).put("crashTail",tail)
+            .put("unexplained",unobserved()).put("gapMarked",!app.usage.missing(java.time.LocalDate.now(),true).isEmpty())
             .put("launch",percentile(launch)).put("recovery",percentile(recovery)).put("returnOfB",percentile(restored)));
     }
     // A failed networkChanged can schedule recovery and publish null.
@@ -100,31 +106,34 @@ final class MobileSoak {
         errors++;
         lab.log("SOAK_ERROR "+id+" network-retry ms="+elapsed);
         pending=null;
-        shownStart=app.down;
     }
     void restart(boolean crash)throws Exception{
         Engine old=app.connected;
         int child=pid(old);
         sample(old);
-        long t=now(),before=app.down;
+        long t=now(),before=unobserved();
         if(crash){
             // Reap and signal through the same native owner used by the child wrapper.
-            java.lang.reflect.Method method=Engine.class.getDeclaredMethod("reap",int.class);
+            java.lang.reflect.Method method=Engine.class.getDeclaredMethod("abort");
             method.setAccessible(true);
             if(!old.alive()||child<=1||!app.getPackageName().equals("app.oneclash.sandbox"))throw new AssertionError("child");
-            method.invoke(old,9);crashes++;
+            method.invoke(old);crashes++;
             if(!lab.waitFor(()->lab.recovered(old),12000))
                 throw new AssertionError("recovery "+app.phase+" after "+(now()-t)+" ms, old="+child+" tick="+sent);
-            recovery.add(now()-t);tail+=Math.max(0,previousDown-(app.down-shownStart));
+            recovery.add(now()-t);
+            long lost=unobserved();
+            if(lost<0||lost>Math.max(0,before)||lost>previousDown||app.usage.missing(java.time.LocalDate.now(),true).isEmpty())errors++;
+            lab.log("SOAK_INTERRUPTED "+sent+" lastDown="+previousDown+" unobserved="+lost);
+            tail+=Math.max(0,lost);
         }else{
             lab.serial(()->app.service.networkChanged());
             if(lab.recovered(old))launch.add(now()-t);
             else{pending=old;pendingStart=t;}
-            deltaBefore+=Math.max(0,previousDown-(before-shownStart));
-            deltaAfter+=Math.max(0,previousDown-(app.down-shownStart));
+            deltaBefore+=Math.max(0,before);
+            deltaAfter+=Math.abs(unobserved());
         }
         if(old.alive()||new File("/proc/"+child).exists())orphan++;
-        shownStart=app.down;previousDown=previousUp=0;cycles++;
+        previousDown=previousUp=0;cycles++;
     }
     void run(int seconds)throws Exception{
         if(seconds<60||seconds>86400||!"ranchu".equals(Build.HARDWARE))throw new AssertionError("emulator only");
@@ -153,11 +162,11 @@ final class MobileSoak {
                     switch(step){
                         case 3:
                             try{lab.update(3);errors++;}
-                            catch(java.lang.reflect.InvocationTargetException expected){failures++;}
+                            catch(IOException expected){failures++;}
                             finally{lab.call("set/0");}
                             break;
                         case 5:lab.update(4);lab.call("set/0");break;
-                        case 8:lab.update(1);break;
+                        case 8:if(lab.update(1))errors++;break;
                         case 11:back=now();lab.update(0);break;
                         case 12:lab.serial(()->app.mode("rule"));break;
                         case 13:lab.serial(()->app.mode("global"));break;
@@ -171,7 +180,7 @@ final class MobileSoak {
                     if("verified 18901".equals(result))viaA++;
                     if("verified 18902".equals(result))viaB++;
                     if("BLOCKED".equals(result))blocked++;
-                    String expected=step>=8&&step<=10?"BLOCKED":step==15||step==16?"verified 18901":"verified 18902";
+                    String expected=step==15||step==16?"verified 18901":"verified 18902";
                     if(!result.equals(expected)&&!result.equals("DIRECT"))miss(i,path,result,expected);
                     if(back!=0&&expected.equals(result))restored.add(now()-back);
                     if(i%6==0){
@@ -209,6 +218,6 @@ final class MobileSoak {
             if(new File("/proc/"+last).exists())orphan++;
             lab.serial(()->app.save(before));
             report("SOAK_DONE");
-        }finally{lab.stop();if(app.state!=before)lab.serial(()->app.save(before));}
+        }finally{lab.stop();if(app.state!=before)lab.serial(()->app.save(before));lab.releaseFixtures(before);}
     }
 }

@@ -5,7 +5,19 @@ import java.util.*;
 // A provider revision belongs to ONE core. An ephemeral proof binds a row
 // across two cores without disclosing a provider address or proxy credential.
 final class MeasurementScope {
-    final String owner;
+    final String owner,runtime;
+    private String binary="",identity="尚未核验测速内核";
+    String identity(){return identity;}
+    boolean measuredBy(Engine sample){
+        return sample!=null&&owner.equals(sample.profileId)&&runtime.equals(sample.runtime)&&binary.equals(sample.binary());
+    }
+    void bind(Engine probe,Engine live)throws java.io.InterruptedIOException{
+        if(!binary.isEmpty()||!owner.equals(probe.profileId)||!runtime.equals(probe.runtime)||
+           probe.binary()==null||!probe.binary().matches("[a-f0-9]{64}")||live!=null&&
+           (!owner.equals(live.profileId)||!runtime.equals(live.runtime)||!probe.version.equals(live.version)||
+            !probe.binary().equals(live.binary())))throw new java.io.InterruptedIOException();
+        binary=probe.binary();identity=probe.identity();
+    }
     final long revision,started=System.currentTimeMillis(),path;
     final Object session;
     final Map<String,String> kinds=new HashMap<>(),sources=new HashMap<>(),proofs=new HashMap<>();
@@ -17,6 +29,7 @@ final class MeasurementScope {
         session=child==null&&index!=null?index.versions:child==null?null:child.meter;
         versions=index==null?Collections.emptyMap():index.versions;
         Profile profile=app.state.active();
+        runtime=profile==null?"":profile.runtime;
         if(index!=null)for(String name:names){
             Config.Node n=index.nodes.get(name);
             if(n!=null&&!n.group){kinds.put(name,Config.Node.kind(n.type));sources.put(name,n.provider);
@@ -30,7 +43,7 @@ final class MeasurementScope {
     }
     boolean sameMember(Config.Index index,String key){
         Config.Node n=index==null?null:index.nodes.get(key);
-        if(n==null||n.group||!Config.Node.kind(n.type).equals(kinds.get(key))||!Objects.equals(n.provider,sources.get(key)))return false;
+        if(n==null||n.restriction!=null||n.group||!Config.Node.kind(n.type).equals(kinds.get(key))||!Objects.equals(n.provider,sources.get(key)))return false;
         return n.provider==null||n.proof!=null&&n.proof.equals(proofs.get(key));
     }
     private static byte[] definition(Profile profile,String key){

@@ -16,7 +16,7 @@
     <Company>OneClash</Company>
     <Product>OneClash</Product>
     <Description>OneClash · Mihomo 桌面客户端</Description>
-    <Version>1.8.2</Version>
+    <Version>2.0.0</Version>
     <!-- Rebuilding a source archive, including inside a different checkout,
          must not change the public version or embed a parent repository URL. -->
     <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
@@ -37,6 +37,8 @@
   </Target>
   <Import Project="Engine.props" />
   <ItemGroup>
+    <PackageReference Include="ZstdSharp.Port" Version="0.9.1" />
+    <EmbeddedResource Include="..\vendor\LICENSE-ZstdSharp.txt" LogicalName="OneClash.ZstdLicense" />
     <Resource Include="..\assets\OneClash.ico" Link="Art\OneClash.ico" />
     <Resource Include="..\assets\Idle.ico" Link="Art\Idle.ico" />
     <Resource Include="..\assets\Linking.ico" Link="Art\Linking.ico" />

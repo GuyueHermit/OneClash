@@ -21,7 +21,7 @@ static class ProfileUpgrade
         if(!ok)throw new InvalidOperationException(label);
     }
 
-    static async Task ReadPayload(int proxy,int target,string version)
+    static async Task ReadPayload(int proxy,int target,string version,Func<Task>? sample=null)
     {
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(10));
         using var client=new TcpClient();
@@ -33,7 +33,15 @@ static class ProfileUpgrade
         using var reader=new StreamReader(stream);
         Require((await reader.ReadLineAsync(limit.Token))?.Contains(" 200 ")==true,"HTTP status");
         while(await reader.ReadLineAsync(limit.Token) is {Length:>0}){}
-        string body=await reader.ReadToEndAsync(limit.Token);
+        string prefix="";
+        if(sample!=null)
+        {
+            var first=new char[16384];
+            Require(await reader.ReadBlockAsync(first.AsMemory(),limit.Token)==first.Length,"First chunk");
+            prefix=new string(first);
+            await sample();
+        }
+        string body=prefix+await reader.ReadToEndAsync(limit.Token);
         Require(body.Length==1048576&&body.All(c=>c=='a'),"Truncated payload");
     }
 
@@ -138,6 +146,16 @@ static class ProfileUpgrade
             return;
         }
 #endif
+#if LEGACY_HOST_CHECK
+        if(args is [_, "new-host"])
+        {
+            Require(version==versions[0]&&versions[^1]=="2.0.0","Check old host policy");
+            var host=new TunService.HostStatus(versions[^1]+".0",4,false);
+            Require(!host.Supported,"Old client would dispatch to an unrecognized service");
+            Console.WriteLine($"PASS {version} refuses unrecognized {versions[^1]} host before pipe dispatch");
+            return;
+        }
+#endif
         if(args.Length==2){await Serve(version,args[1]);return;}
         string id=stage.Name[6..];
         int a=int.Parse(args[1]),b=int.Parse(args[2]),target=int.Parse(args[3]);
@@ -189,8 +207,19 @@ static class ProfileUpgrade
                 restored.Active.Stars.SequenceEqual(["B"]),"Recover the 1.3.6 backup");
             Console.WriteLine("Restored original encrypted backup in an independent copy.");
         }
+#if V2
+        var original=File.ReadAllBytes(vault.Data);
+        var backupPath=vault.Data+".before-mihomo-"+Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(original));
+#endif
         await using var app=new Client(vault,new NoProxy());
         await app.Initialize();
+#if V2
+        var migrated=File.ReadAllBytes(vault.Data);
+        Require(File.ReadAllBytes(backupPath).SequenceEqual(original)&&!app.Engines.NeedsReview&&
+            vault.Load().MihomoFormat==ClientState.CurrentFormat&&migrated.SequenceEqual(File.ReadAllBytes(vault.Data)),
+            "Stable profile migration lost bytes, required an unexpected review or repeated work");
+        Console.WriteLine("PASS encrypted legacy profile backup and idempotent reload");
+#endif
         const string named="⟦Feed⟧ B";
         string saved=from136?"B":named;
         Require(!vault.Recovered&&app.Active?.Id==id&&app.Active.Body==yaml&&app.Prefs.Transport==Transport.Local&&
@@ -235,6 +264,17 @@ static class ProfileUpgrade
             app.Active.Stars.SequenceEqual([expected]),"Catalog and persisted identity must agree");
         await ReadPayload(app.Prefs.Port,target,directUpgrade?"upgrade-"+version:version);
         await app.Poll(false);
+#if V2
+        // Standard /connections cannot attribute a socket which closed
+        // before the first poll. Count it exactly; also prove identity on
+        // a second flow while the independent receiver holds it open.
+        var shortFlow=app.Usage.Read(DateTimeOffset.Now,true);
+        var known=before.Nodes.Keys.Single();
+        Require(shortFlow.Total.Down-before.Total.Down is >=1048576 and <1052672&&shortFlow.Nodes.ContainsKey(known)&&
+            shortFlow.Nodes.Keys.All(key=>key==known||key==UsageLedger.Unknown),"Old history and closed transfer");
+        await ReadPayload(app.Prefs.Port,target,version+"-active/paced-payload",()=>app.Poll(true));
+        await app.Poll(false);
+#endif
         await app.Disconnect();
         await app.Edit(id,p=>p with {Title="Upgrade "+version});
         var disk=vault.Load();
@@ -243,9 +283,18 @@ static class ProfileUpgrade
         Console.WriteLine($"{version} manual + favorite {expected}, body=1048576, reconnect={app.Prefs.Reconnect}");
 #if HAS_USAGE || FINAL
         var after=app.Usage.Read(DateTimeOffset.Now,true);
+#if V2
+        long observed=after.Nodes[known].Down-shortFlow.Nodes[known].Down;
+        Console.WriteLine($"ledger {before.Total.Down}/{before.Total.Up} -> {after.Total.Down}/{after.Total.Up}, active-source={observed}, unknown={after.Nodes.GetValueOrDefault(UsageLedger.Unknown).Down}");
+        Require(observed>=16384&&after.Total.Down-shortFlow.Total.Down is >=1048576 and <1052672&&
+            after.Nodes.Keys.All(key=>key==known||key==UsageLedger.Unknown)&&
+            after.Nodes.Values.Sum(n=>n.Down)==after.Total.Down&&after.Nodes.Values.Sum(n=>n.Up)==after.Total.Up,
+            "Observed traffic must accumulate once on the same source; unresolved short flows stay unknown");
+#else
         Require(after.Total.Down-before.Total.Down is >=1048576 and <1052672&&after.Nodes.Count==1,
             "Usage must accumulate once on the same source");
         Console.WriteLine($"ledger {before.Total.Down}/{before.Total.Up} -> {after.Total.Down}/{after.Total.Up}, one source");
+#endif
         if(first||version=="1.4.0")File.WriteAllText("totals",$"{after.Total.Down}/{after.Total.Up}");
 #endif
     }

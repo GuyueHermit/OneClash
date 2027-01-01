@@ -37,7 +37,7 @@ final class AccessChecks {
                             a.dialogs.editor.dispose();
                             page(3,()->page(4,()->{
                                 a.dialogs.diagnostics();
-                                popup("diagnostics",this::disclosure);
+                                afterReport(a,()->popup("diagnostics",this::disclosure));
                             }));
                         });
                     });

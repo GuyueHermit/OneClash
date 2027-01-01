@@ -7,7 +7,7 @@ import java.security.MessageDigest;
 import java.util.*;
 import java.util.regex.Pattern;
 import org.json.JSONObject;
-import static app.oneclash.Util.*;
+import static app.oneclash.CoreFiles.*;
 
 // Only bundled, read-only public data may be shared. Each profile keeps its
 // private rules, cache and check/probe/main work directories as before.
@@ -44,7 +44,7 @@ final class OfflineGeo {
                 }
                 out.getFD().sync();
             }
-            if(!hex(hash.digest()).equals(expected))throw new Problem("内置规则库校验失败，请重新安装 OneClash");
+            if(!hex(hash.digest()).equals(expected))throw new IOException("内置规则库校验失败，请重新安装 OneClash");
             if(!temp.setReadOnly())throw new IOException("read-only GEO asset");
             Files.move(temp.toPath(),target.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
             verified.put(target.getAbsolutePath(),stamp(target,expected));
@@ -52,15 +52,18 @@ final class OfflineGeo {
     }
 
     static synchronized void ensure(Context app,File home,String config)throws Exception{
+        ensure(app,app,home,config);
+    }
+    static synchronized void ensure(Context app,Context assets,File home,String config)throws Exception{
         if(!USES.matcher(config).find())return;
         try{
             File root=new File(app.getNoBackupFilesDir(),"geo");
             if(!root.isDirectory()&&!root.mkdirs())throw new IOException();
-            JSONObject files=new JSONObject(asset(app,"geodata.json")).getJSONObject("files");
+            JSONObject files=new JSONObject(asset(assets,"geodata.json")).getJSONObject("files");
             for(String name:NAMES){
                 String digest=files.getString(name);
                 File master=new File(root,name),target=new File(home,name);
-                if(!matches(master,digest))copyAsset(app,name,master,digest);
+                if(!matches(master,digest))copyAsset(assets,name,master,digest);
                 if(!Files.isSymbolicLink(target.toPath())&&target.isFile()&&
                    (Files.isSameFile(master.toPath(),target.toPath())||matches(target,digest)))continue;
                 // Android filesystems which restrict app hard links still get
@@ -69,13 +72,12 @@ final class OfflineGeo {
                 try{
                     try{Files.createLink(temp,master.toPath());}
                     catch(IOException|UnsupportedOperationException ex){
-                        copyAsset(app,name,target,digest);continue;
+                        copyAsset(assets,name,target,digest);continue;
                     }
                     Files.move(temp,target.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
                 }finally{Files.deleteIfExists(temp);}
             }
-        }catch(Problem e){throw e;}
-        catch(IOException e){throw new Problem("无法准备离线规则库，请检查设备可用空间后重试");}
+        }catch(IOException e){throw new IOException("无法准备离线规则库，请检查设备可用空间后重试");}
     }
     private OfflineGeo(){}
 }

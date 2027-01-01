@@ -206,23 +206,25 @@ final class Dialogs {
         };
     }
     void latencies(LatencyBatch report,int offset){
-        if(report==null||app.lastLatency!=report||!report.scope.owner.equals(app.state.activeId)){dismiss();return;}
+        if(report==null||app.lastLatency!=report||!report.owner.equals(app.state.activeId)){dismiss();return;}
         Design d=a.ui;LinearLayout v=d.col();
         d.put(v,d.body(report.summary(),d.accent),0);
-        d.put(v,d.body(since(report.scope.started)+" · "+(report.online?"VPN 在线":"离线")+" · "+report.target+" · 6 秒"+
-            (report.scope.path==app.pathRevision?"":" · 网络已变化")+
+        if(report.scope==null)d.put(v,d.body(since(report.started)+" · "+(report.online?"VPN 在线":"离线")+" · 6 秒"+
+            "\n"+report.priorIdentity+" · 历史快照，仅供回顾",d.sub),8);
+        else d.put(v,d.body(since(report.started)+" · "+(report.online?"VPN 在线":"离线")+" · "+report.target+" · 6 秒"+
+            "\n"+report.scope.identity()+(report.scope.path==app.pathRevision?"":" · 网络已变化")+
             (report.scope.revision==app.measurementRevision?"":" · 条件已变化"),d.sub),8);
         int i=0;List<String> pending=new ArrayList<>();
         for(Map.Entry<String,LatencyBatch.Status> item:report.rows.entrySet()){
             String key=item.getKey();LatencyBatch.Status status=item.getValue();
-            if(status!=LatencyBatch.Status.OK)pending.add(key);
+            if(status!=LatencyBatch.Status.OK&&status!=LatencyBatch.Status.RESTRICTED)pending.add(key);
             if(i++<offset||i>offset+18)continue;
             Integer value=report.values.get(key);
             d.put(v,d.body(key+"  ·  "+(value!=null&&value>0?value+" ms  ":"")+status.label,d.ink),9);
         }
         a.pages.pages(v,offset,report.rows.size(),18,start->latencies(report,start));
-        if(!pending.isEmpty())d.put(v,d.button("仅重测未完成项",false,()->{
-            if(report!=app.lastLatency||app.testing||app.index()==null||!report.scope.owner.equals(app.state.activeId)){
+        if(report.scope!=null&&!pending.isEmpty())d.put(v,d.button("仅重测未完成项",false,()->{
+            if(report!=app.lastLatency||app.testing||app.index()==null||!report.owner.equals(app.state.activeId)){
                 a.notice("测速环境已变化，请重新选择");return;
             }
             pending.removeIf(name->!report.scope.canRetry(app,name));
@@ -284,7 +286,7 @@ final class Dialogs {
         int count=result.retry().size();
         List<String> pending;
         synchronized(app){pending=result.retryable(app);}
-        if(count>pending.size())d.put(v,d.body("来源已变化，已跳过 "+(count-pending.size())+" 项",d.sub),10);
+        if(result.priorIdentity.isEmpty()&&count>pending.size())d.put(v,d.body("来源已变化，已跳过 "+(count-pending.size())+" 项",d.sub),10);
         if(!pending.isEmpty())d.put(v,d.button("仅重测未完成项 · "+pending.size(),false,()->{
             if(app.testing){a.notice("已有测速任务正在进行");return;}
             benchmark(app.state.active(),pending,result.plan.download,count,result);
@@ -316,10 +318,19 @@ final class Dialogs {
         Design d=a.ui;LinearLayout v=d.col();
         Tunnel owner=app.service;
         boolean strict=owner!=null&&owner.lockdown(),always=strict||(owner!=null&&owner.alwaysOn());
+        // Android 9 cannot report lockdown. A failed policy query also
+        // restricts components, but does not prove that protection is on.
+        boolean unknown=owner!=null&&!strict&&(android.os.Build.VERSION.SDK_INT<29||owner.componentRestricted());
         boolean blocked=owner!=null&&owner.blocked();
         if(blocked){
-            d.put(v,d.body("已阻止流量。内核恢复失败，请检查订阅后重试。",d.sub),0);
-            d.put(v,d.button("重新连接",true,()->{dismiss();owner.retry();}),10);
+            Profile selected=app.state.active();
+            if(strict&&selected!=null&&selected.updated()){
+                d.put(v,d.body("已阻止流量。严格保护下无法使用更新组件，可切回内置版，系统保护保持开启。",d.sub),0);
+                d.put(v,d.button("核验内置版",true,()->{dismiss();new CoreUpdates(a).builtin(selected);}),10);
+            }else{
+                d.put(v,d.body("已阻止流量。内核恢复失败，请检查订阅后重试。",d.sub),0);
+                d.put(v,d.button("重新连接",true,()->{dismiss();owner.retry();}),10);
+            }
             if(!always)d.put(v,d.button("断开并恢复网络",false,()->{dismiss();owner.requestStop();}),10);
         }
         if(!always){
@@ -330,7 +341,8 @@ final class Dialogs {
         }
         if(!always||blocked)d.divider(v);
         String detail=strict?"严格保护已开启":owner==null?
-            "保护不可用 · 未连接，无法核实系统状态":always?
+            "保护不可用 · 未连接，无法核实系统状态":unknown?
+            "无法核实是否已阻止绕过，请在系统 VPN 设置中确认":always?
             "常开 VPN 已开启 · 未阻止绕过":"保护不可用 · 未开启阻止绕过";
         d.put(v,d.body(detail,d.ink),8);
         d.put(v,d.body((strict?"":"启用后，")+"受保护应用只能通过 VPN 联网。直连与局域网规则仍生效，OneClash 自身需在 VPN 外连接。",d.sub),10);
@@ -360,18 +372,34 @@ final class Dialogs {
         dialog("断线排查",v,null,null);
         reopen=Dialogs::background;
     }
-    void diagnostics(){ReportPanel.show(this,new LocalReport(app),false);}
+    void diagnostics(){
+        text("运行诊断","正在核对本机状态和内核文件…");
+        Dialog pending=visible;
+        boolean masked=app.covered;
+        reopen=Dialogs::diagnostics;
+        app.network.execute(()->{
+            LocalReport result;
+            try{result=new LocalReport(app);}
+            catch(RuntimeException unavailable){result=null;}
+            LocalReport completed=result;
+            app.main.post(()->{
+                if(visible!=pending||!pending.isShowing()||masked!=app.covered||a.isDestroyed()||a.isFinishing())return;
+                if(completed!=null)ReportPanel.show(this,completed,false);
+                else text("运行诊断","暂时无法读取本机状态，请稍后重试。");
+            });
+        });
+    }
     void logs(){ReportPanel.logs(this);}
     void flows(){FlowPanel.open(this,new FlowPanel.Visit(app));}
     void licenses(){
-        List<String> titles=Arrays.asList("Mihomo "+CORE_BUILD+" · GPL-3.0","gVisor 许可","SnakeYAML 2.7 · Apache-2.0","GEO 数据来源与许可","资源圆体 · OFL","Nunito · OFL");
-        String[] files={"LICENSE-mihomo.txt","LICENSE-gVisor.txt","LICENSE-SnakeYAML.txt","NOTICES-geodata.txt","OFL-Rounded.txt","OFL-Nunito.txt"};
+        List<String> titles=Arrays.asList("Mihomo "+CORE_BUILD+" · GPL-3.0","gVisor 许可","Android VPN 接入组件","SnakeYAML 2.7 · Apache-2.0","GEO 数据来源与许可","资源圆体 · OFL","Nunito · OFL");
+        String[] files={"LICENSE-mihomo.txt","LICENSE-gVisor.txt","NOTICES-AndroidVPN.txt","LICENSE-SnakeYAML.txt","NOTICES-geodata.txt","OFL-Rounded.txt","OFL-Nunito.txt"};
         choose("开源组件",titles,-1,i->{
             try{text(titles.get(i),asset(a,files[i]));}
             catch(Exception e){a.notice(problem(e));}
         });
     }
     void help(){
-        dialog("使用帮助",a.ui.body("1. 在订阅页添加可信的链接，或从本机导入 YAML。\n\n2. 在节点页手动选择策略组和节点，点击概览中的电源并允许系统 VPN。Android 同一用户一次只能使用一个 VPN。\n\n3. 点击节点的延迟，或用「测延迟」「更多测速」测试当前筛选。下载和综合测速会消耗流量，不会替你切换节点。远程订阅内置的自动策略仍按它本身的设置执行。\n\n4. 规则按订阅分别保存。连接时修改当前订阅的规则会重新加载内核。\n\n5. 切换应用或锁屏后，系统的后台限制可能使 VPN 断开。普通连接可从通知、快捷开关或概览断开。常开 VPN 请点「管理系统 VPN」查看恢复和退出方式。若锁屏后断线，请查看「设置 → 网络与恢复 → 断线排查」。\n\n6. 在「设置 → 维护与关于」检查软件更新。下载完成后可从设置页顶部继续安装。\n\nOneClash 不提供线路。请勿分享含有凭据的订阅链接。",a.ui.sub),"断线排查",this::background);
+        dialog("使用帮助",a.ui.body("1. 在订阅页添加可信的链接，或从本机导入 YAML。\n\n2. 在节点页手动选择策略组和节点，点击概览中的电源并允许系统 VPN。Android 同一用户一次只能使用一个 VPN。\n\n3. 点击节点的延迟，或用「测延迟」「更多测速」测试当前筛选。下载和综合测速会消耗流量，不会替你切换节点。远程订阅内置的自动策略仍按它本身的设置执行。\n\n4. 规则按订阅分别保存。连接时修改当前订阅的规则会重新加载内核。\n\n5. 切换应用或锁屏后，系统的后台限制可能使 VPN 断开。普通连接可从通知、快捷开关或概览断开。常开 VPN 请点「管理系统 VPN」查看恢复和退出方式。若锁屏后断线，请查看「设置 → 网络与恢复 → 断线排查」。\n\n6. 在「设置 → 维护与关于 → 内核更新」可下载 Mihomo 官方正式版。确认安装后，再为当前订阅选择版本。选择内置版即可回退。「检查软件更新」单独更新 OneClash。\n\nOneClash 不提供线路。请勿分享含有凭据的订阅链接。",a.ui.sub),"断线排查",this::background);
     }
 }

@@ -19,8 +19,17 @@ internal sealed record LocalReport(List<ReportItem> Items,bool PortConflict)
         var settings=client.Prefs;
         var profile=client.Active;
         string mode=settings.Mode switch {Routing.Global=>"全局",Routing.Direct=>"直连",_=>"规则"};
-        string core=Version.TryParse(client.Package.Version.TrimStart('v'),out var v)?"v"+v:"版本未知";
+        var artifact=client.KnownEngineFor(profile);
+        var identity=(session as CoreSession)?.Identity??(session as TunSession)?.Identity;
+        bool review=client.Engines.Choice(profile,settings).RequiresConfirmation;
+        bool known=(artifact!=null&&client.ProbeMatches(artifact));
+        string role=(session==null?"下次连接":"运行中")+" · "+(artifact?.Release.Tag??"未知");
         Item("OneClash",null,$"{ProductInfo.Version}  ·  Windows {Environment.OSVersion.Version.Build}  ·  {ProductInfo.Platform}");
+        if(session==null&&client.State.LastEngine is {} last)Item("上次运行",null,last.Summary);
+        Item("独立测速",null,client.ProbeSummary);
+        if(client.Runtime is TunSession tun)
+            Item("服务内核",null,(tun.Negotiated?"协议 v2":"协议 v1")+" · "+
+                (tun.VerifiedPackage is {} package?package.Release.Tag+" · "+package.Digest[..12]:"版本未核实"));
         Item("接入方式",null,$"{Client.Describe(settings.Transport)}  ·  {mode}  ·  "+(session==null?"未连接":"已连接"));
         try
         {
@@ -28,7 +37,8 @@ internal sealed record LocalReport(List<ReportItem> Items,bool PortConflict)
             Item("网络接口",link,link?"存在可用网络接口":"未发现可用网络，请先检查 Wi-Fi 或网线",CheckTopic.Network);
         }
         catch(NetworkInformationException){ Item("网络接口",null,"无法读取网络状态",CheckTopic.Network); }
-        bool free=session!=null?WindowsIntegration.OwnsMixedPort(settings.Port,session.ProcessId):WindowsIntegration.PortAvailable(settings.Port,settings.AllowLan);
+        bool free=session is CoreSession?await session.Healthy(settings.Port,ct):session!=null?
+            WindowsIntegration.OwnsMixedPort(settings.Port,session.ProcessId):WindowsIntegration.PortAvailable(settings.Port,settings.AllowLan);
         bool recoverable=session==null&&!settings.FixedPort&&!free;
         Item("混合端口",recoverable?null:free,free?(session!=null?"监听正常":"端口可用"):
             recoverable?"端口被占用，连接时自动切换":"端口被占用或无法监听",CheckTopic.Port);
@@ -50,7 +60,7 @@ internal sealed record LocalReport(List<ReportItem> Items,bool PortConflict)
         bool installed=TunService.Installed,admin=WindowsIntegration.IsAdministrator;
         var host=TunService.InspectHost();
         string state=installed?host.Summary+(host.Disabled?"，请检查系统限制或修复服务":
-            !host.Supported?"，请修复服务":host.UpdateAvailable?"，有可用的服务更新":" · Route4"):
+            !host.Supported?"，请修复服务":host.UpdateAvailable?"，有可用的服务更新":" · 服务可用"):
             TunService.Conflict?"同名服务归属不符或无法读取":
             admin?"未安装服务，当前具备管理员权限":"尚未安装按需服务";
         Item("虚拟网卡服务",settings.Transport==Transport.Tun?
@@ -69,9 +79,15 @@ internal sealed record LocalReport(List<ReportItem> Items,bool PortConflict)
             if(client.LastTunnelIssue is {} error)Item("上次网卡启动",false,TunHealth.Summary(error)??"上次网卡未能启动",CheckTopic.Tunnel);
         }
         Item("全局快捷键",keysOk,keysOk switch {true=>"已注册",false=>"存在冲突或注册失败，请在设置中调整",null=>"未启用"},CheckTopic.Shortcuts);
-        try {await client.Package.Verify(ct);Item("Mihomo",true,"桌面 "+(client.State.Upgrade==null?ProductInfo.CoreBuild:core)+"  ·  SHA-256 一致",CheckTopic.Core);}
+        if(review)Item(client.EngineName,false,Client.ReviewMessage,CheckTopic.Core);
+        else if(!known||artifact==null)Item(client.EngineName,null,"服务未提供可核验的身份，未运行桌面检查",CheckTopic.Core);
+        else try
+        {
+            using var files=await new EngineStore(client.Vault).Lock(artifact,ct);
+            Item(client.EngineName,true,role+" · 同版桌面文件 SHA-256 一致",CheckTopic.Core);
+        }
         catch(Exception e) when(!ct.IsCancellationRequested&&e is not OutOfMemoryException)
-        {Item("Mihomo",false,"无法校验内核，建议修复安装",CheckTopic.Core);}
+        {Item(client.EngineName,false,role+" · 无法校验同版桌面文件，建议修复安装",CheckTopic.Core);}
         if(profile==null)Item("当前配置",false,"尚未导入配置",CheckTopic.Profile);
         else
         {
@@ -79,10 +95,11 @@ internal sealed record LocalReport(List<ReportItem> Items,bool PortConflict)
             string? issue=q.Expired?"服务商上次上报的有效期已过":q.HasUsed&&q.Total>0&&q.Used>=q.Total?"上次上报的订阅流量已用完":
                 profile.Error.Length>0?"上次更新失败，正在沿用原配置":null;
             Item("当前配置",issue==null,issue??(profile.Remote?"远程订阅":"本地配置"),CheckTopic.Profile);
-            try
+            if(review||!known)Item("配置检查",null,"请先确认内核版本",CheckTopic.Profile);
+            else try
             {
-                var validated=await CoreSession.Validate(client.Package,client.Vault,profile,settings,ct);
-                Item("配置检查",true,"Mihomo 校验通过",CheckTopic.Profile);
+                var validated=await client.ValidateProfile(profile,settings,ct,continuing:session!=null);
+                Item("配置检查",true,role+" · Mihomo 校验通过",CheckTopic.Profile);
                 Item("网络协议",null,validated.AddressSummary);
                 if(settings.Transport==Transport.Tun)
                 {
@@ -96,12 +113,22 @@ internal sealed record LocalReport(List<ReportItem> Items,bool PortConflict)
         if(session!=null)
         {
             Item("网络切换",null,$"本次连接尝试重载 {client.LinkReloads} 次"+(client.SkippedLinkReload?" · 已跳过相同配置":""));
-            try {await session.Stats(false,ct);Item("本地控制器",true,"认证正常",CheckTopic.Control);}
+            try
+            {
+                if(session is CoreSession)
+                {
+                    bool healthy=await session.Healthy(settings.Port,ct);
+                    Item("本地入口",healthy,healthy?"认证正常，进程与监听端口一致":"认证、进程或监听端口检查未通过",CheckTopic.Control);
+                }
+                else {await session.Stats(false,ct);Item("本地控制器",true,"认证正常",CheckTopic.Control);}
+            }
             catch(Exception e) when(!ct.IsCancellationRequested&&e is not OutOfMemoryException)
             {Item("本地控制器",false,"未能读取状态，请检查内核运行情况",CheckTopic.Control);}
         }
         ct.ThrowIfCancellationRequested();
-        if(client.Active!=profile||client.Prefs!=settings||session!=(client.Connected?client.Runtime:null))
+        if(client.Active!=profile||client.Prefs!=settings||session!=(client.Connected?client.Runtime:null)||
+            client.KnownEngineFor(profile)!=artifact||identity!=((session as CoreSession)?.Identity??(session as TunSession)?.Identity)||
+            review!=client.Engines.Choice(profile,settings).RequiresConfirmation||known!=(artifact!=null&&client.ProbeMatches(artifact)))
             throw new UserError("检查期间连接或配置有变化，请重新运行诊断。");
         return new(rows,!free&&session==null);
     }

@@ -1,0 +1,4 @@
+# The local evidence reader verifies hashes of these small raw reports.
+docs/mihomo-lab/**/*.json text eol=lf
+docs/mihomo-lab/**/*.jsonl text eol=lf
+docs/mihomo-lab/**/*.md text eol=lf

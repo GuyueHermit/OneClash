@@ -139,9 +139,7 @@ final class MobileOverlap {
             require(app.session==session+1&&app.measurementNumber==prior+1&&app.measurement==null&&
                 app.connected.alive()&&"Manual".equals(app.index().selected("rule"))&&
                 "Manual".equals(app.state.active().selected.get("Main")),"one session and retained selection");
-            Field child=Engine.Probe.class.getDeclaredField("child");child.setAccessible(true);
-            Engine probe=(Engine)child.get(job);
-            require(probe!=null&&probe!=app.connected&&!probe.alive()&&!job.stopped(),"probe fully reaped");
+            require(job.released()&&!job.stopped(),"all isolated workers reaped");
             int bodies=Integer.parseInt(lab.call(control+"read").split(",")[1]);
             if(kind==Kind.LATENCY)
                 require(bodies==0&&app.lastLatency!=null&&app.lastLatency.rows.size()==1&&
@@ -149,7 +147,7 @@ final class MobileOverlap {
             else{
                 Benchmark.Report report=app.results;
                 require(bodies==1&&report!=null&&report.end&&report.used==CAP&&report.rows.size()==1&&
-                    report.completed("Sample")&&report.unsettled()==0&&report==app.lastReport(),"settled once bodies="+bodies);
+                    report.completed("Sample")&&report.unsettled()==0&&report==app.lastReport(),"settled once bodies="+bodies+" report="+(report==null?"absent":report.outcome+report.rows));
             }
             require("verified 18901".equals(lab.call("vpn/overlap")),"fixture routed to manual proxy");
             lab.stop();

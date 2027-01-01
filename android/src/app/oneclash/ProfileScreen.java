@@ -67,6 +67,11 @@ final class ProfileScreen {
             d.put(item,d.body(next,d.sub),4);
             quota(item,p);
         }
+        if(!p.staged&&p.feeds.first()!=Long.MAX_VALUE){
+            String deadline=p.feedRetry>0?"集合更新失败 · 保留当前版本，稍后重试":
+                active&&app.online()?"下次检查集合   "+since(p.feeds.first()):"连接时按各集合的间隔检查";
+            d.put(item,d.body(deadline,p.feedRetry>0?d.bad:d.sub),4);
+        }
         if(p.staged){
             TextView update=d.body("有新配置 · 下次主动连接生效",d.accent);
             if(update.getPaint().measureText(update.getText().toString())>d.dp(a.bodyWidth-32))
@@ -79,11 +84,11 @@ final class ProfileScreen {
         }
         boolean stacked=a.bodyWidth<420&&a.getResources().getConfiguration().fontScale>1.3f;
         LinearLayout actions=d.box(!stacked);
-        if(p.remote()){
+        if(p.remote()||!p.snapshot.isEmpty()){
             boolean busy=app.subscriptions.busy(p.id);
-            String label=busy?"更新中":p.issue.isEmpty()?"更新":"重试";
+            String label=busy?"更新中":!p.remote()?"更新集合":p.issue.isEmpty()?"更新":"重试";
             TextView update=d.button(label,false,()->app.subscriptions.refresh(p.id));
-            d.available(update,!busy,"这份订阅正在更新");update.setContentDescription(label+"订阅 · "+p.title);
+            d.available(update,!busy,"这份订阅正在更新");update.setContentDescription(label+(p.remote()?"订阅 · ":" · ")+p.title);
             if(stacked)d.put(actions,update,0);
             else{d.stretch(actions,update,WRAP);d.gap(actions,8);}
         }
@@ -123,6 +128,9 @@ final class ProfileScreen {
         Design d=dialogs.a.ui;LinearLayout list=d.col();
         d.put(list,d.body(p.title,d.sub),0);
         d.put(list,d.action("编辑订阅",null,null,()->dialogs.edit(p)),4);
+        d.put(list,d.action("内核更新",p.review?"待确认":p.updated()?"更新组件":"内置版",null,()->{
+            dialogs.dismiss();new CoreUpdates(dialogs.a).list(p);
+        }),0);
         if(dialogs.app.state.capacity!=null){
             d.divider(list);
             d.put(list,d.action("配置空间",null,null,()->capacity(dialogs)),0);

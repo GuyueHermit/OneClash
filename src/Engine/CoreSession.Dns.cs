@@ -5,13 +5,13 @@ internal sealed partial class CoreSession
     internal async Task<(int Code,int Count)> QueryStatus(string name,bool v6,CancellationToken ct)
     {
         var data=await Get("dns/query?type="+(v6?"AAAA":"A")+"&name="+Encode(name),ct);
-        if(!data.Get("Status").TryGetInt32(out int status))return (-1,0);
-        if(status!=0)return (9000+status,0);
+        if(!data.TryCount("Status",out long status)||status>4095)return (-1,0);
+        if(status!=0)return (9000+(int)status,0);
         int count=Addresses(data,v6).Length;
         return (count==0?9501:0,count);
     }
     internal DnsState PolicyState {get;private set;}
-    internal bool DnsCapable=>_guard&&_tun&&!_probe;
+    internal bool DnsCapable=>_tun&&!Probe;
 #if ONECLASH_TUNNEL
     NrptStore? _store;
     DnsLease? _lease;

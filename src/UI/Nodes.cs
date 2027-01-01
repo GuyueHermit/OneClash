@@ -62,7 +62,7 @@ internal sealed partial class MainShell
             NodeType(n).Contains(term,StringComparison.OrdinalIgnoreCase)||
             aliases.Contains(term,StringComparison.OrdinalIgnoreCase);
     }
-    static bool CanMeasure(Node n)=>n.Name is not ("REJECT" or "REJECT-DROP" or "PASS" or "PASS-RULE" or "COMPATIBLE")&&n.Type!="Provider";
+    static bool CanMeasure(Node n)=>n.Restriction==null&&n.Name is not ("REJECT" or "REJECT-DROP" or "PASS" or "PASS-RULE" or "COMPATIBLE")&&n.Type!="Provider";
     static bool Independent(Node n)=>!n.Group&&!n.BuiltIn&&CanMeasure(n);
     static bool SameDirectory(Catalog before,Catalog after)
     {
@@ -70,7 +70,7 @@ internal sealed partial class MainShell
         if(before.Nodes.Count!=after.Nodes.Count||!before.Providers.SequenceEqual(after.Providers))return false;
         foreach(var (key,node) in before.Nodes)
             if(!after.Nodes.TryGetValue(key,out var other)||node.Now!=other.Now||node.Type!=other.Type||
-                node.Provider!=other.Provider||before.Proof(key)!=after.Proof(key)||node.Hidden!=other.Hidden||!node.Members.SequenceEqual(other.Members))return false;
+                node.Restriction!=other.Restriction||node.Provider!=other.Provider||before.Proof(key)!=after.Proof(key)||node.Hidden!=other.Hidden||!node.Members.SequenceEqual(other.Members))return false;
         return true;
     }
 
@@ -261,7 +261,7 @@ internal sealed partial class MainShell
         void Paint()
         {
             slots.Clear();lines.Clear();grid.Children.Clear();footer.Child=null;
-            IEnumerable<Node> items=group==null?catalog.Nodes.Values.Where(Independent):
+            IEnumerable<Node> items=group==null?catalog.Nodes.Values.Where(n=>!n.BuiltIn&&!n.Group):
                 group.Members.Distinct().Select(name=>catalog.Nodes.GetValueOrDefault(name)??new Node(name,"Provider",[],""));
             if(spot.Stars)items=items.Where(n=>p.Stars.Contains(catalog.StoreKey(n.Name)));
             string term=spot.Filter.Trim();
@@ -284,6 +284,7 @@ internal sealed partial class MainShell
             amount.Text=$" · {targets} 项";
             System.Windows.Automation.AutomationProperties.SetName(start,"测延迟"+amount.Text);
             count.Text=kind+(targets==_visibleNodes.Count?"":$"  ·  共 {_visibleNodes.Count} 项");
+            if(catalog.Usable!=catalog.Count)count.Text+=$" · 可用 {catalog.Usable}/{catalog.Count}";
             if(mode==Routing.Direct)count.Text+="  ·  直连模式中";
             else if(mode==Routing.Global&&group?.Name!="GLOBAL")count.Text+="  ·  全局模式使用 GLOBAL 组";
             int nested=_visibleNodes.Count(n=>n.Group&&CanMeasure(n)&&!n.BuiltIn);
@@ -372,7 +373,7 @@ internal sealed partial class MainShell
         bool chosen=!held&&group?.Now==n.Name&&group.Selectable;
         var shown=new NodeIntent(C,n,group);
         bool starred=profile.Stars.Contains(C.Catalog.StoreKey(n.Name));
-        bool canSelect=group?.Selectable==true&&n.Type!="Provider";
+        bool canSelect=group?.Selectable==true&&group.Restriction==null&&n.Type!="Provider"&&n.Restriction==null;
         string source=NodeType(n)+(n.Provider!=null?" · "+n.Provider:n.Group&&n.Now.Length>0?" · "+n.Now:"");
         string detail=n.Name+"\n"+source;
         var actions=new Dictionary<string,Button>();
@@ -384,22 +385,24 @@ internal sealed partial class MainShell
         var mark=chosen?Tile("check","OnSolid","Solid",19,13):canSelect?new Border {
             Width=18,Height=18,CornerRadius=new(10),BorderBrush=B("Switch"),BorderThickness=new(1.5),VerticalAlignment=Vertical.Center
         }:(FrameworkElement)Icon(n.Group?"list":"nodes",18,"Sub");
-        var title=LineName(n.RawName,14,chosen?"Accent":"Ink",true);
+        var title=LineName(n.RawName,14,n.Restriction!=null?"Muted":chosen?"Accent":"Ink",true);
         string selected=group is {Automatic:true}?(profile.Selection.ContainsKey(group.Name)?"已固定":"自动命中"):"已选";
-        var labels=Columns("* auto",title,chosen?T(selected,13,"Accent",true).M(left:8):null);
+        var labels=Columns("* auto",title,n.Restriction!=null?T("不支持",13,"Muted").M(left:8):chosen?T(selected,13,"Accent",true).M(left:8):null);
         var subtitle=LineName(source,13,"Sub").M(top:3);
         var identity=Columns("28 *",mark.At(Horizontal.Left),VStack(labels,subtitle).At(Horizontal.Stretch));
         void Choose()
         {
             if(C.Active?.Id!=profile.Id||C.Active.Body!=profile.Body||!shown.Current(C)){Notify("订阅已变化，请重新选择。",true);return;}
-            if(canSelect)SelectNode(group!.Name,n.Name);
+            if(n.Restriction!=null)NodeDetails(n,group);
+            else if(canSelect)SelectNode(group!.Name,n.Name);
             else if(group==null)QuickSelect(n);
             else NodeDetails(n,group);
         }
-        string select=canSelect?n.Group?"选用这个组":"选用节点":group==null?"选择目标策略组":"查看详情";
+        string select=n.Restriction!=null?"查看不支持原因":canSelect?n.Group?"选用这个组":"选用节点":group==null?"选择目标策略组":"查看详情";
         var body=ActionFor("choose",Click(identity,Choose,padding:Pad(12,6),tip:select+" · "+detail),
             (chosen?"已选中 · ":"")+select+" · "+source);
-        System.Windows.Automation.AutomationProperties.SetItemStatus(body,chosen?"已选中":canSelect?"未选中":"");
+        if(n.Restriction!=null){body.ToolTip=n.Restriction;identity.Opacity=.68;}
+        System.Windows.Automation.AutomationProperties.SetItemStatus(body,n.Restriction??(chosen?"已选中":canSelect?"未选中":""));
         var fav=ActionFor("star",IBtn("star",starred?"取消收藏":"收藏节点",()=>
         {
             if(shown.Current(C)&&starred==C.Active?.Stars.Contains(C.Catalog.StoreKey(n.Name)))Run(_=>C.Star(n.Name));
@@ -425,7 +428,12 @@ internal sealed partial class MainShell
             ?TextDecorations.Underline:null;
         latency.MouseEnter+=(_,_)=>Hint();latency.MouseLeave+=(_,_)=>Hint();
         latency.IsKeyboardFocusWithinChanged+=(_,_)=>Hint();latency.IsEnabledChanged+=(_,_)=>Hint();
-        if(!CanMeasure(n))latency.Visibility=Visibility.Hidden;
+        if(!CanMeasure(n))
+        {
+            latency.Visibility=Visibility.Hidden;
+            latency.IsHitTestVisible=false;
+            latency.Focusable=false;
+        }
         var rate=T("",13,"Sub").At(Horizontal.Right).M(right:12);
         void Update()
         {
@@ -445,7 +453,7 @@ internal sealed partial class MainShell
             var latest=C.Rate(n.Name);
             string value=latest==null?"—":Size(latest.BytesPerSecond,true);
             if(rate.Text!=value)rate.Text=value;
-            Available(latency,!C.Testing,"请先停止正在进行的测速");
+            Available(latency,CanMeasure(n)&&!C.Testing,n.Restriction??"请先停止正在进行的测速");
             if(actions.TryGetValue("download",out var download))Available(download,!C.Testing,"请先停止正在进行的测速");
         }
         if(cards)
@@ -473,6 +481,11 @@ internal sealed partial class MainShell
         var shown=new NodeIntent(C,n,group);
         Action Guard(Action action)=>()=>UseShown(shown,action);
         var name=P(n.Name,16,"Ink");
+        if(n.Restriction is {} reason)
+        {
+            Modal("当前内核不支持",VStack(name,P(reason,14,"Sub").M(top:12),P("请选用可用节点或切回原内核。",13,"Sub").M(top:8)),width:420);
+            return;
+        }
         string rate=C.Rate(n.Name) is {} result?Size(result.BytesPerSecond,true):"未测";
         var prior=C.PreviousDelay(n.Name);
         var latency=prior is {} reading?"上次延迟 · "+Ping(reading.Value)+

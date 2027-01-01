@@ -133,7 +133,7 @@ internal static partial class Program
         await client.Customize(client.Prefs with{Mode=Routing.Rule},ct);
         var member=Node.SourceKey("Pool","Member");
         var source=client.Catalog;
-        Expect(source.Proof(member)?.Length==43,"M03 effective provider member proof is present");
+        Expect(source.Proof(member) is {Length:64} proof&&proof.All(char.IsAsciiHexDigit),"M03 effective provider member proof is present");
         async Task<Catalog> DirectoryFrom(string body)
         {
             var dir=new Vault(Path.Combine(root.Root,Guid.NewGuid().ToString("N")));

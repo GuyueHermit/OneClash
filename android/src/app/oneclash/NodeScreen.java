@@ -43,6 +43,15 @@ final class NodeScreen {
         dialogs.pick("选择分组",choices,group.name,key->a.openGroup(key,false));
     }
     void show(){
+        if(index!=null&&index.restored&&app.service==null){
+            if(index.reviewIssue.isEmpty()){
+                app.inspectRestored(owner,index);
+                d.put(root,d.body("正在离线核对当前版本的可用节点…",d.sub),8);
+                return;
+            }
+            d.put(root,d.body(index.reviewIssue,d.bad),8);
+            d.put(root,d.button("重新核验",false,()->{app.inspectRestored(owner,index);a.render(false);}),8);
+        }
         if(group==null){
             d.put(root,d.body("分组目录尚未就绪。请检查订阅，或加载远程集合。",d.sub),8);
             if(index!=null&&!index.providers.isEmpty()&&app.service==null)
@@ -117,7 +126,7 @@ final class NodeScreen {
     private void paint(){
         filtered.clear();delay.clear();rows.clear();actionRows.clear();targets.clear();cards.removeAllViews();
         String term=spot.filter.trim().toLowerCase(Locale.ROOT);
-        for(String name:new LinkedHashSet<>(group.members)){
+        for(String name:new LinkedHashSet<>(group.displayed())){
             Config.Node node=index.nodes.get(name);
             if(spot.stars&&!owner.favorites.contains(index.storeKey(name)))continue;
             if(!term.isEmpty()&&(node==null?!name.toLowerCase(Locale.ROOT).contains(term):!node.matches(term)))continue;
@@ -132,6 +141,9 @@ final class NodeScreen {
         clearFilters.setVisibility(spot.stars||!term.isEmpty()?View.VISIBLE:View.GONE);
         if(a.afterSearchFilter!=null)a.afterSearchFilter.run();
         String amount=(filtered.size()==targets.size()?"":filtered.size()+" 项 · ")+targets.size()+" 项可测";
+        int disabled=0;
+        for(String key:filtered)if(index.blocked(key))disabled++;
+        if(disabled!=0)amount+=" · "+disabled+" 项不兼容";
         count.setText(amount+(spot.order==0?"":" · "+ORDER[spot.order])+(spot.stars?" · 收藏":""));
         if(filtered.isEmpty()){
             boolean empty=group.members.isEmpty();
@@ -157,7 +169,7 @@ final class NodeScreen {
     }
     private int pageSize(){return a.layout.columns*18;}
     private boolean testable(Config.Node node){
-        return node!=null&&!node.group&&!Config.BUILT_INS.contains(node.name)&&!index.directAlias(node.name)&&
+        return node!=null&&node.restriction==null&&!node.group&&!Config.BUILT_INS.contains(node.name)&&!index.directAlias(node.name)&&
             !"reject".equalsIgnoreCase(node.type)&&!"reject-drop".equalsIgnoreCase(node.type);
     }
     private LinearLayout member(String name,int position,int width){
@@ -175,16 +187,18 @@ final class NodeScreen {
         d.put(text,middle(node!=null?node.raw():name,15,selected?d.accent:d.ink,true),0);
         String secondary=node==null?"尚未载入":child?(group.selectable()?"选用这个组":"订阅分组"):node.type;
         if(node!=null&&node.provider!=null)secondary+=" · "+node.provider;
+        if(index.blocked(name))secondary="不兼容 · "+secondary;
         if(selected)secondary=(group.automatic?(owner.selected.containsKey(group.name)?"已固定":"自动命中"):"已选")+" · "+secondary;
         d.put(text,middle(secondary,13,d.sub,false),3);
-        String action=node==null?"查看加载状态":group.selectable()?(child?"选用这个组":"选用节点"):"查看详情";
+        String action=index.blocked(name)?"此版本不可选":node==null?"查看加载状态":group.selectable()?(child?"选用这个组":"选用节点"):"查看详情";
         d.click(body,()->{
-            if(!group.selectable()||node==null){details(name);return;}
+            if(!group.selectable()||node==null||node.restriction!=null){details(name);return;}
             boolean direct=index.directAlias(name);
             if(direct)dialogs.confirm("确认使用直连别名？","「"+name+"」将绕过代理直接连接，并为此组保存选择。",
                 "允许直连",()->choose(name,true));
             else choose(name,false);
         },action+" · "+name+" · "+secondary);
+        if(index.blocked(name))d.available(body,false,node.restriction);
         body.setSelected(selected);body.setTag("node.choose."+position);rows.put(name,body);actionRows.put(name,card);
         if(stacked)d.put(card,body,0);else d.stretch(card,body,WRAP);
         LinearLayout tools=d.row();tools.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
@@ -268,6 +282,15 @@ final class NodeScreen {
         LatencyBatch batch=app.lastLatency;
         if(batch!=null)d.put(menu,d.button("上次延迟 · "+batch.count(LatencyBatch.Status.OK)+" / "+batch.rows.size(),false,
             ()->dialogs.latencies(batch,0)),8);
+        String warning=app.batches.history.warning;
+        if(!warning.isEmpty())d.put(menu,d.body(warning,d.bad),10);
+        if(batch!=null||report!=null||recent!=null){
+            d.put(menu,d.body("最近的有效报告在本机加密保存，重启后仅供回顾。",d.sub),12);
+            d.available(d.put(menu,d.button("清除本订阅的测速记录",false,()->
+                dialogs.confirm("清除测速记录","将清除本订阅的测速结果和历史报告。订阅与流量统计会保留。","清除",()->
+                    app.task("正在清除测速记录",()->app.batches.clear(owner),"已清除本订阅的测速记录"))),8),
+                !app.testing,"请先停止测速");
+        }
         dialogs.sheet("更多测速",menu);
         dialogs.reopen=next->{if(next.a.pages.nodes!=null)next.a.pages.nodes.measurements();};
     }
@@ -282,6 +305,7 @@ final class NodeScreen {
             d.put(panel,d.button("查看订阅",false,()->{dialogs.dismiss();a.go(2);}),8);
         }else{
             d.put(panel,d.body(node.type+" · "+(node.provider==null?"订阅配置":node.provider),d.sub),6);
+            if(node.restriction!=null)d.put(panel,d.body(node.restriction+"。可在内核更新中切换版本后重试。",d.bad),6);
             if(node.group&&!node.now.isEmpty())d.put(panel,d.body("当前选择 · "+node.now,d.sub),6);
             Benchmark.Report report=app.lastReport();
             OneClash.Delay prior=app.previousDelay(name);

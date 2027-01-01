@@ -84,10 +84,14 @@ internal static partial class Program
             await app.Import(alternate,false);
             Expect(app.Active.Id==profile.Id&&app.Connected,"importing an inactive profile leaves the existing session in place");
             await app.Use(alternate.Id);
-            Expect(app.Catalog.Nodes.ContainsKey("独立配置节点")&&app.Runtime?.ProcessId==liveId,"switch profiles without restarting the engine");
+            int newOwner=app.Runtime!.ProcessId;
+            Expect(app.Catalog.Nodes.ContainsKey("独立配置节点")&&newOwner!=liveId&&WindowsIntegration.OwnsMixedPort(port,newOwner)&&
+                !WindowsIntegration.OwnsPort(port,liveId),"profile replacement retains entry with one newly verified owner");
             await Reject(()=>app.Delete(alternate.Id),"cannot delete an active profile in use");
             await app.Use(profile.Id);
-            Expect(app.Catalog.CurrentNode(app.Prefs.Mode)=="标准 B"&&app.Runtime?.ProcessId==liveId,"switching back restores original node selection");
+            liveId=app.Runtime!.ProcessId;
+            Expect(app.Catalog.CurrentNode(app.Prefs.Mode)=="标准 B"&&liveId!=newOwner&&WindowsIntegration.OwnsMixedPort(port,liveId)&&
+                !WindowsIntegration.OwnsPort(port,newOwner),"switching back restores original node selection and owns both listeners");
             await app.Delete(alternate.Id);
             await Reject(()=>app.Import(alternate,false,Ct,alternate,true),"an open editor cannot recreate a removed profile");
             var old=app.Active;
@@ -225,17 +229,15 @@ internal static partial class Program
         await using(var probe=await CoreSession.Start(package,vault,new Journal(),remote,prefs,true,Ct))
         {
             Expect(probe.Catalog.Nodes[Node.SourceKey("nodes","Local")].Provider=="nodes","a slow HTTP provider is ready in the first snapshot, import path ignored");
+            remote=probe.SealedProfile;
             var delay=await probe.Test(probe.Catalog.Nodes[Node.SourceKey("nodes","Local")],prefs,Ct);
             Expect(delay>0,"measure a provider-only node with dedicated healthcheck API");
         }
+        int priorRequests=server.SubscriptionRequests;
         server.Unavailable=true;
         await using(var cachedProbe=await CoreSession.Start(package,vault,new Journal(),remote,prefs,true,Ct))
         {
-            if(!cachedProbe.Catalog.Nodes.ContainsKey(Node.SourceKey("nodes","Local")))
-            {
-                await Task.Delay(400);
-                await cachedProbe.Nodes(Ct);
-            }
+            Expect(server.SubscriptionRequests==priorRequests,"cached startup never revalidates the source");
             Expect(cachedProbe.Catalog.Nodes.TryGetValue(Node.SourceKey("nodes","Local"),out var cached)&&cached.Provider=="nodes",
                 "cached HTTP proxy provider usable after source outage");
         }

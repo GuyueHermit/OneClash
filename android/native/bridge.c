@@ -7,6 +7,7 @@
 #include <signal.h>
 #include <sys/prctl.h>
 #include <sys/wait.h>
+#include <sys/resource.h>
 #include <unistd.h>
 #include <stdio.h>
 
@@ -32,8 +33,13 @@ JNIEXPORT jint JNICALL Java_app_oneclash_Native_start(JNIEnv *env, jclass clazz,
     snprintf(tmpvar, sizeof tmpvar, "TMPDIR=%s", dir);
     char *args[] = { (char *)bin, "-d", (char *)dir, "-f", "-", validate ? "-t" : NULL, NULL };
     char *vars[] = { homevar, tmpvar, "PATH=/system/bin", "ANDROID_ROOT=/system", "ANDROID_DATA=/data",
-                     "GOMAXPROCS=3", "GOMEMLIMIT=96MiB", "DISABLE_OVERRIDE_ANDROID_VPN=true",
-                     tun < 0 && !validate ? "ONECLASH_PROBE=1" : "ONECLASH_PROBE=0", NULL };
+                     "GOMAXPROCS=3", "GOMEMLIMIT=96MiB", "DISABLE_OVERRIDE_ANDROID_VPN=true", NULL };
+    struct rlimit limit;
+    if (getrlimit(RLIMIT_NOFILE, &limit) || limit.rlim_cur > 1048576) {
+        (*env)->ReleaseStringUTFChars(env, home, dir);
+        (*env)->ReleaseStringUTFChars(env, exe, bin);
+        return -EMFILE;
+    }
     pid_t owner = getpid();
     pid_t pid = fork();
     if (pid == 0) {
@@ -42,6 +48,9 @@ JNIEXPORT jint JNICALL Java_app_oneclash_Native_start(JNIEnv *env, jclass clazz,
         if (dup2(input, STDIN_FILENO) < 0 || dup2(output, STDOUT_FILENO) < 0 ||
             dup2(output, STDERR_FILENO) < 0 || (tun >= 0 && dup2(tun, 3) < 0)) _exit(122);
         if (tun == 3 && fcntl(3, F_SETFD, 0) < 0) _exit(123);
+        // Other Java threads may open unrelated descriptors during fork.
+        // Android seccomp profiles need not allow close_range(2).
+        for (int fd = tun >= 0 ? 4 : 3; fd < (int)limit.rlim_cur; ++fd) close(fd);
         if (chdir(dir)) _exit(124);
         execve(bin, args, vars);
         _exit(126);

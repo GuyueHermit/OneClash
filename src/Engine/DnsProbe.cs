@@ -226,7 +226,7 @@ internal static class DnsProbe
         return Parse(answer,q,type,detail);
     }
 
-    // Explicit dual-stack only, after Route4 has committed the current epoch.
+    // Explicit dual-stack only, after verification of the running process and its TUN configuration.
     // No public health-check endpoint. A filter can send this reserved name upstream.
     internal static async Task CheckPool(DnsTarget target,IPNetwork range,CancellationToken ct)
     {

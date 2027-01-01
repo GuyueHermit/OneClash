@@ -58,10 +58,11 @@ final class DataChecks extends SceneDriver {
         waitFor(()->!visit.loading&&dialog(a).findViewWithTag("flows.item.seen")!=null,"flow refresh");
         check(reads.get()==1&&visit.filter.equals("missing.example"),"F03 one post-click read, preserved filter and first new matching row");
         long prior=visit.sample.time;
+        waitFor(()->app.flowsAt>prior,"background sample after visible result");
         ui(()->visit.refresh(app,e->{throw new java.io.IOException();}));
         waitFor(()->!visit.loading&&visit.sample.failed,"flow error");
         ui(()->{
-            check(visit.sample.time==prior&&text("运行诊断")&&text("读取失败")&&app.connected==before,
+            check(visit.sample.time==prior&&dialog(a).findViewWithTag("flows.item.seen")!=null&&text("运行诊断")&&text("读取失败")&&app.connected==before,
                 "F03 failed refresh retains timestamp, data and diagnostics");
             tap(dialog(a),"刷新列表");
         });

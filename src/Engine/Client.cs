@@ -71,32 +71,26 @@ internal sealed partial class Client : IAsyncDisposable
     {
         Vault=vault; State=vault.Load(); _sandbox=backend!=null;
         Usage=new UsageLedger(vault.Root);
+        _reports=new MeasurementHistory(vault);
         if(tunnel!=null&&!_sandbox)throw new ArgumentException("A test tunnel requires an isolated proxy backend.");
         _sandboxTunnel=tunnel;
         Proxy=new ProxyLease(vault,backend??new InternetOptions(),!_sandbox);
         Package=new CorePackage(vault);
-        Package.Choose(State.Upgrade);
     }
 
     public async Task Initialize()
     {
+        await Task.Run(()=>EngineLease.Recover(new EngineStore(Vault).Root),_close.Token);
+        await RecoverTrial();
         if(File.Exists(Vault.CrashRecord))
         {
             try { if(Proxy.Restore())Log.Add("已恢复上次中断前的系统代理设置。"); }
             catch(Exception e){Log.Add(Journal.Friendly(e),"warning");}
         }
+        await Task.Run(()=>{_reports.Load();_reports.Update(()=>State);},_close.Token);
+        LastMeasurement=_reports.For(Active)?.Download;
         if(Usage.Unreadable)Alert?.Invoke("流量统计暂时无法读取，已保留原文件。",true);
         if(Vault.Recovered) Alert?.Invoke("已从最近的备份恢复配置。",false);
-        if(State.Upgrade!=null)
-        {
-            try { await Package.Verify(_close.Token); }
-            catch
-            {
-                Package.Choose(null);
-                await Save(State with{Upgrade=null});
-                Alert?.Invoke("本地升级包无法验证，已恢复随附内核。",true);
-            }
-        }
         if(!_sandbox && Prefs.Autostart!=WindowsIntegration.StartupEnabled)
             State=State with{ Settings=Prefs with{Autostart=WindowsIntegration.StartupEnabled} };
         var all=State.Profiles.ToArray();
@@ -131,6 +125,7 @@ internal sealed partial class Client : IAsyncDisposable
     {
         await Task.Run(()=>Vault.Save(next,forget));
         State=next;
+        if(forget)await Task.Run(()=>_reports.Update(()=>State));
     }
     void ResetStats()
     {
@@ -160,7 +155,7 @@ internal sealed partial class Client : IAsyncDisposable
             Connecting=true;
             Changed?.Invoke();
             start.Token.ThrowIfCancellationRequested();
-            var live=await OpenCore(p,settings,start.Token,expectedProxy,editing);
+            var live=await OpenSelected(p,settings,start.Token,expectedProxy,editing);
             if(settings.Transport==Transport.Tun)LastTunnelIssue=null;
             LastConnectionIssue=null;
             if(!editing)ReportPort(settings.Port,live.Port);
@@ -186,15 +181,16 @@ internal sealed partial class Client : IAsyncDisposable
         IEngineSession session;
         int requested=settings.Port;
         ClientState? pending=null,restore=null;
+        var original=p;
+        if(ExternalInputs.Missing(p))p=await ExternalInputs.First(p,ct,Fetch(p,settings));
         settings=WindowsIntegration.AvailablePort(settings);
         for(int attempt=0;;attempt++)
         {
             ct.ThrowIfCancellationRequested();
             try
             {
-                if(tun&&_sandboxTunnel!=null)session=await _sandboxTunnel(Log,p,settings,ct);
-                else if(tun&&TunService.Ready)session=await TunSession.Connect(Log,p,settings,ct);
-                else session=await CoreSession.Start(Package,Vault,Log,p,settings,false,ct);
+                if(tun)session=await OpenTunnel(p,settings,ct);
+                else session=await CoreSession.Start(new EngineStore(Vault),Engines.For(p).Artifact,p,settings,ct,Log);
                 if(session is TunSession pipe)
                 {
                     try
@@ -219,30 +215,44 @@ internal sealed partial class Client : IAsyncDisposable
         }
         try
         {
-            ct.ThrowIfCancellationRequested();
-            if(!session.Alive)throw new UserError("启动时内核已退出。");
+            void RequireRunning()
+            {
+                ct.ThrowIfCancellationRequested();
+                if(!session.Alive)throw new UserError("启动时内核已退出。");
+            }
+            RequireRunning();
             if(_sandbox&&BeforeConnectionCommit!=null)await BeforeConnectionCommit(session,ct);
-            ct.ThrowIfCancellationRequested();
+            RequireRunning();
             if(settings.Transport==Transport.SystemProxy)
                 Proxy.Apply(settings.Port,settings.Bypass,expectedProxy);
-            // Commit a legacy name only after a complete live source lookup.
+            // A port reservation can survive a locked rollback. It must never
+            // promote a trial or replace the last confirmed visit. Preserve the
+            // verified source snapshot and the original .bak across both writes.
             var bound=session.Catalog.BindSources(p);
-            var next=!ReferenceEquals(p,bound)&&Active==p?State.Put(bound):State;
-            // Keep source pins and unrelated settings even when the listening
-            // port fails its final check. Explicit edits commit in CustomizeCore.
+            var baseline=!ReferenceEquals(original,bound)&&Active==original?State.Put(bound):State;
+            var next=baseline;
             if(!editing&&settings.Port!=Prefs.Port)
             {
-                var candidate=next.WithSettings(Prefs with{Port=settings.Port},requested);
-                await Task.Run(()=>Vault.Save(candidate));
-                pending=candidate;
-                restore=next;
+                var candidate=baseline.WithSettings(Prefs with{Port=settings.Port},requested);
+                await Task.Run(()=>Vault.SaveConnection(candidate,false,RequireRunning));
+                pending=next=candidate;
+                restore=baseline;
                 if(_sandbox&&AfterPortSave!=null)await AfterPortSave(session);
             }
-            else if(next!=State)await Save(next);
-            ct.ThrowIfCancellationRequested();
+            RequireRunning();
+            if(RunningPackage(session) is {} verified)next=ConfirmEngine(next,p,verified,tun);
+            else if(Engines.Choice(p,settings).Pending)throw new UserError(TunProtocol.UpgradeService);
+            if(!editing)next=next with{LastEngine=EngineVisit.Seen(settings.Transport,tun&&session is CoreSession,RunningPackage(session))};
+            if(next!=(pending??State))
+            {
+                await Task.Run(()=>Vault.SaveConnection(next,pending!=null,RequireRunning));
+                pending=next;
+                restore=baseline;
+            }
+            RequireRunning();
             Runtime=session;
             Runtime.Exited+=UnexpectedExit;
-            if(!session.Alive) throw new UserError("启动时内核已退出。");
+            RequireRunning();
             if(pending!=null)State=pending;
             Catalog=session.Catalog;
             Counts[p.Id]=Catalog.Count;
@@ -269,13 +279,15 @@ internal sealed partial class Client : IAsyncDisposable
                 {
                     try
                     {
-                        await Task.Run(()=>Vault.RestorePort(restore));
+                        await Task.Run(()=>Vault.SaveConnection(restore,true));
                         State=restore;
                     }
                     catch(Exception error)
                     {
                         State=pending!;
-                        var message=$"启动未完成，未能恢复端口 {restore.Settings.Port}。当前保存的混合端口为 {Prefs.Port}。";
+                        var message=restore.Settings.Port!=Prefs.Port?
+                            $"启动未完成，未能恢复端口 {restore.Settings.Port}。当前保存的混合端口为 {Prefs.Port}。":
+                            "启动未完成，无法恢复上次的运行记录。请确认配置文件未被占用后重新核对内核版本。";
                         Log.Add(message,"error");
                         throw new UserError(message,error);
                     }
@@ -561,15 +573,25 @@ internal sealed partial class Client : IAsyncDisposable
         p.Check();
         var prior=State.Profiles.FirstOrDefault(x=>x.Id==p.Id);
         bool replaced=prior!=null&&prior.Url!=p.Url;
+        if(prior?.ProxySnapshot!=null&&(prior.Body!=p.Body||replaced))
+            p=await Task.Run(()=>ProviderSnapshot.Rebind(prior,p),ct);
+        if(p.RuleSnapshot is {} cache&&cache.Revision!=EngineRules.Fingerprint(p))p=p with{RuleSnapshot=null};
         if(replaced)p=p with {Previous="",Family=TunFamily.Auto};
         bool current=activate||Active==null||State.ActiveId==p.Id;
         bool runtimeChange=current && (p.Id!=Active?.Id||p.Body!=Active?.Body||p.Overrides!=Active?.Overrides||
             Prefs.Transport==Transport.Tun&&p.Family!=Active?.Family);
+        if(Connected&&runtimeChange&&Engines.Choice(p,Prefs).RequiresConfirmation)throw new UserError(ReviewMessage);
         if(runtimeChange&&Prefs.Transport==Transport.Tun&&Runtime is TunSession pipe)
             TunProtocol.Verb(true,p.Family,pipe.SupportsFamily);
+        if(Connected&&runtimeChange&&ExternalInputs.Missing(p))
+        {
+            if(prior?.ProxySnapshot!=null||prior?.RuleSnapshot!=null)
+                throw new UserError("集合来源已变化，当前连接仍用原快照。请断开后编辑并确认新的资源。");
+            p=await ExternalInputs.First(p,ct,Fetch(p));
+        }
         Catalog? parsed=null;
         if(runtimeChange || prior==null || prior.Body!=p.Body || prior.Overrides!=p.Overrides)
-            parsed=await CoreSession.Validate(Package,Vault,p,Prefs,ct);
+            parsed=await ValidateProfile(p,Prefs,ct,continuing:runtimeChange&&Connected);
         if(prior!=null&&prior.Body!=p.Body&&(p.Selection.Count!=0||p.Stars.Count!=0))
         {
             Catalog? previous;
@@ -585,23 +607,35 @@ internal sealed partial class Client : IAsyncDisposable
         var before=Active;
         var priorProxy=Proxy.Previous;
         var next=State.Put(p,activate);
-        bool reloaded=false;
+        bool reloaded=false,saved=false;
         try
         {
             if(runtimeChange)
             {
+                if(Connected&&before!=null&&EngineFor(before)!=EngineFor(p))
+                    throw new UserError("订阅使用不同的内核，请先断开连接再切换。");
                 CancelTests();
                 if(Probing)await StopInternal();
                 if(Connected)
                 {
                     await SettleUsage(Runtime!);
-                    reloaded=true;
-                    await Runtime!.Reload(p,Prefs,ct);
-                    parsed=Runtime.Catalog;
-                    next=next.Put(parsed.BindSources(p));
+                    if(Runtime is CoreSession local)
+                    {
+                        await local.Change(local.Package,p,Prefs,ct,bound=>Save(next.Put(bound),forget:replaced),
+                            ()=>RestoredChanges++);
+                        saved=true;
+                        parsed=local.Catalog;
+                    }
+                    else
+                    {
+                        reloaded=true;
+                        await Runtime!.Reload(p,Prefs,ct);
+                        parsed=Runtime.Catalog;
+                        next=next.Put(parsed.BindSources(p));
+                    }
                 }
             }
-            await Save(next,forget:replaced);
+            if(!saved)await Save(next,forget:replaced);
         }
         catch
         {
@@ -648,6 +682,8 @@ internal sealed partial class Client : IAsyncDisposable
     {
         if(id==State.ActiveId && Connected) throw new UserError("请切换配置或断开连接后再删除当前配置。");
         var next=State.Remove(id);
+        if(next.Engines is {} engines)
+            next=next with{Engines=engines with{Profiles=engines.Profiles.Where(k=>k.Key!=id).ToDictionary()}};
         if(State.ActiveId==id)
         {
             if(Runtime!=null)await StopInternal();
@@ -670,7 +706,8 @@ internal sealed partial class Client : IAsyncDisposable
         {
             if(Probing && !Testing && DateTimeOffset.Now-_probeUsed>TimeSpan.FromSeconds(75))
                 await Exclusive(async _=>{ if(Probing&&!Testing&&!ProviderLoading)await StopInternal(false); });
-            var due=State.Profiles.Where(p=>p.NextUpdate<=DateTimeOffset.Now&&RetryAllowed(p.Id)).Select(p=>p.Id).ToArray();
+            var due=State.Profiles.Where(p=>p.NextUpdate<=DateTimeOffset.Now&&RetryAllowed(p.Id)&&
+                !Engines.Choice(p,Prefs).RequiresConfirmation).Select(p=>p.Id).ToArray();
             if(due.Length>0)await RefreshMany(due,false,null,_close.Token);
         }
         catch(Exception e){if(!_stopping)Log.Add(Journal.Friendly(e),"warning");}

@@ -38,8 +38,42 @@ internal sealed partial class MainShell
         if(C.LastAttempt is {} attempt&&attempt.Report!=C.LastMeasurement?.Report)
             Add("最近尝试 · "+(attempt.Reason.Length==0?"无有效结果":attempt.Reason),
                 ()=>BenchmarkResults(attempt.Report,attempt.Plan,attempt.Plan.DownloadOnly||attempt.Plan.CompareDownload),true,"");
+        if(C.RecentDelays is {} saved)
+            Add($"上次延迟 · {saved.Responses} / {saved.Items.Length}",()=>SavedDelayResults(saved),true,"");
+        if(C.HistoryWarning.Length>0)list.Children.Add(P(C.HistoryWarning,13,"Warn").M(top:10));
+        if(C.Active is {} owner&&(C.RecentDelays!=null||C.LastMeasurement!=null||C.LastAttempt!=null))
+        {
+            list.Children.Add(P("最近的有效报告在本机加密保存，重启后仅供回顾。",12.5,"Muted").M(top:12));
+            Add("清除本订阅的测速记录",()=>Ask("清除测速记录","将清除本订阅的测速结果和历史报告。订阅与流量统计会保留。","清除",
+                ()=>Run(t=>C.ClearMeasurements(owner),"正在清除测速记录","已清除本订阅的测速记录")),!C.Testing,"请先停止测速");
+        }
         if(!can)list.Children.Add(P(reason,13,"Warn").M(top:10));
         Modal("更多测速",list,width:448);
+    }
+    void SavedDelayResults(DelayReport history,int page=0)
+    {
+        if(C.RecentDelays!=history){Dismiss();Notify("订阅或历史记录已变化，请重新查看。");return;}
+        const int size=18;
+        int pages=(history.Items.Length+size-1)/size;
+        var list=VStack(Heading($"有响应 {history.Responses} / {history.Items.Length}",17),
+            P($"{history.Started.LocalDateTime:yyyy-MM-dd HH:mm} · {history.Path} · 超时 {history.Timeout} 毫秒",13,"Muted").M(top:8),
+            P("上次测量的历史快照，仅供回顾。",13,"Muted").M(top:6));
+        if(pages>1)
+        {
+            var prior=Btn("上一页",()=>SavedDelayResults(history,page-1),style:"ghost",height:30);
+            var next=Btn("下一页",()=>SavedDelayResults(history,page+1),style:"ghost",height:30);
+            Available(prior,page>0,"已在第一页");Available(next,page+1<pages,"已在最后一页");
+            list.Children.Add(HStack(prior,T($"{page+1} / {pages}",12,"Muted"),next).At(Horizontal.Center));
+        }
+        foreach(var row in history.Items.Skip(page*size).Take(size))
+        {
+            string result=row.Status switch{
+                SampleStatus.Response=>row.Milliseconds+" ms",SampleStatus.Timeout=>"超时",SampleStatus.Failed=>"失败",
+                SampleStatus.Missing=>"来源缺失",SampleStatus.Changed=>"来源变化",SampleStatus.Cancelled=>"已停止",
+                SampleStatus.Unverified=>"待核验",_=>"未测"};
+            list.Children.Add(P(row.Name+" · "+result,14).M(top:8));
+        }
+        Modal("上次延迟",list,width:510);
     }
     void BenchmarkDialog(IEnumerable<Node> source,bool download,LastMeasurement? retry=null)
     {
@@ -133,7 +167,7 @@ internal sealed partial class MainShell
         var skipped=plan.Names.TakeLast(report.Skipped).ToHashSet(StringComparer.Ordinal);
         var list=VStack(T($"{BinaryBytes(report.Used)} / {BinaryBytes(plan.Budget)}",23,"Accent",true),
             P((last.Reason.Length>0?last.Reason+" · ":"")+$"完成 {last.Completed} · 失败 {last.Failed} · 预算跳过 {report.Skipped} · 未执行 {last.NotRun}",13,"Sub").M(top:6),
-            P($"{last.Started.LocalDateTime:MM-dd HH:mm} · {last.Path} · 随附 {ProductInfo.CoreBuild} · 超时 {plan.Timeout} 毫秒",12.5,"Muted").M(top:5));
+            P($"{last.Started.LocalDateTime:MM-dd HH:mm} · {last.Path} · 超时 {plan.Timeout} 毫秒",12.5,"Muted").M(top:5));
         if(last.Historical)list.Children.Add(P("历史报告 · 来源或测试条件已变化",13,"Warn").M(top:6));
         if(last.Unsettled>0)list.Children.Add(P($"未结算正文最多 {BinaryBytes(last.Unsettled)}，包含在全批上限内。",13,"Warn").M(top:6));
         var method=VStack(plan.DownloadOnly?null:P("响应取成功样本的中位数，波动取相邻成功样本绝对差的中位数。两阶段各成功至少 2 次才计算差值。").M(top:6),
@@ -172,7 +206,7 @@ internal sealed partial class MainShell
             }
             list.Children.Add(Card(item,new Thickness(15),12).M(top:12));
         }
-        var retry=last.RetryNames().ToArray();
+        var retry=last.Current(C)?last.RetryNames().Where(name=>C.Catalog.Nodes.GetValueOrDefault(name) is {} n&&Independent(n)).ToArray():[];
         var scope=C.Samples;
         var again=retry.Length==0?null:Identify(Btn($"重测失败和未测项 · {retry.Length}",()=>
         {

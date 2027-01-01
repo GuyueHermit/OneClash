@@ -190,7 +190,7 @@ final class ImportEditor {
             boolean first=draft.target.owner.isEmpty();
             dispose();
             if(saved==null)return;
-            String count=saved.index==null?"已通过校验":saved.index.count>0?saved.index.count+" 个节点":saved.index.groups.size()+" 个策略组";
+            String count=saved.index==null?"已通过校验":saved.index.count>0?saved.index.summary():saved.index.groups.size()+" 个策略组";
             String result="「"+saved.title+"」 · "+count;
             boolean active=saved.id.equals(app.state.activeId);
             if(first&&active&&ConnectionView.read(app).action==ConnectionView.Action.START){

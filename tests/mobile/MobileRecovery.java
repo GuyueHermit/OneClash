@@ -20,8 +20,8 @@ final class MobileRecovery {
     void kill(Engine e)throws Exception{
         if(!"ranchu".equals(Build.HARDWARE)||!"app.oneclash.sandbox".equals(app.getPackageName())||
            app.connected!=e||!e.alive())throw new AssertionError("wrong child");
-        java.lang.reflect.Method method=Engine.class.getDeclaredMethod("reap",int.class);
-        method.setAccessible(true);method.invoke(e,9);
+        java.lang.reflect.Method method=Engine.class.getDeclaredMethod("abort");
+        method.setAccessible(true);method.invoke(e);
     }
     void check()throws Exception{
         lab.stop();

@@ -74,6 +74,13 @@ function New-OneClashInstaller {
         '    !insertmacro NoLink "${ROOT}\OneClash.install"','!macroend','!macro RemovePayload ROOT','    !insertmacro CheckTree "${ROOT}"')
     foreach($name in @($names)+@('Uninstall.exe','LICENSE-NSIS.txt')){$macros+='    Delete "${ROOT}\'+$name+'"'}
     $macros+='    RMDir "${ROOT}\zh-Hans"','    RMDir "${ROOT}"','!macroend'
+    # Preflight only known files. Never enumerate or remove private additions.
+    $macros+='!macro CheckRemoval ROOT'
+    foreach($name in @($names)+@('Uninstall.exe','LICENSE-NSIS.txt')){
+        $macros+='    Push "${ROOT}\'+$name+'"'
+        $macros+='    Call un.CheckRemovalFile'
+    }
+    $macros+='!macroend'
     $macros+='!macro WritePayload'
     foreach($name in $ordered){
         if($name -cnotlike 'zh-Hans\*'){$macros+='    File "${PAYLOAD}\'+$name+'"'}

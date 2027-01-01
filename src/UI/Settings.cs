@@ -111,7 +111,7 @@ internal sealed partial class MainShell
                     Setting("断线保护不可用",prefs.Reconnect?"":"断线后可能直连",Btn("保护范围",ProtectionDialog,"shield")),
                     ToggleSetting("切换节点后断开旧连接","切换时关闭全部活动连接",prefs.DisconnectOnSwitch,v=>C.Prefs with{DisconnectOnSwitch=v}));
                 Add(Row("service",ServiceRow()),
-                    Row("tun",Setting("TUN 虚拟网卡",$"{prefs.TunStack}  ·  MTU {prefs.Mtu}",Btn("网卡选项",TunDialog,"shield"))),
+                    Row("tun",Setting("TUN 虚拟网卡",$"{prefs.TunStack}  ·  MTU {prefs.Mtu}"+(prefs.TunRealDns?"  ·  真实解析":""),Btn("网卡选项",TunDialog,"shield"))),
                     ToggleSetting("通过系统代理更新订阅","",prefs.UpdateViaProxy,v=>C.Prefs with{UpdateViaProxy=v}));
                 Add(Row("tun-ipv6",Setting("TUN IPv6 接管","",HStack(T((C.Active?.Family??TunFamily.Auto).Label(),14,"Accent",true).M(right:12),
                         Btn("接管选项",FamilyDialog)))),
@@ -157,8 +157,11 @@ internal sealed partial class MainShell
                 var name=VStack(Heading("OneClash",22),T($"版本 {ProductInfo.Version}   ·   Windows {ProductInfo.Platform}",13,"Sub").M(top:4));
                 content.Children.Add(Card(Columns("auto * auto",mark.M(right:15),name.At(Horizontal.Stretch),Badge(C.Connected?"运行中":"待机",C.Connected?"Good":"Muted",C.Connected?"Mint":"Well"))).M(0,0,2,15));
                 Add(Row("software",Setting("软件更新","",Btn("检查软件更新",CheckClientUpdates,"download","primary"))),
-                    Row("core",Setting("Mihomo  "+C.Package.Version,C.Connected?"切换内核需先断开":"",Btn("检查内核更新",CheckUpdates,"refresh"))),
-                    Setting("随附内核  "+ProductInfo.CoreBuild,"",C.State.Upgrade==null?Badge("桌面使用中","Accent","Selected"):Btn("切回随附版",()=>Run(t=>C.SwitchCore(null,t),"正在切换内核","已切回随附版"))),
+                    Row("core",Setting(C.EngineName+"  "+C.EngineVersion,C.Engines.Choice(C.Active,C.Prefs) switch{
+                        {RequiresConfirmation:true}=>"旧版选择待确认",
+                        {Pending:true} next=>"下次 "+next.Artifact.Release.Tag+" · 待连接验证",
+                        _=>""},
+                        HStack(Btn("内核更新",()=>EnginesPanel(),"settings"),Btn("检查内核更新",()=>EngineUpdate(),"refresh").M(left:8)))),
                     Setting("虚拟网卡服务",TunService.Conflict?"同名服务不可用":TunService.Installed?TunService.InspectHost().Summary:"未安装",
                         Btn("查看服务",()=>SettingsTab(SettingsGroup.Network,"service"),"shield")));
                 Add(Row("diagnostics",Setting("运行诊断","",Btn("运行检查",Diagnostics,"diagnostics"))),
@@ -218,7 +221,7 @@ internal sealed partial class MainShell
     {
         var body=Identify(EditBox(CorePackage.License(component),true,370),"settings.field.license","开源许可");
         body.FontFamily=Mono;body.IsReadOnly=true;body.FontSize=12.5;
-        var tabs=Segment(new[]{("Mihomo · GPL-3.0","MihomoLicense"),("gVisor 许可","GVisorLicense"),("GEO 数据","GeoNotices"),("YamlDotNet · MIT","YamlLicense"),(".NET · MIT","Runtime"),("字体 · OFL","Fonts")},component,ShowLicense).M(bottom:15);
+        var tabs=Segment(new[]{("Mihomo · GPL-3.0","MihomoLicense"),("gVisor 许可","GVisorLicense"),("GEO 数据","GeoNotices"),("YAML / Zstd · MIT","DataLibraries"),(".NET · MIT","Runtime"),("字体 · OFL","Fonts")},component,ShowLicense).M(bottom:15);
         Modal("开源许可",VStack(tabs,body),width:794);
     }
     static int Number(TextBox input)=>int.TryParse(input.Text.Trim(),out int value)?value:-1;
@@ -377,8 +380,11 @@ internal sealed partial class MainShell
         string stack=prefs.TunStack;
         var mtu=Identify(EditBox(prefs.Mtu.ToString()),"settings.field.mtu","MTU");
         var row=Columns("* 12 *",VStack(Label("协议栈"),Choice(StackOptions,stack,v=>stack=v,selfUpdate:true)),null,VStack(Label("MTU"),mtu));
-        Modal("虚拟网卡选项",row,
-            ()=>ApplySettings(prefs with{TunStack=stack,Mtu=Number(mtu)},true,prefs),"保存",480);
+        bool real=prefs.TunRealDns;
+        var dns=Setting("TUN 使用真实解析 (redir-host)","用于所有订阅的虚拟网卡连接。保留 DNS 服务器和原订阅。域名将解析为真实 IP，共用 IP 的域名可能影响规则匹配。",
+            Switch(real,v=>real=v,"TUN 使用真实解析"));
+        Modal("虚拟网卡选项",VStack(row,dns.M(top:16),P(TunSafety.UdpRisk,13,"Sub").M(top:12),P(TunSafety.RuleRisk,13,"Warn").M(top:8)),
+            ()=>ApplySettings(prefs with{TunStack=stack,Mtu=Number(mtu),TunRealDns=real},true,prefs),"保存",550);
     }
     void TestDialog()
     {
@@ -504,21 +510,5 @@ internal sealed partial class MainShell
     {
         if(!C.Connected){Notify("请先连接再操作");return;}
         Run(t=>call(C.Runtime!,t),"正在"+task,task+"完成");
-    }
-    void CheckUpdates()
-    {
-        Run(async token=>
-        {
-            var release=await CorePackage.Latest(token);
-            if(new Version(release.Version[1..])<=new Version(C.Package.Version[1..]))
-            { Notify("当前已是最新稳定版 · "+C.Package.Version);return; }
-            if(C.Connected){Notify("发现 "+release.Version+"，断开后可更新内核。");return;}
-            Ask("发现内核更新 "+release.Version,"从 MetaCubeX 官方 GitHub 下载 "+Size(release.Size)+"。校验完成后切换，可随时恢复随附版。","下载并切换",
-                ()=>Run(async t=>
-                {
-                    var pkg=await C.Package.Fetch(release,null,t);
-                    await C.SwitchCore(pkg,t);
-                },"正在下载并校验内核","内核更新完成"));
-        },"正在查询官方稳定版");
     }
 }

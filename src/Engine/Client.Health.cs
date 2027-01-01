@@ -38,7 +38,7 @@ internal sealed class LinkChanges
     public bool Due(long now)=>now>=_next;
     public void BackOff(long now){_next=now+30000;_pending=default;}
     public void Reset(long now){_next=now+6000;_pending=default;}
-    internal bool NeedsReload(string body,bool tun,AddressPolicy current,AddressPolicy observed,TunFamily family=TunFamily.Auto)
+    internal bool NeedsReload(string body,bool tun,AddressPolicy current,AddressPolicy observed,TunFamily family=TunFamily.Auto,bool realDns=false)
     {
         // Only called by the single-flight poll after debouncing. Do not
         // keep a subscription alive or reparse it on every link check.
@@ -47,7 +47,8 @@ internal sealed class LinkChanges
             _rules=AddressRules.Read(ShareLinks.Parse(body));
             _source=new(body);
         }
-        return _rules.Plan(current,tun,family)!=_rules.Plan(observed,tun,family);
+        var rules=_rules.Effective(tun&&realDns);
+        return rules.Plan(current,tun,family)!=rules.Plan(observed,tun,family);
     }
     public bool Observe(long now,AddressPolicy current,AddressPolicy observed)
     {
@@ -73,7 +74,7 @@ internal sealed partial class Client
         if(Active is not {} active)return;
         var current=session.Catalog.Addresses;
         bool tun=Prefs.Transport==Transport.Tun;
-        bool reload=await Task.Run(()=>_links.NeedsReload(active.Body,tun,current,observed,active.Family),_close.Token);
+        bool reload=await Task.Run(()=>_links.NeedsReload(active.Body,tun,current,observed,active.Family,Prefs.TunRealDns),_close.Token);
         if(stale())return;
         if(Testing&&reload)
         {

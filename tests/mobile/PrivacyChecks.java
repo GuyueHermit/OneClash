@@ -53,20 +53,23 @@ final class PrivacyChecks {
         MainActivity a=(MainActivity)app.screen;
         afterFrame(a.root,()->{
             check(app.covered&&a.dialogs.visible==null&&safe(a.root),"A11 rotation does not unmask a draft");
-            tap(a.root,"运行诊断");tap(dialog(a),"复制诊断摘要");
+            tap(a.root,"运行诊断");afterReport(a,()->copyPreview(a));
+        });
+    }
+    void copyPreview(MainActivity a){
+        tap(dialog(a),"复制诊断摘要");
+        afterFrame(dialog(a),()->{
+            check(safe(dialog(a))&&dialog(a).findViewWithTag("diagnostics.summary")!=null,
+                "A11 masked copy preview contains only the fixed summary and has a separate consent");
+            tap(dialog(a),"取消");tap(a.root,"关闭遮罩");
             afterFrame(dialog(a),()->{
-                check(safe(dialog(a))&&dialog(a).findViewWithTag("diagnostics.summary")!=null,
-                    "A11 masked copy preview contains only the fixed summary and has a separate consent");
-                tap(dialog(a),"取消");tap(a.root,"关闭遮罩");
-                afterFrame(dialog(a),()->{
-                    ImportEditor editor=a.dialogs.editor;
-                    check(!app.covered&&editor!=null&&value.contentEquals(editor.body.getText())&&
-                        editor.body.getSelectionStart()==8&&editor.body.getSelectionEnd()==14&&
-                        "东京".equals(a.nav.visit().here().filter),"A11 original draft, caret and underlying filter restored");
-                    editor.dispose();
-                    check(a.memory.add==null,"A11 abandoned editor removed");
-                    log("READY check-privacy");
-                });
+                ImportEditor editor=a.dialogs.editor;
+                check(!app.covered&&editor!=null&&value.contentEquals(editor.body.getText())&&
+                    editor.body.getSelectionStart()==8&&editor.body.getSelectionEnd()==14&&
+                    "东京".equals(a.nav.visit().here().filter),"A11 original draft, caret and underlying filter restored");
+                editor.dispose();
+                check(a.memory.add==null,"A11 abandoned editor removed");
+                log("READY check-privacy");
             });
         });
     }

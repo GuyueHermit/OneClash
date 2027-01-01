@@ -15,11 +15,17 @@ final class Benchmark {
     final int timeout;
     final boolean download;
     Benchmark(List<String> names,String address,String target,long cap,long budget,int timeout,boolean download)throws Exception{
+        this(names,address,target,cap,budget,timeout,download,false);
+    }
+    static Benchmark previous(List<String> names,long cap,long budget,int timeout,boolean download)throws Exception{
+        return new Benchmark(names,"","",cap,budget,timeout,download,true);
+    }
+    private Benchmark(List<String> names,String address,String target,long cap,long budget,int timeout,boolean download,boolean history)throws Exception{
         this.names=Collections.unmodifiableList(new ArrayList<>(new LinkedHashSet<>(names)));
         if(this.names.isEmpty()||this.names.size()>256)throw new Problem("请选择 1 至 256 个节点，可先搜索缩小范围");
         if(cap<131072||cap>32*MIB||budget<131072||budget>128*MIB||timeout<200||timeout>15000)
             throw new Problem("测速预算或超时超出范围");
-        checkUrl(address,"下载文件地址");if(!download)checkUrl(target,"响应地址");
+        if(!history){checkUrl(address,"下载文件地址");if(!download)checkUrl(target,"响应地址");}
         this.address=address;this.target=target;this.cap=cap;this.budget=budget;this.timeout=timeout;this.download=download;
     }
     static void checkUrl(String url,String field)throws Problem{
@@ -36,10 +42,6 @@ final class Benchmark {
     }
     static String host(String url){
         try{return secure(url).getHost();}catch(Exception ignored){return "未知主机";}
-    }
-    JSONObject request(long epoch){
-        return object("Epoch",epoch,"Names",new JSONArray(names),"Address",address,"Target",target,
-            "Cap",cap,"Budget",budget,"Timeout",timeout,"DownloadOnly",download);
     }
     static long estimate(int count,long cap,long budget){return Math.min(count*cap,budget);}
     static String binary(long count){
@@ -80,7 +82,8 @@ final class Benchmark {
         final String profile;
         final Benchmark plan;
         final List<JSONObject> rows=new ArrayList<>();
-        final long started=System.currentTimeMillis();
+        final long started;
+        final String priorIdentity;
         final Set<String> invalid=new HashSet<>();
         final Map<String,JSONObject> byName=new LinkedHashMap<>();
         MeasurementScope scope;
@@ -90,7 +93,10 @@ final class Benchmark {
         int skipped;
         boolean end;
         String outcome="正在测速";
-        Report(String profile,Benchmark plan){this.profile=profile;this.plan=plan;}
+        Report(String profile,Benchmark plan){this(profile,plan,System.currentTimeMillis(),"");}
+        Report(String profile,Benchmark plan,long started,String previous){
+            this.profile=profile;this.plan=plan;this.started=started;priorIdentity=previous;
+        }
         void accept(JSONObject frame)throws Exception{
             JSONObject row=frame.optJSONObject("Item");
             long next=frame.getLong("Used");
@@ -141,8 +147,11 @@ final class Benchmark {
             return !networkChanged&&!conditionsChanged&&scope!=null&&scope.matches(app,name)&&!invalid.contains(name);
         }
         String context(){
-            return since(started)+" · "+(online?"VPN 在线":"离线")+" · "+(plan.download?"下载":"综合")+
-                "\n"+CORE_BUILD+" · "+path.describe()+(networkChanged?" · 网络已变化":"")+
+            String title=since(started)+" · "+(online?"VPN 在线":"离线")+" · "+(plan.download?"下载":"综合");
+            if(!priorIdentity.isEmpty())return title+"\n"+priorIdentity+" · "+path.describe()+
+                "\n历史快照，仅供回顾 · 单项 "+binary(plan.cap)+" · 超时 "+plan.timeout+" ms";
+            return title+
+                "\n"+(scope==null?"尚未核验测速内核":scope.identity())+" · "+path.describe()+(networkChanged?" · 网络已变化":"")+
                 "\n"+host(plan.address)+" · 单项 "+binary(plan.cap)+" · 超时 "+plan.timeout+" ms"+
                 (plan.download?"":"\n响应 · "+host(plan.target))+(conditionsChanged?" · 条件已变化":"");
         }

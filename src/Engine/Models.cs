@@ -4,18 +4,15 @@ namespace OneClash.Engine;
 
 internal static class ProductInfo
 {
-    public const string Version = "1.8.2";
-    public const string CoreVersion = "v1.19.36";
-    // The packaged build and an official upstream binary may have the
-    // same base version. Never overwrite one with the other during updates.
-    public const string CoreFolder = CoreVersion+"-oneclash-route4";
-    public const string CoreBuild = CoreVersion+" · OneClash Route4";
+    public const string Version = "2.0.0";
+    public static string CoreVersion=>MihomoLock.Factory.Release.Tag;
+    public static string CoreSha256=>MihomoLock.Factory.Digest.ToUpperInvariant();
+    public static string CoreFolder=>MihomoLock.Factory.Release.Key;
+    public static string CoreBuild=>CoreVersion+" · 官方版";
 #if ONECLASH_ARM64
     public const string Platform="ARM64", Rid="win-arm64", CoreArch="arm64", CoreAsset="arm64";
-    public const string CoreSha256="94BC6F24101D15F4FB94BC56A2185C2756A0F5D64E0D2FA2B761F021EEDF4AC7";
 #else
     public const string Platform="x64", Rid="win-x64", CoreArch="amd64", CoreAsset="amd64-v1";
-    public const string CoreSha256 = "D57F3DB13D685E5998C75D48AB2EB9A0CEE66247610E2A759D46C5B0DCAEEC50";
 #endif
     public const string ReleaseApi = "https://api.github.com/repos/MetaCubeX/mihomo/releases/latest";
     public const string DefaultTestUrl = "https://www.gstatic.com/generate_204";
@@ -55,6 +52,7 @@ internal sealed record Preferences
     public bool Sniff { get; init; }
     public string DnsServers { get; init; } = "";
     public string TunStack { get; init; } = "mixed";
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public bool TunRealDns { get; init; }
     public bool StrictRoute { get; init; } = true;
     public int Mtu { get; init; } = 1500;
     public string TestUrl { get; init; } = ProductInfo.DefaultTestUrl;
@@ -100,6 +98,7 @@ internal sealed record Preferences
             Sniff=Pick(original.Sniff,draft.Sniff,Sniff),
             DnsServers=Pick(original.DnsServers,draft.DnsServers,DnsServers),
             TunStack=Pick(original.TunStack,draft.TunStack,TunStack),
+            TunRealDns=Pick(original.TunRealDns,draft.TunRealDns,TunRealDns),
             StrictRoute=Pick(original.StrictRoute,draft.StrictRoute,StrictRoute),
             Mtu=Pick(original.Mtu,draft.Mtu,Mtu),
             TestUrl=Pick(original.TestUrl,draft.TestUrl,TestUrl),
@@ -162,7 +161,7 @@ internal sealed record OverrideRule(string Type, string Match, string Target, bo
     }
 }
 internal enum TunFamily { Auto,Dual,V4 }
-internal sealed record Profile
+internal sealed partial record Profile
 {
     // Keep invalid/unknown values from making an entire vault unreadable.
     [JsonIgnore] public TunFamily Family {get;init;}
@@ -174,7 +173,8 @@ internal sealed record Profile
             {"Dual"=>TunFamily.Dual,"V4"=>TunFamily.V4,_=>TunFamily.Auto}:TunFamily.Auto;
     }
     // In-memory only, set by a client that negotiated provider proofs on the service pipe.
-    [JsonIgnore] internal string? MeasurementScope {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public EngineRules? RuleSnapshot {get;init;}
     public string Id { get; init; } = Guid.NewGuid().ToString("N");
     public string Title { get; init; } = "";
     public string Url { get; init; } = "";
@@ -215,6 +215,8 @@ internal readonly record struct ShortcutKey(Key Key,ModifierKeys Modifiers=Modif
 internal sealed record PortChange(int From,int To);
 internal sealed record ClientState
 {
+    internal const int CurrentFormat=2;
+    public int MihomoFormat {get;init;}
     public Preferences Settings { get; init; } = new();
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public PortChange? LastPortChange { get; init; }
@@ -235,6 +237,10 @@ internal sealed record ClientState
     public string? ActiveId { get; init; }
     public List<Profile> Profiles { get; init; } = [];
     public InstalledCore? Upgrade { get; init; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public DesktopEngines? Engines {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public EngineVisit? LastEngine {get;init;}
     [JsonIgnore] public Profile? Active => Profiles.FirstOrDefault(x=>x.Id==ActiveId);
     public ClientState Put(Profile next, bool activate = false)
     {
@@ -258,6 +264,7 @@ internal sealed record Node(string Name, string Type, string[] Members, string N
     internal string RawName=>Provider is {} source&&Name.StartsWith(SourceKey(source,""),StringComparison.Ordinal)
         ? Name[SourceKey(source,"").Length..] : Name;
     internal string RouteKey=>Provider is {} source?SourceKey(source,RawName):Name;
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public string? Restriction {get;init;}
     public bool Group => Members.Length>0 || Type.ToLowerInvariant() is "selector" or "select" or "urltest" or "url-test" or "fallback" or "load-balance" or "loadbalance" or "relay";
     // Only URLTest and Fallback support both fixing a member and clearing the override.
     public bool Automatic => Type.ToLowerInvariant() is "url-test" or "urltest" or "fallback";
@@ -278,7 +285,11 @@ internal sealed record Traffic(long Down, long Up, long Memory, int Count, IRead
     public static readonly Traffic Zero = new(0,0,0,0,[]);
 }
 internal sealed record Sample(double Down, double Up, DateTimeOffset When);
-internal sealed class UserError(string message,Exception? inner=null) : Exception(message,inner);
+internal sealed class UserError(string message,Exception? inner=null) : Exception(message,inner)
+{
+    internal bool Incompatible {get;init;}
+    internal bool RequiresSelection {get;init;}
+}
 internal sealed record JournalEntry(DateTime Time, string Level, string Message);
 internal sealed class Journal
 {

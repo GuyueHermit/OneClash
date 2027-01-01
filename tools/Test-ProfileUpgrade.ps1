@@ -2,7 +2,7 @@
 # Pass trusted, already-built roots in order, either a supported pair or the
 # historical four-stage sequence. Only the test driver is compiled here.
 [CmdletBinding()]
-param([Parameter(Mandatory)][ValidateCount(2,4)][string[]]$Root,[string]$ReleaseManifest)
+param([Parameter(Mandatory)][ValidateCount(2,4)][string[]]$Root,[string]$ReleaseManifest,[switch]$InstalledImages)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'BuildScratch.ps1')
 $project=Split-Path -Parent $PSScriptRoot
@@ -13,9 +13,17 @@ if($ReleaseManifest){
     $ReleaseManifest=(Resolve-Path -LiteralPath $ReleaseManifest).ProviderPath
 }
 $dotnet=Join-Path $project '.cache\dotnet\dotnet.exe'
-if(!(Test-Path -LiteralPath $dotnet)){$dotnet=(Get-Command dotnet.exe -CommandType Application).Source}
+if(!(Test-Path -LiteralPath $dotnet)){$dotnet=(Get-Command dotnet.exe -CommandType Application|Select-Object -First 1).Source}
 $inputDirs=foreach($item in $Root){
-    (Resolve-Path -LiteralPath (Join-Path $item 'tests\bin\Release\net10.0-windows')).ProviderPath
+    if($InstalledImages){
+        $image=(Resolve-Path -LiteralPath $item).ProviderPath
+        $release=(Get-Item -LiteralPath "$image\OneClash.dll").VersionInfo.FileVersion
+        if(!(Test-Path -LiteralPath "$image\OneClash.install") -or
+            [IO.File]::ReadAllText("$image\OneClash.install")+'.0' -cne $release){
+            throw 'An installed image and matching marker are required.'
+        }
+        $image
+    }else{(Resolve-Path -LiteralPath (Join-Path $item 'tests\bin\Release\net10.0-windows')).ProviderPath}
 }
 $versions=foreach($dir in $inputDirs){
     $v=(Get-Item -LiteralPath "$dir\OneClash.dll").VersionInfo.FileVersion
@@ -27,7 +35,8 @@ if($sequence -cnotin '1.5.0,1.6.0','1.5.0,1.7.0','1.6.0,1.7.0',
     '1.5.0,1.7.1','1.6.0,1.7.1','1.7.0,1.7.1','1.3.6,1.3.7,1.4.0,1.5.0',
     '1.5.0,1.8.0','1.6.0,1.8.0','1.7.0,1.8.0','1.7.1,1.8.0',
     '1.5.0,1.8.1','1.6.0,1.8.1','1.7.0,1.8.1','1.7.1,1.8.1','1.8.0,1.8.1',
-    '1.5.0,1.8.2','1.6.0,1.8.2','1.7.0,1.8.2','1.7.1,1.8.2','1.8.0,1.8.2','1.8.1,1.8.2'){
+    '1.5.0,1.8.2','1.6.0,1.8.2','1.7.0,1.8.2','1.7.1,1.8.2','1.8.0,1.8.2','1.8.1,1.8.2',
+    '1.5.0,2.0.0','1.6.0,2.0.0','1.7.0,2.0.0','1.7.1,2.0.0','1.8.0,2.0.0','1.8.1,2.0.0','1.8.2,2.0.0'){
     throw "Unsupported upgrade sequence $sequence"
 }
 $server="#nullable enable`nusing System; using System.Threading; using System.Threading.Tasks; using System.Linq;`n"
@@ -72,17 +81,25 @@ try{
         $proj="$sub\OneClash.Tests.csproj"
         [IO.File]::WriteAllText($proj,$template)
         $flags=if($i -eq $versions.Count-1){'FINAL'}elseif($pair -or $i -eq 2){'HAS_USAGE'}else{'PRE_USAGE'}
+        $checkHost=$i -eq 0 -and $versions[-1] -eq '2.0.0' -and $version -in '1.7.1','1.8.2'
+        if($checkHost){$flags+='%3BLEGACY_HOST_CHECK'}
         if($pair){$flags+='%3BPAIR'}
         if([version]$version -ge [version]'1.7.0'){$flags+='%3BHAS_AUTO_PORT'}
         if([version]$version -ge [version]'1.8.0'){$flags+='%3BHAS_DNS_POLICY'}
+        if([version]$version -ge [version]'2.0.0'){$flags+='%3BV2'}
         & $dotnet build $proj -c Release --nologo -v:q -p:UseSharedCompilation=false "-p:DefineConstants=$flags" "-p:RestoreSources=$sub\lib"
         if($LASTEXITCODE){throw "Driver compilation failed for $version"}
         $out="$sub\bin\Release\net10.0-windows"
         if((Get-FileHash -LiteralPath "$out\OneClash.dll").Hash -cne $hash){throw 'Wrong application DLL.'}
         "Testing $version $hash"
+        if($checkHost){
+            & $dotnet "$out\OneClash.Tests.dll" $version new-host
+            if($LASTEXITCODE){throw 'Old service dispatch check failed.'}
+        }
         & $dotnet "$out\OneClash.Tests.dll" $version $servers[0].Port $servers[1].Port $servers[2].Port
         if($LASTEXITCODE){throw "Cold start failed in $version"}
         $expected+="$version/chunk/1048576"
+        if([version]$version -ge [version]'2.0.0'){$expected+="$version-active/paced-payload/chunk/1048576"}
         if(!$servers[0].Seen.IsEmpty -or !$servers[2].Seen.IsEmpty -or
             ($servers[1].Seen.ToArray() -join ',') -cne ($expected -join ',')){throw "Unexpected route in $version"}
     }

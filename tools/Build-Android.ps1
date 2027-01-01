@@ -4,6 +4,8 @@ param(
     [switch]$BootstrapSdk,
     [switch]$Release,
     [switch]$EmulatorCheck,
+    [switch]$PreviousFactory,
+    [switch]$Unsigned,
     [ValidateSet('arm64-v8a','armeabi-v7a','x86_64','universal')][string[]]$Abi=@('arm64-v8a','armeabi-v7a','x86_64','universal')
 )
 Set-StrictMode -Version Latest
@@ -15,9 +17,17 @@ $code=1000000*[int]$parts[0]+1000*[int]$parts[1]+[int]$parts[2]
 $root=Join-Path $project 'android'
 $ca=Join-Path $project '.cache\android'
 if($EmulatorCheck -and $Release){throw 'Emulator tests are development-only.'}
-$kind=if($Release){'android'}elseif($EmulatorCheck){'android-tests'}else{'android-debug'}
+if($Unsigned -and ($Release -or $EmulatorCheck)){throw 'Unsigned packaging is for an offline identity check only.'}
+$kind=if($Unsigned){'android-unsigned'}elseif($Release){'android'}elseif($EmulatorCheck){'android-tests'}else{'android-debug'}
 $dest=Join-Path $project "artifacts\$version\$kind"
 . (Join-Path $PSScriptRoot 'BuildScratch.ps1')
+if($PreviousFactory -and (!$EmulatorCheck -or $Release -or $Unsigned -or $Abi.Count -ne 1 -or $Abi[0] -cne 'x86_64')){
+    throw 'The historical host is restricted to a testOnly x86_64 sandbox.'
+}
+$lock=if($PreviousFactory){'tests\fixtures\previous.json'}else{'vendor\mihomo.json'}
+$pin=Get-Content -LiteralPath "$project\$lock" -Raw | ConvertFrom-Json
+if($pin.Tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$'){throw 'Invalid factory version.'}
+$flavor='MetaCubeX 官方原版'
 [void][IO.Directory]::CreateDirectory($ca)
 # Compile both variants so an app theme can override Android night mode.
 function Export-OneClashSketches([string]$Source,[string]$Build){
@@ -121,6 +131,7 @@ function Get-AndroidDependency([string]$url,[string]$target,[string]$digest){
     $download=!(Test-Path -LiteralPath $target)
     $path=if($download){"$target.part"}else{$target}
     if($download){
+        if($PreviousFactory){throw 'Preload verified Android tools and libraries before the historical replay.'}
         Invoke-AndroidTool 'curl.exe' @('-fLsS','--retry','3','--proto','=https','--proto-redir','=https','--output',$path,$url)
     }
     if((Get-FileHash -LiteralPath $path -Algorithm $hash).Hash -ne $digest){throw "Wrong checksum on $path"}
@@ -154,6 +165,7 @@ if(!(Test-Path -LiteralPath $clang)){throw 'Run with -BootstrapSdk first.'}
 $java=Join-Path (Get-ChildItem "$ca\jdk" -Directory|Select-Object -First 1).FullName 'bin'
 $yaml=Join-Path $ca 'snakeyaml-2.7.jar'
 Get-AndroidDependency 'https://repo.maven.apache.org/maven2/org/yaml/snakeyaml/2.7/snakeyaml-2.7.jar' $yaml '2E194EBA45A67DEE19A4E272F4A04B18DE8054E9F598B094382F6DAE0B0E4B5E'
+if(!$Unsigned){
 $keys=if($Release){Join-Path $env:LOCALAPPDATA 'OneClash-Publisher'}else{Get-OneClashDevelopmentKeys}
 if(!$Release){[void][IO.Directory]::CreateDirectory($keys)}
 $store=Join-Path $keys 'OneClash.p12'
@@ -162,6 +174,7 @@ if($Release -and (!(Test-Path -LiteralPath $store) -or !(Test-Path -LiteralPath 
 if(!(Test-Path -LiteralPath $secret)){
     if(Test-Path -LiteralPath $store){throw 'Development keystore password is missing.'}
     [IO.File]::WriteAllBytes($secret,[Security.Cryptography.ProtectedData]::Protect([Security.Cryptography.RandomNumberGenerator]::GetBytes(36),$null,'CurrentUser'))
+}
 }
 $build=New-OneClashBuildStage
 try{
@@ -178,11 +191,13 @@ try{
     foreach($file in 'OFL-Rounded.txt','OFL-Nunito.txt'){
         Copy-Item -LiteralPath "$project\assets\fonts\$file" -Destination "$build\common"
     }
-    & (Join-Path $PSScriptRoot 'GeoData.ps1')
+    & (Join-Path $PSScriptRoot 'GeoData.ps1') -Offline:$PreviousFactory
+    if($PreviousFactory -and $LASTEXITCODE -eq 2){throw 'Preload the verified GEO files before the historical replay.'}
     foreach($name in 'geoip.metadb','GeoIP.dat','GeoSite.dat','ASN.mmdb'){
         Copy-Item -LiteralPath "$project\vendor\geodata\$name" -Destination "$build\common"
     }
-    foreach($file in @('update-key.txt','LICENSE-mihomo.txt','LICENSE-gVisor.txt','LICENSE-SnakeYAML.txt','NOTICES-geodata.txt','geodata.json')){
+    Copy-Item -LiteralPath "$project\$lock" -Destination "$build\common\official.json"
+    foreach($file in @('update-key.txt','LICENSE-mihomo.txt','LICENSE-gVisor.txt','NOTICES-AndroidVPN.txt','LICENSE-SnakeYAML.txt','NOTICES-geodata.txt','geodata.json')){
         Copy-Item -LiteralPath "$project\vendor\$file" -Destination "$build\common"
     }
     if($EmulatorCheck){
@@ -190,9 +205,37 @@ try{
     }
     Invoke-AndroidTool "$bt\aapt2.exe" @('compile','--dir',"$build\res",'-o',"$build\res.zip")
     $manifest=if($EmulatorCheck){"$project\tests\mobile\Checks.xml"}else{"$root\AndroidManifest.xml"}
+    if(!$Unsigned -and !$Release -and !$EmulatorCheck){
+        $dev=[IO.File]::ReadAllText($manifest).Replace('android:name=".','android:name="app.oneclash.').Replace('package="app.oneclash"','package="app.oneclash.dev"')
+        $dev=$dev.Replace('app.oneclash.kernel.','app.oneclash.dev.kernel.')
+        $manifest="$build\AndroidManifest.xml";[IO.File]::WriteAllText($manifest,$dev)
+    }
+    # Android only executes software in platform-installed locations. These
+    # three no-code, no-permission templates let the device install a verified
+    # upstream ELF without involving another distributor or a signing service.
+    $namespace=if($EmulatorCheck){'app.oneclash.sandbox'}elseif($Release -or $Unsigned){'app.oneclash'}else{'app.oneclash.dev'}
+    foreach($slot in 'a','b','c'){
+        $name="$namespace.kernel.$slot"
+        $xml=[IO.File]::ReadAllText("$root\kernel\AndroidManifest.xml").Replace('app.oneclash.kernel.a',$name).Replace('OneClash A',('OneClash '+$slot.ToUpperInvariant()))
+        [void][IO.Directory]::CreateDirectory("$build\kernel")
+        [IO.File]::WriteAllText("$build\kernel\AndroidManifest.xml",$xml)
+        Invoke-AndroidTool "$bt\aapt2.exe" @('link','-I',$android,'--manifest',"$build\kernel\AndroidManifest.xml",'-o',"$build\$slot.apk")
+        $template=[IO.Compression.ZipFile]::OpenRead("$build\$slot.apk")
+        try{[IO.Compression.ZipFileExtensions]::ExtractToFile($template.GetEntry('AndroidManifest.xml'),"$build\common\kernel-$slot.bin")}finally{$template.Dispose()}
+    }
     Invoke-AndroidTool "$bt\aapt2.exe" @('link','-I',$android,'--manifest',$manifest,'--custom-package','app.oneclash','--java',"$build\java",
         '--version-code',"$code",'--version-name',$version,'--min-sdk-version','28','--target-sdk-version','36',
         '-A',"$build\common",'-o',"$build\base.apk","$build\res.zip")
+    $generation=@"
+package app.oneclash;
+final class FactoryBuild {
+    static final boolean EMULATOR_TEST=$([bool]$EmulatorCheck -eq $true ? 'true' : 'false');
+    static $($EmulatorCheck ? 'volatile' : 'final') String TUN_STACK="gvisor";
+    static void labTrust(org.json.JSONObject plan)throws Exception{$($EmulatorCheck ? 'MobileProfiles.bindTrust(plan);' : '')}
+    static final String TAG="$($pin.Tag)", FLAVOR="$flavor";
+}
+"@
+    [IO.File]::WriteAllText("$build\java\app\oneclash\FactoryBuild.java",$generation)
     $sources=@(Get-ChildItem -LiteralPath "$root\src","$build\java" -Recurse -File -Filter '*.java' | ForEach-Object FullName)
     if($EmulatorCheck){
         $sources+=@(Get-ChildItem -LiteralPath "$project\tests\mobile" -File -Filter '*.java' |
@@ -206,21 +249,26 @@ try{
     foreach($target in $variants.Keys){
         if(($Abi -notcontains 'universal') -and ($Abi -notcontains $target)){continue}
         $data=$variants[$target]
-        & (Join-Path $PSScriptRoot 'Build-Mihomo.ps1') -Target $target -BootstrapSdk:$BootstrapSdk
         $lib=Join-Path $build "lib\$target"
         [void][IO.Directory]::CreateDirectory($lib)
         Invoke-AndroidTool $clang @("--target=$data",'-fPIC','-Oz','-shared','-Werror','-Wall','-Wl,-s,-z,max-page-size=16384,-z,relro,-z,now',
             '-o',"$lib\libbridge.so","$root\native\bridge.c")
-        Copy-Item -LiteralPath "$project\.cache\mihomo\core-$target" -Destination "$lib\libmihomo.so"
+        & "$PSScriptRoot\Build-Mihomo.ps1" -Target $target -BootstrapSdk:$BootstrapSdk -PreviousFactory:$PreviousFactory -Offline:$PreviousFactory
+        Copy-Item -LiteralPath "$project\.cache\mihomo\core-$($pin.Tag)-$target" -Destination "$lib\libmihomo.so"
+        & "$PSScriptRoot\Build-VpnAdapter.ps1" -Target $target -Output "$lib\libvpn.so"
     }
+    if(!$Unsigned){
     $env:OC_APKSIGN=[Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($secret),$null,'CurrentUser'))
     if(!$Release -and !(Test-Path -LiteralPath $store)){
         Invoke-AndroidTool "$java\keytool.exe" @('-genkeypair','-alias','oneclash','-keyalg','RSA','-keysize','3072','-validity','10000',
             '-storetype','PKCS12','-keystore',$store,'-storepass:env','OC_APKSIGN','-keypass:env','OC_APKSIGN','-dname','CN=OneClash Local','-noprompt')
     }
+    }
+    $hostSigner=''
     foreach($arch in $Abi){
         $apk=Join-Path $dest "OneClash-$version-android-$arch.apk"
         $package=Join-Path $build "$arch.apk"
+        $manifestData=[ordered]@{format=1;id='mihomo';version=$pin.Tag;build=$flavor;variants=[ordered]@{}}
         [IO.File]::Copy("$build\base.apk",$package)
         $z=[IO.Compression.ZipFile]::Open($package,[IO.Compression.ZipArchiveMode]::Update)
         try {
@@ -229,18 +277,41 @@ try{
             }
             foreach($target in $variants.Keys){
                 if($arch -ne 'universal' -and $arch -ne $target){continue}
-                foreach($so in @('libmihomo.so','libbridge.so')){
+                $manifestData.variants[$target]=[ordered]@{}
+                foreach($so in @('libmihomo.so','libbridge.so','libvpn.so')){
+                    $manifestData.variants[$target][$so]=(Get-FileHash -LiteralPath "$build\lib\$target\$so").Hash.ToLowerInvariant()
                     [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z,"$build\lib\$target\$so","lib/$target/$so")
                 }
             }
+            $metadata=$manifestData|ConvertTo-Json -Depth 6 -Compress
+            $stream=$z.CreateEntry("assets/engine.json").Open()
+            try{$stream.Write([Text.Encoding]::UTF8.GetBytes($metadata))}finally{$stream.Dispose()}
         }finally{$z.Dispose()}
         Invoke-AndroidTool "$bt\zipalign.exe" @('-P','16','-f','4',$package,"$build\$arch-aligned.apk")
+        if($Unsigned){[IO.File]::Copy("$build\$arch-aligned.apk",$apk,$true)}
+        else{
         Invoke-AndroidTool "$java\java.exe" @('-jar',"$bt\lib\apksigner.jar",'sign','--ks',$store,'--ks-key-alias','oneclash',
             '--ks-pass','env:OC_APKSIGN','--key-pass','env:OC_APKSIGN','--v4-signing-enabled','false','--out',$apk,"$build\$arch-aligned.apk")
-        Invoke-AndroidTool "$java\java.exe" @('-jar',"$bt\lib\apksigner.jar",'verify','--verbose','--print-certs',$apk)
+        $proof=Invoke-AndroidTool "$java\java.exe" @('-jar',"$bt\lib\apksigner.jar",'verify','--verbose','--print-certs',$apk)
+        $proof
+        if(($proof -join [char]10) -cnotmatch 'Signer #1 certificate SHA-256 digest: ([a-f0-9]{64})' -or
+            ($proof -match 'Signer #2')){throw 'Unexpected Android host signing identity.'}
+        $cert=$Matches[1]
+        if(($hostSigner -and $cert -cne $hostSigner) -or ($Release -and $cert -cne '9b61162d659a3110f9039d02af8b30d345ee44719f9aad26b66bee0b5d928f5f')){throw 'Unexpected Android signing identity.'}
+        $hostSigner=$cert
+        }
         Invoke-AndroidTool "$bt\zipalign.exe" @('-c','-P','16','4',$apk)
         $archive=[IO.Compression.ZipFile]::OpenRead($apk)
         try{
+            $reader=[IO.StreamReader]::new($archive.GetEntry("assets/engine.json").Open())
+            try{if($reader.ReadToEnd() -cne $metadata){throw 'Unexpected Android engine metadata'}}finally{$reader.Dispose()}
+            foreach($target in $manifestData.variants.Keys){
+                foreach($so in $manifestData.variants[$target].Keys){
+                    $stream=$archive.GetEntry("lib/$target/$so").Open()
+                    try{if((Get-FileHash -InputStream $stream).Hash -ne $manifestData.variants[$target][$so]){throw "Invalid engine binary $target/$so"}}
+                    finally{$stream.Dispose()}
+                }
+            }
             $pins=(Get-Content "$project\vendor\geodata.json" -Raw|ConvertFrom-Json -AsHashtable).files
             foreach($entry in $pins.Keys){
                 $stream=$archive.GetEntry("assets/$entry").Open()

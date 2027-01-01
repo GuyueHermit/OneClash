@@ -95,16 +95,18 @@ public final class OneClash extends Application {
     // foreground-service queue. Hold references in process only, never in
     // an Intent, Bundle or log. A later staged download is not this request.
     static final class StartPlan {
-        final String id,url,body,update;
+        final String id,url,body,update,engine,updateSnapshot;
         final List<String> rules;
         StartPlan(Profile p,boolean measuring){
             id=p==null?null:p.id;url=p==null?null:p.url;body=p==null?null:p.body;
+            engine=p==null?null:p.runtime+"/"+p.snapshot;
             update=p!=null&&p.staged&&!measuring?p.alternate:null;
+            updateSnapshot=update==null?null:p.alternateSnapshot;
             rules=p==null?Collections.emptyList():new ArrayList<>(p.rules);
         }
         boolean matches(Profile p){
-            return p!=null&&p.id.equals(id)&&p.url.equals(url)&&p.body.equals(body)&&p.rules.equals(rules)&&
-                (update==null||p.staged&&update.equals(p.alternate));
+            return p!=null&&p.id.equals(id)&&(p.runtime+"/"+p.snapshot).equals(engine)&&p.url.equals(url)&&p.body.equals(body)&&p.rules.equals(rules)&&
+                (update==null||p.staged&&update.equals(p.alternate)&&updateSnapshot.equals(p.alternateSnapshot));
         }
         static final String CHANGED="连接配置已变化，请重新确认并连接";
     }
@@ -116,7 +118,13 @@ public final class OneClash extends Application {
     }
     synchronized long beginStart(){
         if(service!=null||pendingStart()||loading||failed||state.active()==null||!working.isEmpty())return 0;
-        requestedStart=new StartPlan(state.active(),measuring());
+        Profile source=state.active();
+        String caution=VpnSafety.warning(this,source);
+        if(!caution.isEmpty()&&(source.review||!source.staged||measuring())){
+            attention.show(Attention.Source.VPN,caution);
+            return 0;
+        }
+        requestedStart=new StartPlan(source,measuring());
         long token=connectionTicket.incrementAndGet();
         change();return token;
     }
@@ -289,6 +297,7 @@ public final class OneClash extends Application {
         updater.execute(()->{
             try{
                 boolean cached=new File(getCacheDir(),"update.json").isFile();
+                CoreInstall.tidy(this);
                 Updates.tidy(this);pending=Updates.restore(this);
                 if(cached&&pending==null)packageIssue="之前下载的更新不可用，请重新检查";
                 Installation prior=installation;
@@ -299,14 +308,16 @@ public final class OneClash extends Application {
         });
         serial.execute(()->{
             try{
-                state=store.load();usage=new Usage(store);record("本机配置已就绪");
+                CoreFiles.recover(this,false);
+                state=store.load();usage=new Usage(store);batches.restore();record("本机配置已就绪");
                 if(state.invalidTest)attention.show(Attention.Source.MEASURE,"原响应地址无效，已恢复默认值，可在测速地址中修改");
                 RefreshJob.schedule(this);loading=false;working="";change();
             }catch(Exception e){failed=true;loading=false;working="";attention.show(Attention.Source.CONFIG,"无法打开加密配置，已保留原始数据");}
         });
+        signals.attach(this);
         watch.scheduleWithFixedDelay(()->{
             // An unchecked exception otherwise suppresses every future tick.
-            try{sample();}catch(RuntimeException problem){record("本次状态读取失败，将在下一轮重试");}
+            try{sample();subscriptions.tick();}catch(RuntimeException problem){record("本次状态读取失败，将在下一轮重试");}
         },1000,1000,TimeUnit.MILLISECONDS);
     }
     void record(String message){
@@ -368,11 +379,12 @@ public final class OneClash extends Application {
         if(measurement!=job||job.stopped()||!request.current(this))throw new InterruptedIOException();
         // An existing directory is the user's selected target. Do not replace
         // it with a possibly different probe directory just before comparing.
-        if(connected==null&&service==null&&(job.preview||loaded==null)&&!probe.index.providers.isEmpty()){
+        if(connected==null&&service==null&&(job.preview||loaded==null)&&(!probe.index.providers.isEmpty()||probe.index.restricted>0)){
             loaded=probe.index;
             pruneSamples();
-            if(job.preview||request.kinds.isEmpty())return new MeasurementScope(this,names);
+            if(job.preview||request.kinds.isEmpty())request=new MeasurementScope(this,names);
         }
+        request.bind(probe,connected);
         return request;
     }
     void save(Store.State next)throws Exception{
@@ -385,7 +397,7 @@ public final class OneClash extends Application {
         if(stale||!next.activeId.equals(state.activeId))invalidateStarts();
         Profile prior=state.active(),fresh=next.active();
         boolean changed=!next.activeId.equals(state.activeId)||prior!=null&&fresh!=null&&
-            (!prior.body.equals(fresh.body)||!prior.url.equals(fresh.url)||!prior.rules.equals(fresh.rules));
+            (!prior.body.equals(fresh.body)||!prior.runtime.equals(fresh.runtime)||!prior.snapshot.equals(fresh.snapshot)||!prior.url.equals(fresh.url)||!prior.rules.equals(fresh.rules));
         if(changed)resetTests();
         else if(!next.test.equals(state.test)){
             if(measuring())pendingParameters=true;
@@ -394,7 +406,7 @@ public final class OneClash extends Application {
         batches.retire(state,next);
         if(state.illustration&&!next.illustration)main.post(artwork::clear);
         state=next;
-        if(changed){results=batches.lastAttempt();lastLatency=null;}
+        if(changed){results=batches.lastAttempt();lastLatency=batches.history.delays(fresh);}
         if(stale)attention.show(Attention.Source.VPN,StartPlan.CHANGED);
     }
     synchronized boolean acceptDelay(MeasurementScope scope,String key,int value){
@@ -407,7 +419,16 @@ public final class OneClash extends Application {
         if(p==null)throw new Problem("订阅已移除");
         return new Profile(p);
     }
-    void commit(Store.State next,boolean restart)throws Exception{
+    // Only the serialized change currently being applied may inspect the
+    // prepared directory. A UI preview never supplies the plan to a VPN.
+    interface Review {void check(NativeGraph prepared)throws Exception;}
+    void commit(Store.State next,boolean restart)throws Exception{commit(next,restart,null);}
+    private void beginChange(Store.State next)throws Exception{
+        store.stage(next);
+        if(testing)cancelMeasurements("已应用新配置");
+        phase=Phase.CHANGING;change();
+    }
+    private void commit(Store.State next,boolean restart,Review review)throws Exception{
         Store.State old=state;
         if(restart&&service!=null&&connected==null)throw new Problem("请等待 VPN 恢复，或先断开连接");
         for(Profile p:next.profiles){
@@ -420,21 +441,25 @@ public final class OneClash extends Application {
         // Do not take down a working VPN or an accepted probe for an edit
         // that cannot fit. Save checks again after binding live source pins.
         if(swap||restart&&testing)Capacity.measure(next).check();
-        if(restart&&testing)cancelMeasurements("已应用新配置");
         if(swap){
-            if(next.active()==null||service==null)throw new Problem("请先断开 VPN");
-            phase=Phase.CHANGING;change();
+            Engine previous=connected;
+            Tunnel owner=service;
+            if(next.active()==null||owner==null)throw new Problem("请先断开 VPN");
+            if(review==null)beginChange(next);
             try{
-                Tunnel owner=service;
-                owner.restart(next);
+                owner.restart(next,review==null?null:prepared->{
+                    if(state!=old||connected!=previous||owner!=service||owner.stopping())
+                        throw new Problem("连接状态已变化，请重新选择");
+                    review.check(prepared);
+                    beginChange(next);
+                });
                 if(owner.stopping()||owner!=service)throw new Problem("切换已取消");
                 save(next);
                 if(!owner.stopping()){phase=Phase.ONLINE;owner.updateNotice();}
                 return;
             }catch(Exception e){
-                Tunnel owner=service;
-                if(owner!=null&&!owner.stopping())try{
-                    owner.restart(old);
+                if(owner==service&&!owner.stopping())try{
+                    if(connected!=previous)owner.restart(old);
                     if(!owner.stopping()){phase=Phase.ONLINE;owner.updateNotice();}
                 }catch(Exception ignored){if(!owner.stopping())owner.unavailable();}
                 String outcome=online()&&state.activeId.equals(old.activeId)?"已恢复原设置":
@@ -442,6 +467,8 @@ public final class OneClash extends Application {
                 throw new Problem("切换失败，"+outcome+"。"+problem(e));
             }
         }
+        if(review!=null)review.check(Engine.prepare(this,next.active(),next,null,false));
+        if(restart&&testing)cancelMeasurements("已应用新配置");
         save(next);
     }
     private void checkUnique(Profile p)throws Problem{
@@ -474,7 +501,8 @@ public final class OneClash extends Application {
         p.title=title.trim().isEmpty()?(p.remote()?secure(p.url).getHost():"本地配置 "+(state.profiles.size()+1)):title.trim();
         if(!titleError(p.title).isEmpty())throw new Problem(titleError(p.title));
         p.body=p.remote()?subscription(p,false,request):yaml.trim();p.refreshed=System.currentTimeMillis();
-        Engine.preflight(this,p,state,request);
+        try{ProviderFiles.capture(this,p,request,true);Engine.preflight(this,p,state,request);}
+        catch(Exception failed){try{store.clearCache(p);}catch(IOException ignored){}throw failed;}
         onControl(()->{
             try{
                 request.check();
@@ -496,15 +524,23 @@ public final class OneClash extends Application {
     void edit(Profile original,String title,String link,int hours,ApplyIntent intent)throws Exception{
         String id=original.id,invalid=titleError(title);
         if(!invalid.isEmpty())throw new Problem(invalid);
+        boolean changed=original.remote()&&!original.url.equals(link.trim());
+        Request request=new Request();
+        if(changed)subscriptions.reserve(id,request);
+        try{editLocked(original,title,link,hours,intent,changed,request);}
+        finally{if(changed)subscriptions.finish(id,request);}
+    }
+    private void editLocked(Profile original,String title,String link,int hours,ApplyIntent intent,boolean changed,Request request)throws Exception{
+        String id=original.id;
         Profile p=new Profile(original);
-        boolean changed=p.remote()&&!p.url.equals(link.trim());
         if(changed){
             if(!original.sameSource(state.profile(id)))throw new Problem("订阅已变化，请确认新版本");
             p.url=link.trim();secure(p.url);checkUnique(p);p.clearQuota();
             p.etag="";p.modified="";
-            p.body=subscription(p,false,new Request());p.refreshed=System.currentTimeMillis();
-            p.staged=false;p.alternate="";p.issue="";p.failures=0;p.lastAttempt=p.refreshed;
-            Engine.preflight(this,p,state,new Request());
+            p.body=subscription(p,false,request);p.refreshed=System.currentTimeMillis();
+            p.staged=false;p.alternate="";p.alternateSnapshot="";p.alternateFeeds=FeedSchedule.EMPTY;p.feedRetry=0;
+            ProviderFiles.capture(this,p,request,true);p.issue="";p.failures=0;p.lastAttempt=p.refreshed;
+            Engine.preflight(this,p,state,request);
         }
         onControl(()->{
             Profile live=copy(id);
@@ -554,13 +590,17 @@ public final class OneClash extends Application {
         Profile current=copy(expected.id);
         if(current.staged||current.alternate.isEmpty()||!expected.sameSource(current))
             throw new Problem("保留的版本已变化，请重新查看");
-        current.alternate="";
-        Store.State next=new Store.State(state);next.put(current,false);save(next);
+        current.alternate="";current.alternateSnapshot="";current.alternateFeeds=FeedSchedule.EMPTY;
+        Store.State next=new Store.State(state);next.put(current,false);save(next);subscriptions.collect(current.id);
     }
     void remove(String id)throws Exception{
         if(testing)throw new Problem("请等测速结束后再移除");
         if(id.equals(state.activeId)&&connected!=null)throw new Problem("请先断开或切换到其他订阅");
         Profile p=state.profile(id);if(p==null)return;
+        Request task=new Request();subscriptions.reserve(id,task);
+        try{removeLocked(id,p);}finally{subscriptions.finish(id,task);}
+    }
+    private void removeLocked(String id,Profile p)throws Exception{
         Store.State next=new Store.State(state);next.profiles.remove(p);
         boolean active=id.equals(state.activeId);
         if(active)next.activeId=next.profiles.isEmpty()?"":next.profiles.get(0).id;
@@ -608,38 +648,73 @@ public final class OneClash extends Application {
             throw failure;
         }
     }
+    private Store.State runtimeSelection(Profile expected,String pin)throws Exception{
+        Store.State before=state;
+        if(expected==null||before.profile(expected.id)!=expected)throw new Problem("配置已变化，请重新检查");
+        Tunnel current=service;
+        if(!pin.isEmpty()&&expected==before.active()&&current!=null&&current.componentRestricted())
+            throw new Problem(Tunnel.BUILTIN_ONLY);
+        Profile candidate=new Profile(expected);
+        candidate.runtime=pin;candidate.review=false;
+        Store.State next=new Store.State(before);next.put(candidate,false);
+        return next;
+    }
+    Store.State previewRuntime(Profile expected,String pin)throws Exception{
+        Store.State before=state;
+        Store.State next=runtimeSelection(expected,pin);
+        Engine.validate(this,next.profile(expected.id),next);
+        if(state!=before)throw new Problem("配置已变化，请重新检查");
+        return next;
+    }
+    void useRuntime(Profile expected,String pin)throws Exception{useRuntime(expected,pin,()->true);}
+    void useRuntime(Profile expected,String pin,java.util.function.BooleanSupplier unchanged)throws Exception{
+        Store.State before=state;
+        Store.State next=runtimeSelection(expected,pin);
+        boolean activate=expected.id.equals(next.activeId)&&(!expected.runtime.equals(pin)||expected.review);
+        if(activate){
+            commit(next,true,graph->{
+                if(state!=before||!unchanged.getAsBoolean())throw new Problem("配置或连接已变化，请重新检查");
+                next.active().index=graph.index;
+            });
+        }else{
+            Engine.validate(this,next.profile(expected.id),next);
+            if(state!=before||!unchanged.getAsBoolean())throw new Problem("配置或连接已变化，请重新检查");
+            commit(next,false);
+        }
+        record(pin.isEmpty()?"已确认内置 Mihomo":"已确认官方内核，连接时将复核版本");
+    }
     void choose(String group,String name)throws Exception{choose(group,name,false);}
     void choose(String group,String name,boolean grant)throws Exception{
         Profile p=copy(state.activeId);
         Config.Index catalog=index();
         Config.Node n=catalog==null?null:catalog.nodes.get(group);
+        if(catalog!=null&&catalog.blocked(name))throw new Problem(catalog.nodes.get(name).restriction);
         if(n==null||!n.selectable()||(name.isEmpty()?!n.automatic:!n.members.contains(name)))throw new Problem("此分组不支持该操作");
-        // Undo to the previous pin, or to automatic selection. The current
-        // winner may be transient and must not become a new manual override.
         if(grant!=catalog.directAlias(name))throw new Problem("节点的直连类型已变化，请重新选择并确认");
-        boolean held=catalog.held(n,p.selected);
-        String saved=p.selected.get(group);
-        String resolved=catalog.restore(saved,n);
-        String prior=n.automatic?(resolved==null?"":resolved):n.now;
         Store.State next=new Store.State(state);
-        if(name.isEmpty())p.selected.remove(group);else p.selected.put(group,(grant?Config.Index.GRANT:"")+catalog.storeKey(name));
-        p.index=Config.index(p);next.put(p,true);
-        Engine e=connected;
-        liveChange(next,e,()->e.select(group,name,grant),()->{
-            if(held){e.restoreMissing(group,saved);return;}
-            e.select(group,prior,saved==null||saved.startsWith(Config.Index.GRANT));
+        p.origins.remove(group);
+        if(name.isEmpty())p.selected.remove(group);
+        else p.selected.put(group,(grant?Config.Index.GRANT:"")+catalog.storeKey(name));
+        next.put(p,true);
+        Config.Node requested=catalog.nodes.get(name);
+        commit(next,true,graph->{
+            Config.Node actual=graph.index.nodes.get(name);
+            if(!name.isEmpty()&&(!name.equals(graph.fixed.get(group))||requested!=null&&requested.proof!=null&&
+                (actual==null||!requested.proof.equals(actual.proof))))throw new Problem("节点来源已变化，请重新选择");
+            p.index=graph.index;
+            String origin=graph.origin(name);
+            if(origin!=null)p.origins.put(group,origin);
         });
-        if(e==null&&catalog==loaded)n.now=name;
+        if(connected==null&&catalog==loaded)n.now=name;
     }
     void mode(String mode)throws Exception{
         if(!Arrays.asList("rule","global","direct").contains(mode))throw new Problem("代理模式无效");
         Store.State next=new Store.State(state);next.mode=mode;
         Engine e=connected;
         String prior=state.mode;
-        if(e!=null&&"global".equals(mode)){
-            e.refresh(this);
-            e.restoreGlobal(state.active(),true);
-        }
+        if(e!=null)VpnSafety.checkMode(mode,e.index.processRules&&!e.index.guarded,false);
+        if(e!=null&&"global".equals(mode)&&"REJECT".equals(e.index.nodes.get("GLOBAL").now)&&
+            !"REJECT".equals(state.active().selected.get("GLOBAL")))throw new Problem("请先在 GLOBAL 分组选择可用节点");
         liveChange(next,e,()->e.mode(mode),()->e.mode(prior));
         Tunnel owner=service;
         if(owner!=null&&e!=null&&connected==e)owner.syncNotice();
@@ -678,6 +753,25 @@ public final class OneClash extends Application {
     }
     synchronized void benchmark(Profile subject,Benchmark plan)throws Problem{batches.start(subject,plan);}
     synchronized void measure(List<String> names){if(!names.isEmpty())batches.start(names,false);}
+    // The encrypted store contains the original rows, never cached
+    // capability failures. Re-evaluate the selected artifact on first view.
+    synchronized void inspectRestored(Profile owner,Config.Index raw){
+        if(owner==null||owner!=state.active()||raw!=index()||!raw.restored||raw.checking||service!=null)return;
+        raw.checking=true;raw.reviewIssue="";
+        serial.execute(()->{
+            try{
+                if(owner!=state.active()||index()!=raw||service!=null)return;
+                Store.State checked=previewRuntime(owner,owner.runtime);
+                synchronized(this){
+                    if(owner==state.active()&&index()==raw&&service==null){
+                        owner.index=checked.active().index;
+                        pruneSamples();
+                    }
+                }
+            }catch(Exception error){raw.reviewIssue="离线核验未完成 · "+problem(error);}
+            finally{raw.checking=false;change();}
+        });
+    }
     synchronized void loadNodes(){if(service==null)batches.start(Collections.emptyList(),true);}
     synchronized void resetTraffic(){
         since=SystemClock.elapsedRealtime();lastSample=since;baseDown=baseUp=down=up=rx=tx=0;
@@ -688,6 +782,7 @@ public final class OneClash extends Application {
         // descriptor and the connection timer have never stopped.
         baseDown=down;baseUp=up;lastSample=SystemClock.elapsedRealtime();
         rx=tx=0;history.clear();flows=new JSONArray();flowsAt=0;sampleFailed=false;loaded=null;session++;connected=next;pruneSamples();
+        CoreUpdates.remember(next);
         if(usage!=null){usage.begin();watch.execute(()->flushUsage(false));}
     }
     synchronized boolean sampled(){return flowsAt>0;}
@@ -707,16 +802,18 @@ public final class OneClash extends Application {
     private Engine watching;
     private Readiness readiness=new Readiness();
     private volatile Engine pendingLoss;
-    private void lost(Engine e){
+    private void lost(Engine e){lost(e,false);}
+    private void lost(Engine e,boolean policy){
         if(pendingLoss==e)return;
         pendingLoss=e;
         serial.execute(()->{
             try{
                 Tunnel t=service;
-                if(connected==e&&t!=null&&!t.stopping())t.engineLost(e);
+                if(connected==e&&t!=null&&!t.stopping()&&(!policy||t.componentRestricted()))t.engineLost(e);
             }finally{if(pendingLoss==e)pendingLoss=null;}
         });
     }
+    private final NetworkPath.Signals signals=new NetworkPath.Signals();
     private NetworkPath.Changes paths=new NetworkPath.Changes();
     private void checkNetwork(Engine e){
         long now=SystemClock.elapsedRealtime();
@@ -792,6 +889,7 @@ public final class OneClash extends Application {
     }
     void closeEngine(Engine old){
         if(connected!=old)return;
+        subscriptions.stopFeeds();
         boolean complete=settle(old);
         synchronized(this){
             if(connected!=old)return;
@@ -803,7 +901,7 @@ public final class OneClash extends Application {
     boolean settle(Engine old){
         if(!old.alive())return false;
         try{
-            JSONObject last=old.get("/connections",1000);
+            JSONObject last=old.stats(1200);
             synchronized(this){
                 if(connected!=old)return false;
                 down=Math.max(down,baseDown+last.optLong("downloadTotal"));
@@ -814,13 +912,18 @@ public final class OneClash extends Application {
     }
     private void sample(){
         long tick=SystemClock.elapsedRealtime();
-        if(testing||screen!=null&&tick>=nextPathCheck&&(!latency.isEmpty()||results!=null)){
+        long signal=signals.take();
+        if(testing||(!latency.isEmpty()||results!=null)&&(signal!=0||screen!=null&&tick>=nextPathCheck)){
             nextPathCheck=tick+10000;
-            batches.observeNetwork();
+            batches.observeNetwork(signal);
         }
         Engine e=connected;
         if(watching!=e){watching=e;readiness=new Readiness();paths=new NetworkPath.Changes();nextCatalog=0;nextBackground=0;choiceAlert=false;}
         if(e==null||pendingLoss==e)return;
+        // A Settings policy change may not produce an underlay event.
+        Tunnel owner=service;
+        if(!e.runtime.isEmpty()&&owner!=null&&owner.componentRestricted()){lost(e,true);return;}
+        if(signal!=0)paths.notified();
         if(!e.alive()){lost(e);return;}
         if(readiness.due(SystemClock.elapsedRealtime())){
             boolean ok=e.ready();

@@ -1,0 +1,316 @@
+mixed-port: 7890
+allow-lan: false
+mode: rule
+log-level: warning
+proxies:
+- name: VLESS REALITY Vision
+  type: vless
+  server: 127.0.0.1
+  port: 32100
+  udp: true
+  uuid: fixture-reality
+  flow: xtls-rprx-vision
+  network: tcp
+  tls: true
+  servername: 127.0.0.1
+  client-fingerprint: chrome
+  packet-encoding: xudp
+  reality-opts:
+    public-key: fixture-public
+    short-id: fixture-id
+- name: AnyTLS
+  type: anytls
+  server: 127.0.0.1
+  port: 32105
+  udp: true
+  password: fixture-anytls
+  sni: 127.0.0.1
+  skip-cert-verify: false
+- name: Hysteria 2
+  type: hysteria2
+  server: 127.0.0.1
+  port: 32101
+  udp: true
+  alpn:
+  - h3
+  password: fixture-hy2
+  sni: 127.0.0.1
+  skip-cert-verify: false
+  ports: 32101,32130-32131
+  hop-interval: 30
+- name: Naive HTTPS
+  type: naive
+  server: 127.0.0.1
+  port: 32120
+  protocol: https
+  quic: false
+  udp: true
+  udp-over-tcp: true
+  udp-over-tcp-version: 2
+  username: onevpn
+  password: fixture-naive
+- name: Naive QUIC
+  type: naive
+  server: 127.0.0.1
+  port: 32120
+  protocol: quic
+  quic: true
+  udp: true
+  udp-over-tcp: true
+  udp-over-tcp-version: 2
+  username: onevpn
+  password: fixture-naive
+proxy-groups:
+- name: OneVPN
+  type: select
+  proxies:
+  - 稳定优先
+  - 自动优选
+  - VLESS REALITY Vision
+  - AnyTLS
+  - Hysteria 2
+  - Naive HTTPS
+  - Naive QUIC
+  - DIRECT
+- url: https://127.0.0.1:32400/generate_204
+  expected-status: 204
+  timeout: 4000
+  lazy: true
+  max-failed-times: 2
+  name: 稳定优先
+  type: fallback
+  interval: 30
+  proxies:
+  - Naive HTTPS
+  - Naive QUIC
+  - VLESS REALITY Vision
+  - AnyTLS
+  - Hysteria 2
+- url: https://127.0.0.1:32400/generate_204
+  expected-status: 204
+  timeout: 4000
+  lazy: true
+  max-failed-times: 2
+  name: 自动优选
+  type: url-test
+  interval: 60
+  tolerance: 15
+  proxies:
+  - VLESS REALITY Vision
+  - AnyTLS
+  - Hysteria 2
+  - Naive HTTPS
+  - Naive QUIC
+dns:
+  enable: true
+  ipv6: true
+  enhanced-mode: fake-ip
+  fake-ip-filter:
+  - +.localhost
+  - +.lan
+  - +.local
+  - +.home.arpa
+  default-nameserver:
+  - https://127.0.0.1:32300/dns-query
+  - https://127.0.0.1:32301/dns-query
+  proxy-server-nameserver:
+  - https://127.0.0.1:32300/dns-query#DIRECT
+  - https://127.0.0.1:32302/dns-query#DIRECT
+  nameserver-policy:
+    +.localhost:
+    - system
+    +.lan:
+    - system
+    +.local:
+    - system
+    +.home.arpa:
+    - system
+    rule-set:onevpn-domestic:
+    - https://127.0.0.1:32300/dns-query#DIRECT
+    - https://127.0.0.1:32302/dns-query#DIRECT
+    rule-set:onevpn-steam-download:
+    - https://127.0.0.1:32300/dns-query#DIRECT
+    - https://127.0.0.1:32302/dns-query#DIRECT
+    rule-set:onevpn-steam:
+    - https://127.0.0.1:32303/dns-query#OneVPN
+    - https://127.0.0.1:32304/dns-query#OneVPN
+    - https://[::1]:32305/dns-query#OneVPN
+    - https://[::1]:32306/dns-query#OneVPN
+    +.cn:
+    - https://127.0.0.1:32300/dns-query#DIRECT
+    - https://127.0.0.1:32302/dns-query#DIRECT
+    rule-set:onevpn-geosite-cn:
+    - https://127.0.0.1:32300/dns-query#DIRECT
+    - https://127.0.0.1:32302/dns-query#DIRECT
+  nameserver:
+  - https://127.0.0.1:32303/dns-query#OneVPN
+  - https://127.0.0.1:32304/dns-query#OneVPN
+  - https://[::1]:32305/dns-query#OneVPN
+  - https://[::1]:32306/dns-query#OneVPN
+ipv6: true
+rule-providers:
+  onevpn-steam-download:
+    type: inline
+    behavior: domain
+    payload:
+    - +.steamcontent.com
+    - +.content.steamchina.com
+    - steampipe.akamaized.net
+    - steampipe-kr.akamaized.net
+    - steampipe-partner.akamaized.net
+    - dl.steam.clngaa.com
+    - dl.steam.ksyna.com
+    - st.dl.bscstorage.net
+    - st.dl.eccdnx.com
+    - st.dl.pinyuncloud.com
+    - xz.pphimalayanrt.com
+    - lv.queniujq.cn
+    - steampipe.steamcontent.tnkjmec.com
+    - cdn.mileweb.cs.steampowered.com.8686c.com
+    - steam.cdn.on.net
+    - steam.cdn.orcon.net.nz
+    - steam.cdn.slingshot.co.nz
+    - steam.cdn.webra.ru
+    - client-download.steampowered.com
+    - client-update.steamstatic.com
+    - client-update.akamai.steamstatic.com
+    - client-update.fastly.steamstatic.com
+    - client-update.cloudflare.steamstatic.com
+    - client-update.queniuqe.com
+  onevpn-steam:
+    type: inline
+    behavior: domain
+    payload:
+    - +.steampowered.com
+    - +.steamserver.net
+    - +.steamcommunity.com
+    - +.steamstatic.com
+    - +.steamusercontent.com
+    - +.steam-chat.com
+    - +.steam-api.com
+    - +.steamgames.com
+    - +.steamconnecttest.com
+    - +.steamchina.com
+    - +.steamdeck.com
+    - +.steamos.cloud
+    - +.steam.tv
+    - +.s.team
+    - +.wmsjsteam.com
+    - gstore.val.manlaxy.com
+    - steampowered.com.8686c.com
+    - steamstatic.com.8686c.com
+    - steambroadcast.akamaized.net
+    - steammobile.akamaized.net
+    - steamcdn-a.akamaihd.net
+    - steamcommunity-a.akamaihd.net
+    - steamcommunity-a.akamaihd.net.edgesuite.net
+    - steamstore-a.akamaihd.net
+    - steamusercontent-a.akamaihd.net
+    - steamuserimages-a.akamaihd.net
+    - steamvideo-a.akamaihd.net
+    - steamcloudsweden.blob.core.windows.net
+    - steamugcquincy.blob.core.windows.net
+  onevpn-domestic:
+    type: inline
+    behavior: domain
+    payload:
+    - +.qq.com
+    - +.weixin.com
+    - +.servicewechat.com
+    - +.tenpay.com
+    - +.xiaolianhb.com
+    - +.alipay.com
+    - +.alipayobjects.com
+    - +.taobao.com
+    - +.tmall.com
+    - +.jd.com
+    - +.meituan.com
+    - +.ele.me
+    - +.amap.com
+    - +.bilibili.com
+    - +.chaoxing.com
+  onevpn-geosite-cn:
+    type: http
+    format: mrs
+    behavior: domain
+    url: https://127.0.0.1:32200/samples/onevpn-geosite-cn
+    path: ./ruleset/onevpn-geosite-cn.mrs
+    interval: 86400
+    proxy: DIRECT
+  onevpn-geoip-cn:
+    type: http
+    format: mrs
+    behavior: ipcidr
+    url: https://127.0.0.1:32200/samples/onevpn-geoip-cn
+    path: ./ruleset/onevpn-geoip-cn.mrs
+    interval: 86400
+    proxy: DIRECT
+  onevpn-proxy-web:
+    type: http
+    format: mrs
+    behavior: domain
+    url: https://127.0.0.1:32200/samples/onevpn-proxy-web
+    path: ./ruleset/onevpn-proxy-web.mrs
+    interval: 86400
+    proxy: DIRECT
+  onevpn-ads:
+    type: http
+    format: mrs
+    behavior: domain
+    url: https://127.0.0.1:32200/samples/onevpn-ads
+    path: ./ruleset/onevpn-ads.mrs
+    interval: 86400
+    proxy: DIRECT
+rules:
+- DOMAIN-SUFFIX,localhost,DIRECT
+- DOMAIN-SUFFIX,lan,DIRECT
+- DOMAIN-SUFFIX,local,DIRECT
+- DOMAIN-SUFFIX,home.arpa,DIRECT
+- IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
+- IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+- IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
+- IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+- IP-CIDR,100.64.0.0/10,DIRECT,no-resolve
+- IP-CIDR,169.254.0.0/16,DIRECT,no-resolve
+- IP-CIDR6,::1/128,DIRECT,no-resolve
+- IP-CIDR6,fc00::/7,DIRECT,no-resolve
+- IP-CIDR6,fe80::/10,DIRECT,no-resolve
+- RULE-SET,onevpn-domestic,DIRECT
+- RULE-SET,onevpn-steam-download,DIRECT
+- RULE-SET,onevpn-steam,OneVPN
+- PROCESS-NAME,steam.exe,OneVPN
+- PROCESS-NAME,steamwebhelper.exe,OneVPN
+- PROCESS-NAME,steam,OneVPN
+- PROCESS-NAME,steamwebhelper,OneVPN
+- PROCESS-NAME,steam_osx,OneVPN
+- DOMAIN-SUFFIX,allowed.ads.invalid,OneVPN
+- RULE-SET,onevpn-ads,REJECT
+- DOMAIN-SUFFIX,cn,DIRECT
+- RULE-SET,onevpn-geosite-cn,DIRECT
+- RULE-SET,onevpn-proxy-web,OneVPN
+- DOMAIN-SUFFIX,fast.com,OneVPN
+- DOMAIN-SUFFIX,netflix.com,OneVPN
+- DOMAIN-SUFFIX,netflix.net,OneVPN
+- DOMAIN-SUFFIX,nflxvideo.net,OneVPN
+- DOMAIN-SUFFIX,nflximg.net,OneVPN
+- DOMAIN-SUFFIX,nflxso.net,OneVPN
+- DOMAIN-SUFFIX,youtube.com,OneVPN
+- DOMAIN-SUFFIX,youtu.be,OneVPN
+- DOMAIN-SUFFIX,youtube-nocookie.com,OneVPN
+- DOMAIN-SUFFIX,youtube.googleapis.com,OneVPN
+- DOMAIN-SUFFIX,youtubei.googleapis.com,OneVPN
+- DOMAIN-SUFFIX,googlevideo.com,OneVPN
+- DOMAIN-SUFFIX,ytimg.com,OneVPN
+- DOMAIN-SUFFIX,ggpht.com,OneVPN
+- DOMAIN-SUFFIX,google.com,OneVPN
+- DOMAIN-SUFFIX,gstatic.com,OneVPN
+- DOMAIN-SUFFIX,github.com,OneVPN
+- DOMAIN-SUFFIX,githubusercontent.com,OneVPN
+- DOMAIN-SUFFIX,pinterest.com,OneVPN
+- DOMAIN-SUFFIX,pinimg.com,OneVPN
+- DOMAIN-SUFFIX,pixiv.net,OneVPN
+- DOMAIN-SUFFIX,pximg.net,OneVPN
+- DOMAIN-SUFFIX,x.com,OneVPN
+- DOMAIN-SUFFIX,twimg.com,OneVPN
+- RULE-SET,onevpn-geoip-cn,DIRECT
+- MATCH,OneVPN

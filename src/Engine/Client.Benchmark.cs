@@ -44,7 +44,7 @@ internal sealed partial class Client
         if(Active is not {} profile||profile.Id!=profileId||Changing)throw new UserError("订阅已变化，请重新选择测速节点。");
         plan.Validate();
         var targets=plan.Names.Select(n=>Catalog.Nodes.GetValueOrDefault(n)).ToList();
-        if(targets.Any(n=>n==null||n.BuiltIn||n.Group))throw new UserError("测速节点已变化，请重新选择。");
+        if(targets.Any(n=>n==null||n.BuiltIn||n.Group||n.Restriction!=null))throw new UserError("测速节点已变化，请重新选择。");
         var prefs=Prefs;
         var scope=Samples;
         var rows=new List<BenchmarkRow>();
@@ -63,7 +63,7 @@ internal sealed partial class Client
             await CheckMeasurementPath(test);
             if(_sandbox&&BeforeProbe!=null)await BeforeProbe(test.Token);
             test.Token.ThrowIfCancellationRequested();
-            var result=await DownloadTest.Execute(Package,prefs,profile,plan,step=>
+            void Advance(BenchmarkProgress step)
             {
                 if(_test!=test)throw new OperationCanceledException();
                 if(step.Item is {} row)
@@ -76,12 +76,24 @@ internal sealed partial class Client
                 used=TestBytes=step.Used;skipped=step.Skipped;
                 TestAllowance=step.End?0:Allowance();
                 Tested=step.Finished;
-                progress?.Invoke(step);
+                if(step.Item!=null||step.End)progress?.Invoke(step);
                 TestProgress?.Invoke();
-            },test.Token,proofs);
+            }
+            BenchmarkReport result;
+            var pkg=EngineFor(profile);
+            {
+                if(!ProbeMatches(pkg))throw new UserError("当前服务内核与桌面探测版本不一致。");
+                path+=" · "+pkg.Digest[..12];
+                bool Current(string name)=>ProbeMatches(pkg)&&scope.Matches(this,name);
+                result=await new EngineProbe(new(Vault),pkg,profile,prefs,scope.Directory,Current,w=>ObserveProbe(w,pkg))
+                    .Measure(plan,Advance,test.Token);
+            }
             await CheckMeasurementPath(force:true);
             test.Token.ThrowIfCancellationRequested();
-            CompleteDownload(scope,new(plan,result,false,started,path,"",0));
+            var completed=new LastMeasurement(plan,result,false,started,path,"",0);
+            CompleteDownload(scope,completed);
+            if(ReferenceEquals(completed,LastMeasurement))
+                await Task.Run(()=>_reports.Update(()=>State,profile,download:completed));
             return result;
         }
         catch(Exception ex) when(ex is not OutOfMemoryException)

@@ -12,11 +12,17 @@
         "resolved": "18.1.2",
         "contentHash": "tICOyA2dfHxfaz1zYUQuos988sMUk/EMjmZ+BR97Y0I6vdjwSdAsIiZM5ev8abxYc+8Sbej1mYCYT2J3sjJ98w=="
       },
+      "ZstdSharp.Port": {
+        "type": "Transitive",
+        "resolved": "0.9.1",
+        "contentHash": "aPp8RlT857yr/2KcUs1VxeSGnsdyJVoUwxcQWl1EWlt540GJ7C8ufR+nRwUX/4M5DQScwL3FkcJxw0cE7UKrAg=="
+      },
       "oneclash": {
         "type": "Project",
         "dependencies": {
           "System.ServiceProcess.ServiceController": "[10.0.16, )",
-          "YamlDotNet": "[18.1.2, )"
+          "YamlDotNet": "[18.1.2, )",
+          "ZstdSharp.Port": "[0.9.1, )"
         }
       }
     }

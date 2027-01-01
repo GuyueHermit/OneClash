@@ -55,6 +55,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
     private boolean fresh=true;
     private long vpnRequest;
     private String requestedHash="";
+    Bundle componentPermission;
     private Updates.Pending requestedPackage;
     private boolean resumed;
     TextView progress;
@@ -70,6 +71,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
         if(saved!=null){
             vpnRequest=saved.getLong("vpnRequest");
             page=saved.getInt("page",0);requestedHash=saved.getString("installHash","");
+            componentPermission=saved.getBundle("componentPermission");
         }
         Window w=getWindow();
         if(Build.VERSION.SDK_INT>=30)w.setDecorFitsSystemWindows(false);
@@ -150,6 +152,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
         remember();
         super.onSaveInstanceState(data);data.putLong("vpnRequest",vpnRequest);data.putInt("page",page);
         data.putString("installHash",requestedHash);
+        if(componentPermission!=null)data.putBundle("componentPermission",componentPermission);
     }
     @Override protected void onStart(){
         super.onStart();foreground=true;app.screen=this;
@@ -220,13 +223,18 @@ public final class MainActivity extends Activity implements OneClash.Events {
         if(touching){deferred=true;tick();return;}
         render(true);continueInstall();
     }
-    private TextView downloadInfo;
+    private TextView downloadInfo,componentInfo,componentCancel;
     @Override public void tick(){
         if(!foreground)return;
         if(feedback!=null){feedback.tick();return;}
         if(progress!=null)progress.setText(app.working);
         if(testStatus!=null)testStatus.setText(measurementText());
         if(downloadInfo!=null)downloadInfo.setText(app.downloadStatus());
+        CoreInstall.Transfer core=CoreInstall.active();
+        if(componentInfo!=null&&core!=null){
+            componentInfo.setText("内核 · "+core.status());
+            componentCancel.setEnabled(core.canStop());
+        }
         if(pages!=null)pages.tick();
         if(dialogs!=null)dialogs.tick();
     }
@@ -272,7 +280,18 @@ public final class MainActivity extends Activity implements OneClash.Events {
         dialogs.text(checking?"检查更新":"下载更新",app.downloadStatus()+"\n"+extra);
     }
     private void updateBar(LinearLayout content,int margin){
-        downloadInfo=null;
+        downloadInfo=componentInfo=componentCancel=null;
+        CoreInstall.Transfer core=CoreInstall.active();
+        if(core!=null){
+            LinearLayout row=ui.row();ui.pad(row,margin,0,margin,8);
+            componentInfo=ui.chip("内核 · "+core.status(),ui.accent,ui.mint);
+            componentInfo.setTag("component.progress");componentInfo.setMinHeight(ui.dp(48));componentInfo.setMaxLines(4);
+            ui.stretch(row,componentInfo,WRAP);ui.gap(row,8);
+            TextView stop=ui.button("取消",false,core::stop);
+            componentCancel=stop;stop.setEnabled(core.canStop());
+            stop.setTag("component.cancel");stop.setContentDescription("取消官方内核任务");
+            ui.add(row,stop,WRAP,WRAP);ui.put(content,row,0);
+        }
         Util.Request transfer=app.download;
         Updates.Pending local=app.pending;
         Updates.Release offer=app.offer;
@@ -341,7 +360,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
         }
         app.installUpdate(update);
     }
-    private boolean canInstall(){
+    boolean canInstall(){
         try{return getPackageManager().canRequestPackageInstalls();}
         catch(SecurityException restricted){return false;}
     }
@@ -469,6 +488,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(CoreUpdates.result(this,request,result,data))return;
         if(vpnRequest!=0&&request==requestCode(vpnRequest)){
             long ticket=vpnRequest;vpnRequest=0;
             if(result==RESULT_OK)launchTunnel(ticket);
@@ -593,7 +613,7 @@ public final class MainActivity extends Activity implements OneClash.Events {
         if(Build.VERSION.SDK_INT<30)getWindow().setNavigationBarColor(ui.card);
         root.removeAllViews();root.setBackgroundColor(ui.bg);
         if(app.covered){
-            pages=null;progress=testStatus=downloadInfo=null;
+            pages=null;progress=testStatus=downloadInfo=componentInfo=componentCancel=null;
             feedback=new FeedbackScreen(this);feedback.show();announceResult();return;
         }
         feedback=null;

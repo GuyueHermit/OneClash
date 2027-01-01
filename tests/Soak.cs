@@ -39,6 +39,12 @@ internal static partial class Program
         using var self=Process.GetCurrentProcess();
         int pid=0;
         DateTime childStart=default;
+        IEngineSession? accounted=null;
+        var observed=new Dictionary<(int Pid,DateTime Started),int>();
+        int transitions=0,wrongReceiver=0;
+        long diskPeak=0;
+        string digest=MihomoLock.Factory.Digest;
+        long initialCpu=(long)self.TotalProcessorTime.TotalMilliseconds;
         void ChildStopped()
         {
             if(pid==0)return;
@@ -52,10 +58,18 @@ internal static partial class Program
         }
         void Attach()
         {
-            pid=app.Runtime!.ProcessId;
+            if(app.Runtime is not CoreSession live||live.Package.Digest!=digest||!live.Alive||
+                !WindowsIntegration.OwnsMixedPort(prefs.Port,live.ProcessId)||
+                !WindowsIntegration.OwnsPort(live.ApiPort,live.ProcessId))
+                throw new InvalidOperationException("lost isolated worker ownership");
+            pid=live.ProcessId;
             using var child=Process.GetProcessById(pid);
             childStart=child.StartTime;
-            previousDown=previousUp=0;
+            if(!observed.TryAdd((pid,childStart),live.ApiPort))throw new InvalidOperationException("reused process generation");
+            // Reload can rotate the child while the same session's meter
+            // continues to account for earlier generations draining old flows.
+            if(!ReferenceEquals(accounted,live)){previousDown=previousUp=0;accounted=live;}
+            else transitions++;
         }
         async Task Start()
         {
@@ -75,7 +89,8 @@ internal static partial class Program
             var ledger=app.Usage.Read(DateTimeOffset.Now,true).Total;
             Console.WriteLine(JsonSerializer.Serialize(new {final,version=ProductInfo.Version,started,
                 seconds=Math.Round(run.Elapsed.TotalSeconds,2),sent,samples,cycles,viaA,viaB,leaked,blocked,errors,orphan,
-                crashes,refreshFailures,late,body,down,up,ledger,peak,handles,corePeak,coreHandles,
+                crashes,refreshFailures,late,body,down,up,ledger,peak,handles,corePeak,coreHandles,digest,
+                transitions,workers=observed.Count,wrongReceiver,diskPeak,cpuMs=(long)self.TotalProcessorTime.TotalMilliseconds-initialCpu,
                 httpResponses=a.RoutedWireBytes+b.RoutedWireBytes+direct.RoutedWireBytes,
                 currentRss=self.WorkingSet64,currentHandles=self.HandleCount,launch=Timing(launch),recovery=Timing(restore),
                 returnOfB=Timing(heal),response=Timing(response)}));
@@ -144,19 +159,25 @@ internal static partial class Program
                         else {await app.Disconnect();ChildStopped();await Start();}
                         cycles++;break;
                 }
+                if(app.Runtime?.ProcessId!=pid||!ReferenceEquals(accounted,app.Runtime))Attach();
                 int size=i%6==0?65536:4096;
                 string id=i.ToString("D6");
                 var request=Stopwatch.StartNew();
                 string status="";
                 bool ok=await RouteRequest(prefs.Port,direct,id,"/chunk/"+size,value=>status=value);
                 response.Add(request.Elapsed.TotalMilliseconds);sent++;
-                bool Hit(LocalServer s)=>s.Seen.TryDequeue(out var seen)&&seen==id+"/chunk/"+size;
+                bool Hit(LocalServer s)
+                {
+                    if(!s.Seen.TryDequeue(out var seen))return false;
+                    if(seen!=id+"/chunk/"+size||!s.Seen.IsEmpty)wrongReceiver++;
+                    return true;
+                }
                 bool aa=Hit(a),bb=Hit(b),dd=Hit(direct);
                 if(aa)viaA++;if(bb)viaB++;if(dd)leaked++;
                 if(dd)Console.WriteLine("direct "+id);
                 if(ok)body+=size;
                 if(step is >=8 and <=10&&!ok&&!aa&&!bb&&!dd)blocked++;
-                else if(step is >=8 and <=10 ? !dd : !ok||dd||aa==bb||aa!=(step is 15 or 16))
+                else if(step is >=8 and <=10||!ok||dd||aa==bb||aa!=(step is 15 or 16))
                 {
                     errors++;
                     Console.WriteLine($"miss {DateTimeOffset.UtcNow:O} tick={id} step={step} ms={request.Elapsed.TotalMilliseconds:F2} "+
@@ -171,6 +192,7 @@ internal static partial class Program
                 if(i%5==0)
                 {
                     using var child=Process.GetProcessById(pid);
+                    diskPeak=Math.Max(diskPeak,LoadBytes(vault.Root));
                     self.Refresh();peak=Math.Max(peak,self.WorkingSet64);handles=Math.Max(handles,self.HandleCount);
                     corePeak=Math.Max(corePeak,child.WorkingSet64);coreHandles=Math.Max(coreHandles,child.HandleCount);
                     samples++;
@@ -193,8 +215,20 @@ internal static partial class Program
         long remaining=seconds*1000L-run.ElapsedMilliseconds;
         if(remaining>0)await Task.Delay((int)remaining);
         await app.Disconnect();ChildStopped();
-        if(!WindowsIntegration.PortAvailable(prefs.Port))orphan++;
+        if(!WindowsIntegration.PortAvailable(prefs.Port)||Directory.EnumerateDirectories(new EngineStore(vault).Root,"session-*").Any())orphan++;
+        foreach(var (key,api) in observed)
+        {
+            try
+            {
+                using var child=Process.GetProcessById(key.Pid);
+                if(child.StartTime==key.Started&&(!child.HasExited||WindowsIntegration.OwnsPort(api,key.Pid)))orphan++;
+            }
+            catch(ArgumentException){}
+        }
         Report(true);
-        Expect(sent==seconds&&leaked==0&&errors==0&&orphan==0&&down>=body,"continuous isolated mixed load");
+        int denied=Enumerable.Range(0,seconds).Count(n=>n%30 is >=8 and <=10);
+        Expect(sent==seconds&&leaked==0&&wrongReceiver==0&&errors==0&&orphan==0&&down>=body&&
+            viaA+viaB==seconds-denied&&blocked==denied&&a.Seen.IsEmpty&&b.Seen.IsEmpty&&direct.Seen.IsEmpty,
+            "continuous isolated mixed load");
     }
 }

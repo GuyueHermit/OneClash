@@ -1,0 +1,37 @@
+{
+  "Tag": "v1.19.35",
+  "Commit": "af0c8cd6fe314e01cad8bb6bfbe3df717262a1a0",
+  "SourceSha256": "158224195fb642cfa4c048b10acbc783852e87e0f46cddf4ac9c9133997e5d2a",
+  "Windows": {
+    "x64": {
+      "AssetId": 869492336,
+      "Size": 22436760,
+      "Sha256": "41c6bb95874d4975a4438e7afbebbb148cfc3167bf81d421a7243ceb9a338962",
+      "Executable": "91252a65f22b21fe9185872f38b58e793c994bd2a3749df2327612c827eef292"
+    },
+    "arm64": {
+      "AssetId": 869492315,
+      "Size": 20084978,
+      "Sha256": "1c97ca17a867bad9a5052cb3a3e2773c7ae6da814acb662c6047549ed7c243d2",
+      "Executable": "3e673a3fe151bc27648a04a48067512fc51cf2995703869d4d0ce4045b9a4d16"
+    }
+  },
+  "Android": {
+    "x86_64": {
+      "AssetId": 869492445,
+      "Size": 23390285,
+      "Sha256": "b1ebbd021eef483d04395cd51178ac2e875f31aeabb6325fbcc9bed852f21692",
+      "Executable": "aa1334a319a9378a98aa18072c184e72dd686b512d0831db5e81271b8b2d7099"
+    },
+    "arm64-v8a": {
+      "AssetId": 869492478,
+      "Size": 21771566,
+      "Sha256": "e4392f29e9f9858772570c5bac5e5e21d64e8cd7794759c2fdffad17a3201824"
+    },
+    "armeabi-v7a": {
+      "AssetId": 869492477,
+      "Size": 22107780,
+      "Sha256": "d11dd4bca33ef7e4c1d09a990e2c03a3f0105300946c73bb7fc840c35d89e08f"
+    }
+  }
+}

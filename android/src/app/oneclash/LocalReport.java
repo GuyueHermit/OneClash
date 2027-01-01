@@ -3,7 +3,6 @@ package app.oneclash;
 import android.app.NotificationManager;
 import android.net.*;
 import android.os.*;
-import java.io.File;
 import java.util.*;
 import static app.oneclash.Util.*;
 
@@ -26,11 +25,30 @@ final class LocalReport {
         return out.toString();
     }
     static String inspect(OneClash app){return new LocalReport(app).summary();}
+    static String policy(NetworkPath network,Config.Index index){
+        String policy=network.describe();
+        if(network.allow6()&&network!=NetworkPath.IPV6&&index!=null){
+            if(index.ipv4Exit)policy="自动 · 订阅使用 IPv4 出口";
+            else if(index.ipv4Dns)policy="自动 · 订阅仅返回 IPv4 解析结果";
+        }
+        return policy;
+    }
     LocalReport(OneClash app){
         item("OneClash",version(app)+"  ·  Android API "+Build.VERSION.SDK_INT);
-        boolean executable=new File(app.getApplicationInfo().nativeLibraryDir,"libmihomo.so").canExecute();
-        if(executable)item("Mihomo",Util.CORE_BUILD+"  ·  可执行");
-        else issue("Mihomo",Util.CORE_BUILD+"  ·  无法执行","内核可能无法启动。","请从可信来源重新安装应用。");
+        try{
+            EngineInstall installed=EngineInstall.verify(app);
+            item("内置 Mihomo",installed.build+" · "+installed.abi+" · "+installed.sha.substring(0,12));
+        }catch(Exception e){
+            issue("内置 Mihomo","校验失败","内置版无法启动。","请重新安装通用版 APK。");
+        }
+        Engine running=app.connected;
+        if(running==null)item("上次运行",CoreUpdates.previous(app));
+        else{
+            boolean live=running.ready();
+            if(running!=app.connected||!app.online())item("运行内核","正在切换或已断开");
+            else if(live&&running.alive())item("运行内核",running.identity());
+            else issue("运行内核","无法核验当前服务","暂时不能确认实际运行版本。","查看连接状态，稍后重试诊断。");
+        }
         Store.State state=app.state;
         String mode="global".equals(state.mode)?"全局":"direct".equals(state.mode)?"直连":"规则";
         ConnectionView access=ConnectionView.read(app);
@@ -41,12 +59,7 @@ final class LocalReport {
         NetworkPath network=NetworkPath.detect(app);
         Profile p=state.active();
         Config.Index index=p==null?null:p.index;
-        String policy=network.describe();
-        if(network.allow6()&&network!=NetworkPath.IPV6&&index!=null){
-            if(index.ipv4Exit)policy="自动 · 订阅使用 IPv4 出口";
-            else if(index.ipv4Dns)policy="自动 · 订阅仅返回 IPv4 解析结果";
-        }
-        item("网络协议",policy);
+        item("网络协议",policy(network,index));
         try{
             ConnectivityManager cm=app.getSystemService(ConnectivityManager.class);
             NetworkCapabilities caps=cm.getNetworkCapabilities(cm.getActiveNetwork());

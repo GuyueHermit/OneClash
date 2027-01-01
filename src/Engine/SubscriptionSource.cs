@@ -29,7 +29,7 @@ internal static class SubscriptionSource
         return Download(source with {Url=url,UserAgent=agent,Quota=new(),ETag="",LastModified=null},useProxy,true,token);
     }
 
-    public static async Task<Profile> Download(Profile source, bool useProxy,bool force,CancellationToken token)
+    public static async Task<Profile> Download(Profile source, bool useProxy,bool force,CancellationToken token,HttpClient? direct=null)
     {
         var uri=CheckUrl(source.Url);
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -44,7 +44,7 @@ internal static class SubscriptionSource
             if(EntityTagHeaderValue.TryParse(source.ETag,out var tag)) req.Headers.IfNoneMatch.Add(tag);
             req.Headers.IfModifiedSince=source.LastModified;
         }
-        using var rsp=await (useProxy ? SystemClient : Direct).SendAsync(req,HttpCompletionOption.ResponseHeadersRead,timeout.Token);
+        using var rsp=await (useProxy ? SystemClient : direct??Direct).SendAsync(req,HttpCompletionOption.ResponseHeadersRead,timeout.Token);
         string? Header(string key)=>rsp.Headers.TryGetValues(key,out var list)?list.FirstOrDefault():null;
         var now=DateTimeOffset.Now;
         var quota=ParseQuota(Header("subscription-userinfo"),now) ?? source.Quota;
@@ -114,7 +114,7 @@ internal static class SubscriptionSource
             return "订阅请求返回了登录页。请在服务商网站确认订阅有效，并重新复制通用或 Clash 订阅链接。";
         return (redirected?"订阅链接跳转到了网页。":"订阅服务器返回了网页。")+"请确认订阅有效，或尝试复制 Clash / Mihomo 格式的链接。";
     }
-    private static async Task<string> ReadBounded(Stream stream,CancellationToken token,bool redirected=false)
+    internal static async Task<string> ReadBounded(Stream stream,CancellationToken token,bool redirected=false)
     {
         using var result=new MemoryStream();
         var buffer=new byte[65536];

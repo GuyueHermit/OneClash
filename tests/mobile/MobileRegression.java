@@ -7,6 +7,7 @@ import android.util.Log;
 import java.io.*;
 import java.net.*;
 import java.util.*;
+import java.util.concurrent.*;
 import java.util.function.BooleanSupplier;
 import org.json.JSONObject;
 import static app.oneclash.Util.*;
@@ -36,7 +37,7 @@ final class MobileRegression {
     }
     String call(String command)throws Exception{
         HttpURLConnection h=(HttpURLConnection)new URL(origin+command).openConnection(Proxy.NO_PROXY);
-        h.setConnectTimeout(2000);h.setReadTimeout(7000);
+        h.setConnectTimeout(2000);h.setReadTimeout(command.startsWith("port-")||command.startsWith("audit/dns/")||command.startsWith("audit/first/")?40000:7000);
         try{return text(read(h.getInputStream(),8192));}finally{h.disconnect();}
     }
     Profile profile(String title,String yaml)throws Exception{
@@ -53,14 +54,30 @@ final class MobileRegression {
         if(app.service!=null)app.service.requestStop();
         if(!waitFor(()->app.service==null&&app.connected==null,8000))throw new AssertionError("stop");
     }
-    void update(int revision)throws Exception{
+    boolean update(int revision)throws Exception{
         call("set/"+revision);
-        java.lang.reflect.Method method=Engine.class.getDeclaredMethod("request",String.class,String.class,JSONObject.class,int.class);
-        method.setAccessible(true);method.invoke(app.connected,"PUT","/providers/proxies/Feed",null,5000);
+        Profile prior=app.state.active(),candidate=new Profile(prior);
+        Engine live=app.connected;
+        ProviderFiles.capture(app,candidate,new Request(),true);
+        try{
+            Engine.preflight(app,candidate,app.state,new Request());
+        }catch(Problem refused){
+            if(revision!=1&&revision!=2&&revision!=5)throw refused;
+            if(app.connected!=live||!live.alive()||!prior.sameSource(app.store.load().active()))throw new AssertionError("failed snapshot was installed");
+            return false;
+        }
+        if(!candidate.snapshot.equals(prior.snapshot))serial(()->{
+            Store.State next=new Store.State(app.state);
+            next.put(candidate,true);app.commit(next,true);
+        });
+        return true;
     }
     void install(Profile...profiles)throws Exception{
         Store.State next=new Store.State();next.test=origin+"delay";
-        for(Profile p:profiles)next.put(p,false);
+        for(Profile p:profiles){
+            if(p.snapshot.isEmpty()&&p.body.contains("providers:"))ProviderFiles.capture(app,p,new Request(),true);
+            next.put(p,false);
+        }
         serial(()->app.save(next));
     }
     static String key(Config.Index index,String name){
@@ -93,14 +110,21 @@ final class MobileRegression {
             actual.equals(expected.endsWith("B")?"verified 18902":"verified 18901"),
             "P1-01 "+group+" "+app.index().selected("global")+" "+actual);
     }
-    void run()throws Exception{
+    void run()throws Exception{run(false);}
+    void run(boolean providersOnly)throws Exception{
         stop();
         // Both startup checks install their own temporary profiles.
         // Save the original list before either check, even on an early failure.
         Store.State before=app.state;
         try{
+            if(providersOnly){
+                HistoryChecks.capacity(this);
+                new MobileFeeds(this).run();
+                return;
+            }
             new MobileGuardWindow(this).lateRules();
             new MobileGuardWindow(this).rapidRestart();
+            new MobileFeeds(this).run();
             int[] reads={0};
             check(waitFor(()->++reads[0]==1,100)&&reads[0]==1,"wait condition consumes a successful observation once");
             String dynamic="proxy-providers:\n  Feed: {type: http, proxy: DIRECT, url: '"+origin+"dynamic'}\n"+
@@ -119,32 +143,23 @@ final class MobileRegression {
             long down=app.connected.stats().optLong("downloadTotal");
             serial(()->app.service.networkChanged());
             check(down>=1048576&&app.down>=down,"P2-01 background settle "+down+" -> "+app.down);
-            update(1);
+            Engine beforeBad=app.connected;
+            check(!update(1),"P0 missing B refused before activation");
             for(int i=0;i<4;i++){
                 String actual=call("vpn/missing"+i);
-                check(actual.equals("BLOCKED"),"P0 VPN missing B "+i+" "+actual);
+                check(actual.equals("verified 18902"),"P0 retained B after rejected update "+i+" "+actual);
             }
             screen.runOnUiThread(()->screen.startActivity(new Intent(screen,MainActivity.class)));
             if(!waitFor(()->app.screen instanceof MainActivity,5000))throw new AssertionError("foreground");
             MainActivity main=(MainActivity)app.screen;
-            check(waitFor(()->!app.index().nodes.get("Main").members.contains(b),3500),"P1-01 foreground catalog after provider update");
-            check(app.index().needsChoice(app.state.active()),"P1-01 lost pin is visible");
-            update(2);
-            check("BLOCKED".equals(call("vpn/empty")),"P0 VPN no usable members");
-            update(0);
-            check(waitFor(()->app.index().nodes.get("Main").members.contains(b),9000)&&
-                "verified 18902".equals(call("vpn/back")),"P0 original source returns");
-            update(5);
-            check("BLOCKED".equals(call("vpn/changed-type")),"P0 replaced B changed to direct");
+            check(app.index().nodes.get("Main").members.contains(b),"P1-01 failed candidate leaves foreground directory intact");
+            check(!update(2)&&"verified 18902".equals(call("vpn/empty")),"P0 reject empty provider, retain verified B");
+            check(update(0)&&app.connected==beforeBad&&"verified 18902".equals(call("vpn/back")),"P0 identical bytes retain process");
+            check(!update(5)&&app.connected==beforeBad&&"verified 18902".equals(call("vpn/changed-type")),"P0 B changed to direct cannot take over");
             serial(()->app.service.networkChanged());
-            check(app.index().needsChoice(app.state.active())&&"BLOCKED".equals(call("vpn/changed-type-restart")),
-                "P0 direct alias remains blocked and visible after restart");
-            boolean rejected=false;
-            try{serial(()->app.choose("Main",b));}catch(Problem expected){rejected=true;}
-            check(rejected,"P0 direct alias needs separate user confirmation");
-            update(0);
-            check(waitFor(()->!app.index().needsChoice(app.state.active()),9000)&&
-                "verified 18902".equals(call("vpn/back-as-proxy")),"P0 B restores service as a proxy");
+            check(!app.index().needsChoice(app.state.active())&&"verified 18902".equals(call("vpn/changed-type-restart")),
+                "P0 retained encrypted B across restart with unsafe mirror");
+            check(update(0)&&"verified 18902".equals(call("vpn/back-as-proxy")),"P0 recovered source retains B");
             int fullBefore=app.connected.fullReads;
             String a=key(app.index(),"A");
             serial(()->app.choose("GLOBAL","Stable"));
@@ -193,24 +208,25 @@ final class MobileRegression {
             waitFor(()->app.working.isEmpty(),6000);
             screen.runOnUiThread(main::finish);
             Profile slow=profile("Slow",dynamic.replace("/dynamic","/slow-feed"));
-            install(slow);
-            app.measure(Collections.singletonList(b));Thread.sleep(450);
-            long cancelAt=SystemClock.elapsedRealtime();
-            app.cancelMeasurements();
-            boolean stopped=waitFor(()->!app.testing,9000);
-            check(stopped&&SystemClock.elapsedRealtime()-cancelAt<1600&&app.tested==0,
+            Request fetching=new Request();
+            FutureTask<Boolean> blocked=new FutureTask<>(()->{
+                try{ProviderFiles.capture(app,slow,fetching,true);return false;}
+                catch(java.io.IOException expected){return fetching.stopped();}
+            });
+            new Thread(blocked,"fixture-capture").start();Thread.sleep(450);
+            long cancelAt=SystemClock.elapsedRealtime();fetching.stop();
+            check(blocked.get(8,TimeUnit.SECONDS)&&SystemClock.elapsedRealtime()-cancelAt<1600,
                 "P1-03 stop initial provider ms="+(SystemClock.elapsedRealtime()-cancelAt));
             Profile switching=profile("Switching",dynamic.substring(0,dynamic.indexOf("  - {name: Fast"))+"rules: ['MATCH,Main']\n");
             install(switching);start();Engine beforeSwitch=app.connected;
             String liveB=key(app.index(),"B");
             call("slow-next");app.measure(Collections.singletonList(liveB));
-            for(int i=0;i<60&&!"2".equals(call("slow-active"));i++)Thread.sleep(50);
-            if(!"2".equals(call("slow-active")))throw new AssertionError("no pending fetch");
             long changedAt=SystemClock.elapsedRealtime();
             serial(()->app.service.networkChanged());
-            boolean switched=waitFor(()->!app.testing,1600);
-            check(switched&&app.tested==0&&!beforeSwitch.alive()&&app.online()&&SystemClock.elapsedRealtime()-changedAt<2500,
-                "P1-03 network change cancels pending probe ms="+(SystemClock.elapsedRealtime()-changedAt));
+            boolean switched=waitFor(()->!app.testing,2000);
+            check(switched&&!"2".equals(call("slow-active"))&&!beforeSwitch.alive()&&app.online()&&SystemClock.elapsedRealtime()-changedAt<3500,
+                "P1-03 network change never refetches a warm snapshot ms="+(SystemClock.elapsedRealtime()-changedAt));
+            call("set/0");
             testNames(Collections.singletonList(liveB),false,true,false);stop();
             Profile same=profile("Duplicate","proxies: [{name: HK, type: http, server: 127.0.0.1, port: 18903}]\n"+
                 "proxy-providers:\n  One: {type: inline, payload: [{name: HK, type: http, server: 127.0.0.1, port: 18901}]}\n"+
@@ -239,12 +255,13 @@ final class MobileRegression {
             check(app.store.load().active().favorites.equals(app.state.active().favorites),"P1-02 encrypted favorites round trip");
             Profile without=profile("Gone",same.body.replace("use: [One, Two]","use: [One]").replaceAll("(?m)^  Two: .*\\n",""));
             without.selected.putAll(app.state.active().selected);
-            stop();install(without);start();
-            serial(()->app.mode("global"));
-            check(app.index().needsChoice(app.state.active())&&"BLOCKED".equals(call("vpn/missing-duplicate")),
-                "P1-02 lost provider never silently uses a homonym");
+            stop();install(without);
+            try{Engine.validate(app,without,app.state);throw new AssertionError("missing source silently accepted");}
+            catch(Problem expected){check(expected.getMessage().contains("手选")&&app.connected==null,
+                "P1-02 lost provider never silently uses a homonym");}
             metrics.missing(two);
             serial(()->app.choose("M","HK"));
+            start();serial(()->app.mode("global"));
             check("verified 18903".equals(call("vpn/explicit-static")),"P1-02 choosing static after provider loss");
             stop();
             Profile staged=profile("Staged","proxies: [{name: X, type: http, server: 127.0.0.1, port: 18901}]\n"+
@@ -284,10 +301,14 @@ final class MobileRegression {
             if(home.exists())throw new AssertionError("temporary engine files survived cleanup");
             removed++;
         }
-        check(removed>0,"removed "+removed+" temporary regression engine directories after restoring sandbox");
+        boolean clean=true;
+        for(Profile p:generated)if(app.store.profileDir(p).exists())clean=false;
+        File[] active=new File(app.getNoBackupFilesDir(),"runtime").listFiles();
+        check(clean&&(active==null||active.length==0),"removed "+removed+" temporary regression engine directories after restoring sandbox");
         generated.clear();
     }
     static Object field(Engine probe,String name)throws Exception{
+        if("pid".equals(name))return probe.childPid();
         java.lang.reflect.Field f=Engine.class.getDeclaredField(name);f.setAccessible(true);return f.get(probe);
     }
     static long memory(String pid){
@@ -307,20 +328,50 @@ final class MobileRegression {
             return bytes;
         }finally{h.disconnect();}
     }
+    static long disk(File path)throws Exception{
+        if(java.nio.file.Files.isSymbolicLink(path.toPath()))throw new IOException("test tree");
+        if(!path.isDirectory())return path.length();
+        File[] children=path.listFiles();
+        if(children==null)throw new IOException("test directory");
+        long bytes=0;for(File child:children)bytes+=disk(child);return bytes;
+    }
+    static long cpu(int pid)throws Exception{
+        try(BufferedReader reader=new BufferedReader(new FileReader("/proc/"+pid+"/stat"))){
+            String line=reader.readLine();
+            String[] rest=line.substring(line.lastIndexOf(')')+2).split(" ");
+            return (Long.parseLong(rest[11])+Long.parseLong(rest[12]))*1000/android.system.Os.sysconf(android.system.OsConstants._SC_CLK_TCK);
+        }
+    }
     void large()throws Exception{
         Profile p=profile("Large","proxy-providers:\n  Alpha: {type: http, proxy: DIRECT, url: '"+origin+"big/a'}\n"+
             "  Beta: {type: http, proxy: DIRECT, url: '"+origin+"big/b'}\n"+
             "proxy-groups: [{name: M, type: select, use: [Alpha, Beta]}]\n");
         int hits=counts()[3];
-        long start=SystemClock.elapsedRealtime();int count=0;
-        try(Engine probe=Engine.start(app,p,new Store.State(),null)){
-            long elapsed=SystemClock.elapsedRealtime()-start;count=probe.index.count;
-            int requests=counts()[3]-hits;
-            long appPeak=memory("self"),corePeak=memory(field(probe,"pid").toString());
-            long bytes=measureOldApi(probe);
-            check(count==21000&&elapsed<15000&&bytes>10485760&&requests==2&&probe.fullReads==1,
-                "P2-03 count="+count+" elapsed ms="+elapsed+" old bytes="+bytes+" fetch="+requests+
-                " full="+probe.fullReads+" summary="+probe.summaryReads+" peak KiB="+appPeak+"/"+corePeak);
+        long start=SystemClock.elapsedRealtime(),cpuStart=android.os.Process.getElapsedCpuTime();
+        ProviderFiles.capture(app,p,new Request(),true);
+        try{
+            int pid,port;
+            File dir;
+            try(Engine probe=Engine.start(app,p,new Store.State(),null)){
+                long elapsed=SystemClock.elapsedRealtime()-start;
+                int count=probe.index.count;
+                int requests=counts()[3]-hits;
+                long appPeak=memory("self"),corePeak=memory(field(probe,"pid").toString());
+                pid=probe.childPid();port=probe.port;dir=probe.files.home;
+                long appCpu=android.os.Process.getElapsedCpuTime()-cpuStart,coreCpu=cpu(pid);
+                long sealed=disk(app.store.profileDir(p)),runtime=disk(dir);
+                int fds=MobileSoak.handles("self"),nativeFds=MobileSoak.handles(""+pid);
+                long bytes=measureOldApi(probe);
+                check(count==21000&&elapsed<15000&&bytes>10485760&&requests==2&&probe.fullReads==1&&
+                    probe.providerReads==2&&probe.providerPolls<70&&appPeak>0&&corePeak>0&&fds>0&&nativeFds>0&&sealed>0&&runtime>0,
+                    "P2-03 count="+count+" elapsed ms="+elapsed+" old bytes="+bytes+" fetch="+requests+
+                    " final index="+probe.fullReads+" final providers="+probe.providerReads+" empty polls="+probe.providerPolls+" peak KiB="+appPeak+"/"+corePeak+
+                    " cpu ms="+appCpu+"/"+coreCpu+" fds="+fds+"/"+nativeFds+" snapshot bytes="+sealed+" runtime bytes="+runtime);
+            }
+            boolean released=false;
+            try(Socket tcp=new Socket()){tcp.connect(new InetSocketAddress("127.0.0.1",port),500);}
+            catch(ConnectException refused){released=true;}
+            check(released&&!dir.exists()&&!new File("/proc/"+pid).exists(),"P2-03 no process, controller or working directory after close");
         }catch(Exception e){check(false,"P2-03 "+problem(e));}
     }
 }

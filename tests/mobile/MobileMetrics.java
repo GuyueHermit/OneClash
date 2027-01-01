@@ -106,27 +106,39 @@ final class MobileMetrics {
         try{run(plan(Collections.singletonList(two),"short","delay",MIB,true));}catch(Problem e){rejected=true;}
         lab.check(rejected&&Arrays.equals(lab.counts(),before),"P1-02 no download to a different homonym after source removal");
     }
+    String paced(String name)throws Exception{
+        FutureTask<String> response=new FutureTask<>(()->lab.call("vpn/"+name+"/paced-payload"));
+        new Thread(response,"test-usage").start();
+        while(!response.isDone()){
+            lab.serial(()->app.settle(app.connected));Thread.sleep(100);
+        }
+        lab.serial(()->app.settle(app.connected));
+        return response.get();
+    }
     void live(String one,String two)throws Exception{
         lab.serial(()->app.configureUsage(0,true));
         long down=app.connected.stats().getLong("downloadTotal");
-        String a=lab.call("vpn/source-two/payload");
+        String a=paced("source-two");
+        long first=app.connected.stats().getLong("downloadTotal")-down;
         lab.serial(()->app.choose("M",one));
-        String b=lab.call("vpn/source-one/payload");
+        String b=paced("source-one");
+        long second=app.connected.stats().getLong("downloadTotal");
         lab.serial(()->{app.choose("M",two);app.settle(app.connected);app.settle(app.connected);app.flushUsage(true);});
         Usage.Period result=new Usage(app.store).read(LocalDate.now(),false);
-        long real=app.connected.stats().getLong("downloadTotal")-down;
+        long real=first+second+app.connected.stats().getLong("downloadTotal");
         boolean hitOne=false,hitTwo=false;
         for(Map.Entry<String,Usage.Amount> r:result.nodes.entrySet()){
-            if(r.getKey().startsWith(one)&&r.getValue().down>=MIB)hitOne=true;
-            if(r.getKey().startsWith(two)&&r.getValue().down>=MIB)hitTwo=true;
+            if(r.getKey().startsWith(one)&&r.getValue().down>=32768)hitOne=true;
+            if(r.getKey().startsWith(two)&&r.getValue().down>=32768)hitTwo=true;
         }
         lab.check("1048576".equals(a)&&a.equals(b)&&hitOne&&hitTwo&&result.total.down==real,
-            "finished VPN flows by provider, repeated poll ledger="+result.total.down+" core="+real+" nodes="+result.nodes.keySet());
+            "active VPN bytes by provider plus unobserved tails, repeated poll ledger="+result.total.down+" core="+real+" nodes="+result.nodes.keySet());
         lab.serial(()->{app.configureUsage(0,true);app.settle(app.connected);});
         lab.check(app.usage.read(LocalDate.now(),true).total.sum()==0,"no pre-clear bytes reimported");
     }
     static JSONObject sample(String alias,long d,long u){
-        return object("Usage",new JSONArray().put(object("Epoch",1,"Provider","Feed","Node",alias,"App","","Down",d,"Up",u)));
+        return object("downloadTotal",d,"uploadTotal",u,"connections",new JSONArray().put(object("id","row","start","start",
+            "chains",new JSONArray().put(alias),"providerChains",new JSONArray().put("Feed"),"download",d,"upload",u)));
     }
     void calendar()throws Exception{
         Usage ledger=app.usage;ledger.configure(0,true);
@@ -147,8 +159,8 @@ final class MobileMetrics {
         lab.check(!persisted.contains("secret")&&!persisted.contains("profile")&&!persisted.contains("hidden")&&
             new Usage(app.store).read(august,true).total.sum()==212,"encrypted aggregate excludes addresses and profile IDs");
         ledger.configure(1,true);
-        boolean first=ledger.observe(next,"other",sample("HK",MIB,0),august);
-        boolean again=ledger.observe(next,"other",sample("HK",MIB+1,0),august);
+        boolean first=ledger.observe(next,"other",sample("HK",MIB+10,2),august);
+        boolean again=ledger.observe(next,"other",sample("HK",MIB+11,2),august);
         ledger.flush(false);
         Usage loaded=new Usage(app.store);
         lab.check(first&&!again&&!loaded.observe(new Object(),"other",sample("HK",MIB,0),august),"monthly reminder survives restart");

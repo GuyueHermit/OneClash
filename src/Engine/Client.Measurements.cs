@@ -59,12 +59,31 @@ internal readonly record struct SampleScope(string? Owner,long Revision,Catalog 
         return Kind(a)==Kind(b);
     }
     internal bool Matches(Client c)=>Owner==c.Active?.Id&&Revision==c.MeasurementRevision;
-    internal bool Matches(Client c,string name)=>Matches(c)&&SameMember(Directory,c.Catalog,name);
+    internal bool Matches(Client c,string name)=>Matches(c)&&SameMember(Directory,c.Catalog,name)&&
+        (!Directory.Frozen||SameGeneration(Directory,c.Catalog,name));
 }
 
 internal sealed partial class Client
 {
     readonly object _samples=new();
+    readonly MeasurementHistory _reports;
+    internal string HistoryWarning=>_reports.Warning;
+    internal DelayReport? RecentDelays=>_reports.For(Active)?.Latency;
+    internal Task ClearMeasurements(Profile owner)=>Exclusive(async _=>
+    {
+        if(Testing||Active?.Id!=owner.Id||Active.Url!=owner.Url)throw new UserError("请先停止测速并确认当前订阅。");
+        await Task.Run(()=>_reports.Update(()=>State,owner,clear:true));
+        if(HistoryWarning.Length>0)throw new UserError(HistoryWarning);
+        if(Active?.Id==owner.Id&&Active.Url==owner.Url&&!Testing)
+        {
+            lock(_samples)
+            {
+                LastAttempt=LastMeasurement=null;LastLatency=null;
+                Latencies.Clear();_previousDelays.Clear();_delayTimes.Clear();_rates.Clear();DelayRevision++;
+            }
+            Changed?.Invoke();
+        }
+    });
     internal int Unavailable {get;private set;}
     internal long MeasurementRevision {get; private set;}
     internal SampleScope Samples=>new(Active?.Id,MeasurementRevision,Catalog);
@@ -109,7 +128,7 @@ internal sealed partial class Client
             MeasurementRevision++;
             Latencies.Clear();_delayTimes.Clear();_previousDelays.Clear();_rates.Clear();_rateContext=null;LastLatency=null;
             if(keepReport)MarkReportsHistorical();
-            else LastMeasurement=LastAttempt=null;
+            else {LastAttempt=null;LastMeasurement=_reports.For(Active)?.Download;}
         }
     }
     void BeginDownload(BenchmarkPlan plan)

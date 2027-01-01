@@ -104,7 +104,11 @@ Var Approved
 !macroend
 
 !macro LockSetup
-    System::Call 'kernel32::CreateMutexW(p 0,i 0,w "Local\OneClash.Setup.v1")p.r0 ?e'
+    !ifdef QA_HOME
+        System::Call 'kernel32::CreateMutexW(p 0,i 0,w "Local\OneClash.IsolatedSetupTests.v1")p.r0 ?e'
+    !else
+        System::Call 'kernel32::CreateMutexW(p 0,i 0,w "Local\OneClash.Setup.v1")p.r0 ?e'
+    !endif
     Pop $1
     ${If} $0 = 0
     ${OrIf} $1 = 183
@@ -121,6 +125,38 @@ Var Approved
     !endif
     !insertmacro NoLink "$INSTDIR"
     !insertmacro CheckTree "$INSTDIR\app"
+!macroend
+
+; Directory handles held during a scan can briefly prevent a rename.
+; Same volume, no replacement. Bound retries to access and sharing conflicts.
+!macro MoveTree FROM TO ID FAILED
+    StrCpy $4 0
+    move_${ID}:
+        !insertmacro NoLink "$INSTDIR"
+        !insertmacro CheckTree "${FROM}"
+        !insertmacro NoLink "${TO}"
+        System::Call 'kernel32::MoveFileW(w "${FROM}",w "${TO}")i.r5 ?e'
+        Pop $6
+        StrCmp $5 0 0 moved_${ID}
+        StrCmp $4 6 ${FAILED}
+        StrCmp $6 5 retry_${ID}
+        StrCmp $6 32 retry_${ID}
+        StrCmp $6 33 retry_${ID} ${FAILED}
+    retry_${ID}:
+        IntOp $4 $4 + 1
+        IntOp $7 $4 * 50
+        Sleep $7
+        Goto move_${ID}
+    moved_${ID}:
+!macroend
+
+!macro FinishVerification
+    ; The uninstaller and its files are already gone. Leave the verification
+    ; directory before removing it so NSIS can also release its plugin folder.
+    ${If} $Mode == "verify"
+        SetOutPath "$TEMP"
+        RMDir "$PLUGINSDIR\verify"
+    ${EndIf}
 !macroend
 
 Function .onInit
@@ -267,6 +303,7 @@ Section "OneClash" SEC_APP
         ${EndIf}
         SetOutPath "$INSTDIR"
         !insertmacro RemovePayload "$Stage"
+        !insertmacro FinishVerification
         SetErrorLevel 0
         Goto done
     ${EndIf}
@@ -290,8 +327,13 @@ Section "OneClash" SEC_APP
             IfErrors failedStage
         !else
             StrCpy $0 0
-            IfFileExists "$INSTDIR\qa-busy" 0 +2
+            ${If} ${FileExists} "$INSTDIR\qa-busy"
+                !insertmacro NoLink "$INSTDIR\qa-busy"
+                FileOpen $1 "$INSTDIR\qa-busy" w
+                FileWrite $1 "busy"
+                FileClose $1
                 StrCpy $0 30
+            ${EndIf}
         !endif
         ${If} $0 != 0
             MessageBox MB_ICONINFORMATION|MB_RETRYCANCEL "$Err" /SD IDCANCEL IDRETRY checkIdle
@@ -302,14 +344,10 @@ Section "OneClash" SEC_APP
     StrCpy $Err "文件被占用，无法切换版本。请退出 OneClash 后重试。"
     SetOutPath "$INSTDIR"
     ${If} ${FileExists} "$INSTDIR\app\OneClash.install"
-        ClearErrors
-        Rename "$INSTDIR\app" "$Stage.previous"
-        IfErrors failedStage
+        !insertmacro MoveTree "$INSTDIR\app" "$Stage.previous" old failedStage
         StrCpy $Previous "$Stage.previous"
     ${EndIf}
-    ClearErrors
-    Rename "$Stage" "$INSTDIR\app"
-    IfErrors restore
+    !insertmacro MoveTree "$Stage" "$INSTDIR\app" new restore
     ; Repeat the window probe after moving the entire folder. A failed
     ; launch restores the previous directory, never a partial set of DLLs.
     StrCpy $Err "新版本未通过启动检查，已取消安装。"
@@ -317,7 +355,18 @@ Section "OneClash" SEC_APP
     ExecWait '"$INSTDIR\app\OneClash.exe" --check-startup' $0
     IfErrors rollback
     !ifdef QA_HOME
-        IfFileExists "$INSTDIR\qa-fail" rollback
+        ${If} ${FileExists} "$INSTDIR\qa-fail"
+            ; Return 51 alone cannot distinguish a staging failure from a
+            ; rollback after both directories were renamed.
+            !insertmacro NoLink "$INSTDIR\qa-fail"
+            ${If} ${FileExists} "$Previous\OneClash.install"
+            ${AndIf} ${FileExists} "$INSTDIR\app\OneClash.install"
+                FileOpen $1 "$INSTDIR\qa-fail" w
+                FileWrite $1 "swapped"
+                FileClose $1
+            ${EndIf}
+            Goto rollback
+        ${EndIf}
     !endif
     ${If} $0 != 0
         Goto rollback
@@ -357,14 +406,10 @@ Section "OneClash" SEC_APP
     Goto done
 
     rollback:
-        ClearErrors
-        Rename "$INSTDIR\app" "$Stage"
-        IfErrors retained
+        !insertmacro MoveTree "$INSTDIR\app" "$Stage" cancel retained
     restore:
         ${If} $Previous != ""
-            ClearErrors
-            Rename "$Previous" "$INSTDIR\app"
-            IfErrors retained
+            !insertmacro MoveTree "$Previous" "$INSTDIR\app" recover retained
         ${EndIf}
     failedStage:
         SetOutPath "$INSTDIR"
@@ -373,6 +418,7 @@ Section "OneClash" SEC_APP
     retained:
         StrCpy $Err "程序文件仍被占用，请关闭程序后重试。原文件备份位于 $Previous。"
     fail:
+        !insertmacro FinishVerification
         SetErrorLevel 51
         ${If} $Approved = 1
             ; The old UI has exited and can no longer report a rollback.
@@ -384,16 +430,55 @@ Section "OneClash" SEC_APP
     done:
 SectionEnd
 
+; Check the known payload before running an installed program or touching
+; shortcuts, service state or registration. Missing files are allowed so a
+; damaged installation can still be removed. Do not open through a link.
+Function un.CheckRemovalFile
+    Pop $0
+    System::Call 'kernel32::GetFileAttributesW(w r0)i.r1 ?e'
+    Pop $2
+    StrCmp $1 -1 missing
+    IntOp $2 $1 & 0x411 ; reparse point, directory or read-only
+    StrCmp $2 0 0 blocked
+    ; DELETE access, FILE_SHARE_READ | WRITE | DELETE, OPEN_EXISTING,
+    ; FILE_FLAG_OPEN_REPARSE_POINT. This does not delete or modify the file.
+    System::Call 'kernel32::CreateFileW(w r0,i 0x10000,i 7,p 0,i 3,i 0x00200000,p 0)p.r2'
+    StrCmp $2 -1 blocked
+    System::Call 'kernel32::CloseHandle(p r2)'
+    Return
+    missing:
+        StrCmp $2 2 done
+        StrCmp $2 3 done
+    blocked:
+        MessageBox MB_ICONSTOP "有程序文件被占用、只读或已重定向。请退出 OneClash 并检查安装目录后重试。尚未移除程序。" /SD IDOK
+        SetErrorLevel 55
+        Abort
+    done:
+FunctionEnd
+
 Function un.onInit
     !insertmacro LockSetup
-    ${IfNot} ${FileExists} "$INSTDIR\app\OneClash.install"
+    ; A copy left in TEMP by an earlier release must not remove its successor.
+    ClearErrors
+    FileOpen $0 "$INSTDIR\app\OneClash.install" r
+    IfErrors invalid
+    FileRead $0 $1
+    FileSeek $0 0 END $2
+    FileClose $0
+    IfErrors invalid
+    StrLen $3 "${VERSION}"
+    StrCmp $1 "${VERSION}" 0 invalid
+    IntCmp $2 $3 valid
+    invalid:
+        MessageBox MB_ICONSTOP "安装版本与此卸载程序不符。请使用当前版本的卸载入口。" /SD IDOK
         SetErrorLevel 52
         Abort
-    ${EndIf}
+    valid:
 FunctionEnd
 
 Section "Uninstall"
     SetOutPath "$INSTDIR"
+    !insertmacro CheckRemoval "$INSTDIR\app"
     !ifndef QA_HOME
     unIdle:
         ClearErrors

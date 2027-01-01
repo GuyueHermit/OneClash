@@ -1,182 +1,135 @@
 #requires -Version 7.2
-# Build from one pinned upstream archive for Windows and Android. Go overlays
-# keep upstream sources intact. See also Build-Guard and Build-Forwarder.
+# Only the factory image is pinned. Installed updates are verified independently.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidateSet('win-x64','win-arm64','arm64-v8a','armeabi-v7a','x86_64')][string]$Target,
     [switch]$BootstrapSdk,
     [switch]$Check,
-    [switch]$TcpControl
+    [switch]$Offline,
+    [switch]$PreviousFactory,
+    [string]$Inputs=$env:ONECLASH_CORE_INPUTS
 )
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'BuildScratch.ps1')
 $project=Split-Path -Parent $PSScriptRoot
 $cache=Join-Path $project '.cache\mihomo'
-$version='1.19.36'
-$source=Join-Path $project "artifacts\mihomo-v$version-source.zip"
-$desktop=$Target.StartsWith('win-')
-$spec=@{
-    'win-x64'=@('amd64','amd64-v1')
-    'win-arm64'=@('arm64','arm64')
-    'arm64-v8a'=@('arm64','aarch64-linux-android28')
-    'armeabi-v7a'=@('arm','armv7a-linux-androideabi28')
-    'x86_64'=@('amd64','x86_64-linux-android28')
-}[$Target]
+if($PreviousFactory -and $Target -ne 'x86_64'){throw 'Historical Android test fixture requires x86_64'}
+$factory=if($PreviousFactory){'tests\fixtures\previous.json'}else{'vendor\mihomo.json'}
+$pin=Get-Content -LiteralPath "$project\$factory" -Raw | ConvertFrom-Json
+$tag=$pin.Tag
+if($tag -cnotmatch '^v\d+\.\d+\.\d+$'){throw 'Invalid factory tag'}
+$source=Join-Path $project "artifacts\mihomo-$tag-source.zip"
+$stage=New-OneClashBuildStage
 
-function Get-OneClashEngineAsset([string]$uri,[string]$file,[string]$digest){
-    if(!(Test-Path -LiteralPath $file)){
-        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($file))
-        $part=Join-Path $stage ([IO.Path]::GetFileName($file))
-        & curl.exe -fLsS --retry 4 --proto '=https' --proto-redir '=https' --output $part $uri
-        if($LASTEXITCODE -or (Get-FileHash -LiteralPath $part).Hash -ne $digest){throw "Unable to verify $file"}
-        [IO.File]::Move($part,$file)
+function Get-OneClashEngineAsset([string]$Uri,[string]$File,[string]$Digest,[long]$Size=0) {
+    if($Digest -cnotmatch '^[0-9a-f]{64}$'){throw 'Missing SHA-256'}
+    $needed=!(Test-Path -LiteralPath $File)
+    $item=if($needed){Join-Path $stage ([IO.Path]::GetFileName($File))}else{$File}
+    if($needed){
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($File))
+        $local=if($Inputs){Join-Path $Inputs "mihomo-$tag\$([IO.Path]::GetFileName($File))"}
+        if($local -and (Test-Path -LiteralPath $local -PathType Leaf)){
+            [IO.File]::Copy($local,$item)
+        }elseif($Offline){throw 'Missing fixed archive for offline build.'}
+        else{
+            & curl.exe -fLsS --retry 3 --proto '=https' --proto-redir '=https' --output $item $Uri
+            if($LASTEXITCODE){throw "Unable to obtain $Uri"}
+        }
     }
-    if((Get-FileHash -LiteralPath $file).Hash -ne $digest){throw "Unexpected SHA-256 for $file"}
+    $info=Get-Item -LiteralPath $item -Force
+    if($info.Attributes -band [IO.FileAttributes]::ReparsePoint -or ($Size -and $info.Length -ne $Size) -or
+        (Get-FileHash -LiteralPath $item).Hash -ne $Digest){throw "Integrity check failed for $File"}
+    if($needed){[IO.File]::Move($item,$File)}
 }
-
-function Test-OneClashPackedEngine([string]$Path,[string]$Digest){
-    if(![IO.File]::Exists($Path)){return $false}
-    $stream=[IO.File]::OpenRead($Path)
-    try {
+function Test-OneClashPackedEngine([string]$File,[string]$Digest){
+    if(![IO.File]::Exists($File)){return $false}
+    if([IO.File]::GetAttributes($File) -band [IO.FileAttributes]::ReparsePoint){throw 'Linked compressed image'}
+    $stream=[IO.File]::OpenRead($File)
+    try{
         $reader=[IO.Compression.BrotliStream]::new($stream,[IO.Compression.CompressionMode]::Decompress)
         try{return (Get-FileHash -InputStream $reader -Algorithm SHA256).Hash -eq $Digest}
         finally{$reader.Dispose()}
-    } catch [IO.InvalidDataException],[InvalidOperationException]{return $false}
+    }catch [IO.InvalidDataException],[InvalidOperationException]{return $false}
     finally{$stream.Dispose()}
 }
-
-function New-OneClashUdpOverlay([string]$Module,[string]$Stage){
-    $target=Join-Path $Module 'tunnel\tunnel.go'
-    if((Get-FileHash -LiteralPath $target).Hash -ne '9248F1E12B2DB0ABD17BABCAF82A0B8333D76F44021ECABC62A41BD3C0B87771'){
-        throw 'Recheck the UDP session patch against the pinned Mihomo source.'
-    }
-    $original=[IO.File]::ReadAllText($target)
-    $anchor='if err := preHandleMetadata(metadata.Clone()); err != nil { // precheck without modify metadata'
-    $replacement=@'
-	key := packet.Key()
-	// OneClash 2026-12-28 (GPL-3.0): a single UDP source can contact
-	// several HTTPS origins. A slow lookup on one must not block the
-	// other origins or reuse their first Fake-IP reply mapping.
-	// Keep endpoint-independent NAT for ordinary datagrams.
-	if (metadata.Type == C.TUN || metadata.Type == C.SOCKS5) &&
-		metadata.DstPort == 443 && checked.DNSMode == C.DNSFakeIP && metadata.DstIP.IsValid() {
-		key += "|fake443|" + metadata.DstIP.String()
-	}
-'@
-    $key="`tkey := packet.Key()"
-    if($original.Split($key,[StringSplitOptions]::None).Count -ne 2 -or !$original.Contains($anchor)){
-        throw 'Unexpected Mihomo UDP dispatch.'
-    }
-    $patched=$original.Replace($anchor,"checked := metadata.Clone()`n`tif err := preHandleMetadata(checked); err != nil {").Replace($key,$replacement.Replace("`r`n","`n"))
-    $dest=Join-Path $Stage 'tunnel-oneclash.go'
-    [IO.File]::WriteAllText($dest,$patched)
-    return @{$target=$dest}
-}
-
-function Add-OneClashAndroidOverlay([hashtable]$Mapping,[string]$Module,[string]$Stage){
-    $target=Join-Path $Module 'listener\sing_tun\server_android.go'
-    $original=[IO.File]::ReadAllText($target)
-    $anchor='func (l *Listener) buildAndroidRules(tunOptions *tun.Options) error {'
-    $replacement=@'
-func (l *Listener) buildAndroidRules(tunOptions *tun.Options) error {
-    // OneClash modification, 2026-12-28. VpnService has already established
-    // the device and excluded the client UID. No root package list is needed.
-    if tunOptions.FileDescriptor > 0 && !tunOptions.AutoRoute {
-        return nil
-    }
-'@
-    if(!$original.Contains($anchor)){throw 'Unexpected Mihomo Android source'}
-    $changed=Join-Path $Stage 'server_android.go'
-    [IO.File]::WriteAllText($changed,$original.Replace($anchor,$replacement))
-    $Mapping[$target]=$changed
-}
-
-if($TcpControl -and $Target -ne 'win-x64'){throw 'Run the TCP control with native Windows x64.'}
-$stage=New-OneClashBuildStage
-$prior=@{}
-try {
+try{
     [void][IO.Directory]::CreateDirectory($cache)
-    if((Get-Item -LiteralPath $cache -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Unexpected engine cache link'}
-    if($BootstrapSdk){
-        Get-OneClashEngineAsset 'https://go.dev/dl/go1.26.12.windows-amd64.zip' "$cache\go.zip" '9c7ccefaccc9865cc5493fb02f6eddc053d45acbc6e86f30ab6c400613d7fcf4'
-        if(!(Test-Path -LiteralPath "$cache\go\bin\go.exe")){[IO.Compression.ZipFile]::ExtractToDirectory("$cache\go.zip",$cache)}
+    if([IO.File]::GetAttributes($cache) -band [IO.FileAttributes]::ReparsePoint){throw 'Unexpected engine cache link'}
+    if(!$Offline -and $Target.StartsWith('win-')){
+        Get-OneClashEngineAsset "https://codeload.github.com/MetaCubeX/mihomo/zip/refs/tags/$tag" $source $pin.SourceSha256
     }
-    $go=Join-Path $cache 'go\bin\go.exe'
-    if(!(Test-Path -LiteralPath $go)){throw 'Run the build with -BootstrapSdk first.'}
-    Get-OneClashEngineAsset "https://codeload.github.com/MetaCubeX/mihomo/zip/refs/tags/v$version" $source 'fad45cd58fb5f1633daada332d7441a2f8235f7ae0183261ca80acadd2297f1c'
-    [IO.Compression.ZipFile]::ExtractToDirectory($source,$stage)
-    $module=Join-Path $stage "mihomo-$version"
-    $mapping=New-OneClashUdpOverlay $module $stage
-    . (Join-Path $PSScriptRoot 'Build-Guard.ps1')
-    Add-OneClashRouteOverlay $mapping $module $stage
-    $envs=@{GOROOT="$cache\go";GOPATH="$cache\go-path";GOCACHE="$cache\go-cache";GOTOOLCHAIN='local';GOENV='off';GOWORK='off';
-        GOOS='windows';GOARCH=$spec[0];GOAMD64='v1';GOARM64='v8.0';GOEXPERIMENT='';CGO_ENABLED='0';
-        GOPROXY='https://proxy.golang.org';GOSUMDB='sum.golang.org';GOFLAGS='-mod=readonly';PATH="$cache\go\bin;$env:PATH";GOTMPDIR=$stage}
-    $ld="-X github.com/metacubex/mihomo/constant.Version=v$version -X github.com/metacubex/mihomo/constant.BuildTime=OneClash-Route4 -w -s -buildid="
-    if(!$desktop){
-        Add-OneClashAndroidOverlay $mapping $module $stage
-        $cc=Join-Path $project '.cache\android\ndk\android-ndk-r30\toolchains\llvm\prebuilt\windows-x86_64\bin\clang.exe'
-        $envs.GOOS='android'
-        $envs.GOARM='7'
-        $envs.CGO_ENABLED='1'
-        $envs.CC='"'+$cc+'" --target='+$spec[1]
-        $ld+=' -extldflags=-Wl,-z,max-page-size=16384'
+    if(!$Target.StartsWith('win-')){
+        # The package contains the exact bytes from the official GZip release.
+        $arch=@{'arm64-v8a'='arm64-v8';'armeabi-v7a'='armv7';'x86_64'='amd64'}[$Target]
+        $name="mihomo-android-$arch-$tag.gz"
+        $image=$pin.Android.$Target
+        if($image.AssetId -le 0 -or $image.Size -le 0 -or $image.Size -gt 96MB){throw 'Invalid Android asset'}
+        Get-OneClashEngineAsset "https://github.com/MetaCubeX/mihomo/releases/download/$tag/$name" "$cache\$name" $image.Sha256 $image.Size
+        if($BootstrapSdk){
+            Get-OneClashEngineAsset 'https://go.dev/dl/go1.26.12.windows-amd64.zip' "$cache\go.zip" '9c7ccefaccc9865cc5493fb02f6eddc053d45acbc6e86f30ab6c400613d7fcf4'
+            if(!(Test-Path -LiteralPath "$cache\go\bin\go.exe")){[IO.Compression.ZipFile]::ExtractToDirectory("$cache\go.zip",$cache)}
+        }
+        $file=Join-Path $stage 'libmihomo.so'
+        $stream=[IO.Compression.GZipStream]::new([IO.File]::OpenRead("$cache\$name"),[IO.Compression.CompressionMode]::Decompress)
+        try{
+            $out=[IO.File]::Create($file)
+            try{$stream.CopyTo($out)}finally{$out.Dispose()}
+        }finally{$stream.Dispose()}
+        if(!$image.Executable -or (Get-FileHash -LiteralPath $file).Hash -ne $image.Executable){throw 'Official Android image digest mismatch'}
+        [IO.File]::Move($file,"$cache\core-$tag-$Target",$true)
+        "Mihomo $tag official Android $Target SHA-256 $($image.Executable)"
+        return
     }
-    $overlay=Join-Path $stage 'overlay.json'
-    . (Join-Path $PSScriptRoot 'Build-Forwarder.ps1')
-    foreach($k in $envs.Keys){$prior[$k]=[Environment]::GetEnvironmentVariable($k);[Environment]::SetEnvironmentVariable($k,$envs[$k])}
-    $binary=Join-Path $stage 'mihomo.exe'
-    Push-Location -LiteralPath $module
-    try {
-        if($TcpControl){
-            # Reproduce the pre-fix behavior. Do not produce a candidate binary.
-            & $go test -p 6 -buildvcs=false -trimpath -tags with_gvisor -v -count=1 -timeout 30s (Join-Path $project 'tests\mihomo\tcp_test.go')
-            if($LASTEXITCODE -ne 0){throw 'TCP control failed on unmodified upstream.'}
-            return
+    $arch=$Target.Substring(4)
+    $spec=$pin.Windows.$arch
+    $platform=if($arch -eq 'x64'){'amd64-v1'}else{'arm64'}
+    $name="mihomo-windows-$platform-$tag.zip"
+    $packed=Join-Path $cache "$Target.br"
+    if(!(Test-OneClashPackedEngine $packed $spec.Executable)){
+        $file=Join-Path $stage $name
+        $local=if($Inputs){Join-Path $Inputs "mihomo-$tag\$name"}
+        if($local -and (Test-Path -LiteralPath $local)){[IO.File]::Copy($local,$file)}
+        elseif($Offline){'Offline archive for the selected architecture is missing.';exit 2}
+        else {
+            & curl.exe -fLsS --retry 3 --proto '=https' --proto-redir '=https' --output $file "https://github.com/MetaCubeX/mihomo/releases/download/$tag/$name"
+            if($LASTEXITCODE){throw "Download failed for $name"}
         }
-        $mod=New-OneClashTcpOverlay $mapping $module $stage $go
-        [IO.File]::WriteAllText($overlay,(@{Replace=$mapping}|ConvertTo-Json -Compress))
-        if($Check){
-            if($Target -ne 'win-x64'){throw 'Run the in-memory TUN check with the native Windows x64 build.'}
-            $testOverlay=Join-Path $stage 'test-overlay.json'
-            $tests=$mapping.Clone()
-            $tests[(Join-Path $module 'tunnel\oneclash_test.go')]=Join-Path $project 'tests\mihomo\udp_test.go'
-            $tests[(Join-Path $module 'tunnel\oneclash_tcp_test.go')]=Join-Path $project 'tests\mihomo\tcp_test.go'
-            [IO.File]::WriteAllText($testOverlay,(@{Replace=$tests}|ConvertTo-Json -Compress))
-            & $go test -p 6 -buildvcs=false -trimpath -modfile $mod -overlay $testOverlay -tags with_gvisor -v -count=1 -run '^TestOneClash(UDP|TCP)$' ./tunnel
-            if($LASTEXITCODE -ne 0){throw 'Mihomo TUN forwarding test failed.'}
+        if((Get-Item -LiteralPath $file).Length -ne $spec.Size -or (Get-FileHash -LiteralPath $file).Hash -ne $spec.Sha256){
+            throw "Unexpected official archive $name"
         }
-        & $go build -p 6 -buildvcs=false -trimpath -modfile $mod -overlay $overlay -tags with_gvisor -ldflags $ld -o $binary .
-        if($LASTEXITCODE -ne 0){throw "Mihomo build failed for $Target"}
-    } finally {Pop-Location}
-    $digest=(Get-FileHash -LiteralPath $binary).Hash
-    if($desktop){
-        $pins=[IO.File]::ReadAllText("$project\src\Engine\Models.cs")
-        if($pins -notmatch ('CoreAsset="'+$spec[1]+'";\s*public const string CoreSha256\s*=\s*"'+$digest+'"')){
-            throw "Unexpected $Target Mihomo executable SHA-256: $digest"
-        }
-        # The seed contains one pinned executable. Both hosts verify the
-        # original PE digest after decompression, even when the cache is warm.
-        $packed=Join-Path $cache "$Target.br"
-        if(!(Test-OneClashPackedEngine $packed $digest)){
+        $zip=[IO.Compression.ZipFile]::OpenRead($file)
+        try{
+            $e=$zip.Entries[0]
+            if($zip.Entries.Count -ne 1 -or $e.FullName -cne "mihomo-windows-$platform.exe" -or
+                ($e.ExternalAttributes -band 1024) -or (($e.ExternalAttributes -shr 16) -band 0xf000) -eq 0xa000 -or
+                $e.Length -le 0 -or $e.Length -gt 240000000){throw 'Unexpected ZIP layout'}
+            $binary=Join-Path $stage 'mihomo.exe'
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($e,$binary)
+        }finally{$zip.Dispose()}
+        if((Get-FileHash -LiteralPath $binary).Hash -ne $spec.Executable){throw 'Invalid executable digest'}
+        $inputFile=[IO.File]::OpenRead($binary)
+        try {
+            $pe=[IO.BinaryReader]::new($inputFile,[Text.Encoding]::ASCII,$true)
+            $inputFile.Position=60
+            $inputFile.Position=$pe.ReadUInt32()
+            $machine=if($arch -eq 'x64'){0x8664}else{0xaa64}
+            if($pe.ReadUInt32() -ne 0x4550 -or $pe.ReadUInt16() -ne $machine){throw 'Wrong PE architecture'}
+            $pe.Dispose()
+            $inputFile.Position=0
             $part=Join-Path $stage "$Target.br"
-            $inputFile=[IO.File]::OpenRead($binary)
+            $out=[IO.File]::Open($part,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
             try {
-                $outputFile=[IO.File]::Open($part,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
-                try {
-                    $encoder=[IO.Compression.BrotliStream]::new($outputFile,[IO.Compression.CompressionLevel]::SmallestSize)
-                    try{$inputFile.CopyTo($encoder)}finally{$encoder.Dispose()}
-                } finally {$outputFile.Dispose()}
-            } finally {$inputFile.Dispose()}
-            if(!(Test-OneClashPackedEngine $part $digest)){throw "Invalid packed engine for $Target"}
-            [IO.File]::Move($part,$packed,$true)
+                $encoder=[IO.Compression.BrotliStream]::new($out,[IO.Compression.CompressionLevel]::Optimal)
+                try{$inputFile.CopyTo($encoder)}finally{$encoder.Dispose()}
+            }finally{$out.Dispose()}
+        }finally{$inputFile.Dispose()}
+        if(!(Test-OneClashPackedEngine $part $spec.Executable)){throw "Invalid packed image for $Target"}
+        if($Check -and $arch -eq 'x64'){
+            $line=& $binary -v
+            if($LASTEXITCODE -or !($line -join ' ').StartsWith("Mihomo Meta $tag windows amd64 ")){throw 'Version mismatch'}
         }
-    } else {
-        [IO.File]::Move($binary,"$cache\core-$Target",$true)
+        [IO.File]::Move($part,$packed,$true)
     }
-    "Mihomo v$version · OneClash-Route4 · $Target · $digest"
-} finally {
-    foreach($k in $prior.Keys){[Environment]::SetEnvironmentVariable($k,$prior[$k])}
-    Remove-OneClashBuildStage $stage
-}
+    "Mihomo $tag official $Target SHA-256 $($spec.Executable)"
+}finally{Remove-OneClashBuildStage $stage}
