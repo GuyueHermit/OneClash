@@ -73,11 +73,22 @@ internal static partial class Program
         var latest=new TunService.HostStatus(ProductInfo.Version+".0",4,false);
         var unknown=new TunService.HostStatus("C:\\private-token",0,true);
         var prior=new TunService.HostStatus("2.0.0.0",1,false);
-        Expect(prior.UpgradeWithApp&&(prior with{State=4}).UpgradeWithApp&&v182.UpgradeWithApp&&
+        var v201=new TunService.HostStatus("2.0.1.0",4,false);
+        Expect(v201.Supported&&v201.HasV2&&v201.HasRouteGuard&&v201.SupportsFamily&&v201.UpgradeWithApp&&
+            prior.UpgradeWithApp&&(prior with{State=4}).UpgradeWithApp&&v182.UpgradeWithApp&&
             !(prior with{Disabled=true}).UpgradeWithApp&&!latest.UpgradeWithApp&&
             !default(TunService.HostStatus).UpgradeWithApp&&!unlisted.UpgradeWithApp&&
             !(prior with{FileVersion="9.9.9.0"}).UpgradeWithApp,
             "setup upgrades only an owned, enabled and recognized older service");
+        Expect(TunService.CompatibleRuntimeWorker(ProductInfo.Version+".0","AA","AA")&&
+            !TunService.CompatibleRuntimeWorker(ProductInfo.Version+".0","AA","BB")&&
+            !TunService.CompatibleRuntimeWorker(ProductInfo.Version+".0",null,"AA")&&
+            TunService.CompatibleRuntimeWorker("2.0.1.0","old","current")&&
+            TunService.CompatibleRuntimeWorker("2.0.0.0","old","current")&&
+            !TunService.CompatibleRuntimeWorker("2.9.0.0","old","current")&&
+            !TunService.CompatibleRuntimeWorker("1.8.2.0","old","current")&&
+            TunHealth.Summary(TunProtocol.UpgradeService)==TunProtocol.UpgradeService,
+            "runtime accepts compatible older v2 hosts, pins the current worker and keeps upgrade diagnostics");
         Expect(legacy.Supported&&legacy.LegacyGeo&&!legacy.Modern&&legacy.Summary=="服务 1.1.0 · 运行中"&&
             !legacy.Summary.Contains("已连接"),"diagnostics distinguish the helper process from a connected VPN");
         Expect(recent.Modern&&!recent.LegacyGeo&&recent.Summary.Contains("未运行")&&

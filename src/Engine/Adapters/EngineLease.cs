@@ -72,6 +72,20 @@ internal sealed class EngineLease : IDisposable
             }
         }
     }
+    static FileStream OpenMarker(string marker,bool retry)
+    {
+        // A worker that just exited can release its exclusive marker a few
+        // milliseconds after WaitForExit. Retry only transient sharing errors
+        // on staging directories; a live session marker fails immediately.
+        for(int i=0;;i++)
+        {
+            try{return new FileStream(marker,FileMode.Open,FileAccess.Read,FileShare.None);}
+            catch(IOException ex) when(retry&&i<4&&(ex.HResult&0xffff) is 32 or 33 or 145)
+            {
+                Thread.Sleep(10<<i);
+            }
+        }
+    }
     static bool ClearStageOnce(string dir,string marker)
     {
         var items=Directory.GetFileSystemEntries(dir).Where(p=>p!=marker).ToArray();
@@ -104,7 +118,7 @@ internal sealed class EngineLease : IDisposable
                     if((!installing&&!IsSession(dir))||!Plain(dir))continue;
                     var marker=Path.Combine(dir,Marker);
                     if(!File.Exists(marker)||!Plain(marker))continue;
-                    using(var guard=new FileStream(marker,FileMode.Open,FileAccess.Read,FileShare.None))
+                    using(var guard=OpenMarker(marker,installing))
                     {
                         var expected=Stamp(dir);
                         if(guard.Length!=expected.Length)continue;

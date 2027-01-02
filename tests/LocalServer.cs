@@ -21,6 +21,7 @@ internal sealed class LocalServer : IDisposable
     public string? LastRange;
     public long RoutedWireBytes;
     public volatile int FeedPause;
+    public TimeSpan HoldTimeout=TimeSpan.FromSeconds(20);
     public readonly TaskCompletionSource<bool> Arrived=new(TaskCreationOptions.RunContinuationsAsynchronously);
     public volatile bool Unavailable,FailHealth;
     public string? LastRequest,LastAgent,LastAccept;
@@ -94,7 +95,7 @@ internal sealed class LocalServer : IDisposable
             if(line.Contains("/redirect-page")){status="302 Found";extra="Location: /bad\r\n";}
             if(line.Contains("/notmodified"))status="304 Not Modified";
             if(line.Contains("/partial"))status="206 Partial Content";
-            if(line.Contains("/hold")) await Hold.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            if(line.Contains("/hold")) await Hold.Task.WaitAsync(HoldTimeout);
             if(FailHealth&&line.Contains("/delay"))return;
             if(line.Contains("/delay")){await Task.Delay(22);status="204 No Content";content="";}
             if(line.Contains("/slow"))await Task.Delay(2400);

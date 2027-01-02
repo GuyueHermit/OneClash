@@ -274,7 +274,7 @@ if($state.Intent -or $state.Receipt -or $state.Local -or $state.Effective){throw
 if(!(Test-Path -LiteralPath $armed)){
     $key=Get-Item "HKLM:\SYSTEM\CurrentControlSet\Services\$name"
     if($service.StartMode -ne 'Manual' -or $key.GetValue('FailureActions')){throw 'Requires unmodified demand-start lab service'}
-    [IO.File]::WriteAllText($armed,'2.0.1')
+    [IO.File]::WriteAllText($armed,$appVersion)
     Invoke-LabSc @('failure',$name,'reset=','86400','actions=','restart/5000/restart/15000')
     Invoke-LabSc @('config',$name,'start=','auto')
 }

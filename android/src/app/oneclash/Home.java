@@ -216,7 +216,7 @@ final class Home {
         });
         for(int i=0;i<modes.getChildCount();i++)modes.getChildAt(i).setContentDescription("代理模式 · "+a.modeLabels[i]);
         d.put(panel,modes,8);
-        if(index!=null&&index.processRules){
+        if(index!=null&&index.processRules&&"rule".equals(app.state.mode)){
             TextView warning=d.body(index.guarded?VpnSafety.GUARDED:VpnSafety.PROCESS,d.warn);
             warning.setTag("home.processWarning");d.put(panel,warning,8);
         }

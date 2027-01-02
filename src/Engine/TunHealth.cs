@@ -36,7 +36,7 @@ internal static class TunHealth
         {
             Busy or Missing or Pending or Unavailable or Rejected or Permission or Driver or Routing
                 or AddressPlan.Needs4 or AddressPlan.Needs6 or AddressPlan.Conflict or TunProtocol.Upgrade or FamilyFailure or PoolFailure
-                or LegacyTip or Disabled or ServiceBusy or DnsStatus.RepairNotice=>current,
+                or LegacyTip or Disabled or ServiceBusy or DnsStatus.RepairNotice or TunProtocol.UpgradeService=>current,
             _=>null
         };
     }

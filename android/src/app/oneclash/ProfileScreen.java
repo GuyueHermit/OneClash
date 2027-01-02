@@ -43,16 +43,13 @@ final class ProfileScreen {
     }
     private void card(LinearLayout root,Profile p,boolean active){
         LinearLayout item=d.panel(),head=d.row();
+        item.setTag("profile.card."+p.id);
         if(active)d.round(item,d.card,16,d.accent);
         rows.put(p.id,item);
         TextView name=d.caption(p.title,p.remote()?"bow":"journal");name.setTooltipText(p.title);
         name.setMaxLines(2);name.setAccessibilityHeading(true);
         d.stretch(head,name,WRAP);d.gap(head,8);
         if(active)d.add(head,d.chip("使用中",d.accent,d.mint),WRAP,WRAP);
-        else{
-            TextView select=d.button("使用",false,()->use(a.dialogs,p));
-            select.setContentDescription("使用订阅 · "+p.title);d.add(head,select,WRAP,WRAP);
-        }
         boolean pinned=active&&app.state.profiles.size()>1;
         if(!pinned)d.put(item,head,0);
         Config.Index catalog=active?app.index():p.index;
@@ -99,6 +96,7 @@ final class ProfileScreen {
         if(stacked){d.put(actions,rules,8);d.put(actions,more,8);}
         else{d.stretch(actions,rules,WRAP);d.gap(actions,8);d.stretch(actions,more,WRAP);}
         d.put(item,actions,12);
+        if(!active)d.click(item,()->use(a.dialogs,p),"切换到订阅 · "+p.title);
         d.put(root,item,0);d.space(root,12);
     }
     private void quota(LinearLayout item,Profile p){
@@ -151,8 +149,9 @@ final class ProfileScreen {
         OneClash app=dialogs.app;
         ApplyIntent shown=new ApplyIntent(app);
         int grant=p.ignoredSteamRules==0?p.index.steamBlock:0;
-        String effect=grant==0?"恢复进程规则，规则模式可能暂停。":
-            "仅在本订阅运行时跳过 "+grant+" 条桌面进程规则，保留个人规则和原订阅。";
+        String effect=grant==0?
+            "恢复 "+p.index.steamBlock+" 条桌面 Steam 进程规则；Android 仍会自动跳过无法识别的简单进程规则，其他复杂进程规则按原策略检查。":
+            "仅在本订阅运行时跳过 "+grant+" 条桌面进程规则；Android 也会自动跳过这些简单进程规则，个人规则和原订阅保留。";
         dialogs.confirm(grant==0?"恢复 Steam 进程规则？":"忽略桌面 Steam 进程规则？",
             effect+(shown.interrupts(p.id)?"将重连 VPN。":""),grant==0?"恢复":"忽略",()->
                 app.submit(app.network,"steam/"+p.id,"正在校验规则",()->app.rules(p,p.rules,grant,shown),"已保存",null));

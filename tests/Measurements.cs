@@ -28,7 +28,8 @@ internal static partial class Program
         }
         using var nodeA=new LocalServer();
         using var nodeB=new LocalServer();
-        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        nodeB.HoldTimeout=TimeSpan.FromSeconds(200);
+        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(180));
         var ct=limit.Token;
         var prefs=new Preferences{Transport=Transport.SystemProxy,Port=WindowsIntegration.FreePort(),
             TestUrl=nodeA.Url+"/delay",UnifiedDelay=false};

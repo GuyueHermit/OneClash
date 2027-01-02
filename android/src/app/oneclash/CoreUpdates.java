@@ -172,7 +172,8 @@ final class CoreUpdates {
             if(count>3)summary.append("\n其余 ").append(count-3).append(" 个可在节点列表查看。");
         }
         if(!warning.isEmpty())summary.append("\n\nVPN 不兼容 · ").append(warning);
-        if(index.processRules&&!warning.contains(VpnSafety.PROCESS))summary.append("\n\n").append(index.guarded?VpnSafety.GUARDED:VpnSafety.PROCESS);
+        if("rule".equals(mode)&&index.processRules&&!warning.contains(VpnSafety.PROCESS))
+            summary.append("\n\n").append(index.guarded?VpnSafety.GUARDED:VpnSafety.PROCESS);
         summary.append("\n\n已核对手选、规则和本地快照，未刷新订阅。");
         if(!current)summary.append("只更改这份订阅，当前连接保持不变。");
         else if(restore)summary.append(warning.isEmpty()?"严格保护保持开启。确认后切回内置版并重新连接，失败时保留原选择。":"未更改原选择。");

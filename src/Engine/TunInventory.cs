@@ -232,7 +232,7 @@ internal sealed record TunHello(int Protocol,string HostVersion,string[] Operati
 
     internal void Verify(EnginePackage? target)
     {
-        if(Protocol!=2||Running!=null||HostVersion is not ("2.0.0" or ProductInfo.Version)||Operations==null||
+        if(Protocol!=2||Running!=null||HostVersion is not ("2.0.0" or "2.0.1" or ProductInfo.Version)||Operations==null||
            !new[]{"start-v2","identity-v2","commit-v2"}.All(Operations.Contains))throw new UserError(TunInventory.Changed);
         var inventory=new TunInventory{Revision=Revision,Installed=Installed,Selected=Selected,Previous=Previous,Pending=Pending};
         inventory.Validate();

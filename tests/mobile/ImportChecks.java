@@ -145,7 +145,11 @@ final class ImportChecks {
             e.body.setText(source+"a");e.submit();
             check(e.confirm.isShown()&&app.state.profiles.size()==5,"A02 duplicate requires confirmation");
             e.dispose();
-            a.go(2);tap(a.root,"使用");
+            a.go(2);
+            Profile inactive=app.state.profiles.stream().filter(x->!x.id.equals(app.state.activeId)).findFirst().orElseThrow();
+            check(all(a.root,TextView.class).stream().noneMatch(t->"使用".contentEquals(t.getText())),
+                "C10 subscription switching uses the card, not a separate use button");
+            a.root.findViewWithTag("profile.card."+inactive.id).performClick();
             check(all(dialog(a),TextView.class).stream().anyMatch(t->t.getText().toString().contains("中断"))&&
                 app.connected==engine,"C10 switching a live subscription needs confirmation");
             tap(dialog(a),"取消");

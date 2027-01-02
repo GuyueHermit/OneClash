@@ -59,6 +59,30 @@ internal static partial class TunService
         }
         catch{installed.Dispose();throw;}
     }
+    // Runtime connects may keep an already installed 2.0.0/2.0.1 service
+    // whose binary is pinned by the protected Program Files ACL and known
+    // protocol/version. The current version must still match the bundled
+    // worker byte for byte. Maintenance keeps using VerifyWorker above.
+    internal static bool CompatibleRuntimeWorker(string? version,string? installedSha256,string? bundledSha256)
+        =>version==ProductInfo.Version+".0"?installedSha256!=null&&installedSha256==bundledSha256:
+          IsLegacyV2Host(version);
+    internal static FileStream VerifyCompatibleWorker(FileStream distributed)
+    {
+        TunPermissions.CheckParents(Folder);
+        TunPermissions.Verify(new DirectoryInfo(Folder),true,true);
+        TunPermissions.Verify(new FileInfo(Binary),readable:true);
+        var installed=File.Open(Binary,FileMode.Open,FileAccess.Read,FileShare.Read);
+        try
+        {
+            distributed.Position=0;installed.Position=0;
+            string bundled=Convert.ToHexString(SHA256.HashData(distributed));
+            string actual=Convert.ToHexString(SHA256.HashData(installed));
+            if(!CompatibleRuntimeWorker(FileVersionInfo.GetVersionInfo(Binary).FileVersion,actual,bundled))
+                throw new UserError(TunProtocol.UpgradeService);
+            return installed;
+        }
+        catch{installed.Dispose();throw;}
+    }
     internal static async Task MaintainEngine(EnginePackage package,bool remove,TunRoot location,CancellationToken ct)
     {
         if(package.Release.Id!="mihomo")throw new UserError(TunInventory.Missing);

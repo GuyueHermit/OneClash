@@ -53,13 +53,41 @@ public final class MobileChecks extends Activity {
         String original=plan.toString();
         boolean denied=false;
         try{VpnSafety.check(plan,false);}catch(Util.Problem refusal){denied=VpnSafety.PROCESS.equals(refusal.getMessage());}
-        ok(denied&&plan.toString().equals(original),"S06 refuse unsupported PROCESS lookup without editing the original rule");
+        ok(denied&&plan.toString().equals(original),"S06 refuse incomplete PROCESS-only plan without editing the original rule");
         VpnSafety.check(plan,true);
-        org.json.JSONObject safe=new org.json.JSONObject(original);
-        safe.getJSONArray("rules").put("DOMAIN,example.invalid,DIRECT").put("MATCH,OneVPN");
-        String guard=VpnSafety.guarded(safe).toString();
-        ok(guard.contains("example.invalid,REJECT")&&guard.contains("MATCH,OneVPN")&&safe.toString().contains("example.invalid,DIRECT"),
-            "process ambiguity cannot bypass the selected route or edit the subscription");
+        org.json.JSONObject safe=Util.object("mode","rule","dns",Util.object("enhanced-mode","redir-host"),
+            "rules",new org.json.JSONArray().put(text).put("PROCESS-PATH,/opt/steam/client,DIRECT")
+                .put("DOMAIN-SUFFIX,cn,DIRECT").put("RULE-SET,onevpn-geosite-cn,DIRECT")
+                .put("RULE-SET,onevpn-geoip-cn,DIRECT").put("MATCH,OneVPN"));
+        String originalSafe=safe.toString();
+        org.json.JSONArray filtered=VpnSafety.guarded(safe);
+        org.json.JSONArray expected=new org.json.JSONArray().put("DOMAIN-SUFFIX,cn,DIRECT")
+            .put("RULE-SET,onevpn-geosite-cn,DIRECT").put("RULE-SET,onevpn-geoip-cn,DIRECT").put("MATCH,OneVPN");
+        ok(filtered!=null&&filtered.toString().equals(expected.toString())&&safe.toString().equals(originalSafe),
+            "Android skips simple desktop process rules, preserves rule order and leaves the subscription untouched");
+        VpnSafety.check(safe,false);
+        for(String unsupported:new String[]{"PROCESS-NAME-REGEX,^steam$,OneVPN","PROCESS-PATH-WILDCARD,/opt/*,OneVPN",
+            "PROCESS-NAME,steam.exe,OneVPN,no-resolve"}){
+            org.json.JSONObject negative=Util.object("mode","rule","rules",
+                new org.json.JSONArray().put(unsupported).put("MATCH,OneVPN"));
+            boolean refused=false;
+            try{VpnSafety.check(negative,false);}catch(Util.Problem refusal){refused=VpnSafety.PROCESS.equals(refusal.getMessage());}
+            ok(refused,"unsupported process rule remains fail-closed: "+unsupported);
+        }
+        org.json.JSONObject nested=Util.object("mode","rule",
+            "rules",new org.json.JSONArray().put("RULE-SET,child,OneVPN").put("MATCH,OneVPN"),
+            "sub-rules",Util.object("child",new org.json.JSONArray().put("PROCESS-NAME,steam.exe,OneVPN")));
+        String nestedOriginal=nested.toString();
+        boolean nestedRefused=false;
+        try{VpnSafety.check(nested,false);}catch(Util.Problem refusal){nestedRefused=VpnSafety.PROCESS.equals(refusal.getMessage());}
+        ok(nestedRefused&&nested.toString().equals(nestedOriginal),"nested process dependency stays fail-closed without editing the source");
+        org.json.JSONObject provider=Util.object("mode","rule",
+            "rules",new org.json.JSONArray().put("RULE-SET,classical,OneVPN").put("MATCH,OneVPN"),
+            "rule-providers",Util.object("classical",Util.object("behavior","classical",
+                "payload",new org.json.JSONArray().put("PROCESS-PATH,/opt/steam/client"))));
+        boolean providerRefused=false;
+        try{VpnSafety.check(provider,false);}catch(Util.Problem refusal){providerRefused=VpnSafety.PROCESS.equals(refusal.getMessage());}
+        ok(providerRefused,"classical rule-provider process dependency stays fail-closed");
         VpnSafety.check(plan.put("mode","global"),false);
         VpnSafety.check(plan.put("mode","direct"),false);
         VpnSafety.checkMode("rule",false,false);

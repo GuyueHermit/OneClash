@@ -77,6 +77,21 @@ final class MobilePolicies {
         verify(ticket.equals(check.getString("ticket"))&&response!=deny&&exact!=deny&&wrong==0&&unplanned==0&&
             after==before+1&&current==engine()&&(!deny||reply.equals("ERROR-reply")||reply.equals("ERROR-connect")));
     }
+    void noProcessRules()throws Exception{
+        JSONArray rules=engine().get("/rules",5000).getJSONArray("rules");
+        for(int i=0;i<rules.length();i++){
+            JSONObject row=rules.getJSONObject(i);
+            String type=row.optString("type").toLowerCase(Locale.ROOT);
+            if(type.contains("process")||type.equals("uid")||"steam.exe".equals(row.optString("payload")))
+                throw new AssertionError("desktop process rule still reaches Mihomo: "+type);
+        }
+    }
+    void directRules()throws Exception{
+        noProcessRules();
+        hits("cn","DIRECT");
+        hits("onevpn-geosite-cn","DIRECT");
+        hits("onevpn-geoip-cn","DIRECT");
+    }
     void datagram(boolean deny)throws Exception{
         String kind=deny?"deny":"direct";
         step="udp-"+kind;
@@ -126,24 +141,30 @@ final class MobilePolicies {
     void processPacket(boolean named)throws Exception{
         step=named?"process-named":"process-control";
         Engine current=engine();
+        noProcessRules();
         String ticket=nonce().substring(0,24);
         int src=lab.number++;
-        long before=hits("steam.exe","OneVPN"),local=hits("onevpn-geosite-cn","DIRECT");
+        long local=hits("onevpn-geosite-cn","DIRECT");
         JSONObject sender=new JSONObject(lab.readLocal(lab.test.origin+"profile-process/"+ticket+"/"+(named?"named":"control")+"/"+src));
-        long hit=hits("steam.exe","OneVPN")-before,other=hits("onevpn-geosite-cn","DIRECT")-local;
-        String expected=named?"anytls":"direct";
+        long other=hits("onevpn-geosite-cn","DIRECT")-local;
+        // Simple desktop process rules are skipped on Android. Both the
+        // sender named steam.exe and the control sender must follow the
+        // remaining rules and take the direct geosite-cn route.
+        String expected="direct";
         JSONObject check=lab.info("route/"+expected+"/"+ticket);
         boolean response=("OK-"+src).equals(sender.getString("reply"));
         boolean diverted=check.getBoolean("directMatch"),arrived=check.getBoolean("arrived");
-        packets.put(object("case",step,"rule",hit==1?"steam.exe":other==1?"onevpn-geosite-cn":"unknown",
+        packets.put(object("case",step,"rule",other==1?"onevpn-geosite-cn":"unknown",
             "expected",expected,"target",diverted?"direct":arrived?expected:"unknown",
-            "number",ticket,"source",src,"response",response,"seen",arrived,"hits",hit+other,
-            "processHits",hit,"directHits",other,"wrong",check.getInt("other"),"unplanned",check.getInt("bypass"),
+            "number",ticket,"source",src,"response",response,"seen",arrived,"hits",other,
+            "directHits",other,"wrong",check.getInt("other"),"unplanned",check.getInt("bypass"),
             "sender",sender.getString("name"),"uid",sender.getInt("uid"),"pid",sender.getInt("pid")));
         verify(ticket.equals(check.getString("ticket"))&&current==engine());
     }
     void process()throws Exception{
         choose(label("anytls"));
+        step="direct-rules";
+        directRules();
         lab.observe(sample,"process",report);
         processPacket(true);
         processPacket(false);
@@ -156,7 +177,8 @@ final class MobilePolicies {
         for(int i=0;i<2;i++){
             JSONObject packet=packets.getJSONObject(i);
             verify(packet.getBoolean("response")&&packet.getBoolean("seen")&&packet.getInt("wrong")==0&&
-                packet.getInt("unplanned")==0&&packet.getLong("processHits")==1-i&&packet.getLong("directHits")==i);
+                packet.getInt("unplanned")==0&&packet.getString("rule").equals("onevpn-geosite-cn")&&
+                packet.getLong("directHits")==1);
         }
     }
     void reject()throws Exception{

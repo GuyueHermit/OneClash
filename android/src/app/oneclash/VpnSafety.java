@@ -11,11 +11,12 @@ import org.yaml.snakeyaml.constructor.SafeConstructor;
 import org.yaml.snakeyaml.events.*;
 import static app.oneclash.Util.Problem;
 
-// Isolate UDP in the adapter. Keep unresolved process policies fail-closed.
+// Isolate UDP in the adapter. Skip simple desktop process rules on Android;
+// keep unresolved process policies fail-closed.
 final class VpnSafety {
     static final String REVIEW="这份配置原来使用其他内核。请在「内核更新」中确认使用 Mihomo。";
     static final String PROCESS="无法核实来源应用的进程或 UID，已暂停 VPN 规则模式。";
-    static final String GUARDED="Android 不能可靠识别进程。进程规则与后续规则出口不一致时会拒绝该请求，避免误直连。";
+    static final String GUARDED="Android 无法识别进程，已跳过桌面进程规则；其他规则保持不变。";
     private VpnSafety(){}
     // Detect dependencies only. Never translate a process name into an app
     // UID or evaluate the rule here: two processes can share the same UID.
@@ -100,38 +101,28 @@ final class VpnSafety {
             "app.oneclash.sandbox".equals(app.getPackageName())&&
             (app.getApplicationInfo().flags&ApplicationInfo.FLAG_TEST_ONLY)!=0;
     }
-    // An unknown process match is a possible outcome, never a negative
-    // match. Keep earlier decisions. After a process test, permit only a
-    // result that agrees with every possible process match; reject conflicts.
-    // Logical, nested and provider-based process rules require a real identity.
+    // Android has no reliable process identity. Simple top-level
+    // PROCESS-NAME/PROCESS-PATH rules can never match with process lookup
+    // disabled, so omit only those rules and preserve every other rule
+    // (including later DIRECT rules) unchanged. UID, logical, nested and
+    // provider-based process dependencies remain fail-closed.
     static JSONArray guarded(JSONObject cfg)throws JSONException{
         if(processRules(new JSONObject().put("sub-rules",cfg.opt("sub-rules")).put("rule-providers",cfg.opt("rule-providers"))))return null;
         JSONArray rows=cfg.optJSONArray("rules"),out=new JSONArray();
-        String possible=null;
         if(rows==null)return null;
-        boolean complete=false;
+        boolean skipped=false,complete=false;
         for(int i=0;i<rows.length();i++){
             String row=rows.getString(i);
             if(process(row)){
                 String[] fields=row.split(",",-1);
                 if(fields.length!=3||!fields[0].trim().matches("(?i)PROCESS-(NAME|PATH)")||
                     fields[1].trim().isEmpty()||fields[2].trim().isEmpty())return null;
-                String policy=fields[2].trim();
-                if(possible!=null&&!possible.equals(policy))return null;
-                possible=policy;continue;
+                skipped=true;continue;
             }
-            if(possible==null){out.put(row);continue;}
-            String[] pieces=row.split(",",-1);
-            String kind=pieces[0].trim().toUpperCase(java.util.Locale.ROOT);
-            int action="MATCH".equals(kind)?1:2;
-            if(action==2&&!kind.matches("DOMAIN(-SUFFIX|-KEYWORD|-WILDCARD)?|IP-CIDR6?|GEOIP|GEOSITE|RULE-SET|DST-PORT|NETWORK"))return null;
-            if(pieces.length<action+1||pieces.length>action+2||
-                pieces.length==action+2&&!"no-resolve".equalsIgnoreCase(pieces[action+1].trim()))return null;
-            if(action==1)complete=true;
-            if(!possible.equals(pieces[action].trim()))pieces[action]="REJECT";
-            out.put(String.join(",",pieces));
+            out.put(row);
+            if(skipped&&"MATCH".equalsIgnoreCase(row.split(",",2)[0].trim()))complete=true;
         }
-        return possible!=null&&complete?out:null;
+        return skipped&&complete?out:null;
     }
     static String warning(OneClash app,Profile profile){
         if(profile==null)return "";

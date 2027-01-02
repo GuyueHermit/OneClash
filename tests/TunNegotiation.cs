@@ -275,9 +275,12 @@ internal static partial class Program
         var host=new TunService.HostStatus("2.0.0.0",4,false);
         var current=host with{FileVersion=ProductInfo.Version+".0"};
         (TunHello.Idle(new()) with{HostVersion="2.0.0"}).Verify(null);
+        (TunHello.Idle(new()) with{HostVersion="2.0.1"}).Verify(null);
         await Reject(()=>Task.Run(()=>(TunHello.Idle(new()) with{HostVersion="2.9.0"}).Verify(null)),
             "W2 an unknown service cannot negotiate using a familiar protocol number");
-        Expect(host.HasV2&&host.Supported&&host.SupportsFamily&&host.UpdateAvailable&&current.HasV2&&current.Supported&&
+        var previous=host with{FileVersion="2.0.1.0"};
+        Expect(previous.HasV2&&previous.Supported&&previous.SupportsFamily&&previous.UpdateAvailable&&
+            host.HasV2&&host.Supported&&host.SupportsFamily&&host.UpdateAvailable&&current.HasV2&&current.Supported&&
             !current.UpdateAvailable&&!(host with{FileVersion="1.8.2.0"}).HasV2&&
             !(host with{FileVersion="2.9.0.0"}).HasV2&&TunService.Channel2!=TunService.Channel,
             "W2 uses a separate negotiation pipe only for supported binaries");
