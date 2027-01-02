@@ -94,7 +94,7 @@ internal sealed partial class CoreSession : IEngineSession
     }
     static async Task<TunView?> Open(EngineWorker worker,Profile p,Preferences settings,CancellationToken ct)
     {
-        if(settings.Transport==Transport.Tun)TunSafety.Check(worker.Plan.Text);
+        if(settings.Transport==Transport.Tun)TunSafety.Check(worker.Plan.Text,worker.Package);
         await worker.Expose(settings,ct);
         if(settings.Transport!=Transport.Tun)return null;
         var dns=YamlTools.Read(worker.Plan.Text).Map("dns")!;
@@ -139,7 +139,7 @@ internal sealed partial class CoreSession : IEngineSession
                 if(BeforeCommit is {} verify)await verify(candidate);
                 ct.ThrowIfCancellationRequested();
                 if(!candidate.Owns()||!old.Owns())throw new UserError("候选或当前内核已退出。");
-                if(_tun)TunSafety.Check(candidate.Plan.Text);
+                if(_tun)TunSafety.Check(candidate.Plan.Text,next);
                 bound=candidate.Plan.Catalog.BindSources(profile);
 #if ONECLASH_TUNNEL
                 if(_tun&&!await StopDns())throw new UserError(DnsState.Repair.Describe());

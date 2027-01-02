@@ -113,7 +113,7 @@ internal sealed partial class MainShell
                         HStack(IBtn("info","保护范围",ProtectionDialog).M(right:8),recovery))),
                     ToggleSetting("切换节点后断开旧连接","切换时关闭全部活动连接",prefs.DisconnectOnSwitch,v=>C.Prefs with{DisconnectOnSwitch=v}));
                 Add(Row("service",ServiceRow()),
-                    Row("tun",Setting("TUN 虚拟网卡",$"{prefs.TunStack}  ·  MTU {prefs.Mtu}"+(prefs.TunRealDns?"  ·  真实解析":""),Btn("网卡选项",TunDialog,"shield"))),
+                    Row("tun",Setting("TUN 虚拟网卡",$"{prefs.TunStack}  ·  MTU {prefs.Mtu}"+(prefs.TunRealDns?"  ·  真实解析":"  ·  跟随订阅"),Btn("网卡选项",TunDialog,"shield"))),
                     ToggleSetting("通过系统代理更新订阅","",prefs.UpdateViaProxy,v=>C.Prefs with{UpdateViaProxy=v}));
                 Add(Row("tun-ipv6",Setting("TUN IPv6 接管","",HStack(T((C.Active?.Family??TunFamily.Auto).Label(),14,"Accent",true).M(right:12),
                         Btn("接管选项",FamilyDialog)))),
@@ -398,14 +398,19 @@ internal sealed partial class MainShell
         string stack=prefs.TunStack;
         var mtu=Identify(EditBox(prefs.Mtu.ToString()),"settings.field.mtu","MTU");
         var row=Columns("* 12 *",VStack(Label("协议栈"),Choice(StackOptions,stack,v=>stack=v,selfUpdate:true)),null,VStack(Label("MTU"),mtu));
-        bool real=prefs.TunRealDns;
-        var dns=Setting("使用真实解析","保存后对所有订阅的 TUN 生效。共用 IP 的域名匹配可能变化。",
-            Switch(real,v=>real=v,"TUN 使用真实解析"));
-        dns.ToolTip="redir-host · 保留原订阅和 DNS 服务器";
+        bool allowFake=!prefs.TunRealDns;
+        bool available=C.FakeIpCandidate!=null;
+        var toggle=Identify(Switch(allowFake,v=>allowFake=v,"允许 Fake-IP"),"settings.tun.fake-ip");
+        toggle.IsEnabled=allowFake||available;
+        string hint=available?"开启后跟随订阅，保存时检查 UDP 回包。":
+            C.Engines.Tunnel.Pending?"请先完成网卡内核切换。":"当前网卡内核使用真实解析。";
+        var dns=Setting("允许 Fake-IP",hint,toggle);
+        dns.ToolTip="仅影响所有订阅的 TUN。关闭时使用真实解析，共用 IP 的域名匹配可能变化。";
+        AutomationProperties.SetHelpText(toggle,hint+" "+dns.ToolTip);
         var udp=P("同一 UDP 源端口访问多个目标时，可能共用出口。",13,"Warn");
         udp.ToolTip=TunSafety.RuleRisk;
         Modal("虚拟网卡选项",VStack(row,Line().M(top:20),dns,udp),
-            ()=>ApplySettings(prefs with{TunStack=stack,Mtu=Number(mtu),TunRealDns=real},true,prefs),"保存",550);
+            ()=>ApplySettings(prefs with{TunStack=stack,Mtu=Number(mtu),TunRealDns=!allowFake},true,prefs),"保存",550);
     }
     void TestDialog()
     {

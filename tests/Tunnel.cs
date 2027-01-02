@@ -72,6 +72,12 @@ internal static partial class Program
             "unlisted service revisions are not assumed compatible");
         var latest=new TunService.HostStatus(ProductInfo.Version+".0",4,false);
         var unknown=new TunService.HostStatus("C:\\private-token",0,true);
+        var prior=new TunService.HostStatus("2.0.0.0",1,false);
+        Expect(prior.UpgradeWithApp&&(prior with{State=4}).UpgradeWithApp&&v182.UpgradeWithApp&&
+            !(prior with{Disabled=true}).UpgradeWithApp&&!latest.UpgradeWithApp&&
+            !default(TunService.HostStatus).UpgradeWithApp&&!unlisted.UpgradeWithApp&&
+            !(prior with{FileVersion="9.9.9.0"}).UpgradeWithApp,
+            "setup upgrades only an owned, enabled and recognized older service");
         Expect(legacy.Supported&&legacy.LegacyGeo&&!legacy.Modern&&legacy.Summary=="服务 1.1.0 · 运行中"&&
             !legacy.Summary.Contains("已连接"),"diagnostics distinguish the helper process from a connected VPN");
         Expect(recent.Modern&&!recent.LegacyGeo&&recent.Summary.Contains("未运行")&&
@@ -93,6 +99,9 @@ internal static partial class Program
         var req=TunService.Request(false,@"C:\Example Folder\OneClash.exe",sid.Value);
         Expect(req.Verb=="runas"&&req.Arguments=="--tun-install "+sid.Value&&!req.Arguments.Contains("restart"),"only the installation action asks for elevation");
         Expect(TunService.Request(true,req.FileName,sid.Value).Arguments=="--tun-uninstall "+sid.Value,"uninstall is a separate explicit action");
+        var upgrade=TunService.Request(false,req.FileName,sid.Value,upgradeOnly:true);
+        Expect(upgrade.Verb=="runas"&&upgrade.Arguments=="--tun-upgrade "+sid.Value&&upgrade.FileName==req.FileName,
+            "app upgrades request a bound worker upgrade, never a fresh install or uninstall");
         using var upstream=new LocalServer();
         var settings=new Preferences{Transport=Transport.Tun,Port=WindowsIntegration.FreePort(),TestUrl=upstream.Url+"/delay"};
         var profile=Single($$"""
@@ -357,10 +366,10 @@ internal static partial class Program
         Expect(fake.Read().Enabled&&app.Proxy.Active&&app.Runtime is CoreSession,"system transport owns exactly one proxy lease");
         var originalSession=app.Runtime;
         var originalPrefs=app.Prefs;
-        await Reject(()=>app.Customize(settings,ct),"Fake-IP stops the switch before releasing the proxy");
+        await Reject(()=>app.Customize(settings with{TunRealDns=false},ct),"Fake-IP stops the switch before releasing the proxy");
         Expect(app.Runtime==originalSession&&app.Proxy.OwnsCurrent()&&app.Prefs==originalPrefs,
             "a blocked Fake-IP switch keeps the same session and preferences");
-        settings=settings with{TunRealDns=true};
+        Expect(settings.TunRealDns,"TUN uses real DNS by default without an extra settings edit");
         await Reject(()=>app.Customize(settings,ct),"unavailable service reports a failed switch");
         Expect(app.Connected&&app.Proxy.OwnsCurrent()&&app.Prefs.Transport==Transport.SystemProxy&&app.Runtime is CoreSession,
             "a failed switch restores the previous running proxy");

@@ -31,7 +31,9 @@ internal static partial class Program
             InternetHint.WithConnectivity(dual,3)==dual,
             "consider a confirmed internet connection over a local-only route without relying on failed Windows checks");
         var fixture=File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"OneVPN.example.yaml"));
-        var prefs=new Preferences{Transport=Transport.Tun,Ipv6=false};
+        // Exercise the optional synthetic IPv6 pool explicitly, independently
+        // of the default real-DNS policy tested by the service suite.
+        var prefs=new Preferences{Transport=Transport.Tun,Ipv6=false,TunRealDns=false};
         var p=Single(fixture.Replace("ipv6: true","ipv6: false")) with {Selection=new(){{"OneVPN","Naive HTTPS"}}};
         var only4=YamlTools.Read(Configuration.Build(p,prefs with{Ipv6=true},network:dual).Yaml);
         var restricted=TunnelInput.From(p,prefs with{Ipv6=true},false,dual);

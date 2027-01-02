@@ -4,7 +4,7 @@ namespace OneClash.Engine;
 
 internal static class ProductInfo
 {
-    public const string Version = "2.0.0";
+    public const string Version = "2.0.1";
     public static string CoreVersion=>MihomoLock.Factory.Release.Tag;
     public static string CoreSha256=>MihomoLock.Factory.Digest.ToUpperInvariant();
     public static string CoreFolder=>MihomoLock.Factory.Release.Key;
@@ -52,7 +52,9 @@ internal sealed record Preferences
     public bool Sniff { get; init; }
     public string DnsServers { get; init; } = "";
     public string TunStack { get; init; } = "mixed";
-    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public bool TunRealDns { get; init; }
+    // Older clients omitted false. Missing means safe TUN DNS, both explicit
+    // values must now survive a vault save and a trip through the service pipe.
+    public bool TunRealDns { get; init; } = true;
     public bool StrictRoute { get; init; } = true;
     public int Mtu { get; init; } = 1500;
     public string TestUrl { get; init; } = ProductInfo.DefaultTestUrl;

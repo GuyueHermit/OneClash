@@ -101,7 +101,9 @@ internal sealed class Vault
         var target=state.Settings.TestUrl.Split('#')[0];
         try { Preferences.ValidateTarget(target,"测速地址"); }
         catch(UserError){target=ProductInfo.DefaultTestUrl;}
-        return state with {Settings=state.Settings with {Ipv6=true,TestUrl=target}};
+        // A restored old opt-out cannot enable the affected factory/service image.
+        bool real=state.Settings.TunRealDns||!TunSafety.CanTestFakeIp(state.Engines?.Tunnel.Artifact??MihomoLock.Factory);
+        return state with {Settings=state.Settings with {Ipv6=true,TestUrl=target,TunRealDns=real}};
     }
 
     // Back up the actual bytes decoded, including fields unknown to this host.

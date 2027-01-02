@@ -41,6 +41,13 @@ internal sealed partial class Client
         var settings=old.Merge(original,draft);
         settings.Validate();
         if(old==settings)return;
+        if(old.TunRealDns&&!settings.TunRealDns)
+        {
+            if(FakeIpCandidate is not {} candidate)throw new UserError(TunSafety.UdpRisk);
+            if(TunService.Installed&&TunService.InspectHost().FileVersion!=ProductInfo.Version+".0")
+                throw new UserError("请先更新虚拟网卡服务，再开启 Fake-IP。");
+            await EngineWorker.RequireFakeIp(new(Vault),candidate,token);
+        }
         int requestedPort=settings.Port;
         // Resolve a requested replacement before touching the live session.
         if(settings.Port!=old.Port)settings=WindowsIntegration.AvailablePort(settings);
@@ -69,8 +76,13 @@ internal sealed partial class Client
         {
             if(wasConnected&&Engines.Choice(Active,settings).RequiresConfirmation)throw new UserError(ReviewMessage);
             // Catch Fake-IP before releasing the old connection. Open still checks the final plan.
-            if(wasConnected&&restart&&settings.Transport==Transport.Tun)
-                await Task.Run(()=>TunSafety.Check(Configuration.Build(Active,TunSafety.Runtime(settings)).Yaml),token);
+            if(wasConnected&&restart&&settings.Transport==Transport.Tun&&!settings.TunRealDns)
+            {
+                var package=Engines.Tunnel.Artifact;
+                var yaml=await Task.Run(()=>Configuration.Build(Active,TunSafety.Runtime(settings)).Yaml,token);
+                if(TunSafety.UsesFakeIp(yaml))await EngineWorker.RequireFakeIp(new(Vault),package,token);
+                TunSafety.Check(yaml,package);
+            }
             await ValidateProfile(Active,settings,token,continuing:wasConnected&&!restart);
         }
         try

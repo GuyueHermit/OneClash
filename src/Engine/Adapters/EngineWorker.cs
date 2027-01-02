@@ -11,7 +11,8 @@ internal sealed partial class EngineWorker : IAsyncDisposable
     readonly EngineFiles _files;
     readonly ChildJob _job=new();
     readonly string _dir;
-    readonly EngineRelease _release;
+    internal EnginePackage Package {get;}
+    EngineRelease _release=>Package.Release;
     readonly HttpClient _api;
     EngineLease? _lease;
     Process? _process;
@@ -21,9 +22,9 @@ internal sealed partial class EngineWorker : IAsyncDisposable
     public int Pid=>_process!.Id;
     public bool Alive=>!_closed&&_process is {HasExited:false};
     public event Action<EngineWorker>? Exited;
-    EngineWorker(EngineFiles files,EngineRelease release,EnginePlan plan,string dir)
+    EngineWorker(EngineFiles files,EnginePackage package,EnginePlan plan,string dir)
     {
-        _files=files;_dir=dir;_release=release;Plan=plan;
+        _files=files;_dir=dir;Package=package;Plan=plan;
         Digest=Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(plan.Text)));
         _api=new(new SocketsHttpHandler{UseProxy=false,UseCookies=false,AllowAutoRedirect=false,
             ConnectCallback=ConnectController})
@@ -63,6 +64,8 @@ internal sealed partial class EngineWorker : IAsyncDisposable
             try
             {
                 var plan=await Task.Run(()=>FrozenPlan(store,package,profile,prefs,port,api,target,ct,probe,excluded),ct);
+                if(plan.Capture&&!prefs.TunRealDns&&TunSafety.UsesFakeIp(plan.Text))
+                    await RequireFakeIp(store,package,ct);
                 return await PreparePlan(store,package,plan,ct);
             }
             catch(UnknownOutbound e)
@@ -97,7 +100,7 @@ internal sealed partial class EngineWorker : IAsyncDisposable
         EngineLease.Recover(store.Root);
         var files=await store.Lock(package,ct);
         var dir=Path.Combine(store.Root,"session-"+Guid.NewGuid().ToString("N"));
-        var worker=new EngineWorker(files,package.Release,plan,dir);
+        var worker=new EngineWorker(files,package,plan,dir);
         try
         {
             Directory.CreateDirectory(dir);

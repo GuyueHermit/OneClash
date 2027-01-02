@@ -98,7 +98,7 @@ internal sealed record EngineIdentity(string Id,string Version,string Digest,int
 internal static class TunProtocol
 {
     internal static bool ChangesProcess(string action)=>action is "reload" or "reload-dual-v1" or "reload-v4-v1" or "mode" or "select";
-    internal const string UpgradeService="请在「设置 → 网络与恢复」更新虚拟网卡服务。需要 2.0.0 服务才能核验并运行官方内核。";
+    internal const string UpgradeService="请在「设置 → 网络与恢复」更新虚拟网卡服务。需使用 2.0.0 或更高版本的兼容服务。";
     internal static async Task<TunHello> Negotiate(NamedPipeClientStream pipe,EnginePackage? expected,CancellationToken ct)
     {
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);

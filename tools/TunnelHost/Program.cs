@@ -7,7 +7,7 @@ internal static partial class Bootstrap
         if(args is [var operation,var approved,var key]&&operation is
             "--tun-stage" or "--tun-remove" or "--direct-stage" or "--direct-remove")
             return TunService.Maintain(operation,approved,key);
-        if(args is [var command,var sid] && command is "--tun-service" or "--tun-install" or "--tun-uninstall")
+        if(args is [var command,var sid] && command is "--tun-service" or "--tun-install" or "--tun-uninstall" or "--tun-upgrade")
             return TunService.Handle(command,sid);
         if(args is ["--recover-dns"])
         {

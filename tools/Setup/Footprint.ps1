@@ -19,7 +19,7 @@ function Invoke-OneClashSetupCheck {
     param([string]$Setup,[string]$ExpectedSha256,[string]$Stage,[switch]$Capture)
     $Setup=Confirm-PlainPath $Setup
     $Stage=Confirm-PlainPath $Stage
-    if([IO.Path]::GetFileName($Setup) -cnotmatch '^OneClash-(1\.7\.1|1\.8\.2|2\.0\.0)-win-x64-setup\.exe$'){
+    if([IO.Path]::GetFileName($Setup) -cnotmatch '^OneClash-(1\.7\.1|1\.8\.2|2\.0\.0|2\.0\.1)-win-x64-setup\.exe$'){
         throw 'This local verifier only accepts known versions with a silent self-check.'
     }
     $version=$Matches[1]

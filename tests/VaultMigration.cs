@@ -84,12 +84,11 @@ internal static partial class Program
                 "desktop review distinguishes current, uncached and incompatible saved profiles");
             var one=await app.ReviewEngine(null,true,false,null,Ct);
             var tun=await app.ReviewEngine(null,false,true,null,Ct);
-            Expect(one.Ready&&one.Profiles.Count==1&&!tun.Ready&&tun.Active?.Status==EngineStatus.Blocked&&
-                tun.Active.Detail==TunSafety.UdpRisk&&!app.Connected&&ReferenceEquals(initial,app.State)&&
+            Expect(one.Ready&&one.Profiles.Count==1&&tun.Ready&&tun.Active?.Status==EngineStatus.Checked&&
+                tun.Settings.TunRealDns&&!app.Connected&&ReferenceEquals(initial,app.State)&&
                 File.ReadAllBytes(data.Data).SequenceEqual(before)&&feed.Requests==0,
                 "review cannot fetch a missing snapshot, activate a TUN or mutate the vault");
             await Reject(()=>app.UseEngine(null,false,Ct,true,all),"wrong review scope is rejected");
-            await Reject(()=>app.UseEngine(null,false,Ct,review:tun,forTunnel:true),"blocked review cannot be submitted");
             await app.Star("X");
             await Reject(()=>app.UseEngine(null,false,Ct,review:all),"stale review cannot overwrite a later choice");
             using var stop=new CancellationTokenSource();stop.Cancel();
@@ -106,6 +105,9 @@ internal static partial class Program
             Expect(!held.Ready&&held.Reselect?.Name=="Main"&&held.Active?.Status==EngineStatus.Blocked,
                 "stale manual pin is never approved as an implicit default");
             await Reject(()=>app.UseEngine(null,false,Ct,true,held),"held pin blocks commit even if the UI is skipped");
+            var denied=await app.ReviewEngine(null,false,true,null,Ct);
+            Expect(!denied.Ready&&denied.Active?.Status==EngineStatus.Blocked,"TUN blocks the same stale pin with real DNS");
+            await Reject(()=>app.UseEngine(null,false,Ct,review:denied,forTunnel:true),"blocked TUN review cannot be submitted");
             var proposal=new Dictionary<string,string>{{"Main","X"}};
             var fixedPin=await app.ReviewEngine(null,true,false,proposal,Ct);
             proposal.Clear();

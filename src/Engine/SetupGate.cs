@@ -68,6 +68,14 @@ internal static class SetupGate
                 return 0;
             }
             if(args is ["--setup-has-tun"])return TunService.Installed?0:1;
+            if(args is ["--setup-upgrade-tun"])
+            {
+                if(!TunService.InspectHost().UpgradeWithApp)return 0;
+                if(!DesktopIdle(DesktopLock))return 30;
+                try{await TunService.Manage(false,upgradeOnly:true);}
+                catch(System.ComponentModel.Win32Exception e) when(e.NativeErrorCode==1223){return 26;}
+                return 0;
+            }
             if(args is ["--setup-remove-tun"]&&TunService.Installed)
             {
                 await TunService.Manage(true);

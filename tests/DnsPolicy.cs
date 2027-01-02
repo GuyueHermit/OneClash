@@ -101,7 +101,11 @@ internal static partial class Program
         Expect(tun?.Text("strict-route")=="false"&&tun.Text("enable")=="true"&&tun.Text("auto-route")=="true"&&
             tun.Seq("dns-hijack")!.Children.Any(item=>item.Str()=="tcp://any:53"),
             "disabling strict routing keeps the virtual adapter, automatic routes and DNS hijack");
-        var built=Configuration.Build(profile,settings,network:network);
+        var real=Configuration.Build(profile,settings,network:network);
+        Expect(!DnsStatus.Independent(real.Yaml)&&YamlTools.Read(real.Yaml).Map("dns")?.Text("enhanced-mode")=="redir-host"&&
+            YamlTools.Read(real.Yaml).Map("tun")?.Text("strict-route")=="true"&&real.Yaml.Contains("tcp://any:53"),
+            "real DNS keeps strict routing and DNS hijack without enabling the Fake-IP-only DNS experiment");
+        var built=Configuration.Build(profile,settings with{TunRealDns=false},network:network);
         Expect(DnsStatus.Independent(built.Yaml)&&YamlTools.Read(built.Yaml).Map("tun")?.Text("strict-route")=="true"&&built.Yaml.Contains("tcp://any:53"),
             "strict routing and DNS hijack stay on by default in the IPv4 lab configuration");
         Expect(JsonSerializer.Deserialize<Preferences>("{}")!.StrictRoute&&

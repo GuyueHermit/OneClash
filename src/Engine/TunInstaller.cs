@@ -67,15 +67,15 @@ internal static partial class TunService
         else entry.SetAccessControl(security);
     }
 
-    internal static ProcessStartInfo Request(bool remove,string executable,string user)
+    internal static ProcessStartInfo Request(bool remove,string executable,string user,bool upgradeOnly=false)
     {
-        // runas is used only for an explicitly requested install/repair or uninstall.
+        if(remove&&upgradeOnly)throw new ArgumentException();
         var id=new SecurityIdentifier(user);
         if(id.Value!=user||!AccountAllowed(id))throw new UserError(TunHealth.Permission);
         return new ProcessStartInfo(executable)
         {
             UseShellExecute=true,Verb="runas",WindowStyle=ProcessWindowStyle.Hidden,
-            Arguments=(remove?"--tun-uninstall ":"--tun-install ")+id.Value,
+            Arguments=(remove?"--tun-uninstall ":upgradeOnly?"--tun-upgrade ":"--tun-install ")+id.Value,
             WorkingDirectory=Environment.SystemDirectory
         };
     }
@@ -102,13 +102,13 @@ internal static partial class TunService
         }
         catch {file.Dispose();throw;}
     }
-    public static async Task Manage(bool remove)
+    public static async Task Manage(bool remove,bool upgradeOnly=false)
     {
         if(Conflict)throw new UserError("同名服务已绑定其他账户或路径，未做更改。");
         try
         {
             using var verified=await Task.Run(OpenWorker);
-            using var process=Process.Start(Request(remove,verified.Name,Sid))??throw new UserError("无法启动服务管理程序。");
+            using var process=Process.Start(Request(remove,verified.Name,Sid,upgradeOnly))??throw new UserError("无法启动服务管理程序。");
             if(remove)await process.WaitForExitAsync();
             else await MonitorInstallation(process);
             if(process.ExitCode!=0)
@@ -125,7 +125,7 @@ internal static partial class TunService
             if(!remove&&!Ready)throw new UserError("安装后未找到匹配的虚拟网卡服务，请尝试修复。");
             if(!remove)await CheckInstalled();
         }
-        catch(Win32Exception e) when(e.NativeErrorCode==1223){throw new UserError("已取消授权，未更改当前接入方式。");}
+        catch(Win32Exception e) when(e.NativeErrorCode==1223&&!upgradeOnly){throw new UserError("已取消授权，未更改当前接入方式。");}
     }
 #else
     internal static int Handle(string action,string raw)
@@ -143,9 +143,9 @@ internal static partial class TunService
                 if(service.Status!=ServiceControllerStatus.Stopped)return 46;
                 return NrptStore.Recover().GetAwaiter().GetResult()?0:47;
             }
-            if(!WindowsIntegration.IsAdministrator || action is not ("--tun-install" or "--tun-uninstall"))return 43;
+            if(!WindowsIntegration.IsAdministrator || action is not ("--tun-install" or "--tun-uninstall" or "--tun-upgrade"))return 43;
             using var maintenance=MaintenanceLock();
-            return Install(user,action=="--tun-uninstall");
+            return Install(user,action=="--tun-uninstall",action=="--tun-upgrade");
         }
         catch(InvalidDataException){return 45;}
         catch(UserError){return 45;}
@@ -156,10 +156,11 @@ internal static partial class TunService
         catch {return 49;}
     }
 
-    static int Install(SecurityIdentifier account,bool remove)
+    static int Install(SecurityIdentifier account,bool remove,bool upgradeOnly)
     {
         var image=ImagePath(account.Value);
         var registered=RegisteredPath;
+        if(upgradeOnly&&registered==null)return 42;
         if(registered!=null&&!registered.Equals(image,StringComparison.OrdinalIgnoreCase))return 42;
         TunPermissions.CheckParents(Folder);
         if(Directory.Exists(Folder)&&File.GetAttributes(Folder).HasFlag(FileAttributes.ReparsePoint))return 45;
@@ -185,6 +186,10 @@ internal static partial class TunService
             if(Directory.Exists(Folder))TunPermissions.Verify(new DirectoryInfo(Folder),true,true);
             if(File.Exists(Binary))TunPermissions.Verify(new FileInfo(Binary),readable:true);
             if(Directory.Exists(Data))TunPermissions.VerifyRoot();
+            // Recheck after UAC, under the maintenance lock. The service may
+            // have been removed, disabled or upgraded while consent was pending.
+            if(upgradeOnly&&(!File.Exists(Binary)||
+                !new HostStatus(FileVersionInfo.GetVersionInfo(Binary).FileVersion,0,mode==4).UpgradeWithApp))return 42;
             StopRegistered(scm);
         }
         if(registered!=null&&!NrptStore.Recover().GetAwaiter().GetResult())return 47;
@@ -224,6 +229,9 @@ internal static partial class TunService
             void Register()
             {
                 TunPermissions.Verify(new FileInfo(Binary),readable:true);
+                // An in-place upgrade needs only the image swap. Preserve the
+                // existing account, start mode, display name and service ACL.
+                if(upgradeOnly)return;
                 using var svc=registered==null
                     ?CreateServiceW(scm,Name,Display,Rights,16,3,1,image,null,IntPtr.Zero,null,null,null)
                     :OpenServiceW(scm,Name,Rights);
@@ -239,7 +247,7 @@ internal static partial class TunService
                 if(created)Unregister(scm);
                 if(previous)File.Move(prior,Binary,true);else File.Delete(Binary);
                 if(registered==null)RemovePrivateData();
-                else
+                else if(!upgradeOnly)
                 {
                     using var old=OpenServiceW(scm,Name,Rights);old.Check();
                     if(!ChangeServiceConfigW(old,16,priorStart,priorError,image,null,IntPtr.Zero,null,"LocalSystem",null,priorDisplay)||

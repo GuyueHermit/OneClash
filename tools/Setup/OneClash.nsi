@@ -433,6 +433,21 @@ Section "OneClash" SEC_APP
         ${If} $0 != 0
             DetailPrint "请在设置中检查开机启动和网页一键导入。"
         ${EndIf}
+        ; Both interactive installs and approved in-app updates reach this
+        ; point only after the desktop has exited and the new app has passed
+        ; its startup check. The verified worker alone may request elevation.
+        DetailPrint "正在检查虚拟网卡服务…"
+        StrCpy $0 25
+        ClearErrors
+        ExecWait '"$INSTDIR\app\OneClash.exe" --setup-upgrade-tun' $0
+        ${If} ${Errors}
+            StrCpy $0 25
+        ${EndIf}
+        ${If} $0 == 26
+            DetailPrint "已取消授权，保留原网卡服务。"
+        ${ElseIf} $0 != 0
+            MessageBox MB_ICONEXCLAMATION "OneClash 已安装，网卡服务未能完成更新。可在「设置 → 网络与恢复」中重试。" /SD IDOK
+        ${EndIf}
     !else
         CreateDirectory "${MENU}"
         CreateDirectory "${DESK}"

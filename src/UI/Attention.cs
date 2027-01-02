@@ -38,7 +38,12 @@ internal sealed partial class MainShell
     void KeepIssue(string text,IssueSource source=IssueSource.General)
     {
         // Service replies and switch failures may prefix the original guard message.
-        if(text.EndsWith(TunSafety.UdpRisk,StringComparison.Ordinal))source=IssueSource.TunDns;
+        if(text.EndsWith(TunSafety.LegacyUdpRisk,StringComparison.Ordinal))
+        {
+            text=text[..^TunSafety.LegacyUdpRisk.Length]+"旧网卡服务不支持 Fake-IP。请关闭 Fake-IP 或更新服务。";
+            source=IssueSource.TunDns;
+        }
+        else if(text.EndsWith(TunSafety.UdpRisk,StringComparison.Ordinal))source=IssueSource.TunDns;
         string safe=Journal.Clean(text);
         _issues.RemoveAll(i=>source==IssueSource.General?i.Message==safe:i.Source==source);
         _issues.Add(new(source,safe,DisplayNow,_inDialog==null?0:_dialogNumber));

@@ -39,7 +39,7 @@ internal static partial class Program
                 if(!ipv6)source=source.Replace("ipv6: true","ipv6: false");
                 if(pool)source=source.Replace("dns:\n","dns:\n  fake-ip-range6: 'fd99::1/64'\n");
                 var network=InternetHint.WithConnectivity(new(true,true),nlm);
-                var build=Configuration.Build(Single(source),new(){Transport=Transport.Tun},network:network);
+                var build=Configuration.Build(Single(source),new(){Transport=Transport.Tun,TunRealDns=false},network:network);
                 var effective=YamlTools.Read(build.Yaml);
                 bool v6=effective.Text("ipv6")=="true",dns6=effective.Map("dns")!.Text("ipv6")=="true";
                 var range=effective.Map("dns")!.Text("fake-ip-range6");

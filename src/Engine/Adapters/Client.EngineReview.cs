@@ -33,7 +33,8 @@ internal sealed record EngineReview(ClientState State,AccessIntent Access,
 
 internal sealed partial class Client
 {
-    static Preferences ReviewSettings(Preferences settings,bool tunnel)=>tunnel?settings with{Transport=Transport.Tun}:
+    static Preferences ReviewSettings(Preferences settings,bool tunnel,EnginePackage artifact)=>tunnel?settings with
+        {Transport=Transport.Tun,TunRealDns=settings.TunRealDns||!TunSafety.CanTestFakeIp(artifact)}:
         settings.Transport==Transport.Tun?settings with{Transport=Transport.Local}:settings;
     static Profile Proposed(Profile p,IReadOnlyDictionary<string,string>? changes)
     {
@@ -66,7 +67,7 @@ internal sealed partial class Client
     {
         if(await Task.Run(()=>ExternalInputs.Missing(p),ct))throw new UserError("缺少本地集合快照。请先更新集合，再切换版本。");
         await using var check=await EngineWorker.Prepare(store,artifact,p,settings with{AutoGeo=false},ct);
-        if(settings.Transport==Transport.Tun)TunSafety.Check(check.Plan.Text);
+        if(settings.Transport==Transport.Tun)TunSafety.Check(check.Plan.Text,artifact);
         return check.Plan.Catalog;
     }
 
@@ -93,7 +94,7 @@ internal sealed partial class Client
         var active=snapshot.Active;
         if(active==null&&(profileOnly||tunnel))throw new UserError("请先选中订阅。");
         var artifact=package??MihomoLock.Factory;
-        var settings=ReviewSettings(snapshot.Settings,tunnel);
+        var settings=ReviewSettings(snapshot.Settings,tunnel,artifact);
         var result=new EngineReview(snapshot,Access,artifact,profileOnly,tunnel,settings);
         if(changes!=null)foreach(var (group,key) in changes)result.Changes.Add(group,key);
         var store=new EngineStore(Vault);

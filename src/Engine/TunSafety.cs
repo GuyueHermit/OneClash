@@ -8,7 +8,8 @@ internal static class TunSafety
 {
     internal const string Lost="无法确认虚拟网卡内核身份、端口和网卡状态。";
     internal const string RuleRisk="SOCKS5 和 TUN 可能复用同一 UDP 源端口的出口，不适合严格分流。";
-    internal const string UdpRisk="已阻止 Fake-IP 接管。请在「网卡选项」开启真实解析，保存后重试。";
+    internal const string LegacyUdpRisk="已阻止 Fake-IP 接管。请在「网卡选项」开启真实解析，保存后重试。";
+    internal const string UdpRisk="当前网卡内核未通过 UDP 回包检查。请在「网卡选项」关闭 Fake-IP。";
     internal const string GeoRisk="虚拟网卡服务不允许内核自动更新 GEO 数据。请在「设置 → 维护与关于」关闭自动更新 GEO 数据后重试。";
     internal const string Refresh="请在「设置 → 维护与关于 → 内核更新」缓存或更新本地快照。";
 
@@ -22,10 +23,14 @@ internal static class TunSafety
                 catalog.ChangedType(pin,name)||catalog.Replaced(p,group,name))
                 throw EnginePlan.Unsupported("虚拟网卡手选节点已失效，请先重选");
     }
-    internal static void Check(string input)
+    // A newer tag permits a local check, never capture by version alone.
+    internal static bool CanTestFakeIp(EnginePackage package)=>
+        EngineRelease.ValidTag(package.Release.Tag)&&Version.Parse(package.Release.Tag[1..])>new Version(1,19,36);
+    internal static bool UsesFakeIp(string input)=>Read(input).Map("dns")?.Text("enhanced-mode")
+        .Equals("fake-ip",StringComparison.OrdinalIgnoreCase)==true;
+    internal static void Check(string input,EnginePackage? package=null)
     {
-        var dns=Read(input).Map("dns");
-        if(dns?.Text("enhanced-mode").Equals("fake-ip",StringComparison.OrdinalIgnoreCase)==true)
+        if(UsesFakeIp(input)&&(package==null||!EngineWorker.VerifiedFakeIp(package)))
             throw new UserError(UdpRisk){Incompatible=true};
     }
 

@@ -74,6 +74,16 @@ internal sealed partial class Client
     internal const string ReviewMessage="请先在「设置 → 内核更新」确认此配置的 Mihomo 版本。";
     internal DesktopEngines Engines=>State.Engines??new();
     internal EnginePackage? TunnelFor(Profile? p)=>Engines.Tunnel.Selected;
+    internal EnginePackage? FakeIpCandidate
+    {
+        get
+        {
+            var choice=Engines.Tunnel;
+            if(choice.Pending||choice.RequiresConfirmation||!TunSafety.CanTestFakeIp(choice.Artifact))return null;
+            if(Connected&&Prefs.Transport==Transport.Tun&&RunningPackage(Runtime)!=choice.Artifact)return null;
+            return choice.Artifact;
+        }
+    }
     static EnginePackage? RunningPackage(IEngineSession? runtime)=>runtime switch
     {
         CoreSession live=>live.Package,
@@ -128,7 +138,7 @@ internal sealed partial class Client
         if(review!=null&&(!review.ProfileOnly||review.Tunnel||review.Artifact!=Engines.Default.Artifact||!review.Ready))
             throw new UserError("默认版本已变化，请重新预检。");
         var p=Proposed(Active,review?.Changes);
-        var parsed=await CheckLocalEngine(new(Vault),Engines.Default.Artifact,p,ReviewSettings(Prefs,false),token);
+        var parsed=await CheckLocalEngine(new(Vault),Engines.Default.Artifact,p,ReviewSettings(Prefs,false,Engines.Default.Artifact),token);
         if(InvalidPin(p,parsed)!=null)throw new UserError("手选线路已失效或来源有变，请先重选。");
         var profiles=new Dictionary<string,EngineChoice>(Engines.Profiles);
         profiles.Remove(p.Id);
@@ -246,7 +256,7 @@ internal sealed partial class Client
             if(!applies||Connected&&!live)throw new UserError("请先断开或立即切换，才能修改当前接入方式的手选线路。");
             p=Proposed(p,review.Changes);
         }
-        var settings=ReviewSettings(Prefs,tunnel);
+        var settings=ReviewSettings(Prefs,tunnel,artifact);
         var preview=await CheckLocalEngine(store,artifact,p,settings,token);
         if(InvalidPin(p,preview)!=null)throw new UserError("手选线路已失效或来源有变，请先重选。");
         if(tunnel)await PreviewTunnel(pkg,p,settings,token);
@@ -264,6 +274,8 @@ internal sealed partial class Client
         else
         {
             var updated=State with{Engines=next};
+            if(tunnel&&settings.TunRealDns!=Prefs.TunRealDns)
+                updated=updated with{Settings=Prefs with{TunRealDns=settings.TunRealDns}};
             if(applies&&(!Connected||live))updated=updated.Put(preview.BindSources(p));
             var proxy=Proxy.Previous;
             if(live)await StopInternal();

@@ -149,7 +149,7 @@ static class ProfileUpgrade
 #if LEGACY_HOST_CHECK
         if(args is [_, "new-host"])
         {
-            Require(version==versions[0]&&versions[^1]=="2.0.0","Check old host policy");
+            Require(version==versions[0]&&versions[^1] is "2.0.0" or "2.0.1","Check old host policy");
             var host=new TunService.HostStatus(versions[^1]+".0",4,false);
             Require(!host.Supported,"Old client would dispatch to an unrecognized service");
             Console.WriteLine($"PASS {version} refuses unrecognized {versions[^1]} host before pipe dispatch");

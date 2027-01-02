@@ -97,6 +97,10 @@ internal static partial class Program
         Expect(outcome==0,"W2 completed self-test retains the new installation");
         await Reject(()=>Task.FromResult(TunPermissions.PrivateTree(vault.Root)),"W2 unprivileged directory cannot be treated as private installer data");
         await CheckProtectedPlans(fixtures[0]);
+        var image=MihomoLock.Factory;
+        if(!TunSafety.CanTestFakeIp(image))
+            Expect(!await EngineWorker.CheckUdpReplies(new(vault),image,ct)&&!EngineWorker.VerifiedFakeIp(image),
+                "W2 affected official binary reproduces the shared-IP UDP reply mismatch on loopback");
         using(var started=new ManualResetEventSlim())
         {
             using var busy=File.Open(Path.Combine(vault.Root,"tunnel-packages-v2.lock"),FileMode.OpenOrCreate,
@@ -178,7 +182,21 @@ internal static partial class Program
         var settings=new Preferences{Transport=Transport.Tun,DnsServers="192.0.2.53"};
         var p=Single(body) with{Selection=new(){{"Test","B"}}};
         var forced=p with{Body="dns: {enable: true, enhanced-mode: fake-ip, fake-ip-range6: 'fd99::1/64', nameserver: [192.0.2.53]}\n"+body};
-        var consent=settings with{TunRealDns=true,DnsServers="",Port=7897,AutoGeo=true};
+        var consent=settings with{DnsServers="",Port=7897,AutoGeo=true};
+        var legacy=JsonSerializer.Deserialize<Preferences>("{}")!;
+        var manual=consent with{TunRealDns=false};
+        Expect(legacy.TunRealDns&&consent.TunRealDns&&
+            !JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(manual))!.TunRealDns,
+            "W2 absent 2.0.0 preference defaults to real DNS, explicit opt-in round trips");
+        var implicitDns=Configuration.Build(p,settings,network:new(true,false)).Yaml;
+        TunSafety.Check(implicitDns);
+        Expect(YamlTools.Read(implicitDns).Map("dns")!.Text("enhanced-mode")=="redir-host",
+            "W2 TUN does not synthesize blocked Fake-IP when the subscription omits DNS");
+        var future=package with{Release=package.Release with{Tag="v1.19.100"}};
+        Expect(TunSafety.CanTestFakeIp(future)&&!EngineWorker.VerifiedFakeIp(future),
+            "W2 a future version number alone never grants Fake-IP");
+        await Reject(()=>Task.Run(()=>TunSafety.Check(Configuration.Build(forced,manual,network:new(true,false)).Yaml,future)),
+            "W2 unverified future image still denied");
         var input=TunnelInput.From(forced,consent,true,new(true,true)).Bind(forced);
         var protectedPlan=Configuration.Build(input.AsProfile(),input.Settings,network:new(true,true));
         var effective=YamlTools.Read(protectedPlan.Yaml);
@@ -204,7 +222,7 @@ internal static partial class Program
         foreach(var release in ReplayReleases())
         {
             var pkg=package with{Release=release};
-            var cfg=Configuration.Build(p,settings,network:new(true,false));
+            var cfg=Configuration.Build(p,settings with{TunRealDns=false},network:new(true,false));
             var data=YamlTools.Read(cfg.Yaml);
             TunSafety.CheckInput(data,settings,true);
             Expect(cfg.Catalog.CurrentNode(Routing.Rule)=="B"&&data.Map("tun")?.Text("enable")=="true"&&
@@ -255,7 +273,12 @@ internal static partial class Program
         var ledger=TunLedger.Isolated(vault);
         int prescans=0;
         var host=new TunService.HostStatus("2.0.0.0",4,false);
-        Expect(host.HasV2&&!(host with{FileVersion="1.8.2.0"}).HasV2&&
+        var current=host with{FileVersion=ProductInfo.Version+".0"};
+        (TunHello.Idle(new()) with{HostVersion="2.0.0"}).Verify(null);
+        await Reject(()=>Task.Run(()=>(TunHello.Idle(new()) with{HostVersion="2.9.0"}).Verify(null)),
+            "W2 an unknown service cannot negotiate using a familiar protocol number");
+        Expect(host.HasV2&&host.Supported&&host.SupportsFamily&&host.UpdateAvailable&&current.HasV2&&current.Supported&&
+            !current.UpdateAvailable&&!(host with{FileVersion="1.8.2.0"}).HasV2&&
             !(host with{FileVersion="2.9.0.0"}).HasV2&&TunService.Channel2!=TunService.Channel,
             "W2 uses a separate negotiation pipe only for supported binaries");
         var candidate=ReplayKits().First(p=>p.Release.Tag!=MihomoLock.Factory.Release.Tag);

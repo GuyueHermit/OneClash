@@ -597,12 +597,12 @@ internal static partial class Program
         oldCheck.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Expect(!deferred.IsCompleted&&ById("update.cancel").IsEnabled,"A12 delayed cancel for an old update never cancels its successor");
         s.WebImport(ImportLink.Parse("oneclash://install-config?url=https%3A%2F%2Fportal.invalid%2Fclash.yaml"));
-        later.SetResult(new ClientRelease("2.0.1","test",new UpdateFile("unused",1000,""),[]));
+        later.SetResult(new ClientRelease(NextClientVersion,"test",new UpdateFile("unused",1000,""),[]));
         await deferred;Layout();
         Expect(!Has("重试检查"),"A12 only a successful check clears the update problem");
         Expect(Has("确认导入")&&Has("发现新版")&&!Has("下载更新"),"a finished check keeps the active dialog intact");
         Press("取消");Press("发现新版");Layout();
-        Expect(Has("发现 OneClash 2.0.1")&&Has("下载更新"),"deferred release remains available in the title bar");
+        Expect(Has("发现 OneClash "+NextClientVersion)&&Has("下载更新"),"deferred release remains available in the title bar");
         Press("取消");Layout();
         Expect(fake.Read()==original&&WindowsIntegration.PortAvailable(port),"background shortcut restores isolated test connection");
         s.Go(Section.Settings);Layout();
@@ -696,6 +696,9 @@ internal static partial class Program
         Press("网卡选项");Layout();
         Expect(Has("MTU")&&Has("协议栈")&&Children<CheckBox>(visual).Count(x=>AutomationProperties.GetName(x)=="严格路由")==1,
             "adapter options do not expose a second route switch");
+        var fakeSwitch=Children<CheckBox>(visual).Single(x=>Visible(x)&&AutomationProperties.GetAutomationId(x)=="settings.tun.fake-ip");
+        Expect(fakeSwitch.IsChecked==false&&fakeSwitch.IsEnabled==(client.FakeIpCandidate!=null)&&client.Prefs.TunRealDns,
+            "TUN defaults to real DNS with the Fake-IP switch gated by the service image");
         Press("取消");Layout();
         strict=StrictRouteSwitch();
         strict.IsChecked=true;strict.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
