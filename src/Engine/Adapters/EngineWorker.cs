@@ -11,9 +11,11 @@ internal sealed partial class EngineWorker : IAsyncDisposable
     readonly EngineFiles _files;
     readonly ChildJob _job=new();
     readonly string _dir;
+    string? _tunFailure;
     internal EnginePackage Package {get;}
     EngineRelease _release=>Package.Release;
     readonly HttpClient _api;
+    readonly HttpClient _tunApi;
     EngineLease? _lease;
     Process? _process;
     bool _closed;
@@ -26,13 +28,38 @@ internal sealed partial class EngineWorker : IAsyncDisposable
     {
         _files=files;_dir=dir;Package=package;Plan=plan;
         Digest=Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(plan.Text)));
-        _api=new(new SocketsHttpHandler{UseProxy=false,UseCookies=false,AllowAutoRedirect=false,
+        _api=ControlClient(TimeSpan.FromSeconds(8));
+        _tunApi=ControlClient(TimeSpan.FromSeconds(30));
+    }
+    HttpClient ControlClient(TimeSpan timeout)
+    {
+        var api=new HttpClient(new SocketsHttpHandler{UseProxy=false,UseCookies=false,AllowAutoRedirect=false,
             ConnectCallback=ConnectController})
         {
-            BaseAddress=new Uri("http://127.0.0.1:"+plan.Api+"/"),
-            Timeout=TimeSpan.FromSeconds(8),MaxResponseContentBufferSize=48*1024*1024
+            BaseAddress=new Uri("http://127.0.0.1:"+Plan.Api+"/"),
+            Timeout=timeout,MaxResponseContentBufferSize=48*1024*1024
         };
-        _api.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",plan.Secret);
+        api.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",Plan.Secret);
+        return api;
+    }
+    void CaptureLog(string? line)
+    {
+        if(TunHealth.LogFailure(line) is {} failure)Volatile.Write(ref _tunFailure,failure);
+    }
+    internal void ResetTunFailure()=>Volatile.Write(ref _tunFailure,null);
+    // Mihomo logs the real reason before returning from the config PATCH.
+    // Allow its line reader a moment to deliver that line, then keep only
+    // the fixed category already classified by TunHealth.
+    internal async Task<string?> TunFailure(CancellationToken ct)
+    {
+        for(int i=0;i<20;i++)
+        {
+            if(Volatile.Read(ref _tunFailure) is {} failure)return failure;
+            if(ct.IsCancellationRequested)return null;
+            try{await Task.Delay(50,ct);}
+            catch(OperationCanceledException){return null;}
+        }
+        return Volatile.Read(ref _tunFailure);
     }
 
     async ValueTask<Stream> ConnectController(SocketsHttpConnectionContext context,CancellationToken ct)
@@ -211,6 +238,8 @@ internal sealed partial class EngineWorker : IAsyncDisposable
         _process=Spawn(Arguments(false));
         _process.Exited+=(_,_)=>{if(!_closed)Exited?.Invoke(this);};
         _process.EnableRaisingEvents=true;
+        _process.OutputDataReceived+=(_,e)=>CaptureLog(e.Data);
+        _process.ErrorDataReceived+=(_,e)=>CaptureLog(e.Data);
         _process.BeginOutputReadLine();_process.BeginErrorReadLine();
         await Input(_process,Plan.Text,ct);
         bool reparse=Plan.ReparseTrust;
@@ -248,7 +277,7 @@ internal sealed partial class EngineWorker : IAsyncDisposable
         if(_closed)return;_closed=true;
         try
         {
-            _api.Dispose();_job.Dispose();
+            _api.Dispose();_tunApi.Dispose();_job.Dispose();
             if(_process is {} p)
             {
                 try{if(!p.HasExited)await p.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));}

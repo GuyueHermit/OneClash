@@ -84,6 +84,10 @@ internal static partial class Program
             "setup upgrades only an owned, enabled and recognized older service");
         Expect(latest.CanMaintain&&!prior.CanMaintain&&!v201.CanMaintain&&!v202.CanMaintain,
             "service copies are offered for maintenance only with the current worker");
+        Expect(TunService.NeedsSetup(true,true,true,false)&&TunService.NeedsSetup(false,false,false,false)&&
+            TunService.NeedsSetup(true,false,true,false)&&!TunService.NeedsSetup(true,true,false,true)&&
+            !TunService.NeedsSetup(false,false,true,false),
+            "old services request an update, compatible services connect and administrators can still start directly");
         Expect(TunService.CompatibleRuntimeWorker(ProductInfo.Version+".0","AA","AA")&&
             !TunService.CompatibleRuntimeWorker(ProductInfo.Version+".0","AA","BB")&&
             !TunService.CompatibleRuntimeWorker(ProductInfo.Version+".0",null,"AA")&&

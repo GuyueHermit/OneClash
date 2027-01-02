@@ -41,6 +41,9 @@ internal static partial class TunService
     }
     public static bool Installed=>string.Equals(RegisteredPath,ImagePath(Sid),StringComparison.OrdinalIgnoreCase);
     public static bool Conflict=>RegisteredPath is {} path && !path.Equals(ImagePath(Sid),StringComparison.OrdinalIgnoreCase);
+    // An installed 1.x service is recognized for maintenance but cannot speak
+    // the v2 protocol. Ask for an update instead of failing only at connect.
+    internal static bool NeedsSetup(bool installed,bool ready,bool administrator,bool hasV2)=>installed&&!hasV2||!ready&&!administrator;
     // v1 pipe compatibility is independent of the new optional member
     // proofs. Older services keep route guards and UDP isolation.
     private static bool IsLegacyV2Host(string? version)=>version is "2.0.0.0" or "2.0.1.0" or "2.0.2.0";

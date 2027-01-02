@@ -276,6 +276,27 @@ internal static partial class Program
                 "one click shows the sanitized cause without reconnecting or changing system settings");
             help.HandleKey(new(Key.Escape));
         }
+        var unclassified=new Vault(Path.Combine(vault.Root,"tun-unknown"));
+        unclassified.Save(client.State with{Settings=client.Prefs with{Transport=Transport.Tun}});
+        await using(var unknown=new Client(unclassified,new FakeInternet(),(_,_,_,_)=>
+            throw new UserError("此内核不能安全应用「虚拟网卡状态」，已保留原配置。")))
+        {
+            await unknown.Initialize();
+            await Reject(()=>unknown.Connect(),"simulate an unclassified TUN failure");
+            var help=new MainShell(unknown,true);
+            var panel=help.Root;
+            panel.Width=860;panel.Height=586;
+            void MeasureUnknown()
+            {
+                panel.Measure(new Size(panel.Width,panel.Height));
+                panel.Arrange(new Rect(0,0,panel.Width,panel.Height));panel.UpdateLayout();
+            }
+            MeasureUnknown();
+            var explain=Children<Button>(panel).Single(b=>AutomationProperties.GetName(b)=="网卡未就绪 · 诊断");
+            Expect(explain.IsEnabled&&unknown.LastTunnelIssue==TunHealth.Unknown,
+                "unclassified TUN failures still leave a sanitized diagnostic shortcut");
+            help.HandleKey(new(Key.Escape));
+        }
         bool trayClosed=false;
         var tray=s.TrayPanel(()=>trayClosed=true);
         void LayoutTray()

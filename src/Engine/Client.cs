@@ -49,7 +49,8 @@ internal sealed partial class Client : IAsyncDisposable
     readonly TunnelLauncher? _sandboxTunnel;
     internal Func<IEngineSession,CancellationToken,Task>? BeforeConnectionCommit {get;set;}
     internal Func<IEngineSession,Task>? AfterPortSave {get;set;}
-    internal bool NeedsTunnelSetup=>_sandbox ? _sandboxTunnel==null : !TunService.Ready&&!WindowsIntegration.IsAdministrator;
+    internal bool NeedsTunnelSetup=>_sandbox ? _sandboxTunnel==null :
+        TunService.NeedsSetup(TunService.Installed,TunService.Ready,WindowsIntegration.IsAdministrator,TunService.InspectHost().HasV2);
     readonly SynchronizationContext? _ui=SynchronizationContext.Current;
     DateTimeOffset _probeUsed,_lastStats,_lastCatalog,_lastProxyCheck;
     int _revision;
@@ -164,11 +165,13 @@ internal sealed partial class Client : IAsyncDisposable
         catch(UserError e) when(settings.Transport==Transport.Tun)
         {
             if(e.Message==DnsStatus.RepairNotice)_dnsNeedsRepair=true;
-            LastConnectionIssue=LastTunnelIssue=TunHealth.Summary(e.Message);
+            var issue=TunHealth.Summary(e.Message)??TunHealth.Unknown;
+            LastConnectionIssue=LastTunnelIssue=issue;
             throw;
         }
         catch(Exception e) when(e is not OperationCanceledException)
         {
+            if(settings.Transport==Transport.Tun)LastTunnelIssue=TunHealth.Unknown;
             LastConnectionIssue=Journal.Friendly(e);throw;
         }
         finally {_starting=null;Connecting=false;}

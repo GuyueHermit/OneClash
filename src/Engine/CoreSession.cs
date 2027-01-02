@@ -95,11 +95,25 @@ internal sealed partial class CoreSession : IEngineSession
     static async Task<TunView?> Open(EngineWorker worker,Profile p,Preferences settings,CancellationToken ct)
     {
         if(settings.Transport==Transport.Tun)TunSafety.Check(worker.Plan.Text,worker.Package);
-        await worker.Expose(settings,ct);
+        if(settings.Transport==Transport.Tun)
+        {
+            // A previous adapter may still be tearing down after the old kernel
+            // or controller exited. Never reset or take over a live adapter.
+            await TunHealth.WaitForRelease(ct);
+            try{await worker.Expose(settings,ct);}
+            catch(UserError error) when(error.Message==TunHealth.Busy)
+            {
+                await Task.Delay(650,ct);
+                await TunHealth.WaitForRelease(ct);
+                await worker.Expose(settings,ct);
+            }
+        }
+        else await worker.Expose(settings,ct);
         if(settings.Transport!=Transport.Tun)return null;
         var dns=YamlTools.Read(worker.Plan.Text).Map("dns")!;
         string? pool=dns.Text("enhanced-mode")=="fake-ip"?dns.Get("fake-ip-range6")?.Str():null;
-        for(int i=0;i<32;i++)
+        var clock=Stopwatch.StartNew();
+        for(int i=0;;i++)
         {
             ct.ThrowIfCancellationRequested();
             var tun=(await worker.CheckEntry(settings.Port,settings.AllowLan,true,ct)).Get("tun");
@@ -112,7 +126,8 @@ internal sealed partial class CoreSession : IEngineSession
                 if(TunView.Find((await worker.Get("configs",ct)).Get("tun"))!=view)break;
                 return view;
             }
-            await Task.Delay(150,ct);
+            if(clock.Elapsed>=TunHealth.ReadinessWait)break;
+            await Task.Delay(i<16?150:250,ct);
         }
         throw new UserError(TunHealth.FamilyFailure);
     }

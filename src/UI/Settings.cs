@@ -296,7 +296,7 @@ internal sealed partial class MainShell
     FrameworkElement ServiceRow()
     {
         if(TunService.Conflict)
-            return Setting("虚拟网卡服务","同名服务归属不符或无法读取，请联系这台电脑的管理员。",Badge("不可用","Bad","Rose"));
+            return Setting("虚拟网卡服务","同名服务由其他 Windows 账户或应用占用。请在原账户使用，或由管理员卸载后重新安装。",Badge("不可用","Bad","Rose"));
         bool installed=TunService.Installed;
         var host=TunService.InspectHost();
         string tip=!installed?"首次安装需要管理员授权":
@@ -331,7 +331,7 @@ internal sealed partial class MainShell
     void ServiceDialog(bool remove,Func<CancellationToken,Task>? after=null)
     {
         if(C.Runtime is TunSession || C.Connected&&C.Prefs.Transport==Transport.Tun){Notify("请先断开当前虚拟网卡连接。");return;}
-        if(TunService.Conflict){Notify("同名服务归属不符或无法读取。",true);return;}
+        if(TunService.Conflict){Notify("同名虚拟网卡服务由其他账户或应用占用，未做更改；请在原账户使用，或由管理员卸载后重装。",true);return;}
         var shown=C.Access;
         var installed=TunService.Installed;
         var prompt=ServicePrompt(installed,remove,after!=null);

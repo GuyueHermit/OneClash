@@ -25,7 +25,7 @@ internal static partial class TunService
     }
     internal static UserError MaintenanceError(int status)=>new(status switch
     {
-        42=>"服务已绑定其他账户，未更改内核。",
+        42=>TunHealth.OtherAccount,
         43=>"需要在服务绑定的 Windows 账户下授权。",
         44=>"内核文件或更新目录正被占用，请稍后重试。",
         45=>"服务目录、文件权限或安装位置异常，请修复服务。",

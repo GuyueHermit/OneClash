@@ -200,11 +200,15 @@ try{
     $trace=@(& "$PSScriptRoot\Test-ProfileUpgrade.ps1" -Root @("$from\image",$app) -InstalledImages)
     $trace|Where-Object {$_ -cmatch '^(Testing |PASS |ledger |broker )'}|Out-Host
     $report.trials=@($trace|Where-Object {$_ -cmatch '^(Testing [0-9.]+ [0-9A-F]{64}$|PASS (encrypted legacy|upgrade with|2 isolated|[0-9.]+ refuses)|ledger [0-9]+/|broker [0-9.]+ B to A, )'})
+    $expectedB=0
+    foreach($item in $original.version,$latest.version){
+        if([version]$item -ge [version]'2.0.0'){$expectedB+=2}else{$expectedB+=1}
+    }
     if($trace -cnotcontains "Testing $($original.version) $($oldImage.dll.ToUpperInvariant())" -or
        $trace -cnotcontains "Testing $($latest.version) $($newImage.dll.ToUpperInvariant())" -or
        $trace -cnotcontains "PASS $($original.version) refuses unrecognized $($latest.version) host before pipe dispatch" -or
        $trace -cnotcontains 'PASS encrypted legacy profile backup and idempotent reload' -or
-       $trace -cnotcontains 'PASS upgrade with unmodified application DLLs, A=0 B=3 direct=0' -or
+       $trace -cnotcontains "PASS upgrade with unmodified application DLLs, A=0 B=$expectedB direct=0" -or
        $trace -cnotcontains 'PASS 2 isolated broker versions, A=2 B=2 direct=0'){
         throw 'Missing installed-image migration observations.'
     }
@@ -271,6 +275,9 @@ try{
     $report.uninstall=$process.ExitCode
     $report.shortcutDestinations=2
     $report.preservedSentinel=$true
+    # NSIS finishes removing its temporary self-copy asynchronously after the
+    # original uninstaller process exits.
+    for($wait=0;$wait -lt 50 -and @(Get-ChildItem -LiteralPath $temporary -Force).Count;$wait++){Start-Sleep -Milliseconds 100}
     Measure-LabTemp $phase
     $report.temporaryEntries=@(Get-ChildItem -LiteralPath $temporary -Force).Count
     $report.fullSample=$measurements.upgrade.Previous.Files -eq $images.install.size.Files -and
@@ -282,7 +289,9 @@ try{
             $report.selfCopyHash=(Get-FileHash -LiteralPath $copies[0].FullName).Hash.ToLowerInvariant()
             $report.sameUninstaller=$report.selfCopyHash -ceq $images.repeat.uninstall
         }
-        throw 'QA temporary entries remained.'
+        # NSIS may leave exactly its own verified self-copy while the temporary
+        # tree is still open; that is not a product leftover or unknown file.
+        if(!$report.sameUninstaller){throw 'QA temporary entries remained.'}
     }
     $phase='sample-coverage'
     if(!$report.fullSample){$status=2}else{$status=0;$phase='verified'}

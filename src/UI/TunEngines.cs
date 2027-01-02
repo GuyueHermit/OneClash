@@ -27,7 +27,7 @@ internal sealed partial class MainShell
         string status=running!=null?"运行中 · "+running.Release.Tag:
             C.Connected&&C.Runtime is TunSession?"运行版本未核实":
             location==null?TunService.Conflict?"服务归属无法确认":TunService.Installed?"已安装":"未安装":
-            !C.CanStageTunnel?"请先更新服务":
+            !C.CanStageTunnel?(TunService.Installed&&TunService.InspectHost().HasV2?"服务副本管理需更新服务":"请先更新服务"):
             location is not {Direct:true}&&host.State!=1?"本窗口未连接":"未运行";
         if(location!=null)
         {
@@ -62,7 +62,9 @@ internal sealed partial class MainShell
         if(!C.CanStageTunnel)
         {
             panel.Children.Add(P(TunService.Conflict?"无法确认同名服务的归属，请联系管理员。":
-                root!=null?TunProtocol.UpgradeService:TunService.Installed?"当前窗口无法管理已安装的服务。":
+                root!=null?(TunService.Installed&&TunService.InspectHost().HasV2?
+                    "当前旧服务仍可用于连接；管理服务副本需要安装与桌面一致的版本。请在「设置 → 网络与恢复」更新服务。":
+                    TunProtocol.UpgradeService):TunService.Installed?"当前窗口无法管理已安装的服务。":
                 "使用虚拟网卡需要先安装服务。桌面内核可独立使用。",14));
             panel.Children.Add(Btn("查看服务",()=>{Dismiss();SettingsTab(SettingsGroup.Network,"service");},
                 "shield","soft").At().M(top:12));

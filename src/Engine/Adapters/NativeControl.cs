@@ -27,23 +27,27 @@ internal sealed partial class EngineWorker
         throw Unsupported("控制接口响应格式");
     }
 
-    async Task<JsonDocument?> RequestControl(HttpMethod method,string path,object? body,CancellationToken ct)
+    async Task<JsonDocument?> RequestControl(HttpClient api,HttpMethod method,string path,object? body,CancellationToken ct)
     {
         if(!Owns())throw new UserError("当前内核已停止，请重新连接。");
         using var request=new HttpRequestMessage(method,path);
         if(body!=null)request.Content=JsonContent.Create(body);
-        using var response=await _api.SendAsync(request,ct);
+        using var response=await api.SendAsync(request,ct);
         CheckStatus(method,response.StatusCode);
         var bytes=await response.Content.ReadAsByteArrayAsync(ct);
         if(!Owns())throw Unsupported("控制器归属");
         return DecodeControl(method,bytes);
     }
+    Task<JsonDocument?> RequestControl(HttpMethod method,string path,object? body,CancellationToken ct)=>
+        RequestControl(_api,method,path,body,ct);
 
-    internal async Task<JsonElement> Send(HttpMethod method,string path,object? body,CancellationToken ct)
+    internal async Task<JsonElement> Send(HttpClient api,HttpMethod method,string path,object? body,CancellationToken ct)
     {
-        using var reply=await RequestControl(method,path,body,ct);
+        using var reply=await RequestControl(api,method,path,body,ct);
         return reply?.RootElement.Clone()??default;
     }
+    internal Task<JsonElement> Send(HttpMethod method,string path,object? body,CancellationToken ct)=>
+        Send(_api,method,path,body,ct);
     internal Task<JsonElement> Get(string path,CancellationToken ct)=>Send(HttpMethod.Get,path,null,ct);
 
     // Retain a single bounded response buffer for large directories and connections.
@@ -161,8 +165,32 @@ internal sealed partial class EngineWorker
             ["mixed-port"]=port,["allow-lan"]=lan,["bind-address"]=lan?"*":"127.0.0.1",
             ["tun"]=new{enable=capture}
         };
-        await Send(HttpMethod.Patch,"configs",patch,ct);
-        await CheckEntry(port,lan,capture,ct);
+        if(capture)
+        {
+            ResetTunFailure();
+            try
+            {
+                // Creating the Wintun device and routes can exceed the normal
+                // controller timeout on a first start or with scanning security
+                // software. TUN enable gets its own longer timeout.
+                await Send(_tunApi,HttpMethod.Patch,"configs",patch,ct);
+                await CheckEntry(port,lan,capture,ct);
+            }
+            catch(Exception e) when(!(e is OperationCanceledException&&ct.IsCancellationRequested))
+            {
+                bool state=e is UserError unsupported&&unsupported.Message==Unsupported("虚拟网卡状态").Message;
+                bool timeout=e is OperationCanceledException or TimeoutException||
+                    e is UserError failed&&failed.Message.StartsWith("Mihomo 请求未完成",StringComparison.Ordinal);
+                if(!state&&!timeout)throw;
+                if(await TunFailure(ct) is {} failure)throw new UserError(failure,e);
+                throw new UserError(TunHealth.Rejected,e);
+            }
+        }
+        else
+        {
+            await Send(HttpMethod.Patch,"configs",patch,ct);
+            await CheckEntry(port,lan,capture,ct);
+        }
         _publicPort=port;_publicLan=lan;
         if(port!=0)await Handshake(port,ct);
     }

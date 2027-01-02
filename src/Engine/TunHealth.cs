@@ -22,9 +22,13 @@ internal static class TunHealth
     internal const string Routing="虚拟网卡的路由或地址设置失败。请检查其他 VPN 的路由和地址是否冲突。";
     internal const string LegacyTip="旧版服务未能启用网卡。请在「设置 → 网络与恢复」点「修复」更新服务，再重新连接。";
     internal const string Disabled="虚拟网卡服务已被 Windows 禁用，请在「设置 → 网络与恢复」修复服务。";
-    internal const string FamilyFailure="未能确认虚拟网卡的地址、DNS 和接管路由，请检查网络或恢复自动。";
+    internal const string FamilyFailure="未能确认虚拟网卡的地址、DNS 和接管路由。请关闭其他 VPN 或虚拟网卡后重试，或恢复自动。";
     internal const string PoolFailure="未能验证 IPv6 虚拟地址池，请检查 DNS 和地址范围或恢复自动。";
     internal const string ServiceBusy="虚拟网卡服务暂时无法接入。请检查是否有另一个 OneClash 实例正在连接。";
+    internal const string OtherAccount="服务已绑定其他账户，未更改内核。";
+    internal const string Unknown="虚拟网卡未能启动。请查看运行日志，或在「设置 → 网络与恢复」修复服务。";
+    // Mihomo publishes the adapter some seconds after the driver returns.
+    internal static readonly TimeSpan ReadinessWait=TimeSpan.FromSeconds(22);
 
     // Allow only fixed explanations in the shareable diagnostics. Never pass
     // through device paths, addresses or provider-supplied log lines.
@@ -36,9 +40,18 @@ internal static class TunHealth
         {
             Busy or Missing or Pending or Unavailable or Rejected or Permission or Driver or Routing
                 or AddressPlan.Needs4 or AddressPlan.Needs6 or AddressPlan.Conflict or TunProtocol.Upgrade or FamilyFailure or PoolFailure
-                or LegacyTip or Disabled or ServiceBusy or DnsStatus.RepairNotice or TunProtocol.UpgradeService=>current,
+                or LegacyTip or Disabled or ServiceBusy or DnsStatus.RepairNotice or TunProtocol.UpgradeService
+                or OtherAccount or Unknown=>current,
             _=>null
         };
+    }
+    // Mihomo reports TUN start failures only through its log and then leaves
+    // tun.enable=false. Extract the fixed category; never surface raw log text.
+    internal static string? LogFailure(string? line)
+    {
+        if(string.IsNullOrWhiteSpace(line))return null;
+        int index=line.IndexOf("Start TUN listening error:",StringComparison.OrdinalIgnoreCase);
+        return index<0?null:CoreFailure(line[index..]);
     }
     internal static string? CoreFailure(string message)
     {
@@ -107,7 +120,7 @@ internal static class TunHealth
         {
             ct.ThrowIfCancellationRequested();
             if((inspect?.Invoke()??Inspect())!=TunLink.Ready)return;
-            if(i>=12)throw new UserError(Busy);
+            if(i>=24)throw new UserError(Busy);
             await Task.Delay(pauseMs,ct).ConfigureAwait(false);
         }
     }

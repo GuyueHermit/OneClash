@@ -61,7 +61,7 @@ internal sealed record LocalReport(List<ReportItem> Items,bool PortConflict)
         var host=TunService.InspectHost();
         string state=installed?host.Summary+(host.Disabled?"，请检查系统限制或修复服务":
             !host.Supported?"，请修复服务":host.UpdateAvailable?"，有可用的服务更新":" · 服务可用"):
-            TunService.Conflict?"同名服务归属不符或无法读取":
+            TunService.Conflict?"同名服务由其他账户或应用占用，未改动":
             admin?"未安装服务，当前具备管理员权限":"尚未安装按需服务";
         Item("虚拟网卡服务",settings.Transport==Transport.Tun?
             (installed?host.Supported&&!host.Disabled:admin):null,state,CheckTopic.Tunnel);

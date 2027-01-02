@@ -50,6 +50,15 @@ internal static partial class Program
                TunHealth.Summary(marker+"do-not-share") is null&&
                TunHealth.CoreFailure(marker+"do-not-share")==TunHealth.Rejected,
                "Mihomo TUN failure classification uses fixed messages and drops private details");
+        Expect(TunHealth.LogFailure("time=\"2027-01-02T00:00:00Z\" level=error msg=\"Start TUN listening error: Access is denied.\"")==TunHealth.Permission&&
+               TunHealth.LogFailure("Start TUN listening error: failed to load wintun.dll")==TunHealth.Driver&&
+               TunHealth.LogFailure("Start TUN listening error: Cannot create a file when that file already exists.")==TunHealth.Busy&&
+               TunHealth.LogFailure("Start TUN listening error: set ipv4 address: 192.0.2.1")==TunHealth.Routing&&
+               TunHealth.LogFailure("unrelated log line") is null,
+               "Mihomo TUN log lines map to fixed failure categories without keeping raw text");
+        Expect(TunHealth.Summary(TunHealth.Unknown)==TunHealth.Unknown&&
+               TunHealth.Summary(TunHealth.OtherAccount)==TunHealth.OtherAccount,
+               "unclassified and account-conflict TUN failures produce safe diagnostics");
         Expect(Failed(false,TunLink.Absent,TunHealth.Permission)==TunHealth.Permission&&
             Failed(false,TunLink.Absent,TunHealth.Driver)==TunHealth.Driver,
             "driver and permission failures do not trigger retry");

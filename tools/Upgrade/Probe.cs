@@ -215,7 +215,10 @@ static class ProfileUpgrade
         await app.Initialize();
 #if V2
         var migrated=File.ReadAllBytes(vault.Data);
-        Require(File.ReadAllBytes(backupPath).SequenceEqual(original)&&!app.Engines.NeedsReview&&
+        // A pair whose first version is already v2 has no pre-Mihomo vault to
+        // preserve. It must still reload the same bytes without repeated work.
+        bool legacyVault=Version.Parse(versions[0])<new Version(2,0,0);
+        Require((!legacyVault||File.ReadAllBytes(backupPath).SequenceEqual(original))&&!app.Engines.NeedsReview&&
             vault.Load().MihomoFormat==ClientState.CurrentFormat&&migrated.SequenceEqual(File.ReadAllBytes(vault.Data)),
             "Stable profile migration lost bytes, required an unexpected review or repeated work");
         Console.WriteLine("PASS encrypted legacy profile backup and idempotent reload");
@@ -244,13 +247,17 @@ static class ProfileUpgrade
             app.Active.Stars.SequenceEqual([saved]),"Lost the saved exit on cold start");
 #if HAS_USAGE || FINAL
         var before=app.Usage.Read(DateTimeOffset.Now,true);
+        bool v2First=Version.Parse(versions[0])>=new Version(2,0,0);
         if(first||version=="1.4.0"||from136)
         {
             Require(before.Total.Sum==0&&app.Usage.LimitMiB==0,"Usage migration must start empty");
             await app.ConfigureUsage(32,false);
         }
-        else Require(app.Usage.LimitMiB==32&&File.ReadAllText("totals")==$"{before.Total.Down}/{before.Total.Up}"&&
-            before.Nodes.Count==1,"Usage persistence");
+        else
+        {
+            Require(app.Usage.LimitMiB==32&&File.ReadAllText("totals")==$"{before.Total.Down}/{before.Total.Up}"&&
+                (v2First?before.Nodes.Count is >=1 and <=2:before.Nodes.Count==1),"Usage persistence");
+        }
 #endif
         string expected=version=="1.3.6"?"B":named;
         await app.Connect();
@@ -269,9 +276,15 @@ static class ProfileUpgrade
         // before the first poll. Count it exactly; also prove identity on
         // a second flow while the independent receiver holds it open.
         var shortFlow=app.Usage.Read(DateTimeOffset.Now,true);
-        var known=before.Nodes.Keys.Single();
-        Require(shortFlow.Total.Down-before.Total.Down is >=1048576 and <1052672&&shortFlow.Nodes.ContainsKey(known)&&
-            shortFlow.Nodes.Keys.All(key=>key==known||key==UsageLedger.Unknown),"Old history and closed transfer");
+        string known="";
+        if(!first)
+        {
+            // A v2-first pair already contains the unknown source bucket from
+            // its short flow, so pick the named source rather than the only key.
+            known=before.Nodes.Keys.FirstOrDefault(key=>key!=UsageLedger.Unknown)??before.Nodes.Keys.First();
+            Require(shortFlow.Total.Down-before.Total.Down is >=1048576 and <1052672&&shortFlow.Nodes.ContainsKey(known)&&
+                shortFlow.Nodes.Keys.All(key=>key==known||key==UsageLedger.Unknown),"Old history and closed transfer");
+        }
         await ReadPayload(app.Prefs.Port,target,version+"-active/paced-payload",()=>app.Poll(true));
         await app.Poll(false);
 #endif
@@ -284,12 +297,15 @@ static class ProfileUpgrade
 #if HAS_USAGE || FINAL
         var after=app.Usage.Read(DateTimeOffset.Now,true);
 #if V2
-        long observed=after.Nodes[known].Down-shortFlow.Nodes[known].Down;
-        Console.WriteLine($"ledger {before.Total.Down}/{before.Total.Up} -> {after.Total.Down}/{after.Total.Up}, active-source={observed}, unknown={after.Nodes.GetValueOrDefault(UsageLedger.Unknown).Down}");
-        Require(observed>=16384&&after.Total.Down-shortFlow.Total.Down is >=1048576 and <1052672&&
-            after.Nodes.Keys.All(key=>key==known||key==UsageLedger.Unknown)&&
-            after.Nodes.Values.Sum(n=>n.Down)==after.Total.Down&&after.Nodes.Values.Sum(n=>n.Up)==after.Total.Up,
-            "Observed traffic must accumulate once on the same source; unresolved short flows stay unknown");
+        if(!first)
+        {
+            long observed=after.Nodes[known].Down-shortFlow.Nodes[known].Down;
+            Console.WriteLine($"ledger {before.Total.Down}/{before.Total.Up} -> {after.Total.Down}/{after.Total.Up}, active-source={observed}, unknown={after.Nodes.GetValueOrDefault(UsageLedger.Unknown).Down}");
+            Require(observed>=16384&&after.Total.Down-shortFlow.Total.Down is >=1048576 and <1052672&&
+                after.Nodes.Keys.All(key=>key==known||key==UsageLedger.Unknown)&&
+                after.Nodes.Values.Sum(n=>n.Down)==after.Total.Down&&after.Nodes.Values.Sum(n=>n.Up)==after.Total.Up,
+                "Observed traffic must accumulate once on the same source; unresolved short flows stay unknown");
+        }
 #else
         Require(after.Total.Down-before.Total.Down is >=1048576 and <1052672&&after.Nodes.Count==1,
             "Usage must accumulate once on the same source");

@@ -152,8 +152,17 @@ namespace OneClash.SetupLab
                                 {
                                     Payload=payload;Desktop=desktop;PackagedWorker=worker;FullSamples=1;
                                 }
-                                else if(payload.Logical==Payload.Logical&&payload.Allocated==Payload.Allocated&&payload.Files==Payload.Files)
+                                else if(payload.Logical==Payload.Logical&&payload.Files==Payload.Files)
+                                {
+                                    // NTFS allocation size can still move while the
+                                    // complete payload is open for verification (for
+                                    // example when the OS or a scanner trims stored
+                                    // clusters). Content length and file count are the
+                                    // stable identity; Uninstall.exe and the version
+                                    // marker already prove extraction has completed.
+                                    Payload=payload;Desktop=desktop;PackagedWorker=worker;
                                     FullSamples++;
+                                }
                                 if(FullSamples>=2&&!Copied&&!string.IsNullOrEmpty(snapshot))
                                 {
                                     CopyPayload(stage,snapshot);
