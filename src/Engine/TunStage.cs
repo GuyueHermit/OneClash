@@ -59,7 +59,7 @@ internal static partial class TunService
         }
         catch{installed.Dispose();throw;}
     }
-    // Runtime connects may keep an already installed 2.0.0/2.0.1 service
+    // Runtime connects may keep an already installed 2.0.0/2.0.1/2.0.2 service
     // whose binary is pinned by the protected Program Files ACL and known
     // protocol/version. The current version must still match the bundled
     // worker byte for byte. Maintenance keeps using VerifyWorker above.

@@ -16,7 +16,7 @@
     <Company>OneClash</Company>
     <Product>OneClash</Product>
     <Description>OneClash · Mihomo 桌面客户端</Description>
-    <Version>2.0.2</Version>
+    <Version>2.0.3</Version>
     <!-- Rebuilding a source archive, including inside a different checkout,
          must not change the public version or embed a parent repository URL. -->
     <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
@@ -50,6 +50,15 @@
     <EmbeddedResource Include="..\assets\fonts\OFL-Maiyuan.txt" LogicalName="OneClash.RoundLicense" />
     <EmbeddedResource Include="..\assets\fonts\OFL-Fredoka.txt" LogicalName="OneClash.LabelLicense" />
     <Resource Include="..\assets\mascot.png" Link="Art\mascot.png" />
+    <Resource Include="..\assets\art\node_badge.png" Link="Art\node_badge.png" />
+    <Resource Include="..\assets\art\node_bolt.png" Link="Art\node_bolt.png" />
+    <Resource Include="..\assets\art\node_cloud.png" Link="Art\node_cloud.png" />
+    <Resource Include="..\assets\art\node_globe.png" Link="Art\node_globe.png" />
+    <Resource Include="..\assets\art\node_plane.png" Link="Art\node_plane.png" />
+    <Resource Include="..\assets\art\node_shield.png" Link="Art\node_shield.png" />
+    <Resource Include="..\assets\art\node_star.png" Link="Art\node_star.png" />
+    <Resource Include="..\assets\art\node_target.png" Link="Art\node_target.png" />
+    <Resource Include="..\assets\art\node_wand.png" Link="Art\node_wand.png" />
     <EmbeddedResource Include="..\assets\Sketches.xml" LogicalName="OneClash.Sketches" />
     <EmbeddedResource Include="..\vendor\update-key.txt" LogicalName="OneClash.UpdateKey" />
     <AssemblyMetadata Include="TunnelHostHash" Value="$(TunnelHostHash)" Condition="'$(TunnelHostHash)' != ''" />

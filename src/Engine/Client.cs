@@ -508,8 +508,10 @@ internal sealed partial class Client : IAsyncDisposable
     },ct);
     // An offline editor can outlive a tray connection or recovery. Re-evaluate
     // its default under the same gate that commits the validated profile.
+    // Adding another subscription never replaces the current one by default;
+    // the first import remains the deliberate one-step onboarding exception.
     internal sealed record ImportTarget(string? Profile,IEngineSession? Session,int Version,bool DefaultUse);
-    internal ImportTarget NewTarget()=>new(Active?.Id,Connected?Runtime:null,StopVersion,!CanStop&&!Disconnecting);
+    internal ImportTarget NewTarget()=>new(Active?.Id,Connected?Runtime:null,StopVersion,State.Profiles.Count==0&&!CanStop&&!Disconnecting);
     internal bool UseNew(ImportTarget target,bool requested,bool explicitChoice)
     {
         if(!requested)return false;

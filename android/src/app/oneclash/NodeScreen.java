@@ -37,11 +37,6 @@ final class NodeScreen {
     }
     void capture(){a.pages.capture(spot,actionRows,search);}
     boolean restore(){a.pages.restore(spot,actionRows,search);return true;}
-    private void groups(){
-        List<String> choices=new ArrayList<>();
-        for(String name:index.groups)if(Navigation.Visit.visible(index,name))choices.add(name);
-        dialogs.pick("选择分组",choices,group.name,key->a.openGroup(key,false));
-    }
     void show(){
         if(index!=null&&index.restored&&app.service==null){
             if(index.reviewIssue.isEmpty()){
@@ -59,22 +54,17 @@ final class NodeScreen {
             d.put(root,d.button("查看订阅",false,()->a.go(2)),12);
             return;
         }
+        String saved=owner.selected.get(group.name);
+        boolean pinned=group.automatic&&saved!=null;
+        boolean held=index.held(group,owner.selected);
+        String kind=held?"需重选":group.manual?"手动选择":group.automatic?(pinned?"已指定":"自动选择"):"仅查看";
+        String current=group.now.isEmpty()?(held?"当前选择不可用":group.automatic?"自动选择中":"尚未选择"):group.now;
         LinearLayout top=d.row();
         if(visit.canReturn())d.add(top,icon("back",!visit.parents.isEmpty()?"返回上一级分组":"返回来源页",false,()->{
             a.remember();
             if(!visit.parents.isEmpty()){visit.group=visit.parents.pop();a.render(false);}
             else a.go(visit.source);
         }),48,48);
-        LinearLayout bar=d.round(d.row(),d.card,12,d.line);d.pad(bar,12,6,10,6);
-        bar.setMinimumHeight(d.dp(50));bar.setTag("nodes.group");
-        String saved=owner.selected.get(group.name);
-        boolean pinned=group.automatic&&saved!=null;
-        boolean held=index.held(group,owner.selected);
-        String kind=held?"需重选":group.manual?"手动选择":group.automatic?(pinned?"已指定":"自动选择"):"仅查看";
-        d.stretch(bar,middle(group.name,15,d.ink,true),WRAP);
-        d.gap(bar,6);d.add(bar,d.label(kind,13,held?d.bad:d.sub,true),WRAP,WRAP);
-        d.gap(bar,4);d.add(bar,d.symbol("chevron",d.sub),16,16);
-        d.stretch(top,d.click(bar,this::groups,"选择分组 · "+group.name+" · "+kind),WRAP);
         d.put(root,top,0);
         LinearLayout tools=d.row();
         search=d.input("搜索名称、来源或协议",spot.filter,false);
@@ -110,7 +100,40 @@ final class NodeScreen {
         else if(!index.providers.isEmpty()&&app.service==null&&!app.testing)
             d.add(caption,d.button("加载节点",false,app::loadNodes),WRAP,48);
         d.put(root,caption,10);
-        cards=d.put(root,d.col(),0);
+        List<Integer> otherSlots=new ArrayList<>();
+        for(int gi=0;gi<index.groups.size();gi++){
+            String name=index.groups.get(gi);
+            if(!name.equals(group.name)&&Navigation.Visit.visible(index,name))otherSlots.add(gi);
+        }
+        if(!otherSlots.isEmpty()){
+            d.put(root,d.label("其他策略组",12.5f,d.sub,true),12);
+            HorizontalScrollView scroller=new HorizontalScrollView(a);
+            scroller.setHorizontalScrollBarEnabled(false);scroller.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            scroller.setClipToPadding(false);scroller.setTag("nodes.groups");
+            LinearLayout strip=d.row();strip.setBaselineAligned(false);
+            int width=Math.min(d.dp(288),Math.max(d.dp(228),a.bodyWidth-d.dp(44)));
+            for(int n=0;n<otherSlots.size();n++){
+                int gi=otherSlots.get(n);
+                LinearLayout card=compactGroup(index.nodes.get(index.groups.get(gi)),gi);
+                strip.addView(card,new LinearLayout.LayoutParams(width,WRAP));
+                if(n+1<otherSlots.size())d.gap(strip,10);
+            }
+            scroller.addView(strip,new FrameLayout.LayoutParams(WRAP,WRAP));
+            d.put(root,scroller,8);
+        }
+        LinearLayout active=d.round(d.col(),d.card,18,d.line);
+        d.pad(active,12,12,12,10);active.setTag("nodes.group");
+        LinearLayout header=d.row();
+        d.add(header,artTile(artKey(group),48,36),48,48);
+        d.gap(header,10);
+        LinearLayout names=d.stretch(header,d.col(),WRAP);
+        d.put(names,middle(group.name,17,d.ink,true),0);
+        d.put(names,middle(current,13,d.sub,false),2);
+        d.gap(header,6);
+        d.add(header,d.chip(kind,held?d.bad:d.sub,d.well),WRAP,WRAP);
+        d.put(active,header,0);
+        cards=d.put(active,d.col(),10);
+        d.put(root,active,8);
         paint();
     }
     private TextView middle(String name,float size,int color,boolean bold){
@@ -122,6 +145,60 @@ final class NodeScreen {
         button.addView(d.symbol(key,selected?d.accent:d.sub),new FrameLayout.LayoutParams(d.dp(21),d.dp(21),Gravity.CENTER));
         button.setSelected(selected);
         return d.click(button,action,title);
+    }
+    private static String artKey(Config.Node node){
+        if(node==null)return "star";
+        if("GLOBAL".equals(node.name))return "badge";
+        String type=node.type.toLowerCase(Locale.ROOT);
+        if("fallback".equals(type))return "shield";
+        if("url-test".equals(type)||"urltest".equals(type))return "wand";
+        if("load-balance".equals(type)||"loadbalance".equals(type))return "target";
+        if("relay".equals(type))return "cloud";
+        if("direct".equals(type))return "bolt";
+        if("select".equals(type)||"selector".equals(type))return "globe";
+        return "star";
+    }
+    private static String typeName(String type){
+        String value=type.toLowerCase(Locale.ROOT);
+        if("select".equals(value)||"selector".equals(value))return "手动选择";
+        if("fallback".equals(value))return "故障转移";
+        if("url-test".equals(value)||"urltest".equals(value))return "订阅自动策略";
+        if("load-balance".equals(value)||"loadbalance".equals(value))return "负载均衡";
+        if("relay".equals(value))return "链式代理";
+        return type;
+    }
+    private FrameLayout artTile(String key,int box,int iconSize){
+        FrameLayout tile=new FrameLayout(a);
+        d.round(tile,d.mint,Math.round(box*.3f),d.line);
+        ImageView image=new ImageView(a);
+        image.setImageDrawable(d.groupArt(key,iconSize));
+        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        tile.addView(image,new FrameLayout.LayoutParams(d.dp(iconSize),d.dp(iconSize),Gravity.CENTER));
+        return tile;
+    }
+    private LinearLayout compactGroup(Config.Node node,int index){
+        String type=typeName(node.type);
+        String now=node.now.isEmpty()?(node.automatic?"自动选择中":"尚未选择"):node.now;
+        LinearLayout card=d.row();
+        d.round(card,d.card,16,d.line);d.pad(card,10,10,8,10);
+        d.add(card,artTile(artKey(node),40,30),40,40);
+        d.gap(card,9);
+        LinearLayout text=d.stretch(card,d.col(),WRAP);
+        d.put(text,middle(node.name,15,d.ink,true),0);
+        d.put(text,middle(now,13,d.sub,false),2);
+        if(a.bodyWidth>=320){
+            d.gap(card,6);
+            d.add(card,d.label(type,12,d.sub,false),WRAP,WRAP);
+        }
+        d.gap(card,6);
+        FrameLayout arrow=d.round(new FrameLayout(a),d.mint,14,0);
+        arrow.addView(d.symbol("chevron",d.accent),new FrameLayout.LayoutParams(d.dp(16),d.dp(16),Gravity.CENTER));
+        d.add(card,arrow,28,28);
+        String description="打开策略组 · "+node.name+" · "+now+" · "+type;
+        d.click(card,()->a.openGroup(node.name,false),description);
+        card.setTag("nodes.group."+index);
+        return card;
     }
     private void paint(){
         filtered.clear();delay.clear();rows.clear();actionRows.clear();targets.clear();cards.removeAllViews();
@@ -153,6 +230,7 @@ final class NodeScreen {
             if(empty)d.put(cards,d.button("查看订阅",false,()->a.go(2)),12);
         }
         int columns=a.layout.columns,step=pageSize();
+        int memberWidth=(a.bodyWidth-d.dp(24)-10*(columns-1))/columns;
         int from=spot.locate(filtered,step);
         for(int i=from;i<Math.min(from+step,filtered.size());i+=columns){
             LinearLayout row=d.row();
@@ -160,7 +238,7 @@ final class NodeScreen {
                 if(j!=0)d.gap(row,10);
                 if(i+j>=filtered.size()){d.stretch(row,new Space(a),1);continue;}
                 String name=filtered.get(i+j);
-                d.stretch(row,member(name,i+j,(a.bodyWidth-10*(columns-1))/columns),WRAP);
+                d.stretch(row,member(name,i+j,memberWidth),WRAP);
             }
             d.put(cards,row,8);
         }
@@ -176,7 +254,7 @@ final class NodeScreen {
         boolean selected=group.selectable()&&name.equals(group.now)&&!index.held(group,owner.selected),child=node!=null&&node.group;
         String target=index.probeTarget(name,owner,app.connected!=null);
         boolean stacked=d.c.getResources().getConfiguration().fontScale>1.3f||width<(child&&target!=null?350:284);
-        LinearLayout card=d.round(d.box(!stacked),selected?d.mint:d.card,14,selected?d.accent:0);
+        LinearLayout card=d.round(d.box(!stacked),selected?d.mint:d.well,14,selected?d.accent:d.line);
         LinearLayout body=d.row();d.pad(body,12,10,4,10);body.setMinimumHeight(d.dp(68));
         if(group.selectable()){
             FrameLayout check=d.round(new FrameLayout(a),selected?d.solid:Color.TRANSPARENT,12,selected?0:d.muted);

@@ -28,6 +28,9 @@ final class NavigationChecks {
         main=app.index().primary();
         long previous=app.ticket();
         a.go(1);
+        check(a.root.findViewWithTag("nodes.groups")!=null&&a.root.findViewWithTag("nodes.group")!=null&&
+            a.root.findViewWithTag("nodes.group.1")!=null&&a.root.findViewWithTag("nodes.group.2")!=null,
+            "W04 active group card, member subcards and compact other-group cards replace the group picker");
         a.pages.nodes.search.setText("线路 09");
         afterFrame(a.root,()->{
             a.scroll.scrollTo(0,a.ui.dp(485));saved=a.scroll.getScrollY();

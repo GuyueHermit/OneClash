@@ -18,8 +18,13 @@ if ($SourceArchive -or $CheckSourceList) {
     $archive = Join-Path $output $name
     $temp = $archive + '.' + [Guid]::NewGuid().ToString('N') + '.part'
     $entries = @('README.md','THIRD-PARTY.md','.gitattributes','.gitignore','global.json','assets/Sketches.xml','assets/mark.png','assets/mark_idle.png','assets/mark_linking.png','assets/OneClash.ico','assets/Idle.ico','assets/Linking.ico','assets/morning.png','assets/night.png','assets/masters/Breeze.png','assets/mascot.png')
-    $entries += 'assets/fonts/OFL-Rounded.txt','assets/fonts/OFL-Nunito.txt','assets/fonts/KNMaiyuan-Regular.ttf','assets/fonts/OFL-Fredoka.txt','assets/fonts/OFL-Maiyuan.txt','assets/fonts/latin.ttf','assets/fonts/title.ttf','assets/fonts/controls.ttf','assets/fonts/labels.txt','assets/fonts/brand.ttf','tools/Subset-Fonts.py'
+    $entries += 'assets/fonts/KNMaiyuan-Regular.ttf','assets/fonts/OFL-Fredoka.txt','assets/fonts/OFL-Maiyuan.txt','assets/fonts/latin.ttf'
     $entries += 'assets/masters/OneClash.png','assets/masters/Idle.png','assets/masters/Linking.png'
+    if (Test-Path -LiteralPath (Join-Path $project 'assets\art')) {
+        foreach ($file in (Get-ChildItem -LiteralPath (Join-Path $project 'assets\art') -File -Filter '*.png')) {
+            $entries += 'assets/art/' + $file.Name
+        }
+    }
     $entries += 'vendor/geodata.json','vendor/update-key.txt','tests/OneVPN.example.yaml','tools/OneClash-Check.cmd','docs/windows-startup.md','tests/mobile/Loopback.cs','tests/mobile/UiScenario.json'
     $entries += 'vendor/mihomo.json','tests/fixtures/previous.json'
     foreach($extra in '.github/workflows/windows-release-check.yml'){

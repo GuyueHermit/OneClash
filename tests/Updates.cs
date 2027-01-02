@@ -2,6 +2,7 @@ using System.IO;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using OneClash.Engine;
 
 namespace OneClash.Tests;
@@ -181,6 +182,29 @@ internal static partial class Program
             assets.Any(a=>a.Size<=0||a.Sha256.Length!=64||!a.Sha256.All(Uri.IsHexDigit)))
             throw new InvalidDataException("Incomplete package set or unexpected download name.");
         return assets;
+    }
+    static string ReleaseSourceRoot()
+    {
+        for(var directory=new DirectoryInfo(AppContext.BaseDirectory);directory!=null;directory=directory.Parent)
+            if(File.Exists(Path.Combine(directory.FullName,"README.md"))&&File.Exists(Path.Combine(directory.FullName,"global.json")))
+                return directory.FullName;
+        throw new InvalidDataException("OneClash source root was not found for release documentation checks.");
+    }
+    static void CheckReleaseDocumentation()
+    {
+        var root=ReleaseSourceRoot();
+        var version=ProductInfo.Version;
+        var readme=File.ReadAllText(Path.Combine(root,"README.md"));
+        var manifest=File.ReadAllText(Path.Combine(root,"src","app.manifest"));
+        var project=File.ReadAllText(Path.Combine(root,"src","OneClash.csproj"));
+        Expect(readme.Contains($"[下载 OneClash {version}](https://github.com/GuyueHermit/OneClash/releases/tag/v{version})"),
+            "README download banner points at the current release");
+        var links=Regex.Matches(readme,@"https://github\.com/GuyueHermit/OneClash/releases/download/v(\d+\.\d+\.\d+)/OneClash-(\d+\.\d+\.\d+)-([A-Za-z0-9._-]+)");
+        Expect(links.Count>0&&links.All(m=>m.Groups[1].Value==version&&m.Groups[2].Value==version),
+            "README installer and APK links match the current version");
+        Expect(readme.Contains($"输出在 `artifacts\\{version}`。"),"README build output directory matches the current version");
+        Expect(manifest.Contains($"version=\"{version}.0\"")&&project.Contains($"<Version>{version}</Version>"),
+            "desktop manifest and project version match ProductInfo.Version");
     }
     static async Task CheckPublished(string? file)
     {

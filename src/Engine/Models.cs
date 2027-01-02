@@ -4,7 +4,7 @@ namespace OneClash.Engine;
 
 internal static class ProductInfo
 {
-    public const string Version = "2.0.2";
+    public const string Version = "2.0.3";
     public static string CoreVersion=>MihomoLock.Factory.Release.Tag;
     public static string CoreSha256=>MihomoLock.Factory.Digest.ToUpperInvariant();
     public static string CoreFolder=>MihomoLock.Factory.Release.Key;

@@ -75,6 +75,28 @@ internal sealed partial class MainShell
                 node.Restriction!=other.Restriction||node.Provider!=other.Provider||before.Proof(key)!=after.Proof(key)||node.Hidden!=other.Hidden||!node.Members.SequenceEqual(other.Members))return false;
         return true;
     }
+    static string GroupArt(Node? group,bool allNodes)
+    {
+        if(allNodes)return "node_plane.png";
+        if(group==null)return "node_star.png";
+        if(group.Name=="GLOBAL")return "node_badge.png";
+        return group.Type.ToLowerInvariant() switch
+        {
+            "fallback"=>"node_shield.png",
+            "urltest" or "url-test"=>"node_wand.png",
+            "load-balance" or "loadbalance"=>"node_target.png",
+            "relay"=>"node_cloud.png",
+            "direct"=>"node_bolt.png",
+            "select" or "selector"=>"node_globe.png",
+            _=>"node_star.png"
+        };
+    }
+    static Border ArtTile(string asset,double size=46,double artSize=34)
+    {
+        var tile=Box(Art(asset,artSize),"Selected",Math.Round(size*.32),border:"Edge");
+        tile.Width=tile.Height=size;tile.VerticalAlignment=Vertical.Center;tile.HorizontalAlignment=Horizontal.Center;
+        return tile;
+    }
 
     sealed record NodeLine(Node Node,FrameworkElement Row,Dictionary<string,Button> Actions,Action Update);
     FrameworkElement NodesView()
@@ -83,16 +105,21 @@ internal sealed partial class MainShell
         if(C.Active is not {} p)return NoProfile();
         var catalog=C.Catalog;
         var mode=C.Prefs.Mode;
-        bool cards=C.State.NodeCards;
         var visit=Visit(p);
         visit.Resolve(catalog,mode);
         var spot=visit.Here;
         if(C.Testing)FreezeDelays();
         var group=catalog.Nodes.GetValueOrDefault(visit.Group);
         bool held=group!=null&&catalog.IsHeld(group,p);
-        var options=catalog.Nodes.Values.Where(n=>n.Group&&!n.Hidden).OrderBy(n=>n.Name=="GLOBAL")
-            .Select(n=>(n.Name,n.Name)).Append(("全部节点",NodeVisit.All));
-        var picker=Identify(Choice(options,visit.Group,id=>OpenGroup(id,false)),"nodes.group","策略组 · "+(group?.Name??"全部节点"));
+        var groupChoices=new List<(string Key,Node? Group)>();
+        foreach(var item in catalog.Nodes.Values.Where(n=>n.Group&&!n.Hidden).OrderBy(n=>n.Name=="GLOBAL"))
+            groupChoices.Add((item.Name,item));
+        groupChoices.Add((NodeVisit.All,null));
+        int activeIndex=group==null?groupChoices.Count-1:groupChoices.FindIndex(e=>e.Group!=null&&e.Key==group.Name);
+        if(activeIndex<0)activeIndex=groupChoices.Count-1;
+        bool allNodes=group==null;
+        bool requestedCards=C.State.NodeCards;
+        bool cards=!allNodes||requestedCards;
         var back=visit.CanReturn?Identify(IBtn("back","返回上一级",()=>BackInNodes(),size:36),"nodes.back"):null;
         var search=_nodeSearch=Identify(EditBox(spot.Filter,false,37),"nodes.search","搜索节点名称、来源或协议");
         var find=InputWithHint(search,"名称、来源或协议",true);
@@ -110,7 +137,7 @@ internal sealed partial class MainShell
         var shownTest=C.TestHandle;
         var stop=StopButton();
         var test=new Grid();test.Children.Add(start);test.Children.Add(stop);
-        var top=Columns("auto 1* 1.24* auto auto auto auto",back?.M(right:6),picker,find.M(left:8),sort.M(left:8),
+        var top=Columns("auto 1.24* auto auto auto auto",back?.M(right:6),find.M(left:8),sort.M(left:8),
             stars.M(left:8),test.M(left:8),more.M(left:8));
         var count=T("",13,"Sub");
         System.Windows.Automation.AutomationProperties.SetItemStatus(stars,spot.Stars?"已选中":"未选中");
@@ -121,8 +148,45 @@ internal sealed partial class MainShell
             tools.Children.Add(Btn(C.ProviderLoading?"读取中…":"加载节点",LoadNodes,"down","link",34,8));
         if(catalog.Providers.Count>0)
             tools.Children.Add(Btn("代理集合",()=>ProviderDialog(false),"subscriptions","ghost",34,8));
-        tools.Children.Add(Identify(Btn(cards?"列表视图":"卡片视图",()=>Run(_=>C.Display(cards:!cards)),null,"link",34,8),"nodes.layout"));
+        if(allNodes)
+            tools.Children.Add(Identify(Btn(requestedCards?"列表视图":"卡片视图",()=>Run(_=>C.Display(cards:!requestedCards)),null,"link",34,8),"nodes.layout"));
         var status=Columns("* auto",count.M(right:8),tools).M(0,6,0,6);
+        string MainTitle(Node? item,bool all)=>all?"全部节点":item!.Name;
+        string Current(Node? item,bool all,bool heldNow)
+        {
+            if(all)return "浏览全部策略组";
+            if(heldNow)return item!.Now.Length>0?item.Now:"当前选择不可用";
+            return item!.Now.Length>0?item.Now:item.Automatic?"自动选择中":"尚未选择";
+        }
+        var mainTitle=MainTitle(group,allNodes);
+        var mainSub=Current(group,allNodes,held);
+        string mainBadge=allNodes?"跨组":held?"需重选":group!.Selectable?group.Automatic?(p.Selection.ContainsKey(group.Name)?"已指定":"自动选择"):NodeType(group):"仅查看";
+        var mainHeader=Identify(Click(Columns("auto * auto auto",ArtTile(GroupArt(group,allNodes),46,34).M(right:12),
+            VStack(LineName(mainTitle,17,"Ink",true),LineName(mainSub,12.5,"Sub").M(top:2)).At(Horizontal.Stretch),
+            Badge(mainBadge,held?"Bad":"Sub","Well").M(right:8),Icon("chevron",16,"Muted")),
+            ()=>OpenGroup(allNodes?NodeVisit.All:group!.Name,false),padding:new Thickness(0,0,0,2),radius:12,tip:"查看策略组 · "+mainTitle),
+            "nodes.group","策略组 · "+mainTitle);
+        var sideStack=VStack();
+        if(groupChoices.Count>1)sideStack.Children.Add(T("其他策略组",12.5,"Sub",true).M(4,0,0,8));
+        for(int gi=0;gi<groupChoices.Count;gi++)
+        {
+            if(gi==activeIndex)continue;
+            var entry=groupChoices[gi];
+            Node? cardGroup=entry.Group;
+            bool sideAll=cardGroup==null;
+            string key=entry.Key,groupTitle=MainTitle(cardGroup,sideAll),kind=sideAll?"跨组":NodeType(cardGroup!);
+            bool sideHeld=cardGroup!=null&&catalog.IsHeld(cardGroup,p);
+            string now=sideAll?"浏览全部策略组":sideHeld?"需重选":Current(cardGroup,false,false);
+            var body=Columns("auto * auto auto",ArtTile(GroupArt(cardGroup,sideAll),42,31).M(right:12),
+                VStack(LineName(groupTitle,15,"Ink",true),LineName(now,12.5,"Sub").M(top:3)).At(Horizontal.Stretch),
+                T(kind,12,"Sub").M(right:8),Tile("chevron","Accent","Selected",30,14));
+            var card=Identify(Click(body,()=>OpenGroup(key,false),bg:"Card",border:"Edge",padding:new Thickness(14,11,12,11),radius:16,
+                tip:"打开策略组 · "+groupTitle),"nodes.group."+gi,"策略组 · "+groupTitle);
+            sideStack.Children.Add(card.M(bottom:10));
+        }
+        if(groupChoices.Count<=1)sideStack.Children.Add(T("暂无其他策略组",13,"Muted").M(4,4,0,0));
+        var groups=Identify(Scroll(sideStack),"nodes.groups","策略组卡片");
+        groups.Margin=new Thickness(2,0,0,0);
         var holder=new Border();
         var footer=new Border();
         var grid=new UniformGrid {Columns=1,VerticalAlignment=Vertical.Top};
@@ -150,10 +214,18 @@ internal sealed partial class MainShell
             }
         }
         var title=cards?null:NodeHeading();
-        var root=Rows("auto auto auto * auto",top,status,title,holder,footer);
+        var memberArea=Rows("auto * auto",title,holder,footer);
+        var mainCard=Card(Rows("auto *",mainHeader.M(bottom:8),memberArea),new Thickness(18,16,10,10));
+        var content=new Grid{Margin=new Thickness(0,8,0,0)};
+        content.ColumnDefinitions.Add(new(){Width=new GridLength(1.45,GridUnitType.Star)});
+        content.ColumnDefinitions.Add(new(){Width=new GridLength(14)});
+        content.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
+        Grid.SetColumn(mainCard,0);Grid.SetColumn(groups,2);
+        content.Children.Add(mainCard);content.Children.Add(groups);
+        var root=Rows("auto auto *",top,status,content);
         void Resize()
         {
-            int columns=cards?Math.Clamp((int)(list.ActualWidth/304),1,6):1;
+            int columns=cards?(list.ActualWidth>=330?2:1):1;
             if(columns!=grid.Columns)grid.Columns=columns;
             bool narrow=list.ActualWidth<753;
             if(!cards&&narrow!=compact)
@@ -276,21 +348,17 @@ internal sealed partial class MainShell
                 _=>items.ToList()
             };
             AfterSearchFilter?.Invoke();
-            string kind=group==null?"全部节点":NodeType(group);
-            if(held)kind+=" · 需重选";
-            else if(group is {Automatic:true}&&p.Selection.TryGetValue(group.Name,out var saved))
-                kind+=catalog.RestoreKey(saved,group)!=null&&!catalog.IsHeld(group,p)?" · 已手选":" · 手选节点不可用";
-            else if(group is {Automatic:true})kind+=" · 自动";
-            if(group is {Selectable:false})kind+=" · 仅查看";
             int targets=LatencyTargets().Count;
             amount.Text=$" · {targets} 项";
             System.Windows.Automation.AutomationProperties.SetName(start,"测延迟"+amount.Text);
-            count.Text=kind+(targets==_visibleNodes.Count?"":$"  ·  共 {_visibleNodes.Count} 项");
-            if(catalog.Usable!=catalog.Count)count.Text+=$" · 可用 {catalog.Usable}/{catalog.Count}";
-            if(mode==Routing.Direct)count.Text+="  ·  直连模式中";
-            else if(mode==Routing.Global&&group?.Name!="GLOBAL")count.Text+="  ·  全局模式使用 GLOBAL 组";
+            var summary=new List<string>{_visibleNodes.Count==0?"暂无节点":$"{_visibleNodes.Count} 项"};
+            if(targets!=_visibleNodes.Count)summary.Add($"{targets} 项可测");
+            if(catalog.Usable!=catalog.Count)summary.Add($"可用 {catalog.Usable}/{catalog.Count}");
+            if(mode==Routing.Direct)summary.Add("直连模式中");
+            else if(mode==Routing.Global&&group?.Name!="GLOBAL")summary.Add("全局模式使用 GLOBAL 组");
             int nested=_visibleNodes.Count(n=>n.Group&&CanMeasure(n)&&!n.BuiltIn);
-            if(nested>0)count.Text+=$" · 含 {nested} 个策略组";
+            if(nested>0)summary.Add($"含 {nested} 个策略组");
+            count.Text=string.Join(" · ",summary);
             count.ToolTip=count.Text;
             Available(start,targets>0,"此范围没有可测节点");
             start.ToolTip=WithHint(targets==0?"此范围没有可测节点":$"测量全部匹配的 {targets} 项，不更改选择",ShortcutAction.Test);
@@ -325,7 +393,7 @@ internal sealed partial class MainShell
         _nodeProgress=Progress;
         _refreshNodes=()=>
         {
-            if(C.Active!=p||C.Prefs.Mode!=mode||C.State.NodeCards!=cards||!scope.Matches(C))return false;
+            if(C.Active!=p||C.Prefs.Mode!=mode||C.State.NodeCards!=requestedCards||!scope.Matches(C))return false;
             if(!C.Testing&&(loaded!=(C.Probing||C.Connected)||!SameDirectory(catalog,C.Catalog)))return false;
             if(SortDue())
             {
@@ -386,14 +454,24 @@ internal sealed partial class MainShell
             actions.Add(key,button);
             return Identify(button,$"node.{key}.{index}",description+" · "+n.Name);
         }
-        var mark=chosen?Tile("check","OnSolid","Solid",19,13):canSelect?new Border {
-            Width=18,Height=18,CornerRadius=new(10),BorderBrush=B("Switch"),BorderThickness=new(1.5),VerticalAlignment=Vertical.Center
-        }:(FrameworkElement)Icon(n.Group?"list":"nodes",18,"Sub");
+        double controlSize=cards?34:36,markSize=cards?22:19;
+        var mark=chosen?Tile("check","OnSolid","Solid",markSize,cards?15:13):canSelect?new Border {
+            Width=markSize,Height=markSize,CornerRadius=new(markSize/2+1),BorderBrush=B("Switch"),BorderThickness=new(1.5),VerticalAlignment=Vertical.Center
+        }:(FrameworkElement)Icon(n.Group?"list":"nodes",cards?20:18,"Sub");
         var title=LineName(n.RawName,14,n.Restriction!=null?"Muted":chosen?"Accent":"Ink",true);
         string selected=group is {Automatic:true}?(profile.Selection.ContainsKey(group.Name)?"已固定":"自动命中"):"已选";
-        var labels=Columns("* auto",title,n.Restriction!=null?T("不支持",13,"Muted").M(left:8):chosen?T(selected,13,"Accent",true).M(left:8):null);
         var subtitle=LineName(source,13,"Sub").M(top:3);
-        var identity=Columns("28 *",mark.At(Horizontal.Left),VStack(labels,subtitle).At(Horizontal.Stretch));
+        FrameworkElement identity;
+        if(cards)
+        {
+            var top=Columns("* auto auto",title,n.Restriction!=null?T("不支持",12.5,"Muted").M(left:6):null,mark.M(left:10));
+            identity=VStack(top,subtitle).At(Horizontal.Stretch);
+        }
+        else
+        {
+            var labels=Columns("* auto",title,n.Restriction!=null?T("不支持",13,"Muted").M(left:8):chosen?T(selected,13,"Accent",true).M(left:8):null);
+            identity=Columns("28 *",mark.At(Horizontal.Left),VStack(labels,subtitle).At(Horizontal.Stretch));
+        }
         void Choose()
         {
             if(C.Active?.Id!=profile.Id||C.Active.Body!=profile.Body||!shown.Current(C)){Notify("订阅已变化，请重新选择。",true);return;}
@@ -403,29 +481,28 @@ internal sealed partial class MainShell
             else NodeDetails(n,group);
         }
         string select=n.Restriction!=null?"查看不支持原因":canSelect?n.Group?"选用这个组":"选用节点":group==null?"选择目标策略组":"查看详情";
-        var body=ActionFor("choose",Click(identity,Choose,padding:Pad(12,6),tip:select+" · "+detail),
+        var body=ActionFor("choose",Click(identity,Choose,padding:cards?new Thickness(11,9,10,2):Pad(12,6),tip:select+" · "+detail),
             (chosen?"已选中 · ":"")+select+" · "+source);
         if(n.Restriction!=null){body.ToolTip=n.Restriction;identity.Opacity=.68;}
         System.Windows.Automation.AutomationProperties.SetItemStatus(body,n.Restriction??(chosen?"已选中":canSelect?"未选中":""));
         var fav=ActionFor("star",IBtn("star",starred?"取消收藏":"收藏节点",()=>
         {
             if(shown.Current(C)&&starred==C.Active?.Stars.Contains(C.Catalog.StoreKey(n.Name)))Run(_=>C.Star(n.Name));
-        },starred?"Warn":"Sub",36,18,starred),starred?"已收藏，取消收藏":"收藏节点");
+        },starred?"Warn":"Sub",controlSize,cards?16:18,starred),starred?"已收藏，取消收藏":"收藏节点");
         System.Windows.Automation.AutomationProperties.SetItemStatus(fav,starred?"已收藏":"未收藏");
         var tools=HStack();
-        if(n.Group&&!n.Hidden)tools.Children.Add(ActionFor("open",IBtn("chevron","查看组内成员",()=>UseShown(shown,()=>OpenGroup(n.Name,true)),size:36),"查看组内成员"));
+        if(n.Group&&!n.Hidden)tools.Children.Add(ActionFor("open",IBtn("chevron","查看组内成员",()=>UseShown(shown,()=>OpenGroup(n.Name,true)),size:controlSize,iconSize:cards?16:17),"查看组内成员"));
         else if(CanBenchmark(n))
         {
             const string cost="测下载 · 消耗流量";
-            var download=ActionFor("download",IBtn("throughput",cost,()=>UseShown(shown,()=>DownloadDialog(n)),size:36),cost);
+            var download=ActionFor("download",IBtn("throughput",cost,()=>UseShown(shown,()=>DownloadDialog(n)),size:controlSize,iconSize:cards?16:17),cost);
             ToolTipService.SetShowsToolTipOnKeyboardFocus(download,true);
             tools.Children.Add(download);
         }
         tools.Children.Add(fav);
-        tools.Children.Add(ActionFor("more",IBtn("more","节点详情和更多操作",()=>UseShown(shown,()=>NodeDetails(n,group)),size:36),"节点详情和更多操作"));
-        tools.At(Horizontal.Right);
+        tools.Children.Add(ActionFor("more",IBtn("more","节点详情和更多操作",()=>UseShown(shown,()=>NodeDetails(n,group)),size:controlSize,iconSize:cards?16:17),"节点详情和更多操作"));
         var time=T("",13,"Accent",true).At(Horizontal.Right);
-        var latency=ActionFor("delay",Click(time,()=>UseShown(shown,()=>StartTest([n.Name])),padding:Pad(10),height:36,tip:"测试此节点的延迟"),"测延迟");
+        var latency=ActionFor("delay",Click(time,()=>UseShown(shown,()=>StartTest([n.Name])),padding:Pad(cards?8:10),height:cards?32:36,tip:"测试此节点的延迟"),"测延迟");
         ToolTipService.SetShowsToolTipOnKeyboardFocus(latency,true);
         latency.VerticalAlignment=Vertical.Center;
         void Hint()=>time.TextDecorations=latency.IsEnabled&&(latency.IsMouseOver||latency.IsKeyboardFocusWithin)
@@ -466,9 +543,13 @@ internal sealed partial class MainShell
         }
         if(cards)
         {
-            var foot=Columns("108 * auto",latency,rate,tools);
-            return new(n,Box(Rows("* auto",body,foot),chosen?"Selected":"Card",14).M(4,4,4,4),actions,Update);
+            tools.At(Horizontal.Left);
+            var foot=Columns("* auto",tools,latency).M(6,0,6,3);
+            var card=Box(Rows("* auto",body,foot),chosen?"Selected":"Hover",14,border:chosen?"Accent":"Edge");
+            if(chosen)card.BorderThickness=new Thickness(1.5);
+            return new(n,card.M(4,4,4,4),actions,Update);
         }
+        tools.At(Horizontal.Right);
         var row=Columns(NodeColumns,body,latency,rate,tools);
         row.Height=56;row.Background=B(chosen?"Selected":"Card");row.Margin=new(0,0,0,1);
         return new(n,row,actions,Update);

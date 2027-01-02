@@ -20,6 +20,7 @@ final class Design {
     final boolean dark;
     final int bg,card,ink,sub,muted,accent,mint,line,well,solid,pink,bad;
     final int onSolid,solidEnd,downLine,upLine,focus,warn,edge;
+    final Typeface face;
     final static int MATCH=-1,WRAP=-2;
     final int white=Color.WHITE;
     final float density;
@@ -31,6 +32,7 @@ final class Design {
         accent=tone("Accent");mint=tone("Selected");line=tone("Line");well=tone("Well");solid=tone("Solid");
         pink=tone("Up");bad=tone("Bad");onSolid=tone("OnSolid");solidEnd=tone("SolidEnd");
         upLine=tone("UpLine");downLine=tone("DownLine");focus=tone("Focus");warn=tone("Warn");edge=tone("Border");
+        face=c.getResources().getFont(R.font.kn_maiyuan);
     }
     int tone(String key){return Ink.tone(key,dark);}
     int color(int light,int night){return 0xff000000|(dark?night:light);}
@@ -106,7 +108,7 @@ final class Design {
     TextView label(String text,float size,int color,boolean bold){
         TextView v=new TextView(c);v.setText(text);v.setTextSize(TypedValue.COMPLEX_UNIT_SP,size);v.setTextColor(color);
         v.setGravity(Gravity.CENTER_VERTICAL);v.setIncludeFontPadding(false);
-        if(bold)v.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        v.setTypeface(face);
         v.setFontFeatureSettings("tnum");
         v.setMaxLines(1);v.setEllipsize(TextUtils.TruncateAt.END);v.setMinHeight(dp((float)Math.ceil(size*1.45)));return v;
     }
@@ -115,22 +117,11 @@ final class Design {
         v.setLineSpacing(dp(2),1.08f);return v;
     }
     TextView controlText(String text,float size,int color,boolean strong){
-        TextView v=label(text,size,color,strong);
-        if(!c.app.state.systemHeadings&&Ink.hasLabel(text))
-            useFont(v,strong?R.font.title:R.font.controls);
-        return v;
+        return label(text,size,color,strong);
     }
     TextView header(String title){return controlText(title,17,ink,true);}
     TextView heading(String text,float size,int color){
-        TextView v=label(text,size,color,true);
-        if(!c.app.state.systemHeadings)useFont(v,text.equals("OneClash")?R.font.brand:R.font.title);
-        return v;
-    }
-    private void useFont(TextView v,int resource){
-        try{
-            Typeface face=c.getResources().getFont(resource);
-            if(face!=null)v.setTypeface(face);
-        }catch(RuntimeException absent){/* keep the normal system typeface */}
+        return label(text,size,color,true);
     }
     TextView chip(String text,int fg,int fill){
         TextView l=round(label(text,12,fg,true),fill,9,0);l.setGravity(Gravity.CENTER);pad(l,9,4,9,4);return l;
@@ -138,6 +129,20 @@ final class Design {
     Drawable drawing(String name,int size){
         int id=Ink.get(name,dark);
         if(id==0)return null;
+        Drawable drawable=c.getDrawable(id).mutate();
+        drawable.setBounds(0,0,dp(size),dp(size));return drawable;
+    }
+    Drawable groupArt(String name,int size){
+        int id;
+        if("globe".equals(name))id=R.drawable.node_globe;
+        else if("shield".equals(name))id=R.drawable.node_shield;
+        else if("wand".equals(name))id=R.drawable.node_wand;
+        else if("bolt".equals(name))id=R.drawable.node_bolt;
+        else if("target".equals(name))id=R.drawable.node_target;
+        else if("plane".equals(name))id=R.drawable.node_plane;
+        else if("cloud".equals(name))id=R.drawable.node_cloud;
+        else if("badge".equals(name))id=R.drawable.node_badge;
+        else id=R.drawable.node_star;
         Drawable drawable=c.getDrawable(id).mutate();
         drawable.setBounds(0,0,dp(size),dp(size));return drawable;
     }
@@ -149,7 +154,6 @@ final class Design {
     TextView button(String text,boolean primary,String icon,Runnable go){
         int fg=primary?onSolid:accent;
         TextView v=label(text,15,fg,true);
-        if(!c.app.state.systemHeadings&&Ink.hasLabel(text))useFont(v,primary?R.font.title:R.font.controls);
         v.setBackground(new InkPaper(this,primary?InkPaper.PRIMARY:icon!=null?InkPaper.PAPER:InkPaper.TINT));
         v.setGravity(Gravity.CENTER);pad(v,12,6,12,6);v.setMinHeight(dp(48));v.setMaxLines(3);
         if(icon!=null){
@@ -164,6 +168,7 @@ final class Design {
         e.setSingleLine(!multi);e.setMinHeight(dp(46));e.setGravity((multi?Gravity.TOP:Gravity.CENTER_VERTICAL)|Gravity.START);
         e.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS|(multi?InputType.TYPE_TEXT_FLAG_MULTI_LINE:0));
         e.setSaveEnabled(false);
+        e.setTypeface(face);
         e.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         e.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         if(multi){e.setMinLines(4);e.setMaxLines(8);}e.setText(text);

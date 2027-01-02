@@ -43,7 +43,7 @@ internal static partial class TunService
     public static bool Conflict=>RegisteredPath is {} path && !path.Equals(ImagePath(Sid),StringComparison.OrdinalIgnoreCase);
     // v1 pipe compatibility is independent of the new optional member
     // proofs. Older services keep route guards and UDP isolation.
-    private static bool IsLegacyV2Host(string? version)=>version is "2.0.0.0" or "2.0.1.0";
+    private static bool IsLegacyV2Host(string? version)=>version is "2.0.0.0" or "2.0.1.0" or "2.0.2.0";
     private static bool IsV2Host(string? version)=>IsLegacyV2Host(version)||version==ProductInfo.Version+".0";
     private static bool SupportsRouteGuard(string? version)=>IsV2Host(version)||
         version is "1.3.7.0" or "1.4.0.0" or "1.5.0.0" or "1.6.0.0" or "1.7.0.0" or "1.7.1.0" or "1.8.0.0" or "1.8.1.0" or "1.8.2.0";
@@ -70,6 +70,7 @@ internal static partial class TunService
         // A known service binary permits attempting negotiation. It does not
         // imply support for an engine, its network stack or an address family.
         internal bool HasV2=>IsV2Host(FileVersion);
+        internal bool CanMaintain=>HasV2&&FileVersion==ProductInfo.Version+".0";
         internal bool SupportsFamily=>FileVersion=="1.8.2.0"||HasV2;
         internal bool ReadsAddressPolicy=>HasUdpIsolation||FileVersion=="1.3.4.0";
         internal bool UpdateAvailable=>Supported&&Version.TryParse(FileVersion,out var v)&&v<new Version(ProductInfo.Version+".0");

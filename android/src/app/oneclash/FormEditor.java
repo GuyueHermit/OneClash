@@ -20,6 +20,7 @@ final class FormEditor {
         final boolean rule;
         Profile base;
         String title="",url="",value="",target="DIRECT",error="";
+        String defaultTarget="DIRECT";
         int hours,index,type,field;
         boolean working,saved;
         Prompt prompt=Prompt.NONE;
@@ -29,16 +30,24 @@ final class FormEditor {
         void reset(Profile p){
             base=p;title=p.title;url=p.url;hours=p.hours;
             if(rule){
-                String[] parts=index<0?new String[]{RuleInput.TYPES.get(0),"","DIRECT"}:p.rules.get(index).split(",",3);
-                type=RuleInput.TYPES.indexOf(parts[0]);value=parts[1];target=parts[2];
+                defaultTarget=preferredTarget(p);
+                if(index<0){type=0;value="";target=defaultTarget;}
+                else{
+                    String[] parts=p.rules.get(index).split(",",3);
+                    type=RuleInput.TYPES.indexOf(parts[0]);value=parts[1];target=parts[2];
+                }
             }
             clear();
+        }
+        private static String preferredTarget(Profile p){
+            if(p.index!=null)for(String group:p.index.groups)if(!"GLOBAL".equals(group)&&!group.contains(","))return group;
+            return "DIRECT";
         }
         void clear(){error="";field=0;prompt=Prompt.NONE;shown=null;}
         String line(){return RuleInput.TYPES.get(type)+","+value.trim()+","+target;}
         boolean dirty(){
             if(!rule)return !title.equals(base.title)||!url.equals(base.url)||hours!=base.hours;
-            if(index<0)return !value.isEmpty()||type!=0||!"DIRECT".equals(target);
+            if(index<0)return !value.isEmpty()||type!=0||!target.equals(defaultTarget);
             return type<0||!line().equals(base.rules.get(index));
         }
         void open(Dialogs dialogs){
@@ -133,7 +142,6 @@ final class FormEditor {
         watch(first,v->draft.title=v);
         if(!draft.base.remote())return;
         link=d.input("订阅地址",draft.url,false);link.setTag("form.url");
-        link.setTypeface(android.graphics.Typeface.MONOSPACE);
         link.setTransformationMethod(PasswordTransformationMethod.getInstance());
         link.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING|EditorInfo.IME_ACTION_DONE);
         link.setContentDescription("订阅地址");d.put(body,link,10);
@@ -198,7 +206,7 @@ final class FormEditor {
         types=spinner(RuleInput.LABELS,draft.type,"规则类型","form.type");
         targets=spinner(outputs,outputs.indexOf(draft.target),"处理方式","form.target");
         d.add(body,types,MATCH,WRAP,0,10);
-        first=d.input("",draft.value,false);first.setTypeface(android.graphics.Typeface.MONOSPACE);
+        first=d.input("",draft.value,false);
         first.setTag("form.match");first.setContentDescription("匹配内容");
         d.put(body,first,10);
         d.put(body,d.label("处理方式",14,d.ink,true),14);d.add(body,targets,MATCH,WRAP,0,6);

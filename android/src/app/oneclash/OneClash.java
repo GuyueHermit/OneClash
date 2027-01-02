@@ -482,10 +482,10 @@ public final class OneClash extends Application {
         final String owner;
         final long token;
         final boolean initial;
-        ImportTarget(OneClash app){
-            owner=app.state.activeId;token=app.ticket();
-            initial=app.service==null&&!app.pendingStart();
-        }
+    ImportTarget(OneClash app){
+        owner=app.state.activeId;token=app.ticket();
+        initial=app.state.profiles.isEmpty()&&app.service==null&&!app.pendingStart();
+    }
         boolean use(OneClash app,boolean requested,boolean explicit)throws Problem{
             if(!requested)return false;
             boolean same=app.ticket()==token&&owner.equals(app.state.activeId);

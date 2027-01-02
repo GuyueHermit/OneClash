@@ -17,15 +17,16 @@ final class StyleChecks extends SceneDriver {
         }catch(Exception ignored){}
         return -1;
     }
-    private void verifyFont(boolean system){
-        android.graphics.Typeface regular=a.getResources().getFont(R.font.controls);
-        android.graphics.Typeface strong=a.getResources().getFont(R.font.title);
+    private void verifyFont(){
+        android.graphics.Typeface expected=a.getResources().getFont(R.font.kn_maiyuan);
         Design d=a.ui;
-        check(regular.equals(d.controlText("概览",14,d.ink,false).getTypeface())!=system&&
-            strong.equals(d.controlText("概览",14,d.ink,true).getTypeface())!=system&&
-            strong.equals(d.button("测延迟",true,()->{}).getTypeface())!=system&&
-            !Ink.hasLabel("0/O 1/l/I")&&!Ink.hasLabel("日本語🍃")&&
-            !regular.equals(d.label("节点",15,d.ink,true).getTypeface()),"V03 actual font roles system="+system);
+        check(expected.equals(d.controlText("概览",14,d.ink,false).getTypeface())&&
+            expected.equals(d.controlText("概览",14,d.ink,true).getTypeface())&&
+            expected.equals(d.heading("OneClash",24,d.ink).getTypeface())&&
+            expected.equals(d.button("测延迟",true,()->{}).getTypeface())&&
+            expected.equals(d.label("节点",15,d.ink,true).getTypeface())&&
+            expected.equals(d.input("搜索","订阅地址",false).getTypeface()),
+            "V03 every label, heading, button and input uses KN Maiyuan");
     }
     private static void afterChange(MainActivity a,Runnable action){
         // OneClash.change posts the redraw. Wait for that view, never the retired one.
@@ -112,12 +113,7 @@ final class StyleChecks extends SceneDriver {
                             a.root.findViewWithTag("home.theme").getContentDescription().toString().contains(option),option);
                         check(app.store.load().theme.equals(theme),"V13 persisted "+option);
                     }
-                    ui(()->{a.go(4);a.root.findViewWithTag("settings.headings").performClick();tap(dialog(a),"系统");});
-                    waitFor(()->app.working.isEmpty()&&app.state.systemHeadings,"system headings");
-                    check(app.store.load().systemHeadings,"V03 system headings persist");ui(()->verifyFont(true));
-                    ui(()->{a.root.findViewWithTag("settings.headings").performClick();tap(dialog(a),"圆润");});
-                    waitFor(()->app.working.isEmpty()&&!app.state.systemHeadings,"rounded headings");
-                    check(!app.store.load().systemHeadings,"V03 rounded headings persist");ui(()->verifyFont(false));
+                    ui(()->verifyFont());
                     ui(()->{a.root.findViewWithTag("settings.art").performClick();});
                     waitFor(()->app.working.isEmpty()&&!app.state.illustration&&art.bytes()==0,"hide and release");
                     ui(()->a.go(0));rotated();

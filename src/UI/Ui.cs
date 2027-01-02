@@ -289,6 +289,13 @@ internal static partial class Ui
         b.UriSource=new Uri("pack://application:,,,/OneClash;component/Art/"+asset,UriKind.Absolute);
         b.EndInit();b.Freeze();return Images[asset]=b;
     }
+    public static Image Art(string asset,double size=40)
+    {
+        var image=new Image{Source=Bitmap(asset),Width=size,Height=size,Stretch=Stretch.Uniform,
+            IsHitTestVisible=false,VerticalAlignment=Vertical.Center};
+        RenderOptions.SetBitmapScalingMode(image,BitmapScalingMode.HighQuality);
+        return image;
+    }
     public static string Size(double value,bool rate=false)
     {
         string[] units=["B","KiB","MiB","GiB","TiB","PiB"];

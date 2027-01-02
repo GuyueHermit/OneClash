@@ -282,6 +282,7 @@ internal static partial class Program
             if(args is ["--updates"]){CheckUpdates(vault).GetAwaiter().GetResult();return 0;}
             if(args.Length>0&&args is not (["--desktop"] or ["--fast"])) { Console.Error.WriteLine("Unknown or incomplete test scope.");return 2; }
             CheckAddressPolicy(vault);
+            CheckReleaseDocumentation();
             CheckControlConnections().GetAwaiter().GetResult();
             CheckDesktop(vault);
             if(args is ["--desktop"])

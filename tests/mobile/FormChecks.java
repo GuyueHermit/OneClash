@@ -144,7 +144,9 @@ final class FormChecks extends SceneDriver {
                 "R03 inline confirmation survives rotation");
             click("form.resume");click("dialog.cancel");click("form.confirm");
             a.dialogs.rule(app.state.active(),-1);field("match").setText("TEST.example");
-            check(label("hint").getText().toString().contains("优先使用 DIRECT")&&
+            String preferred=draft().base.index==null?"DIRECT":draft().base.index.groups.stream()
+                .filter(g->!"GLOBAL".equals(g)&&!g.contains(",")).findFirst().orElse("DIRECT");
+            check(preferred.equals(draft().target)&&label("hint").getText().toString().contains("优先使用 "+preferred)&&
                 label("hint").getText().toString().contains("第 1 条为 REJECT"),"R04 duplicate precedence, named targets and position");
             tap(dialog(a),"修改现有规则");
             check(draft().index==0&&draft().value.equals("TEST.example"),"R04 edit existing avoids another duplicate");

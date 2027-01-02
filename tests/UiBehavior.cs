@@ -219,6 +219,19 @@ internal static partial class Program
         Expect(Has("立即连接")&&Has("稍后")&&!client.Connected&&url.Text==""&&pendingBody.Text=="",
             "A01 first import clears drafts and asks before starting");
         Press("稍后");
+        s.ProfileDialog();Layout();
+        Expect(Has("仅添加")&&Has("保留当前订阅")&&!Has("切换可能短暂断开连接"),
+            "A02 an additional subscription is add-only by default while offline");
+        Press("取消");Layout();
+        var spare=Single(server.Body.Replace("手动选择","备用组")) with{Title="临时备份"};
+        await client.Import(spare,false);
+        s.Go(Section.Profiles);Layout();
+        typeof(MainShell).GetMethod("DeleteProfile",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(s,new object[]{client.Active!});Layout();
+        Expect(Texts().Any(t=>t.Text.Contains("删除后会自动使用「临时备份」")),
+            "A02 deleting the active subscription names its automatic replacement");
+        Press("取消");Layout();
+        await client.Delete(client.State.Profiles.Single(p=>p.Title=="临时备份").Id);
         s.Go(Section.Home);
         var install=MainShell.ServicePrompt(false,false,true);
         var repair=MainShell.ServicePrompt(true,false,true);
@@ -324,6 +337,7 @@ internal static partial class Program
             "offline latency tests keep the idle Windows icon");
         Expect(client.Catalog.CurrentNode(Routing.Rule)=="回环测试 B"&&client.Active.Selection["手动选择"]=="回环测试 B","batch test never selects its own result");
         var offlineTarget=client.NewTarget();
+        Expect(!client.UseNew(offlineTarget,true,false),"A02 additional subscriptions default to add-only while offline");
         Press("概览");Press("开始连接");await Until(()=>client.Connected);
         Expect(client.Connected&&fake.Read()==original,"connect button starts local-only mode");
         // Preview shells do not subscribe to client redraws. UiStability
@@ -337,13 +351,21 @@ internal static partial class Program
         Expect(linking&&s.Status==LinkState.Online&&s.Icon==StatusArt.WindowIcon(LinkState.Online)&&
             s.TaskbarItemInfo.Overlay==null&&!NativeWindowPixels(s,0).SequenceEqual(idleSmall)&&!NativeWindowPixels(s,1).SequenceEqual(idleLarge),
             "the connection updates small and large native window icons and clears the pinned badge");
+        s.Go(Section.Profiles);Layout();
+        Expect(Texts().Any(t=>t.Text.Contains("当前已连接"))&&Texts().Any(t=>t.Text.Contains("立即重载连接")),
+            "C12 the subscription page warns that connected edits reload the connection");
+        s.ProfileDialog(client.Active);Layout();
+        Expect(Has("保存后会立即重新加载当前连接。"),"C12 editing the live subscription warns before saving");
+        Press("取消");Layout();
+        s.Go(Section.Home);Layout();
         var online=testTray.Icon;
         Expect(online!=null&&online!=sleeping&&testTray.Text.Contains("仅本地端口"),"live proxy updates tray artwork and tooltip");
         linking=false;
         var activeSession=client.Runtime;
         var activeId=client.Active.Id;
         bool KeptSession()=>client.Connected&&client.Runtime==activeSession&&client.Active?.Id==activeId;
-        Expect(!client.UseNew(offlineTarget,true,false),"A02 delayed default does not take over a new connection");
+        var delayedDefault=offlineTarget with{DefaultUse=true};
+        Expect(!client.UseNew(delayedDefault,true,false),"A02 delayed default does not take over a new connection");
         async Task Added(string path)
         {
             await Until(()=>client.State.Profiles.Count==2&&!Has("订阅地址"));
@@ -410,12 +432,15 @@ internal static partial class Program
         Press("全局");await Until(()=>client.Prefs.Mode==Routing.Global);
         Press("规则");await Until(()=>client.Prefs.Mode==Routing.Rule);
         Expect(client.Prefs.Mode==Routing.Rule,"segmented control switches live mode");
-        Press("规则");s.Go(Section.Rules);Press("添加规则");Layout();
+        Press("规则");s.Go(Section.Rules);Layout();
+        Expect(Has("保存会重载当前连接"),"C12 active rules page warns that saving reloads the connection");
+        Press("添加规则");Layout();
         var match=Children<TextBox>(visual).Last(Visible);match.Text="test.example";
         Press("保存规则");await Until(()=>client.Active.Overrides.Count==1);
-        Expect(client.Active.Overrides.Single().Match=="test.example","editor applies a user rule while connected");
+        Expect(client.Active.Overrides.Single().Match=="test.example"&&client.Active.Overrides.Single().Target=="手动选择",
+            "editor applies a user rule while connected and prefers the first proxy group");
         var originalPid=client.Runtime!.ProcessId;
-        var other=Single(server.Body.Replace("手动选择","备用组").Replace("rules:", """
+        var other=Single(server.Body.Replace("rules:", """
         rule-providers:
           routeB: {type: inline, behavior: domain, payload: [b.invalid]}
         rules:
@@ -423,7 +448,7 @@ internal static partial class Program
         """)) with{Title="其他订阅",Url=server.Url+"/subscription/second"};
         await client.Import(other,false);
         s.Go(Section.Profiles);Press("管理规则 · 其他订阅");Layout();
-        Expect(Has("未启用")&&client.RulesFor(other.Id).Sets.Count==1&&client.RulesFor(client.Active.Id).Sets.Count==0,
+        Expect(!Has("保存会重载当前连接")&&Has("未启用")&&client.RulesFor(other.Id).Sets.Count==1&&client.RulesFor(client.Active.Id).Sets.Count==0,
             "the inactive subscription has its own provider index");
         Press("添加规则");Layout();Children<TextBox>(visual).Last(Visible).Text="other.example";
         Press("保存规则");
@@ -449,6 +474,22 @@ internal static partial class Program
         s.HandleKey(new(Key.Escape));Layout();
         Expect(Has("继续编辑")&&Has("放弃修改"),"W07 duplicate rule is still an unsaved edit");
         Press("放弃修改");Layout();s.Go(Section.Home);
+        s.Go(Section.Profiles);Layout();
+        var profileCard=ById("profile."+other.Id+".card");
+        Expect(!Buttons().Any(b=>Children<TextBlock>(b).Any(t=>t.Text=="使用"))&&
+            AutomationProperties.GetName(profileCard)=="切换到订阅 · "+other.Title&&profileCard.ToolTip is string switchTip&&
+            switchTip.StartsWith("切换到订阅 · "),"C11 inactive subscriptions offer a clickable card, not a use button");
+        Activate("profile."+other.Id+".rules");Layout();
+        Expect(client.Active?.Id==activeId,"C11 a nested card action does not switch the subscription");
+        s.Go(Section.Profiles);Layout();
+        Activate("profile."+other.Id+".card");
+        await Until(()=>client.Active?.Id==other.Id);
+        Expect(client.Active?.Id==other.Id&&Has("使用中"),"C11 clicking an inactive subscription card switches to it");
+        s.Go(Section.Profiles);Layout();
+        Activate("profile."+activeId+".card");
+        await Until(()=>client.Active?.Id==activeId);
+        Expect(client.Active?.Id==activeId,"C11 clicking the original card switches back");
+        s.Go(Section.Home);Layout();
         using var http=new HttpClient(new HttpClientHandler{Proxy=new WebProxy("http://127.0.0.1:"+port,false),UseProxy=true});
         var pending=http.GetAsync("http://test-flow.invalid/hold");
         await Task.Delay(100);

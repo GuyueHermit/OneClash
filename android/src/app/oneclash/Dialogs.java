@@ -392,8 +392,8 @@ final class Dialogs {
     void logs(){ReportPanel.logs(this);}
     void flows(){FlowPanel.open(this,new FlowPanel.Visit(app));}
     void licenses(){
-        List<String> titles=Arrays.asList("Mihomo "+CORE_BUILD+" · GPL-3.0","gVisor 许可","Android VPN 接入组件","SnakeYAML 2.7 · Apache-2.0","GEO 数据来源与许可","资源圆体 · OFL","Nunito · OFL");
-        String[] files={"LICENSE-mihomo.txt","LICENSE-gVisor.txt","NOTICES-AndroidVPN.txt","LICENSE-SnakeYAML.txt","NOTICES-geodata.txt","OFL-Rounded.txt","OFL-Nunito.txt"};
+        List<String> titles=Arrays.asList("Mihomo "+CORE_BUILD+" · GPL-3.0","gVisor 许可","Android VPN 接入组件","SnakeYAML 2.7 · Apache-2.0","GEO 数据来源与许可","荆南麦圆体 · OFL");
+        String[] files={"LICENSE-mihomo.txt","LICENSE-gVisor.txt","NOTICES-AndroidVPN.txt","LICENSE-SnakeYAML.txt","NOTICES-geodata.txt","OFL-Maiyuan.txt"};
         choose("开源组件",titles,-1,i->{
             try{text(titles.get(i),asset(a,files[i]));}
             catch(Exception e){a.notice(problem(e));}

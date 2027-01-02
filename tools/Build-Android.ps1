@@ -32,8 +32,6 @@ $flavor='MetaCubeX 官方原版'
 # Compile both variants so an app theme can override Android night mode.
 function Export-OneClashSketches([string]$Source,[string]$Build){
     $sheet=([xml][IO.File]::ReadAllText($Source)).sketches
-    $letters=[IO.File]::ReadAllText((Join-Path (Split-Path -Parent $Source) 'fonts\labels.txt')) -replace '\s',''
-    if($letters -cnotmatch '^[\u4e00-\u9fff]+$'){throw "Invalid controls alphabet"}
     $cases=[Collections.Generic.List[string]]::new()
     foreach($icon in $sheet.icon){
         $name=$icon.GetAttribute('name')
@@ -88,12 +86,6 @@ function Export-OneClashSketches([string]$Source,[string]$Build){
     [IO.File]::WriteAllText("$Build\java\app\oneclash\Ink.java",@"
 package app.oneclash;
 final class Ink {
-    // Avoid mixing a subset and the system fallback within one control.
-    static boolean hasLabel(String text){
-        if(text==null||text.isEmpty()||text.length()>10)return false;
-        for(int i=0;i<text.length();i++)if("$letters".indexOf(text.charAt(i))<0)return false;
-        return true;
-    }
     static int tone(String name,boolean dark){
         switch(name){
 $($tokens -join [char]10)
@@ -184,11 +176,10 @@ try{
     Copy-Item -Path "$root\res\*" -Destination "$build\res" -Recurse -Force
     Export-OneClashSketches "$project\assets\Sketches.xml" $build
     foreach($file in @('mark.png','mark_idle.png','mark_linking.png','morning.png','night.png')){Copy-Item -LiteralPath "$project\assets\$file" -Destination "$build\res\drawable-nodpi"}
+    foreach($file in (Get-ChildItem -LiteralPath "$project\assets\art" -File -Filter 'node_*.png')){Copy-Item -LiteralPath $file.FullName -Destination "$build\res\drawable-nodpi"}
     [void][IO.Directory]::CreateDirectory("$build\res\font")
-    foreach($file in 'brand.ttf','title.ttf','controls.ttf'){
-        Copy-Item -LiteralPath "$project\assets\fonts\$file" -Destination "$build\res\font"
-    }
-    foreach($file in 'OFL-Rounded.txt','OFL-Nunito.txt'){
+    Copy-Item -LiteralPath "$project\assets\fonts\KNMaiyuan-Regular.ttf" -Destination "$build\res\font\kn_maiyuan.ttf"
+    foreach($file in 'OFL-Maiyuan.txt'){
         Copy-Item -LiteralPath "$project\assets\fonts\$file" -Destination "$build\common"
     }
     & (Join-Path $PSScriptRoot 'GeoData.ps1') -Offline:$PreviousFactory

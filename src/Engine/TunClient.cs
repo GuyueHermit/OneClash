@@ -31,7 +31,7 @@ internal sealed partial class Client
     };
     internal TunRoot? TunnelLocation=>_sandbox||TunService.Conflict?null:TunService.Installed?
         new TunRoot():WindowsIntegration.IsAdministrator?new TunRoot(true):null;
-    internal bool CanStageTunnel=>TunnelLocation is {} root&&(root.Direct||TunService.InspectHost().HasV2);
+    internal bool CanStageTunnel=>TunnelLocation is {} root&&(root.Direct||TunService.InspectHost().CanMaintain);
     internal TunInventory? TunnelInventory=>TunnelLocation is {} location?TunLedger.Inspect(location):null;
     internal Task StageTunnel(EnginePackage package,bool remove,CancellationToken ct)=>Exclusive(async token=>
     {

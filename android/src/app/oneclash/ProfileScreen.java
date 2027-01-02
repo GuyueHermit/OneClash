@@ -185,7 +185,9 @@ final class ProfileScreen {
         if(active&&(app.service!=null||app.pendingStart())){
             dialogs.text("正在使用这份订阅","请先断开连接或切换订阅，再移除。");return;
         }
-        String effect=active?(app.state.profiles.size()==1?"移除后需要重新添加订阅。":"将选中剩余列表的第一项，不会主动连接。"):"当前订阅与连接保持不变。";
+        Profile replacement=null;
+        if(active)for(Profile next:app.state.profiles)if(!next.id.equals(p.id)){replacement=next;break;}
+        String effect=active?(replacement==null?"移除后需要重新添加订阅。":"将自动使用「"+replacement.title+"」，不会主动连接。"):"当前订阅与连接保持不变。";
         dialogs.confirm("移除订阅？","「"+p.title+"」及本机保存的规则、节点选择与收藏将一并移除。"+effect,"确认移除",()->
             app.task("remove/"+p.id,"正在移除订阅",()->{
                 if(app.state.profile(p.id)!=p||active!=p.id.equals(app.state.activeId))

@@ -64,6 +64,19 @@ internal static partial class Program
             shell.Show();shell.Go(Section.Nodes);Layout();
             InspectTray(shell,c,selected,Layout);
             var visit=order[p.Id];
+            Expect(AutomationProperties.GetName(Button("nodes.group")).StartsWith("策略组 · Group")&&
+                Children<Button>(shell.Root).Any(b=>b.IsVisible&&AutomationProperties.GetAutomationId(b)=="nodes.group.3"&&
+                    AutomationProperties.GetName(b).StartsWith("策略组 · 全部节点"))&&
+                Children<Button>(shell.Root).Any(b=>b.IsVisible&&AutomationProperties.GetAutomationId(b)=="node.choose.0")&&
+                !Children<Button>(shell.Root).Any(b=>b.IsVisible&&AutomationProperties.GetAutomationId(b).StartsWith("nodes.pick."))&&
+                Part<ScrollViewer>("nodes.groups")!=null,
+                "W04 the active group card holds member subcards beside compact group cards");
+            Click(Button("nodes.group.3"));
+            Expect(visit.Group==NodeVisit.All&&AutomationProperties.GetName(Button("nodes.group")).StartsWith("策略组 · 全部节点"),
+                "W04 the all-nodes card opens the cross-group view");
+            Click(Button("nodes.group.0"));
+            Expect(visit.Group=="Group"&&AutomationProperties.GetName(Button("nodes.group")).StartsWith("策略组 · Group"),
+                "W04 clicking a group card opens that group");
             Search().Text="线路 0";Layout();
             List().ScrollToVerticalOffset(570);Layout();
             shell.Go(Section.Home);Layout();shell.Go(Section.Nodes);Layout();

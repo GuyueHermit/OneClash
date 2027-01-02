@@ -9,6 +9,7 @@ internal sealed partial class MainShell
         ("仅手动",0),("每 15 分钟",15),("每 30 分钟",30),("每小时",60),("每 3 小时",180),("每 6 小时",360),
         ("每 12 小时",720),("每天",1440),("每 3 天",4320),("每周",10080)
     ];
+    static Border ReloadNote(string text)=>Box(Columns("auto *",Icon("refresh",16,"Accent").M(right:8),P(text,13,"Sub")),"Mint",12,Pad(12,8));
     FrameworkElement ProfilesView()
     {
         int count=C.State.Profiles.Count;
@@ -68,11 +69,12 @@ internal sealed partial class MainShell
         }
         KeepPlace(_profileReading,viewer,rows);
         var current=C.Active is {} active?ProfileCard(active,clocks).M(bottom:12):null;
-        return Rows("auto auto *",top,current,viewer);
+        var reload=C.Connected&&C.Active!=null?ReloadNote("当前已连接：更新、切换或编辑当前订阅会立即重载连接。").M(bottom:12):null;
+        return reload==null?Rows("auto auto *",top,current,viewer):Rows("auto auto auto *",top,reload,current,viewer);
     }
 
     readonly ReadingPosition _profileReading=new();
-    Border ProfileCard(Profile p,List<(TextBlock,string,DateTimeOffset)> clocks)
+    FrameworkElement ProfileCard(Profile p,List<(TextBlock,string,DateTimeOffset)> clocks)
     {
         bool active=C.Active?.Id==p.Id;
         bool refreshing=C.Refreshing(p.Id);
@@ -90,11 +92,6 @@ internal sealed partial class MainShell
         clocks.Add((subtitle,prefix,p.Updated));
         var mini=VStack(line,subtitle);
         var actions=HStack();
-        if(!active)
-        {
-            var use=Identify(Btn("使用",()=>UseProfile(p),style:"soft",height:36,inset:12),key+"use","使用 · "+p.Title);
-            actions.Children.Add(use.M(right:6));
-        }
         if(p.Remote)
         {
             string action=refreshing?"更新中":failed?"重试":"更新";
@@ -125,7 +122,7 @@ internal sealed partial class MainShell
             Popup(more,options);
         }),key+"more");
         actions.Children.Add(more.M(left:4));
-        var block=VStack(Columns("auto * auto",mark.M(right:12),mini,actions.M(left:10)));
+        var block=VStack(Columns("auto *",mark.M(right:12),mini));
         if(p.Remote)
         {
             var q=p.Quota;
@@ -154,8 +151,15 @@ internal sealed partial class MainShell
             var note=T("保留上次可用配置 · "+reason,13,"Bad").Tip(reason);
             block.Children.Add(Columns("auto *",Icon("info",17,"Bad").M(right:6),note).M(top:12));
         }
-        var card=Identify(Card(block,new(18,16,16,16)),key+"card");
-        if(active)card.BorderBrush=B("Accent");
+        FrameworkElement main=active?new Border{Child=block,Padding=new Thickness(18,16,8,16)}:
+            Identify(Click(block,()=>UseProfile(p),padding:new Thickness(18,16,8,16),radius:16,tip:"切换到订阅 · "+p.Title),
+                key+"card","切换到订阅 · "+p.Title);
+        var card=Card(Columns("* auto",main,actions.M(0,16,16,0).At(Horizontal.Right,Vertical.Top)),new Thickness(0),16).M(bottom:12);
+        if(active)
+        {
+            card.BorderBrush=B("Accent");
+            return Identify(card,key+"card");
+        }
         return card;
     }
 
@@ -187,7 +191,8 @@ internal sealed partial class MainShell
         {
             Modal("正在使用这份配置",P("请先切换到其他配置或断开连接，再删除这份配置。"));return;
         }
-        string effect=active?(C.State.Profiles.Count>1?"将选中剩余列表的第一份配置，不会自动连接。":"删除后需要重新添加配置。"):"不影响当前连接。";
+        var replacement=active?C.State.Profiles.FirstOrDefault(x=>x.Id!=p.Id):null;
+        string effect=active?(replacement is {} next?$"删除后会自动使用「{next.Title}」，不会自动连接。":"删除后需要重新添加配置。"):"不影响当前连接。";
         Ask("删除配置？","将从本机删除「"+p.Title+"」及相关选择、收藏和个人规则。"+effect,"删除",()=>
         {
             if(!C.State.Profiles.Contains(p)||active!=(p.Id==C.Active?.Id)){Notify("配置已变化，请重新确认。",true);return;}
@@ -236,7 +241,7 @@ internal sealed partial class MainShell
             void Update()
             {
                 title.Text=Use?"添加并切换":"仅添加";
-                detail.Text=Use&&client.Connected?"切换可能短暂断开连接":"";
+                detail.Text=Use?(client.Connected?"切换可能短暂断开连接":""):"保留当前订阅";
                 detail.Visibility=detail.Text.Length==0?Visibility.Collapsed:Visibility.Visible;
             }
             Update();
@@ -497,8 +502,10 @@ internal sealed partial class MainShell
                 });
             }
         }
+        var reloadNote=edit&&C.Connected&&C.Active?.Id==source.Id
+            ?P("保存后会立即重新加载当前连接。",13,"Warn").M(top:12):null;
         Build();
-        var field=VStack(tabs,urlSection,Label("配置名称（选填）"),title,remote,pasteSection,fileSection,edit?null:request.Control(),confirm,error);
+        var field=VStack(tabs,urlSection,Label("配置名称（选填）"),title,remote,pasteSection,fileSection,edit?null:request.Control(),reloadNote,confirm,error);
         void Clear()
         {
             fileGeneration++;_hideAddress=null;Deactivated-=HideAddress;

@@ -55,12 +55,13 @@ internal sealed partial class MainShell
         var top=Columns("* auto",search,actions);
         var note=C.Prefs.Mode==Routing.Rule?null:T(RouteName(C.Prefs.Mode)+"模式 · 切回规则模式后生效",13,"Warn");
         var activeLabel=current?null:T("当前使用  "+active.Title,14,"Ink",true).Tip(active.Title);
+        var liveNote=current&&C.Connected?T("保存会重载当前连接",13,"Warn"):null;
         if(visit.Undo?.After!=p.Overrides)visit.Undo=null;
         var undo=visit.Undo is {} previous?
             Identify(Btn($"撤销排序 · 第 {previous.To+1} 条回到第 {previous.From+1} 条",()=>
                 ChangeRules(p,l=>(l[previous.From],l[previous.To])=(l[previous.To],l[previous.From]),completed:()=>visit.Undo=null),
                 style:"link",height:32,inset:6),"rules.undo"):null;
-        var info=Columns("* auto auto",activeLabel?.M(right:14),undo,note);
+        var info=Columns("* auto auto auto",activeLabel?.M(right:14),undo,liveNote?.M(left:10),note);
         const string widths="1.1* 2* 1.2* 190";
         var names=Columns(widths,T("类型",12.5,"Muted"),T("匹配内容",12.5,"Muted"),T("策略",12.5,"Muted"),T("来源 / 管理",12.5,"Muted").At(Horizontal.Right));
         var heading=Box(names,"Well",10,Pad(15,11));
@@ -166,7 +167,7 @@ internal sealed partial class MainShell
         }
         field.TextChanged+=(_,_)=>{visit.Search=field.Text;visit.FirstPage();Paint();scroll.ScrollToTop();};
         Paint();KeepPlace(visit.Reading,scroll,anchors,field);
-        return Rows("auto auto auto *",scope,top,info.M(2,activeLabel==null&&note==null?0:11,0,12),list);
+        return Rows("auto auto auto *",scope,top,info.M(2,activeLabel==null&&note==null&&liveNote==null?0:11,0,12),list);
     }
 
     void ChangeRules(Profile expected,Action<List<OverrideRule>> act,bool close=false,Action? completed=null)
@@ -285,7 +286,8 @@ internal sealed partial class MainShell
             kind=v6?"IP-CIDR6":"IP-CIDR";
             initial+=v6?"/128":"/32";
         }
-        var strategy=current?.Target??"DIRECT";
+        var availableTargets=C.RulesFor(p.Id).Targets;
+        var strategy=current?.Target??(availableTargets.Count>0?availableTargets[0]:"DIRECT");
         var input=Identify(EditBox(current?.Match??initial??""),"rule.match","匹配内容");
         var opened=(kind,input.Text,strategy);
         var conflict=P("",13,"Warn");
@@ -306,7 +308,7 @@ internal sealed partial class MainShell
         Hint();
         var type=Choice(RuleKinds,kind,k=>{kind=k;Hint();CheckDuplicate();},selfUpdate:true);
         var strategies=new List<(string,string)>{("DIRECT · 直连","DIRECT"),("REJECT · 拒绝","REJECT")};
-        strategies.AddRange(C.RulesFor(p.Id).Targets.Select(name=>(name,name)));
+        strategies.AddRange(availableTargets.Select(name=>(name,name)));
         if(!strategies.Any(x=>x.Item2==strategy)) strategies.Add((strategy,strategy));
         var dest=RuleTarget(strategies,strategy,t=>strategy=t);
         var contents=VStack(Label("规则类型"),type,Label("匹配内容").M(top:16,bottom:7),input,placeholder,conflict.M(top:8),Label("目标策略").M(top:16,bottom:7),dest);
