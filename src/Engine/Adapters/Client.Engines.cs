@@ -28,6 +28,8 @@ internal sealed record EngineChoice(EnginePackage? Selected=null,EnginePackage? 
     public bool Trial {get;init;}
     public bool RequiresConfirmation {get;init;}
     public bool CanRollback {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public DeferredTunnel? Deferred {get;init;}
     internal EnginePackage Artifact=>Selected??MihomoLock.Factory;
     internal EnginePackage RollbackArtifact=>(Pending?Verified:Previous)??MihomoLock.Factory;
     internal bool CanRevert=>(Pending||CanRollback)&&RollbackArtifact!=Artifact;
@@ -59,6 +61,7 @@ internal sealed record DesktopEngines
     public bool LegacyReview {get;init;}
     [JsonExtensionData] public Dictionary<string,JsonElement>? Retired {get;init;}
     internal bool NeedsReview=>Default.RequiresConfirmation||Tunnel.RequiresConfirmation||Profiles.Values.Any(p=>p.RequiresConfirmation);
+    internal bool HasDesktop(EnginePackage? package)=>package==null||package==MihomoLock.Factory||Installed.Contains(package);
     internal EngineChoice Choice(Profile? p,Preferences settings)=>settings.Transport==Transport.Tun?Tunnel:For(p);
     public EngineChoice For(Profile? p)=>p!=null&&Profiles.TryGetValue(p.Id,out var value)?value:Default;
     internal DesktopEngines Set(string? scope,EngineChoice choice)=>scope==null?this with{Default=choice}:
@@ -159,16 +162,26 @@ internal sealed partial class Client
         bool tunnel=settings.Transport==Transport.Tun;
         var choice=Engines.Choice(p,settings);
         if(choice.RequiresConfirmation)throw new UserError(ReviewMessage);
-        if(!choice.Pending||editing||Active!=p)return await OpenCore(p,settings,ct,proxy,editing);
+        var deferred=tunnel?choice.Deferred:null;
+        if(!choice.Pending||(editing||Active!=p)&&deferred==null)return await OpenCore(p,settings,ct,proxy,editing);
         // A stopped process cannot leave the next launch in an endless trial loop.
         await Save(State with{Engines=Engines.WithChoice(p,tunnel,choice with{Trial=true})});
-        try{return await OpenCore(p,settings,ct,proxy,editing);}
+        bool queued=tunnel&&deferred==null;
+        try
+        {
+            if(deferred!=null)
+            {
+                await PreviewTunnel(choice.Selected,p,settings,ct,true,deferred.Rollback,deferred);
+                queued=true;
+            }
+            return await OpenCore(p,settings,ct,proxy,editing);
+        }
         catch(Exception e)when(e is not OutOfMemoryException)
         {
-            if(tunnel)await UndoTunnelChoice(choice.Selected);
+            if(queued)await UndoTunnelChoice(choice.Selected);
             await Save(State with{Engines=Engines.WithChoice(p,tunnel,choice.Abort())});
             Log.Add("新内核未完成连接，已恢复上次选择。","warning");
-            if(ct.IsCancellationRequested||StopRequested||e is OperationCanceledException||Connected)throw;
+            if(ct.IsCancellationRequested||StopRequested||e is OperationCanceledException||Connected||editing)throw;
             Alert?.Invoke("新版本连接失败，正在恢复原内核。",true);
             return await OpenCore(p,settings,ct,proxy,editing);
         }
@@ -257,7 +270,17 @@ internal sealed partial class Client
             bool prepared=false;
             try
             {
-                if(tunnel&&CanStageTunnel)
+                if(tunnel&&!live&&Runtime is TunSession service)
+                {
+                    // PreviewTunnel already checked the package over this
+                    // connection. Mutating requests require an idle service.
+                    if(service.VerifiedPackage!=(choice.Pending?choice.RollbackArtifact:choice.Artifact))
+                        throw new UserError(TunInventory.Changed);
+                    if(choice.Pending)
+                        updated=updated with{Engines=next with{Tunnel=choice with{
+                            Deferred=DeferredTunnel.Create(TunnelInventory,choice,tunnelRollback)}}};
+                }
+                else if(tunnel&&CanStageTunnel)
                 {
                     await PreviewTunnel(pkg,p,settings,token,true,tunnelRollback);
                     prepared=true;

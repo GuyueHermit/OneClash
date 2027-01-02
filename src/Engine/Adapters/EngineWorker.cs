@@ -81,7 +81,7 @@ internal sealed partial class EngineWorker : IAsyncDisposable
     {
         if(ExternalInputs.Missing(p))
         {
-            if(store.Trusted)throw EnginePlan.Unsupported("服务缺少本地集合快照");
+            if(store.Trusted)throw new UserError("服务缺少本地集合快照。"+TunSafety.Refresh);
             var cfg=Configuration.Build(p,prefs);
             TunSafety.CheckInput(YamlTools.Read(cfg.Yaml),prefs,false);
             var plan=new EnginePlan(cfg.Catalog,cfg.Yaml,0,0,"");

@@ -273,14 +273,14 @@ final class FactoryBuild {
         $z=[IO.Compression.ZipFile]::Open($package,[IO.Compression.ZipArchiveMode]::Update)
         try {
             foreach($dex in (Get-ChildItem -LiteralPath "$build\dex" -Filter '*.dex')){
-                [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z,$dex.FullName,$dex.Name)
+                [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z,$dex.FullName,$dex.Name,[IO.Compression.CompressionLevel]::SmallestSize)
             }
             foreach($target in $variants.Keys){
                 if($arch -ne 'universal' -and $arch -ne $target){continue}
                 $manifestData.variants[$target]=[ordered]@{}
                 foreach($so in @('libmihomo.so','libbridge.so','libvpn.so')){
                     $manifestData.variants[$target][$so]=(Get-FileHash -LiteralPath "$build\lib\$target\$so").Hash.ToLowerInvariant()
-                    [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z,"$build\lib\$target\$so","lib/$target/$so")
+                    [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z,"$build\lib\$target\$so","lib/$target/$so",[IO.Compression.CompressionLevel]::SmallestSize)
                 }
             }
             $metadata=$manifestData|ConvertTo-Json -Depth 6 -Compress

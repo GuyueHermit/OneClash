@@ -14,7 +14,7 @@ internal sealed partial class MainShell
     void MeasurementMenu()
     {
         var nodes=_visibleNodes.ToArray();
-        int count=nodes.Count(Independent);
+        int count=nodes.Count(CanBenchmark);
         string range=nodes.Length==count?"":$"筛选 {nodes.Length} 项 · ";
         string pages=nodes.Length>NodePageSize?" · 含全部分页":"";
         var list=VStack(P(range+$"{count} 个节点可测"+pages,14));
@@ -26,7 +26,7 @@ internal sealed partial class MainShell
             list.Children.Add(button.M(top:12));
         }
         bool can=!C.Testing&&count is >0 and <=256;
-        string reason=C.Testing?"请先停止正在进行的测速":count>256?"每批最多 256 个独立节点，请先筛选":"请选择含独立节点的分组";
+        string reason=C.Testing?"请先停止正在进行的测速":count>256?"每批最多 256 项，请先筛选":"请先选择可测的节点或自动组";
         Add("综合测速",()=>BenchmarkDialog(nodes,false),can,reason);
         Add("下载测速",()=>BenchmarkDialog(nodes,true),can,reason);
         Add(C.LastMeasurement==null?"上次结果 · 暂无":"上次结果",()=>
@@ -82,9 +82,9 @@ internal sealed partial class MainShell
         if(C.Testing){Notify("已有测速任务正在进行。");return;}
         var scope=C.Samples;
         var rows=source.ToList();
-        var names=rows.Where(Independent).Select(n=>n.Name).Distinct().ToArray();
+        var names=rows.Where(CanBenchmark).Select(n=>n.Name).Distinct().ToArray();
         bool single=download&&names.Length==1;
-        if(names.Length==0){Notify("请先加载集合或选择包含独立节点的分组。");return;}
+        if(names.Length==0){Notify("请先加载集合或选择可测的节点或自动组。");return;}
         if(names.Length>256){Notify("每批最多 256 项，请先按名称或收藏筛选。");return;}
         var address=Identify(EditBox(repeat?.Address??DownloadTest.DefaultAddress),"benchmark.address","下载测试文件地址");
         var target=Identify(EditBox(repeat?.Target??C.Prefs.TestUrl),"benchmark.response","响应测试地址");
@@ -95,7 +95,7 @@ internal sealed partial class MainShell
         void Estimate()
         {
             int parallel=Math.Min(2,names.Length);
-            string range=rows.Count==names.Length?"":$"跳过策略组及内置项 {rows.Count-names.Length} 个 · ";
+            string range=rows.Count==names.Length?"":$"跳过不可测项 {rows.Count-names.Length} 个 · ";
             summary.Text=range+$"{names.Length} 个节点可测 · 预计最多 {Math.Min(names.Length*cap,budget)} MiB 正文"+
                 (names.Length*cap>budget?"，超出预算将跳过":"")+
                 $"\n停止时最多有 {Math.Min(parallel*cap,budget)} MiB 正文尚未结算，计入全批上限。";
@@ -105,6 +105,9 @@ internal sealed partial class MainShell
         var total=Choice(new[]{2,5,10,20,50,100}.Select(v=>($"{v} MiB",v)),budget,v=>{budget=v;Estimate();},selfUpdate:true);
         var layout=VStack(summary,Columns("* 14 *",VStack(Label("单节点上限"),caps),null,
             VStack(Label("全批共享上限"),total)).M(top:16),Label("下载测试文件").M(top:16,bottom:6),address);
+        if(rows.Any(n=>n.Automatic&&CanBenchmark(n)))
+            layout.Children.Add(P(single?ProbeHint(rows.First(n=>n.Name==names[0])):
+                "自动组单独计入预算，测当前出口。离线且没有指定出口时，测该组首个可测节点。",13,"Sub").M(top:8));
         if(retry!=null)
         {
             var preview=P(string.Join("、",names),13,"Ink").M(top:7);
@@ -206,12 +209,12 @@ internal sealed partial class MainShell
             }
             list.Children.Add(Card(item,new Thickness(15),12).M(top:12));
         }
-        var retry=last.Current(C)?last.RetryNames().Where(name=>C.Catalog.Nodes.GetValueOrDefault(name) is {} n&&Independent(n)).ToArray():[];
+        var retry=last.Current(C)?last.RetryNames().Where(name=>C.Catalog.Nodes.GetValueOrDefault(name) is {} n&&CanBenchmark(n)).ToArray():[];
         var scope=C.Samples;
         var again=retry.Length==0?null:Identify(Btn($"重测失败和未测项 · {retry.Length}",()=>
         {
             if(C.Testing||!last.Current(C)||retry.Any(n=>!scope.Matches(C,n)||
-                !C.Catalog.Nodes.TryGetValue(n,out var node)||!Independent(node)))
+                !C.Catalog.Nodes.TryGetValue(n,out var node)||!CanBenchmark(node)))
             {Notify("来源已变化，请重新选择。",true);return;}
             BenchmarkDialog(retry.Select(n=>C.Catalog.Nodes[n]),single,last);
         },"refresh","soft"),"benchmark.retry");

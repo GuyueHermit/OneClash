@@ -4,91 +4,157 @@ namespace OneClash.UI;
 
 internal sealed partial class MainShell
 {
+    static Button EngineLink(string id,string icon,string title,string status,Action open)
+    {
+        var note=P(status,13);
+        note.TextAlignment=TextAlignment.Right;
+        var row=Columns("auto auto * auto",Sticker(icon,21).M(right:11),T(title,15,"Ink",true),
+            note.At(Horizontal.Stretch).M(left:12,right:9),Icon("chevron",16));
+        return Identify(Click(row,open,padding:Pad(7,12)),id,title+(status.Length>0?"，"+status:""));
+    }
+
     void EnginesPanel(bool local=false,EngineRelease? available=null,bool latest=false)
+    {
+        local&=C.Active!=null;
+        var engines=C.Engines;
+        var choice=local?engines.For(C.Active):engines.Default;
+        var running=C.Connected&&C.Runtime is CoreSession {IsTunnel:false} active?active.Package:null;
+        string scope=local?"仅此订阅":"全局默认";
+        void Back()=>EnginesPanel(local,available,latest);
+        void Versions()=>EngineVersions(local,available,latest);
+        var selected=choice.Artifact.Release;
+        bool same=available!=null&&!choice.RequiresConfirmation&&selected.SameArtifact(available);
+        var subtitle=HStack();
+        if(same)
+        {
+            subtitle.Children.Add(Icon("check",15,"Good").M(right:4));
+            bool current=latest&&!choice.Pending&&(running==null||running==choice.Artifact)&&
+                (!C.Connected||C.KnownEngineFor(C.Active)==choice.Artifact);
+            subtitle.Children.Add(T(current?"已是最新":"已安装",13,"Good"));
+            subtitle.Children.Add(Btn("发布说明",()=>OpenPath(available!.Page),"corner","ghost",32,7).M(left:5));
+        }
+        else subtitle.Children.Add(T("官方稳定版 · Windows "+ProductInfo.Platform,13,"Sub"));
+        var product=VStack(HStack(Heading("Mihomo",19),T(choice.RequiresConfirmation?"待确认":selected.Tag,16,"Ink").M(left:9)),
+            subtitle.M(top:same?0:4));
+        product.MinHeight=52;
+        var check=Identify(Btn("检查更新",()=>EngineUpdate(local),"refresh","primary"),"core.check");
+        var panel=VStack(Box(Columns("auto * auto",Sticker("corecat",45).M(right:12),
+            product.At(Horizontal.Stretch),check.At(Horizontal.Right)),"Mint",15,Pad(15,14)).M(bottom:8));
+        if(available!=null&&!same)
+        {
+            var installed=MihomoLock.Factory.Release.SameArtifact(available)?MihomoLock.Factory:
+                engines.Installed.FirstOrDefault(p=>p.Release.SameArtifact(available));
+            var action=installed==null?
+                Btn("下载",()=>FetchEngine(available,local),"download","soft"):
+                Btn(choice.RequiresConfirmation?"确认使用":"使用",()=>ApplyEngine(installed==MihomoLock.Factory?null:installed,local),style:"soft");
+            var notes=Btn("发布说明",()=>OpenPath(available.Page),"corner","ghost",32,7);
+            var release=VStack(T((latest?"官方最新":"指定版本")+" · "+available.Tag,15,"Ink",true),
+                T((installed==null?"可下载":"已安装")+" · "+Size(available.Size),13,"Sub").M(top:4));
+            panel.Children.Add(Columns("* auto auto",release.At(Horizontal.Stretch),notes.M(right:7),action.At(Horizontal.Right)).M(8,9,7,12));
+            panel.Children.Add(Line().M(bottom:5));
+        }
+        if(choice.RequiresConfirmation)
+            panel.Children.Add(P("旧版记录已备份，请先在「版本管理」确认桌面内核。",13,"Warn").M(7,6,7,6));
+        if(!local&&C.Active!=null&&engines.Profiles.TryGetValue(C.Active.Id,out var own))
+            panel.Children.Add(P(own.RequiresConfirmation?"请在「版本管理 → 仅此订阅」确认旧版选择。":
+                "当前订阅单独使用 "+own.Artifact.Release.Tag+(own.Pending?" · 待生效":""),13,own.RequiresConfirmation?"Warn":"Sub").M(7,6,7,6));
+        if(running!=null&&running!=choice.Artifact)
+            panel.Children.Add(P("桌面正在使用 "+running.Release.Tag,13).M(7,2,7,5));
+        string state=choice.RequiresConfirmation?" · 待确认":choice.Pending?" · 待生效":choice.CanRevert?" · 可回滚":"";
+        panel.Children.Add(EngineLink("core.versions","mixer","版本管理",scope+state,Versions));
+
+        var details=VStack(Heading("桌面内核",16),
+            P("MetaCubeX / Mihomo · Windows "+ProductInfo.Platform,13).M(top:5),
+            P(scope+" · "+(choice.RequiresConfirmation?"待确认":selected.Tag)+(choice.Pending?" · 待生效":""),13),
+            P(running!=null?$"运行中 · {running.Release.Tag} · PID {C.Runtime!.ProcessId}":"未运行",13));
+        if(!C.Connected&&C.State.LastEngine is {} last)details.Children.Add(P("上次运行 · "+last.Summary,13));
+        details.Children.Add(P("独立测速 · "+C.ProbeSummary,13));
+        panel.Children.Add(TunnelSummary(details,Back));
+        if(C.Active is {} subject&&(EngineRules.Needed(subject)||ProviderSnapshot.Needed(subject)))
+        {
+            bool missing=ExternalInputs.Missing(subject);
+            var snapshot=EngineLink("core.snapshot","folder","订阅快照",missing?"缓存集合":"更新本地快照",()=>
+                    Ask("更新本地快照","按订阅来源更新集合。全部校验通过后保存，当前连接可能短暂中断。","继续",()=>
+                        Run(t=>C.CacheRules(subject,t),"正在核对规则与代理集合","快照已保存",completed:Back)));
+            (missing?panel:details).Children.Add(snapshot);
+        }
+        details.Children.Add(P(TunSafety.RuleRisk,13,"Warn").M(top:12));
+        panel.Children.Add(EngineLink("core.details","pulse","运行详情",C.Testing?"测速中":Client.Describe(C.Prefs.Transport),
+            ()=>Modal("运行详情",details,width:490,back:Back)));
+        Modal("内核更新",panel,width:490);
+    }
+
+    void EngineVersions(bool local,EngineRelease? available,bool latest)
     {
         var engines=C.Engines;
         var choice=local?engines.For(C.Active):engines.Default;
-        var panel=VStack();
-        var scope=Btn(local?"仅此订阅":"全局默认",()=>EnginesPanel(!local,available,latest),style:"soft",height:32);
-        scope.IsEnabled=C.Active!=null;
         var running=C.Connected&&C.Runtime is CoreSession {IsTunnel:false} active?active.Package:null;
-        string current=running!=null?"桌面运行中 · "+running.Release.Tag+" · PID "+C.Runtime!.ProcessId:"桌面未运行";
-        string planned=choice.RequiresConfirmation?"待确认":choice.Artifact.Release.Tag+(choice.Pending?" · 待生效":"");
-        panel.Children.Add(Columns("* auto",VStack(Heading(current,17),
-            P((local?"此订阅下次使用 · ":"全局下次使用 · ")+planned+"    出厂 · "+ProductInfo.CoreVersion,13).M(top:5)),scope));
-        if(!local&&C.Active!=null&&engines.Profiles.TryGetValue(C.Active.Id,out var own))
-            panel.Children.Add(P("当前订阅已单独指定 · "+(own.RequiresConfirmation?"待确认":own.Artifact.Release.Tag)+
-                (own.Pending?" · 待生效":""),13).M(top:4));
-        if(!C.Connected)panel.Children.Add(P("上次运行 · "+(C.State.LastEngine?.Summary??"暂无已核验记录"),13).M(top:4));
-        panel.Children.Add(P("独立测速 · "+C.ProbeSummary,13).M(top:4));
-        panel.Children.Add(P(TunSafety.RuleRisk,13,"Warn").M(top:8));
-        if(choice.RequiresConfirmation)panel.Children.Add(P("已备份旧版记录，请确认此范围使用的 Mihomo 版本后再连接。",14).M(top:9));
-        else if(!local&&engines.For(C.Active).RequiresConfirmation)
-            panel.Children.Add(P("当前订阅的旧版记录已备份。请切换到「仅此订阅」确认版本。",14).M(top:9));
-        if(choice.Pending||choice.CanRevert)
-            panel.Children.Add(P((choice.Pending?"取消待应用后 · ":"可回滚 · ")+
-                choice.RollbackArtifact.Release.Tag,13,"Muted").M(top:5));
-        panel.Children.Add(Line().M(top:10));
-        panel.Children.Add(Setting("MetaCubeX / Mihomo","Windows "+ProductInfo.Platform+" · 官方稳定版",
-            HStack(Btn("指定版本",()=>PickVersion(local),style:"ghost",height:32),
-                Btn("检查更新",()=>EngineUpdate(local),"refresh",height:32))));
-        if(available!=null)
+        void Back()=>EnginesPanel(local,available,latest);
+        void Reload()=>EngineVersions(local,available,latest);
+        var panel=VStack();
+        if(C.Active!=null)
         {
-            bool installed=engines.Installed.Any(p=>p.Release==available)||available==MihomoLock.Factory.Release;
-            var action=HStack(Btn("发布说明",()=>OpenPath(available.Page),"corner","ghost",height:32));
-            if(!installed)action.Children.Add(Btn("下载",()=>FetchEngine(available,local),"download",height:32));
-            panel.Children.Add(Setting((latest?"上游最新 · ":"指定版本 · ")+available.Tag,
-                (installed?"本机已有":"可下载")+" · "+Size(available.Size),action));
+            var scope=Segment(new[]{("全局默认",false),("仅此订阅",true)},local,
+                next=>{if(next!=local)EngineVersions(next,available,latest);},id:"core.scope");
+            panel.Children.Add(scope.M(bottom:6));
+            if(engines.Profiles.TryGetValue(C.Active.Id,out var own))
+            {
+                if(local)panel.Children.Add(Columns("* auto",T("此订阅已单独指定",13,"Sub"),
+                    Btn("跟随全局",()=>ApplyEngine(engines.Default.Selected,true,follow:true),style:"link",height:32,inset:6)).M(top:4));
+                else panel.Children.Add(P("当前订阅单独使用 "+(own.RequiresConfirmation?"待确认的版本":own.Artifact.Release.Tag),13).M(top:4));
+            }
         }
+        if(choice.RequiresConfirmation)panel.Children.Add(P("旧版记录已备份，请确认要使用的版本。",13,"Warn").M(top:6));
         void Row(EnginePackage item)
         {
             var buttons=HStack();
             bool factory=item==MihomoLock.Factory;
             bool selected=choice.Artifact==item;
+            bool rollback=choice.CanRevert&&choice.RollbackArtifact==item;
             string status=running==item?"使用中":selected?(choice.RequiresConfirmation?"待确认":choice.Pending?"待验证":"已选"):
-                choice.CanRevert&&choice.RollbackArtifact==item?"可回滚":"已安装";
+                rollback?"上个版本":"已安装";
             if(!selected||choice.RequiresConfirmation||choice.Pending&&running!=null)
             {
                 string title=selected&&choice.RequiresConfirmation?"确认使用":
-                    choice.Pending&&choice.RollbackArtifact==item?"取消待应用":status=="可回滚"?"回滚":factory?"恢复出厂":"使用";
-                buttons.Children.Add(Btn(title,()=>ApplyEngine(factory?null:item,local),height:32));
+                    choice.Pending&&choice.RollbackArtifact==item?"取消待应用":rollback?"回滚":factory?"恢复出厂":"使用";
+                buttons.Children.Add(Btn(title,()=>ApplyEngine(factory?null:item,local),height:32,style:"soft"));
             }
             else buttons.Children.Add(Btn("查看影响",()=>ApplyEngine(factory?null:item,local,viewOnly:true),height:32,style:"ghost"));
             if(factory)
-                buttons.Children.Add(Identify(Btn("修复文件",()=>Ask("修复桌面出厂文件",
+                buttons.Children.Add(Identify(IBtn("refresh","离线修复桌面出厂文件",()=>Ask("修复桌面出厂文件",
                     "请先断开连接。使用程序内置副本离线核对桌面文件，确认归属后仅修复损坏项。保留订阅、版本选择和服务副本。",
-                    "核对并修复",()=>Run(C.RepairFactory,"正在核对出厂文件","出厂文件校验及自检通过",completed:()=>EnginesPanel(local))),
-                    style:"ghost",height:32,inset:8),"core.factory.repair","离线修复桌面出厂文件"));
+                    "核对并修复",()=>Run(C.RepairFactory,"正在核对出厂文件","出厂文件校验及自检通过",completed:Reload))),"core.factory.repair").M(left:6));
             else buttons.Children.Add(IBtn("download","重新下载并核对桌面文件",()=>FetchEngine(item.Release,local)).M(left:6));
             buttons.Children.Add(IBtn("copy","复制版本与 SHA-256",()=>
                 Copy(item.Label+" · "+item.Release.Arch+"\nZIP  "+item.Release.Sha256+"\nEXE  "+item.Digest,"已复制版本信息")).M(left:8));
             if(!C.Referenced(item))buttons.Children.Add(IBtn("trash","移除此版本",()=>Ask("移除 "+item.Label,
                 "仅清理未使用的桌面内核文件，保留服务副本和配置。","移除",()=>
-                Run(t=>C.RemoveEngine(item,t),"正在移除","已移除",completed:()=>EnginesPanel(local)),true)).M(left:6));
-            panel.Children.Add(Setting(item.Release.Tag+(factory?" · 出厂":""),status+" · SHA-256  "+item.Digest[..12],buttons));
+                Run(t=>C.RemoveEngine(item,t),"正在移除","已移除",completed:Reload),true)).M(left:6));
+            var version=VStack(T(item.Release.Tag,16,"Ink",true),
+                T((factory?"出厂 · ":"")+status,13,selected&&!choice.RequiresConfirmation?"Accent":"Sub").M(top:4));
+            var row=Columns("* auto",version.At(Horizontal.Stretch),buttons).M(4,13,0,13);
+            row.ToolTip="SHA-256  "+item.Digest;
+            panel.Children.Add(row);
         }
-        panel.Children.Add(Line().M(top:6));
         Row(MihomoLock.Factory);
-        foreach(var item in engines.Installed.Where(p=>p!=MihomoLock.Factory).OrderByDescending(p=>Version.Parse(p.Release.Tag[1..])))Row(item);
-        var actions=HStack(Btn("导入官方 ZIP",()=>ImportEngine(local),"folder","ghost",inset:8),
-            Btn("上游版本",()=>OpenPath("https://github.com/MetaCubeX/mihomo/releases"),"corner","ghost",inset:8));
-        if(local&&C.Active!=null&&engines.Profiles.ContainsKey(C.Active.Id))
-            actions.Children.Add(Btn("跟随全局",()=>ApplyEngine(engines.Default.Selected,true,follow:true),style:"ghost",inset:8));
-        panel.Children.Add(actions.M(top:7));
-        if(C.Active is {} subject&&(EngineRules.Needed(subject)||ProviderSnapshot.Needed(subject)))
-            panel.Children.Add(Btn(ExternalInputs.Missing(subject)?"缓存规则与代理集合":"更新本地快照",()=>
-                Ask("更新本地快照","按订阅声明的来源更新集合。全部校验通过后保存，连接中的线路可能短暂中断。","继续",()=>
-                    Run(t=>C.CacheRules(subject,t),"正在核对规则与代理集合","快照已保存",completed:()=>EnginesPanel(local))),style:"ghost"));
-        panel.Children.Add(Line().M(top:8));
-        panel.Children.Add(TunnelSummary(local));
-        Modal("内核更新",panel,width:590);
+        foreach(var item in engines.Installed.Where(p=>p!=MihomoLock.Factory).OrderByDescending(p=>Version.Parse(p.Release.Tag[1..])))
+        {
+            panel.Children.Add(Line());
+            Row(item);
+        }
+        panel.Children.Add(Line().M(bottom:9));
+        panel.Children.Add(Columns("auto auto * auto",
+            Identify(Btn("指定版本",()=>PickVersion(local,Reload),"search","ghost",inset:8),"core.pick"),
+            Btn("导入官方 ZIP",()=>ImportEngine(local),"folder","ghost",inset:8).M(left:6),null,
+            Btn("官方发布页",()=>OpenPath("https://github.com/MetaCubeX/mihomo/releases"),"corner","ghost",inset:8)));
+        Modal("版本管理",panel,width:490,back:Back);
     }
 
-    void PickVersion(bool local)
+    void PickVersion(bool local,Action back)
     {
         var input=Identify(EditBox(),"core.tag","Mihomo 正式版本号");
-        Modal("指定正式版本",VStack(P("输入上游正式标签，例如 "+ProductInfo.CoreVersion+"。检查成功后也可离线导入同名 ZIP。",14),
-            input.M(top:12)),()=>EngineUpdate(local,input.Text.Trim()),"检查版本",width:480);
+        Modal("指定版本",VStack(P("官方正式版本号，例如 "+ProductInfo.CoreVersion+"。",14),
+            input.M(top:9)),()=>EngineUpdate(local,input.Text.Trim()),"检查版本",width:440,focus:input,back:back);
     }
     void EngineUpdate(bool local=false,string? tag=null)
     {
@@ -132,7 +198,8 @@ internal sealed partial class MainShell
                         throw new UserError("桌面版已安装，服务副本未确认同步。可在「服务副本」重试。\n"+Journal.Friendly(error),error);
                     }
                 }
-            },repair?"正在核对并修复":"正在校验并安装",completed:()=>EnginesPanel(local)),repair?(path==null?"重新下载":"核对并修复"):path==null?"下载并安装":"安装",width:520);
+            },repair?"正在核对并修复":"正在校验并安装",completed:()=>EngineVersions(local,repair?null:r,false)),
+            repair?(path==null?"重新下载":"核对并修复"):path==null?"下载并安装":"安装",width:520);
     }
     void ApplyEngine(EnginePackage? pkg,bool local,Dictionary<string,string>? selected=null,bool tunnelRollback=false,
         bool tunnel=false,bool follow=false,bool viewOnly=false)
@@ -153,8 +220,12 @@ internal sealed partial class MainShell
             string scope=tunnel?"虚拟网卡":follow?"跟随全局":local?"仅此订阅":"桌面全局默认";
             string mode=settings.Mode switch{Routing.Direct=>"直连",Routing.Global=>"全局",_=>"规则"};
             string title=(viewOnly?"检查 ":"使用 ")+review.Artifact.Label;
-            var back=Btn("返回内核更新",()=>EnginesPanel(local),style:"ghost");
-            void Show()=>Modal(title,panel,width:560,leftFooter:back);
+            void Back()
+            {
+                if(tunnel)TunnelCopies(()=>EnginesPanel(local));
+                else EngineVersions(local,null,false);
+            }
+            void Show()=>Modal(title,panel,width:560,back:Back);
             panel.Children.Add(Heading(scope+" · "+Client.Describe(settings.Transport)+" · "+mode,16));
             panel.Children.Add(P("仅读取本地存档，不刷新订阅。预检通过后仍需在连接时验证。",13).M(top:4));
             if(review.Active is {} current)
@@ -237,7 +308,7 @@ internal sealed partial class MainShell
             if(!follow&&review.CanSwitchNow)
                 panel.Children.Add(Setting("立即切换","会短暂断开并重新连接。关闭时在下次连接生效。",
                     Switch(false,value=>now=value,"立即切换内核")).M(top:10));
-            Modal(title,panel,SwitchVersion,follow?"跟随全局":"保存选择",width:560);
+            Modal(title,panel,SwitchVersion,follow?"跟随全局":"保存选择",width:560,back:Back);
         },"正在核对本地订阅与内核");
     }
 }

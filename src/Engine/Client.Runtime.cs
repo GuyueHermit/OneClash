@@ -53,7 +53,8 @@ internal sealed partial class Client
         bool path=tun||settings.DnsServers!=old.DnsServers||settings.TcpConcurrent!=old.TcpConcurrent||
             settings.Sniff!=old.Sniff||settings.UnifiedDelay!=old.UnifiedDelay||
             old.Transport!=settings.Transport&&(old.Transport==Transport.Tun||settings.Transport==Transport.Tun);
-        bool reload=restart||path||settings.IdentifyProcesses!=old.IdentifyProcesses||settings.AutoGeo!=old.AutoGeo;
+        bool reload=restart||path||settings.IdentifyProcesses!=old.IdentifyProcesses||
+            settings.Transport!=Transport.Tun&&settings.AutoGeo!=old.AutoGeo;
         bool target=settings.TestUrl!=old.TestUrl||settings.Timeout!=old.Timeout;
         if(reload&&StopRequested)throw new OperationCanceledException();
         bool wasConnected=Connected, attempted=false;
@@ -67,6 +68,9 @@ internal sealed partial class Client
         if(reload&&Active!=null)
         {
             if(wasConnected&&Engines.Choice(Active,settings).RequiresConfirmation)throw new UserError(ReviewMessage);
+            // Catch Fake-IP before releasing the old connection. Open still checks the final plan.
+            if(wasConnected&&restart&&settings.Transport==Transport.Tun)
+                await Task.Run(()=>TunSafety.Check(Configuration.Build(Active,TunSafety.Runtime(settings)).Yaml),token);
             await ValidateProfile(Active,settings,token,continuing:wasConnected&&!restart);
         }
         try

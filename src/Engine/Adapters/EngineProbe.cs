@@ -6,21 +6,32 @@ namespace OneClash.Engine;
 // A probe owns its own worker, listener, secret and job. No path to the live
 // selector or to the system HTTP proxy is available to the measurement client.
 internal sealed partial class EngineProbe(EngineStore store,EnginePackage package,Profile profile,Preferences settings,Catalog directory,
-    Func<string,bool>? current=null,Func<EngineWorker,IDisposable>? observe=null)
+    Func<string,bool>? current=null,Func<EngineWorker,IDisposable>? observe=null,bool online=false)
 {
-    bool Eligible(string name)=>current?.Invoke(name)!=false&&directory.Nodes.TryGetValue(name,out var node)&&
-        node.Restriction==null&&!node.BuiltIn&&!directory.DirectAlias(name)&&
-        node.Type.ToLowerInvariant() is not ("reject" or "reject-drop");
+    string? Target(string name)
+    {
+        if(current?.Invoke(name)==false||!directory.Nodes.TryGetValue(name,out var node)||node.Restriction!=null||node.BuiltIn)return null;
+        if(node.Group&&!node.Automatic)return name;
+        var target=directory.ProbeTarget(name,profile,online);
+        return target!=null&&(target==name||current?.Invoke(target)!=false)?target:null;
+    }
+    bool Eligible(string name)=>Target(name)!=null;
+    bool Compatible(Catalog probe,string name,string target)
+    {
+        if(name!=target&&(!probe.Nodes.TryGetValue(name,out var group)||group.Restriction!=null||
+            group.Type!=directory.Nodes[name].Type||!group.Members.SequenceEqual(directory.Nodes[name].Members)))return false;
+        return probe.Nodes.TryGetValue(target,out var node)&&node.Restriction==null&&
+            SampleScope.SameMember(directory,probe,target)&&
+            (node.Provider==null||SampleScope.SameGeneration(directory,probe,target));
+    }
     async Task<EngineWorker?> Start(string name,CancellationToken ct)
     {
-        if(!Eligible(name))return null;
-        var node=directory.Nodes[name];
+        if(Target(name) is not {} target)return null;
         var local=settings with{Transport=Transport.Local,AllowLan=false,AutoGeo=false};
-        var worker=await EngineWorker.Prepare(store,package,profile,local,ct,name);
+        var worker=await EngineWorker.Prepare(store,package,profile,local,ct,target);
         try
         {
-            if(!SampleScope.SameMember(directory,worker.Plan.Catalog,name)||
-               node.Provider!=null&&!SampleScope.SameGeneration(directory,worker.Plan.Catalog,name))
+            if(!Compatible(worker.Plan.Catalog,name,target))
             {await worker.DisposeAsync();return null;}
             await worker.Start(ct);
             if(!Eligible(name)){await worker.DisposeAsync();return null;}

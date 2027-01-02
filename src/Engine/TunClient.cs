@@ -1,6 +1,26 @@
 #if !ONECLASH_TUNNEL
 namespace OneClash.Engine;
 
+// A connected service only accepts a read-only check. Bind the user's
+// delayed choice to that exact inventory and recheck it on an idle pipe.
+internal sealed record DeferredTunnel(long Revision,bool Rollback)
+{
+    internal static DeferredTunnel Create(TunInventory? view,EngineChoice choice,bool rollback)
+    {
+        var key=TunInventory.Key(choice.Selected);
+        if(!choice.Pending||view is not {Pending:null,Trial:null}||view.Selected!=TunInventory.Key(choice.Verified)||
+           view.Find(key)!=choice.Selected||rollback&&view.Previous!=key)
+            throw new UserError(TunInventory.Changed);
+        return new(view.Revision,rollback);
+    }
+    internal void Check(TunHello hello,EngineChoice choice)
+    {
+        if(!choice.Pending||hello.Revision!=Revision||hello.Pending!=null||hello.Selected!=TunInventory.Key(choice.Verified)||
+           Rollback&&hello.Previous!=TunInventory.Key(choice.Selected))
+            throw new UserError(TunInventory.Changed);
+    }
+}
+
 internal sealed partial class Client
 {
     internal static EnginePackage? TunnelPackage(IEngineSession? runtime)=>runtime switch
@@ -17,13 +37,37 @@ internal sealed partial class Client
     {
         if(Testing||ProviderLoading)throw new UserError("请先停止测速或等待读取完成。");
         if(!CanStageTunnel||TunnelLocation is not {} root)throw new UserError(TunProtocol.UpgradeService);
-        if(package.Release.Id!="mihomo"||remove&&TunnelPackage(Runtime)==package)throw new UserError(TunInventory.Missing);
+        if(package.Release.Id!="mihomo"||remove&&(TunnelPackage(Runtime)==package||Engines.Tunnel.Selected==package))
+            throw new UserError(TunInventory.Missing);
         await TunService.MaintainEngine(package,remove,root,token);
     },ct);
-    internal Task CancelTunnel(string key,CancellationToken ct)=>Exclusive(token=>ResetTunnel(key,token),ct);
-    async Task ResetTunnel(string key,CancellationToken ct)
+    internal Task CancelTunnel(string key,CancellationToken ct)=>Exclusive(async token=>
     {
-        if(TunnelLocation is not {} root||TunnelInventory is not {} current||current.Pending!=key)return;
+        if(Testing||ProviderLoading)throw new UserError("请先停止测速或等待读取完成。");
+        var next=Engines.Tunnel;
+        var view=TunnelInventory;
+        bool local=next.Pending&&TunInventory.Key(next.Selected)==key;
+        if(next.Trial||view?.Trial!=null||!local&&view?.Pending!=key)throw new UserError(TunInventory.Changed);
+        if(local)
+        {
+            bool idle=!Connected&&Prefs.Transport==Transport.Tun;
+            if(idle&&Probing)await StopInternal();
+            token.ThrowIfCancellationRequested();
+            // Save first. If clearing the service fails, its remaining queue
+            // blocks a mismatched launch and can be cancelled independently.
+            await Save(State with{Engines=Engines with{Tunnel=next.Abort()}});
+            if(idle)ResetMeasurements(keepReport:true);
+        }
+        if(view?.Pending==key)await ResetTunnel(key,token,view.Revision);
+    },ct);
+    async Task ResetTunnel(string key,CancellationToken ct,long? revision=null)
+    {
+        if(TunnelLocation is not {} root||TunnelInventory is not {} current||current.Pending!=key)
+        {
+            if(revision!=null)throw new UserError(TunInventory.Changed);
+            return;
+        }
+        if(revision!=null&&current.Revision!=revision)throw new UserError(TunInventory.Changed);
         if(root.Direct)
         {
             TunLedger.Open(root).Change(s=>s.Cancel(key),current.Revision);
@@ -47,6 +91,7 @@ internal sealed partial class Client
     }
     async Task<IEngineSession> OpenTunnel(Profile p,Preferences settings,CancellationToken ct)
     {
+        settings=TunSafety.Runtime(settings);
         var package=TunnelFor(p);
         if(_sandbox)
         {
@@ -96,9 +141,12 @@ internal sealed partial class Client
     // Checks come before the previous lease is released. A connected host
     // uses that lease's authenticated pipe, never a second parallel client.
     internal async Task<Catalog> PreviewTunnel(EnginePackage? package,Profile p,Preferences prefs,
-        CancellationToken ct,bool choose=false,bool rollback=false)
+        CancellationToken ct,bool choose=false,bool rollback=false,DeferredTunnel? deferred=null)
     {
+        prefs=TunSafety.Runtime(prefs);
         if(package is {Release.Id:not "mihomo"})throw new UserError(TunInventory.Missing);
+        if(deferred!=null&&(!choose||!CanStageTunnel||TunnelLocation is not {Direct:false}||Runtime is TunSession||
+            package!=Engines.Tunnel.Selected||deferred.Rollback!=rollback))throw new UserError(TunInventory.Changed);
         if(package==null&&(_sandbox||!CanStageTunnel))
             return await CoreSession.Validate(Package,Vault,p,prefs,ct);
         if(!CanStageTunnel||TunnelLocation is not {} root)throw new UserError(TunProtocol.UpgradeService);
@@ -129,6 +177,7 @@ internal sealed partial class Client
             using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);
             limit.CancelAfter(TimeSpan.FromSeconds(95));
             var hello=await TunProtocol.Negotiate(pipe,package,limit.Token);
+            deferred?.Check(hello,Engines.Tunnel);
             if(!hello.Operations.Contains("sealed-input-v1"))throw new UserError(TunProtocol.UpgradeService);
             await TunProtocol.Write(pipe,request,limit.Token);
             TunSession.ConfirmCheck(await TunProtocol.Read<TunReply>(pipe,limit.Token),key);

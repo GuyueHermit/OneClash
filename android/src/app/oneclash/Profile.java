@@ -25,6 +25,7 @@ final class Profile {
     String runtime="",snapshot="",alternateSnapshot="";
     FeedSchedule feeds=FeedSchedule.EMPTY,alternateFeeds=FeedSchedule.EMPTY;
     boolean review;
+    int ignoredSteamRules;
     transient volatile Config.Index index;
     Profile(){id=UUID.randomUUID().toString();}
     Profile(JSONObject data)throws JSONException{
@@ -37,6 +38,8 @@ final class Profile {
         used=data.optLong("used");total=data.optLong("total");expires=data.optLong("expires");
         reported=data.optLong("reported");quotaFields=data.optInt("quotaFields",(used>0?UP|DOWN:0)|(total>0?TOTAL:0));
         rules.addAll(strings(data.optJSONArray("rules")));
+        int grant=data.optInt("ignoredSteamRules");
+        if(grant==5||grant==10)ignoredSteamRules=grant;
         favorites.addAll(strings(data.optJSONArray("favorites")));
         JSONObject map=data.optJSONObject("selected");
         for(String group:names(map))selected.put(group,map.getString(group));
@@ -55,6 +58,7 @@ final class Profile {
         lastAttempt=p.lastAttempt;failures=p.failures;copyQuota(p);
         rules.addAll(p.rules);favorites.addAll(p.favorites);selected.putAll(p.selected);index=p.index;
         origins.putAll(p.origins);
+        ignoredSteamRules=p.ignoredSteamRules;
         feedRetry=p.feedRetry;feeds=p.feeds;alternateFeeds=p.alternateFeeds;
         runtime=p.runtime;snapshot=p.snapshot;alternateSnapshot=p.alternateSnapshot;review=p.review;
     }
@@ -63,7 +67,7 @@ final class Profile {
         return object("id",id,"title",title,"url",url,"body",body,"refreshed",refreshed,"hours",hours,
             "alternate",alternate,"staged",staged,"etag",etag,"modified",modified,"issue",issue,
             "attempt",lastAttempt,"failures",failures,"used",used,"total",total,"expires",expires,"reported",reported,"quotaFields",quotaFields,
-            "rules",new JSONArray(rules),"favorites",new JSONArray(favorites),"selected",new JSONObject(selected),
+            "rules",new JSONArray(rules),"ignoredSteamRules",ignoredSteamRules,"favorites",new JSONArray(favorites),"selected",new JSONObject(selected),
             "feedRetry",feedRetry,"feeds",feeds.encode(),"alternateFeeds",alternateFeeds.encode(),
             "runtime",runtime,"review",review,"origins",new JSONObject(origins),"snapshot",snapshot,"alternateSnapshot",alternateSnapshot);
     }
@@ -90,7 +94,7 @@ final class Profile {
     }
     boolean due(){long time=next();return time>0&&System.currentTimeMillis()>=time;}
     boolean sameSource(Profile p){
-        return p!=null&&id.equals(p.id)&&url.equals(p.url)&&body.equals(p.body)&&staged==p.staged&&
+        return p!=null&&id.equals(p.id)&&url.equals(p.url)&&body.equals(p.body)&&staged==p.staged&&ignoredSteamRules==p.ignoredSteamRules&&
             alternate.equals(p.alternate)&&alternateSnapshot.equals(p.alternateSnapshot)&&snapshot.equals(p.snapshot)&&review==p.review&&runtime.equals(p.runtime);
     }
     void swap(){

@@ -63,6 +63,7 @@ internal static class WindowsIntegration
     internal static string PortBusy(int port)=>$"端口 {port} 已被占用。请在设置中更改混合端口。";
     internal static Preferences AvailablePort(Preferences settings)
     {
+        settings.ValidatePort();
         if(PortAvailable(settings.Port,settings.AllowLan))return settings;
         if(settings.FixedPort)throw new UserError(PortBusy(settings.Port));
         return settings with{Port=FreePort(settings.AllowLan,settings.Port)};

@@ -203,7 +203,7 @@ internal static partial class Configuration
         result.Set("tcp-concurrent",B(prefs.TcpConcurrent));
         result.Set("find-process-mode",S(prefs.IdentifyProcesses&&!probe?"always":"strict"));
         result.Set("unified-delay",B(prefs.UnifiedDelay));
-        result.Set("geo-auto-update",B(!probe && prefs.AutoGeo));
+        result.Set("geo-auto-update",B(!probe && !tun && prefs.AutoGeo));
         result.Set("profile",new Mapping{{"store-selected",B(false)},{"store-fake-ip",B(false)}});
         if(apiPort!=0)
         {

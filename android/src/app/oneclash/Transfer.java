@@ -115,11 +115,11 @@ final class Transfer {
     private final Engine session;
     private final Engine.Probe job;
     private final Benchmark plan;
-    private final Map<String,String> guards;
+    private final MeasurementScope scope;
     private final ExecutorService heads=Executors.newFixedThreadPool(2);
     private final Set<HttpURLConnection> active=ConcurrentHashMap.newKeySet();
-    private Transfer(Engine session,Benchmark plan,Engine.Probe job,Map<String,String> guards){
-        this.session=session;this.job=job;this.plan=plan;this.guards=guards;
+    private Transfer(Engine session,Benchmark plan,Engine.Probe job,MeasurementScope scope){
+        this.session=session;this.job=job;this.plan=plan;this.scope=scope;
     }
     private HttpURLConnection open(Proxy proxy,String target,String method)throws Exception{
         job.check();
@@ -164,11 +164,11 @@ final class Transfer {
     private JSONObject row(String key,long limit)throws Exception{
         JSONObject item=object("Name",key,"Limit",limit,"Bytes",0,"Status","missing");
         job.check();
-        Config.Node node=session.index.nodes.get(key);
-        if(node==null||node.group||session.index.directAlias(key)||guards.containsKey(key)&&
-            (guards.get(key).isEmpty()||!guards.get(key).equals(node.proof)))return item;
+        String leaf=scope.target(session.app,session.index,key);
+        if(leaf==null)return item;
         long bytes=0;
-        try(Route route=new Route(session.app,session.graph,key,job,null)){
+        try(Route route=new Route(session.app,session.graph,leaf,job,null)){
+            if(!leaf.equals(scope.target(session.app,session.index,key)))return item;
             if(!plan.download)item.put("Idle",samples(route.proxy,null));
             AtomicBoolean loading=new AtomicBoolean();
             Future<JSONObject> background=null;
@@ -228,8 +228,8 @@ final class Transfer {
         catch(Exception failed){job.check();item.put("Status","error");item.put("Reason",failed.getClass().getSimpleName());}
         return item;
     }
-    static void run(Engine session,Benchmark plan,Engine.Probe job,Map<String,String> guards,Engine.Frame event)throws Exception{
-        Transfer batch=new Transfer(session,plan,job,guards);
+    static void run(Engine session,Benchmark plan,Engine.Probe job,MeasurementScope scope,Engine.Frame event)throws Exception{
+        Transfer batch=new Transfer(session,plan,job,scope);
         ExecutorService pool=Executors.newFixedThreadPool(2);
         CompletionService<JSONObject> results=new ExecutorCompletionService<>(pool);
         long used=0,reserved=0;int sent=0,finished=0;

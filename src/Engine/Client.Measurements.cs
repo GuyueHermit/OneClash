@@ -1,5 +1,24 @@
 namespace OneClash.Engine;
 
+internal sealed partial record Catalog
+{
+    // The probe disables automatic health checks. Bind it to the observed
+    // member instead of asking that separate process to elect the same one.
+    internal string? ProbeTarget(string name,Profile profile,bool online)
+    {
+        bool Usable(string key)=>Nodes.TryGetValue(key,out var n)&&!n.Group&&!n.BuiltIn&&n.Restriction==null&&
+            !DirectAlias(key)&&n.Type.ToLowerInvariant() is not ("reject" or "reject-drop")&&
+            (n.Provider==null||Proof(key)!=null);
+        if(!Nodes.TryGetValue(name,out var group)||!group.Group)return Usable(name)?name:null;
+        if(!group.Automatic||group.BuiltIn||group.Restriction!=null)return null;
+        if(profile.Selection.TryGetValue(name,out var saved)&&
+            (RestoreKey(saved,group)!=group.Now||ChangedType(saved,group.Now)||Replaced(profile,name,group.Now)))return null;
+        if(group.Now.Length==0)
+            return online||saved!=null?null:group.Members.FirstOrDefault(Usable);
+        return group.Members.Contains(group.Now)&&Usable(group.Now)?group.Now:null;
+    }
+}
+
 internal sealed record LastMeasurement(BenchmarkPlan Plan,BenchmarkReport Report,bool Cancelled,
     DateTimeOffset Started,string Path,string Reason,long Unsettled,bool Historical=false)
 {
@@ -59,8 +78,17 @@ internal readonly record struct SampleScope(string? Owner,long Revision,Catalog 
         return Kind(a)==Kind(b);
     }
     internal bool Matches(Client c)=>Owner==c.Active?.Id&&Revision==c.MeasurementRevision;
-    internal bool Matches(Client c,string name)=>Matches(c)&&SameMember(Directory,c.Catalog,name)&&
-        (!Directory.Frozen||SameGeneration(Directory,c.Catalog,name));
+    internal bool Matches(Client c,string name)
+    {
+        if(!Matches(c)||!SameMember(Directory,c.Catalog,name))return false;
+        if(!Directory.Frozen)return true;
+        // A frozen offline group has no winner yet. Check the sampled
+        // provider's generation instead of trying to resolve an empty name.
+        if(Directory.Nodes.TryGetValue(name,out var n)&&n.Automatic&&n.Now.Length==0)
+            return c.Active is {} p&&Directory.ProbeTarget(name,p,c.Connected) is {} leaf&&
+                SameGeneration(Directory,c.Catalog,leaf);
+        return SameGeneration(Directory,c.Catalog,name);
+    }
 }
 
 internal sealed partial class Client

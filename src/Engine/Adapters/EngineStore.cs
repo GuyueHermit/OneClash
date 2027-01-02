@@ -32,6 +32,21 @@ internal sealed partial class EngineStore(Vault vault)
     static async Task<string> Hash(Stream input,CancellationToken ct)=>Convert.ToHexStringLower(await SHA256.HashDataAsync(input,ct));
     static void Digest(bool pass){if(!pass)throw new UserError("官方内核包不完整或校验失败，请重新下载。");}
 
+    [System.Runtime.InteropServices.DllImport("kernel32.dll",ExactSpelling=true)]
+    static extern int DeviceIoControl(Microsoft.Win32.SafeHandles.SafeFileHandle handle,uint code,
+        ref ushort format,uint size,nint output,uint capacity,out uint returned,nint overlapped);
+
+    // A new image may live outside the install folder. Ask for transparent NTFS
+    // compression on its own handle before writing. Unsupported volumes fall
+    // back to a regular file. Always check the original upstream bytes below.
+    static FileStream CreateImage(string path)
+    {
+        var file=File.Open(path,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None);
+        ushort format=1; // COMPRESSION_FORMAT_DEFAULT
+        _=DeviceIoControl(file.SafeFileHandle,0x9C040,ref format,sizeof(ushort),0,0,out _,0);
+        return file;
+    }
+
     static void Platform(Stream fs)
     {
         fs.Position=0;
@@ -173,7 +188,7 @@ internal sealed partial class EngineStore(Vault vault)
             using var packed=typeof(EngineStore).Assembly.GetManifestResourceStream("OneClash.PackedCore")
                 ??throw new UserError("缺少出厂内核，请修复安装。");
             await using(var input=new BrotliStream(packed,CompressionMode.Decompress))
-            await using(var file=File.Open(Path.Combine(stage,"mihomo.exe"),FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None))
+            await using(var file=CreateImage(Path.Combine(stage,"mihomo.exe")))
             {
                 await input.CopyToAsync(file,ct);
                 file.Flush(true);file.Position=0;
@@ -316,7 +331,7 @@ internal sealed partial class EngineStore(Vault vault)
                     e.Length is >0 and <=240_000_000&&e.CompressedLength>0&&e.Length<=e.CompressedLength*200);
                 ReserveSpace(e.Length);
                 await using var from=e.Open();
-                await using var output=File.Open(Path.Combine(stage,name),FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None);
+                await using var output=CreateImage(Path.Combine(stage,name));
                 byte[] chunk=new byte[131072];
                 while(await from.ReadAsync(chunk,ct) is int n&&n!=0){Digest(n+output.Length<=e.Length);await output.WriteAsync(chunk.AsMemory(0,n),ct);}
                 Digest(output.Length==e.Length);output.Flush(true);output.Position=0;

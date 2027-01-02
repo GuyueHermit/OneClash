@@ -140,8 +140,42 @@ final class MobileMetrics {
         return object("downloadTotal",d,"uploadTotal",u,"connections",new JSONArray().put(object("id","row","start","start",
             "chains",new JSONArray().put(alias),"providerChains",new JSONArray().put("Feed"),"download",d,"upload",u)));
     }
+    static JSONObject flow(String id,String node,long down,long up){
+        return object("id",id,"start","t","chains",new JSONArray().put(node),"download",down,"upload",up);
+    }
+    static void expect(Usage.Period period,String prefix,long down,long up){
+        for(Map.Entry<String,Usage.Amount> row:period.nodes.entrySet())if(row.getKey().startsWith(prefix)){
+            if(row.getValue().down==down&&row.getValue().up==up)return;
+        }
+        throw new AssertionError("usage "+prefix+" expected "+down+"/"+up);
+    }
+    static void churn(Usage ledger){
+        Config.Index index=new Config.Index();
+        for(String name:Arrays.asList("Short","Keep"))
+            index.nodes.put(name,new Config.Node(name,"socks5",null,null,false));
+        LocalDate date=LocalDate.of(2026,7,30);
+        Usage.Meter child=new Usage.Meter(index);
+        for(int i=1;i<=8194;i++){
+            JSONArray rows=new JSONArray().put(flow("s"+i,"Short",3,1)).put(flow("k","Keep",2*i,i));
+            JSONObject sample=object("downloadTotal",6*i,"uploadTotal",2*i,"connections",rows);
+            ledger.observe(child,"p",sample,date);
+            if(i==1||i>=8190){
+                ledger.observe(child,"p",sample,date);
+                Usage.Period period=ledger.read(date,false);
+                expect(period,"Short · ",3*i,i);expect(period,"Keep · ",2*i,i);expect(period,Usage.UNKNOWN,i,0);
+                if(period.total.down!=6*i||period.total.up!=2*i)throw new AssertionError("usage total "+i);
+            }
+        }
+        JSONObject next=object("downloadTotal",4,"uploadTotal",2,"connections",new JSONArray().put(flow("k","Keep",4,2)));
+        ledger.observe(new Usage.Meter(index),"p",next,date);
+        ledger.observe(child,"p",object("downloadTotal",99999,"uploadTotal",99999),date);
+        Usage.Period period=ledger.read(date,false);
+        expect(period,"Keep · ",2*8194+4,8194+2);
+        if(period.total.sum()!=8*8194+6)throw new AssertionError("usage across engines");
+    }
     void calendar()throws Exception{
         Usage ledger=app.usage;ledger.configure(0,true);
+        churn(ledger);ledger.configure(0,true);
         LocalDate july=LocalDate.of(2026,7,31),august=july.plusDays(1);
         Object child=new Object();
         ledger.observe(child,"profile",sample("HK",100,20),july);

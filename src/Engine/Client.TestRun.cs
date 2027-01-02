@@ -180,7 +180,7 @@ internal sealed partial class Client
             {
                 if(!ProbeMatches(pkg))throw new UserError("当前服务内核与桌面探测版本不一致。");
                 bool Current(string name)=>ProbeMatches(pkg)&&subject.Matches(this,name);
-                var probe=new EngineProbe(new(Vault),pkg,profile,prefs,subject.Directory,Current,w=>ObserveProbe(w,pkg));
+                var probe=new EngineProbe(new(Vault),pkg,profile,prefs,subject.Directory,Current,w=>ObserveProbe(w,pkg),Connected);
                 await probe.Delays(requested,(name,delay)=>
                 {
                     var n=subject.Directory.Nodes.GetValueOrDefault(name);

@@ -90,6 +90,12 @@ function New-OneClashInstaller {
         if($name -clike 'zh-Hans\*'){$macros+='    File "${PAYLOAD}\'+$name+'"'}
     }
     $macros+='    SetOutPath "$Stage"','!macroend'
+    $macros+='!macro MeasurePayload'
+    foreach($name in @($names)+@('Uninstall.exe','LICENSE-NSIS.txt')){
+        $macros+='    Push "$INSTDIR\app\'+$name+'"'
+        $macros+='    Call CountInstalledFile'
+    }
+    $macros+='!macroend'
     [IO.File]::WriteAllLines($index,$macros,[Text.UTF8Encoding]::new($true))
     $size=[Math]::Ceiling(($files|Measure-Object Length -Sum).Sum/1024)
     $options=@('/V2','/WX','/INPUTCHARSET','UTF8',"/DVERSION=$version","/DARCH=$Arch","/DOUTPUT=$Target",

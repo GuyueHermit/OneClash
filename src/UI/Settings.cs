@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Windows.Automation;
 using static OneClash.UI.Ui;
 
 namespace OneClash.UI;
@@ -15,14 +16,15 @@ internal sealed partial class MainShell
     string? _settingsFocus;
     readonly Dictionary<SettingsGroup,ReadingPosition> _settingsPlaces=Enum.GetValues<SettingsGroup>().ToDictionary(key=>key,_=>new ReadingPosition());
     static readonly (string Label,string Key)[] StackOptions=[("Mixed","mixed"),("System","system"),("gVisor","gvisor")];
-    static readonly (string Label,string Key)[] LogOptions=[("日志 · 信息","info"),("日志 · 警告","warning"),("日志 · 错误","error"),("日志 · 调试","debug"),("关闭日志","silent")];
+    static readonly (string Label,string Key)[] LogOptions=[("信息","info"),("警告","warning"),("错误","error"),("调试","debug"),("关闭","silent")];
     internal void SettingsTab(SettingsGroup tab,string? anchor=null)
     {
         _settingsTab=tab;_settingsFocus=anchor;
         if(_current==Section.Settings)Page(true);else Go(Section.Settings);
     }
     void ApplySettings(Preferences settings,bool dismiss=false,Preferences? original=null)
-        =>Run(t=>C.Customize(settings,t,original),"正在应用设置",dismiss?"设置已保存":null,dismiss);
+        =>Run(t=>C.Customize(settings,t,original),"正在应用设置",dismiss?"设置已保存":null,dismiss,
+            completed:()=>{if(C.Prefs.TunRealDns)Resolve(IssueSource.TunDns);});
     static FrameworkElement Setting(string title,string description,FrameworkElement control)
     {
         var desc=VStack(T(title,14.2,"Ink",true),description.Length==0?null:P(description,13,"Sub").M(top:3));
@@ -35,7 +37,7 @@ internal sealed partial class MainShell
         if(help.Length>0)
         {
             row.ToolTip=help;
-            System.Windows.Automation.AutomationProperties.SetHelpText(control,help);
+            AutomationProperties.SetHelpText(control,help);
         }
         return row;
     }
@@ -53,10 +55,10 @@ internal sealed partial class MainShell
     internal void ProtectionDialog()
     {
         Modal("断线保护范围",VStack(
-            P("普通恢复会在内核意外停止后断开。自动重连会尝试恢复原订阅和节点，重试期间可能直连。主动断开或退出会取消重试。",13.5,"Sub"),
-            P("系统代理只影响遵循代理设置的程序。外部接管后保留新设置，异常退出后会尝试还原原代理。仅本地端口只处理发到该端口的连接。",13.5,"Sub").M(top:13),
-            P("虚拟网卡只接管已路由到它的流量。更新服务、切换订阅或网卡失联可能中断接入。三种方式都无法保证断线期间全设备阻断。",13.5,"Sub").M(top:13),
-            P("恢复网络时先断开 OneClash，再检查系统和应用的代理设置。",13.5,"Ink").M(top:13)),width:470);
+            P("断线或重连期间可能直连，三种接入方式都无法阻止全设备联网。",14,"Warn"),
+            P("内核意外停止后，普通恢复会断开，自动重连会重试原订阅和节点。主动断开或退出会取消重试。",13.5).M(top:12),
+            P("系统代理只覆盖遵循代理设置的应用。本地端口只处理发往该端口的流量。虚拟网卡只接管路由到它的流量。",13.5).M(top:12),
+            P("恢复网络时，先断开 OneClash，再检查系统和应用的代理设置。",13.5,"Ink").M(top:12)),width:470);
     }
 
     FrameworkElement SettingsView()
@@ -107,8 +109,8 @@ internal sealed partial class MainShell
                     Setting("系统代理绕过列表","",Btn("编辑列表",BypassDialog)),
                     Setting("允许局域网连接",prefs.AllowLan?"已开启 · 需要认证":"",
                         Btn(prefs.AllowLan?"管理共享":"配置共享",LanDialog,"network")));
-                Add(Row("recovery",Setting("断线恢复",prefs.Reconnect?"最多重试 3 次，期间可能直连":"",recovery)),
-                    Setting("断线保护不可用",prefs.Reconnect?"":"断线后可能直连",Btn("保护范围",ProtectionDialog,"shield")),
+                Add(Row("recovery",Setting("断线恢复",prefs.Reconnect?"最多重试 3 次，期间可能直连":"断线后可能直连",
+                        HStack(IBtn("info","保护范围",ProtectionDialog).M(right:8),recovery))),
                     ToggleSetting("切换节点后断开旧连接","切换时关闭全部活动连接",prefs.DisconnectOnSwitch,v=>C.Prefs with{DisconnectOnSwitch=v}));
                 Add(Row("service",ServiceRow()),
                     Row("tun",Setting("TUN 虚拟网卡",$"{prefs.TunStack}  ·  MTU {prefs.Mtu}"+(prefs.TunRealDns?"  ·  真实解析":""),Btn("网卡选项",TunDialog,"shield"))),
@@ -124,8 +126,8 @@ internal sealed partial class MainShell
                 string dnsStatus=C.DnsPolicy!=DnsState.Off?C.DnsPolicy.Describe():C.State.AutoTunDns?"仅限隔离实验":"";
                 Add(Row("nrpt",Setting("TUN DNS 优化",dnsStatus,optimize)),
                     Setting("解析路径","",Btn("只读诊断",DnsPaths,"diagnostics")));
-                Add(Row("dns",Setting("DNS 服务器",string.IsNullOrWhiteSpace(prefs.DnsServers)?"":"自定义",Btn("设置 DNS",DnsDialog,"nodes"))),
-                    Setting("DNS 查询","",Btn("查询",ResolveDialog,"search")),
+                Add(Row("dns",Setting("DNS 服务器",string.IsNullOrWhiteSpace(prefs.DnsServers)?"":"自定义",HStack(
+                        Btn("查询",ResolveDialog,"search","ghost"),Btn("设置 DNS",DnsDialog,"nodes").M(left:8)))),
                     Setting("清理缓存","",HStack(
                         Btn("DNS",()=>RuntimeWork((s,t)=>s.Flush(false,t),"清理 DNS 缓存")),
                         Btn("Fake IP",()=>RuntimeWork((s,t)=>s.Flush(true,t),"清理 Fake IP 缓存")).M(left:8))));
@@ -152,28 +154,44 @@ internal sealed partial class MainShell
                 Add(Row("keys",Setting("键盘快捷键",ShortcutSummary(),Btn("快捷键",Shortcuts,"command"))));
                 break;
             case SettingsGroup.Maintenance:
-                var mark=new Image{Source=Bitmap("mark.png"),Width=48,Height=48};
+                var mark=new Image{Source=Bitmap("mark.png"),Width=40,Height=40};
                 RenderOptions.SetBitmapScalingMode(mark,BitmapScalingMode.HighQuality);
-                var name=VStack(Heading("OneClash",22),T($"版本 {ProductInfo.Version}   ·   Windows {ProductInfo.Platform}",13,"Sub").M(top:4));
-                content.Children.Add(Card(Columns("auto * auto",mark.M(right:15),name.At(Horizontal.Stretch),Badge(C.Connected?"运行中":"待机",C.Connected?"Good":"Muted",C.Connected?"Mint":"Well"))).M(0,0,2,15));
-                Add(Row("software",Setting("软件更新","",Btn("检查软件更新",CheckClientUpdates,"download","primary"))),
-                    Row("core",Setting(C.EngineName+"  "+C.EngineVersion,C.Engines.Choice(C.Active,C.Prefs) switch{
+                FrameworkElement Product(FrameworkElement art,string app,string version,string note,Button action)=>
+                    Columns("auto * auto",art.M(right:14),
+                        VStack(HStack(Heading(app,18),T(version,15,"Sub").M(left:10)),P(note,13).M(top:3)).At(Horizontal.Stretch),
+                        action.At(Horizontal.Right)).M(0,14,0,14);
+                Add(Row("software",Product(mark,"OneClash","v"+ProductInfo.Version,
+                        $"Windows {ProductInfo.Platform} · "+(C.Connected?"运行中":"待机"),
+                        Identify(Btn("检查更新",CheckClientUpdates,"refresh","soft"),"settings.software.open","检查软件更新"))),
+                    Row("core",Product(Sticker("corecat",40),C.EngineName,C.EngineVersion,C.Engines.Choice(C.Active,C.Prefs) switch{
                         {RequiresConfirmation:true}=>"旧版选择待确认",
-                        {Pending:true} next=>"下次 "+next.Artifact.Release.Tag+" · 待连接验证",
-                        _=>""},
-                        HStack(Btn("内核更新",()=>EnginesPanel(),"settings"),Btn("检查内核更新",()=>EngineUpdate(),"refresh").M(left:8)))),
+                        {Pending:true} next when C.Connected=>"下次 "+next.Artifact.Release.Tag+" · 待连接验证",
+                        {Pending:true}=>"待连接验证",
+                        _=>prefs.Transport==Transport.Tun?"虚拟网卡内核":"官方稳定版"},
+                        Identify(Btn("内核更新",()=>EnginesPanel(),"adjust","soft"),"settings.core.open"))));
+                var restart=Btn("重启内核",()=>{if(C.Connected)Run(C.Restart,"正在重启内核","内核已重新启动");},"power");
+                Available(restart,C.Connected,"连接后可重启内核");
+                var logs=Choice(LogOptions,prefs.Level,value=>ApplySettings(C.Prefs with{Level=value}),112);
+                AutomationProperties.SetName(logs,"内核日志级别，"+AutomationProperties.GetName(logs));
+                var autoGeo=Switch(prefs.AutoGeo,v=>ApplySettings(C.Prefs with{AutoGeo=v}),"自动更新 GEO 数据");
+                var geoHelp="虚拟网卡模式下暂停。"+(prefs.Transport==Transport.Tun?"":reload);
+                autoGeo.ToolTip=geoHelp;
+                AutomationProperties.SetHelpText(autoGeo,geoHelp);
+                Add(Row("diagnostics",Setting("运行状态",C.Connected?"重启会断开当前连接":"",
+                        HStack(Btn("运行检查",Diagnostics,"diagnostics","ghost"),restart.M(left:8)))),
                     Setting("虚拟网卡服务",TunService.Conflict?"同名服务不可用":TunService.Installed?TunService.InspectHost().Summary:"未安装",
-                        Btn("查看服务",()=>SettingsTab(SettingsGroup.Network,"service"),"shield")));
-                Add(Row("diagnostics",Setting("运行诊断","",Btn("运行检查",Diagnostics,"diagnostics"))),
-                    Setting("重启内核",C.Connected?"将断开当前连接":"",Btn("重启",()=>{if(!C.Connected){Notify("当前尚未连接");return;}Run(C.Restart,"正在重启内核","内核已重新启动");},"power")),
-                    Setting("内核日志级别",(prefs.Level=="debug"?"调试日志可能包含访问记录。":"")+(C.Runtime is TunSession?"下次连接生效":""),Choice(LogOptions,prefs.Level,value=>ApplySettings(C.Prefs with{Level=value}),145)));
-                Add(ToggleSetting("自动更新 GEO 数据","连接时启用内核的 GeoIP 与 GeoSite 定期更新。"+reload,prefs.AutoGeo,v=>C.Prefs with{AutoGeo=v}),
-                    Setting("手动更新 GEO","",Btn("立即更新",()=>RuntimeWork((s,t)=>s.UpdateGeo(t),"更新 GEO 数据"),"refresh")));
+                        Btn("查看服务",()=>SettingsTab(SettingsGroup.Network,"service"),"shield")),
+                    Setting("内核日志级别",(prefs.Level=="debug"?"调试日志可能包含访问记录。":"")+(C.Runtime is TunSession?"下次连接生效":""),logs),
+                    Setting("GEO 数据",prefs.Transport==Transport.Tun&&prefs.AutoGeo?"虚拟网卡模式下暂停自动更新":"",
+                        HStack(T("自动更新",13,"Sub").M(right:9),autoGeo,
+                            Btn("立即更新",()=>RuntimeWork((s,t)=>s.UpdateGeo(t),"更新 GEO 数据"),"refresh").M(left:22))));
                 Add(Row("backup",Setting("订阅与配置备份","仅本机同一 Windows 账户可恢复",HStack(
                         Btn("备份",SaveBackup,"download"),Btn("恢复",RestoreBackup,"refresh").M(left:8)))),
-                    Setting("本机数据","",Btn("打开目录",()=>OpenPath(C.Vault.Root),"folder")),
-                    Setting("开源组件","",Btn("查看许可",()=>ShowLicense("MihomoLicense"),"logs")),
-                    Setting("官方内核仓库","github.com/MetaCubeX/mihomo",Btn("访问",()=>OpenPath("https://github.com/MetaCubeX/mihomo"),"corner")));
+                    Columns("* auto * auto *",
+                        Btn("本机数据",()=>OpenPath(C.Vault.Root),"folder","ghost").Tip("打开本机数据目录"),
+                        Line(true).M(0,10,0,10),Btn("开源许可",()=>ShowLicense("MihomoLicense"),"logs","ghost"),
+                        Line(true).M(0,10,0,10),Btn("官方内核仓库",()=>OpenPath("https://github.com/MetaCubeX/mihomo"),"corner","ghost")
+                            .Tip("github.com/MetaCubeX/mihomo")).M(0,8,0,8));
                 break;
         }
         KeepPlace(place,view,anchors);
@@ -381,9 +399,12 @@ internal sealed partial class MainShell
         var mtu=Identify(EditBox(prefs.Mtu.ToString()),"settings.field.mtu","MTU");
         var row=Columns("* 12 *",VStack(Label("协议栈"),Choice(StackOptions,stack,v=>stack=v,selfUpdate:true)),null,VStack(Label("MTU"),mtu));
         bool real=prefs.TunRealDns;
-        var dns=Setting("TUN 使用真实解析 (redir-host)","用于所有订阅的虚拟网卡连接。保留 DNS 服务器和原订阅。域名将解析为真实 IP，共用 IP 的域名可能影响规则匹配。",
+        var dns=Setting("使用真实解析","保存后对所有订阅的 TUN 生效。共用 IP 的域名匹配可能变化。",
             Switch(real,v=>real=v,"TUN 使用真实解析"));
-        Modal("虚拟网卡选项",VStack(row,dns.M(top:16),P(TunSafety.UdpRisk,13,"Sub").M(top:12),P(TunSafety.RuleRisk,13,"Warn").M(top:8)),
+        dns.ToolTip="redir-host · 保留原订阅和 DNS 服务器";
+        var udp=P("同一 UDP 源端口访问多个目标时，可能共用出口。",13,"Warn");
+        udp.ToolTip=TunSafety.RuleRisk;
+        Modal("虚拟网卡选项",VStack(row,Line().M(top:20),dns,udp),
             ()=>ApplySettings(prefs with{TunStack=stack,Mtu=Number(mtu),TunRealDns=real},true,prefs),"保存",550);
     }
     void TestDialog()

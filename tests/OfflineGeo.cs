@@ -20,6 +20,10 @@ internal static partial class Program
         var prefs=new Preferences{Transport=Transport.Local,Port=WindowsIntegration.FreePort(),Mode=Routing.Rule};
         string path(string name)=>Path.Combine(vault.EngineFolder,name);
         string mmdb=path("geoip.metadb"),site=path("GeoSite.dat"),dat=path("GeoIP.dat"),asn=path("ASN.mmdb");
+        await OfflineGeo.Ensure(vault.EngineFolder,"type: fallback\nempty-fallback: REJECT\n"+
+            "rule-providers: {onevpn-geoip-cn: {behavior: ipcidr}}\nrules:\n- RULE-SET,onevpn-geosite-cn,DIRECT\n",ct);
+        Expect(!File.Exists(mmdb)&&!File.Exists(site)&&!File.Exists(dat)&&!File.Exists(asn),
+            "a fallback group and named domain/IP rule sets need no GEO files");
         var profile=Single("proxies:\n  - {name: Local, type: http, server: 127.0.0.1, port: "+proxy.Port+"}\n"+
             "proxy-groups:\n  - {name: Telegram, type: select, proxies: [Local]}\nrules:\n"+
             string.Concat(Enumerable.Range(0,3872).Select(i=>"  - DOMAIN,test"+i+".invalid,REJECT\n"))+

@@ -99,8 +99,7 @@ final class Measurements {
         if(p==null||!p.sameSource(subject)||!p.rules.equals(subject.rules)||!app.working.isEmpty()||app.index()==null)
             throw new Problem("订阅已变化，请重新选择节点");
         for(String key:plan.names){
-            Config.Node node=app.index().nodes.get(key);
-            if(node==null||node.restriction!=null||node.group||Config.BUILT_INS.contains(key)||app.index().directAlias(key))
+            if(app.index().probeTarget(key,p,app.connected!=null)==null)
                 throw new Problem("测速节点已变化，请重新选择");
         }
         Benchmark.Report report=new Benchmark.Report(p.id,plan);
@@ -116,10 +115,9 @@ final class Measurements {
                 observeNetwork();
                 MeasurementScope scope=app.probeScope(report.scope,job,probe,plan.names);
                 report.scope=scope;report.path=probe.path;
-                Map<String,String> guards=scope.guards(app,probe.index,plan.names);
                 guard(job,scope);
                 report.dispatched=true;
-                probe.run(plan,job,guards,frame->{
+                probe.run(plan,job,scope,frame->{
                     observeNetwork();
                     synchronized(app){
                         if(app.measurement!=job)throw new InterruptedIOException();
@@ -184,9 +182,10 @@ final class Measurements {
         guard(job,scope);
         if(probe.index.blocked(name))return new Sample(name,Status.RESTRICTED,null);
         if(!probe.index.nodes.containsKey(name))return new Sample(name,Status.MISSING,null);
-        if(!scope.sameMember(probe.index,name)||!scope.matches(app,name))return new Sample(name,Status.STALE,null);
-        int ms=probe.delay(name,target);
-        if(!probe.unchanged(name))return new Sample(name,Status.STALE,ms);
+        String leaf=scope.target(app,probe.index,name);
+        if(leaf==null)return new Sample(name,Status.STALE,null);
+        int ms=probe.delay(leaf,target);
+        if(!probe.unchanged(leaf)||!leaf.equals(scope.target(app,probe.index,name)))return new Sample(name,Status.STALE,ms);
         return new Sample(name,ms>0?Status.OK:ms<0?Status.TIMEOUT:Status.FAILED,ms);
     }
     private void latency(Store.State snapshot,Profile p,Engine.Probe job,MeasurementScope request,List<String> requests,boolean online){

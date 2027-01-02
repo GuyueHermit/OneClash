@@ -96,6 +96,8 @@ internal static partial class Program
             var clock=typeof(MainShell).GetField("_snapshotAt",instance)!;
             void Advance(TimeSpan age){clock.SetValue(shell,stamp+age);shell.ReadTick();Layout();}
             string Label(string id)=>AutomationProperties.GetName(Button(id));
+            bool History(string id)=>!Label(id).Contains("上次")&&
+                AutomationProperties.GetItemStatus(Button(id)) is "历史测量" or "网络已变化";
             bool First(string key)=>Label("node.choose.0").EndsWith(key);
             var group=catalog.Nodes["Group"];
             catalog.Nodes["Group"]=group with{Members=[names[1],names[0]],Now=names[0]};
@@ -107,19 +109,22 @@ internal static partial class Program
                 "W02 14:59 the faster sample is still current");
             Advance(TimeSpan.FromMinutes(15));
             Console.WriteLine("W02 15:00 "+Label("node.choose.0")+" / "+Label("node.delay.0"));
-            bool atLimit=First(names[1])&&Label("node.delay.1").Contains("上次 20 ms");
+            bool atLimit=First(names[1])&&Label("node.delay.1").Contains("20 ms")&&History("node.delay.1");
             Advance(TimeSpan.FromMinutes(16));shell.Go(Section.Nodes);Layout();
             Console.WriteLine("W02 16:00 "+Label("node.choose.0")+" / "+Label("node.delay.0"));
             Expect(atLimit&&First(names[1]),"W02 expired records leave live sorting at 15:00 and stay behind a new response");
             dates[names[1]]=stamp.AddMinutes(-1);Advance(TimeSpan.FromSeconds(-1));
-            Expect(First(names[1])&&Label("node.delay.1").Contains("上次"),"W02 future timestamp is history after clock rollback");
+            Expect(First(names[1])&&History("node.delay.1"),"W02 future timestamp is history after clock rollback");
             Advance(TimeSpan.FromSeconds(1));
             Expect(First(names[0]),"W02 eligibility recovers once the clock catches up");
             path++;await c.CheckMeasurementPath(force:true);shell.ReadTick();Layout();
-            Expect(First(names[1])&&Label("node.delay.0").Contains("上次")&&Label("node.delay.1").Contains("上次"),
+            Expect(First(names[1])&&History("node.delay.0")&&History("node.delay.1"),
                 "W02 a new network expires the full ranking without leaving the page");
             runtime.SetValue(c,null);shell.Go(Section.Nodes);Layout();
-            Expect(First(names[1])&&Label("node.delay.0").Contains("上次"),"W02 offline history uses stable source order");
+            Expect(First(names[1])&&History("node.delay.0")&&
+                Children<TextBlock>(Button("node.delay.0")).Any(t=>t.Text=="80 ms"&&t.Foreground==Ui.B("DelayFast"))&&
+                Ui.PingColor(200)=="DelayMedium"&&Ui.PingColor(450)=="DelaySlow"&&Ui.PingColor(null)=="Muted",
+                "W02 offline history keeps latency colors without changing stable source order");
             runtime.SetValue(c,new DisplaySession(catalog));path++;await c.CheckMeasurementPath(force:true);
             c.Latencies[names[1]]=80;dates[names[1]]=stamp;
             shell.Go(Section.Nodes);Layout();Invoke("FreezeDelays");token.SetValue(c,test);
@@ -152,12 +157,22 @@ internal static partial class Program
             Expect(Button("node.star.1")==star&&Button("node.choose.1")==choose&&Hit(star),
                 "A06 repeated updates preserve the original controls under a captured pointer");
             token.SetValue(c,null);Invoke("RequestRedraw");Layout();
-            Expect(Button("node.star.1")==star,"A06 completion cannot sort while the favorite owns capture");
-            star.ReleaseMouseCapture();
-            star.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
-            for(int i=0;i<60&&c.Changing;i++)await Task.Delay(10);
+            Expect(Button("node.star.1")==star&&AutomationProperties.GetName(star).EndsWith(names[1]),
+                "A06 completion cannot sort while the favorite owns capture");
+            var saved=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            void OnSaved(){if(!c.Changing)saved.TrySetResult();}
+            c.Changed+=OnSaved;
+            try
+            {
+                star.ReleaseMouseCapture();
+                star.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                await saved.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            finally{c.Changed-=OnSaved;}
             Layout();
-            Expect(c.Active!.Stars.SequenceEqual([names[1]])&&c.Active.Selection["Group"]==selected,
+            var persisted=vault.Load().Active!;
+            Expect(c.Active!.Stars.SequenceEqual([names[1]])&&c.Active.Selection["Group"]==selected&&
+                persisted.Stars.SequenceEqual([names[1]])&&persisted.Selection["Group"]==selected,
                 "A06 releasing toggles the original favorite and preserves the selected node");
             Expect(AutomationProperties.GetName(Button("node.choose.1")).Contains(names[2]),
                 "A06 one stable delay sort follows release");

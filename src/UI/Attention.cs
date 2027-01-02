@@ -6,7 +6,7 @@ namespace OneClash.UI;
 
 internal sealed partial class MainShell
 {
-    enum IssueSource { General, UpdateCheck, Download, Choice }
+    enum IssueSource { General, UpdateCheck, Download, Choice, TunDns }
     void OnChoiceChanged(bool missing)
     {
         if(missing)ShowNotice(Client.ChoiceReminder,true,IssueSource.Choice);
@@ -37,6 +37,8 @@ internal sealed partial class MainShell
     }
     void KeepIssue(string text,IssueSource source=IssueSource.General)
     {
+        // Service replies and switch failures may prefix the original guard message.
+        if(text.EndsWith(TunSafety.UdpRisk,StringComparison.Ordinal))source=IssueSource.TunDns;
         string safe=Journal.Clean(text);
         _issues.RemoveAll(i=>source==IssueSource.General?i.Message==safe:i.Source==source);
         _issues.Add(new(source,safe,DisplayNow,_inDialog==null?0:_dialogNumber));
@@ -71,6 +73,7 @@ internal sealed partial class MainShell
                 {
                     IssueSource.UpdateCheck=>Btn("重试检查",CheckClientUpdates,"refresh","link",34,6),
                     IssueSource.Choice=>Btn("重选节点",()=>RepairChoice(),"nodes","link",34,6),
+                    IssueSource.TunDns=>Btn("网卡选项",TunDialog,"shield","link",34,6),
                     _=>Btn("运行诊断",Diagnostics,"diagnostics","link",34,6)
                 };
                 Identify(action,key+".action");

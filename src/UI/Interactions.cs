@@ -118,9 +118,9 @@ internal sealed partial class MainShell
     FocusReturn? _dialogOrigin;
     void Modal(string title,FrameworkElement contents,Action? submit=null,string accept="确定",double width=480,
         string? subtitle=null,bool danger=false,Action? closing=null,UIElement? leftFooter=null,FrameworkElement? focus=null,string cancel="取消",
-        Func<bool>? dirty=null)
+        Func<bool>? dirty=null,Action? back=null)
     {
-        if(AskToLeave(()=>Modal(title,contents,submit,accept,width,subtitle,danger,closing,leftFooter,focus,cancel,dirty)))return;
+        if(AskToLeave(()=>Modal(title,contents,submit,accept,width,subtitle,danger,closing,leftFooter,focus,cancel,dirty,back)))return;
         if(_dialog.Visibility==Visibility.Visible)Dismiss(replacing:true);
         _dirtyEditor=dirty;
         _dialogOrigin=Origin()??_dialogOrigin;
@@ -136,7 +136,9 @@ internal sealed partial class MainShell
         }:null;
         var close=Identify(IBtn("close","关闭",CancelDialog),"dialog.close");
         var mask=Identify(IBtn("privacy","遮盖当前弹窗和主窗口",Cover),"privacy.dialog");
-        var heading=Columns("auto * auto auto",motif==null?null:Sticker(motif,23).M(right:9),
+        FrameworkElement? leading=back!=null?Identify(IBtn("back","返回上一级",back),"dialog.back").M(left:-7,right:5):
+            motif==null?null:Sticker(motif,23).M(right:9);
+        var heading=Columns("auto * auto auto",leading,
             T(title,18,"Ink",true),mask.M(right:3),close.M(right:-6));
         _dialogNumber++;
         _inDialog=new Border{Margin=new(0,12,0,0),Visibility=Visibility.Collapsed};
@@ -376,8 +378,7 @@ internal sealed partial class MainShell
             ("TUN DNS 优化与只读诊断","diagnostics","定位设置",()=>SettingsTab(SettingsGroup.Network,"nrpt")),
             ("测速选项","speed","定位设置",()=>SettingsTab(SettingsGroup.Measure,"test")),
             ("检查软件更新","download","定位设置",()=>SettingsTab(SettingsGroup.Maintenance,"software")),
-            ("检查内核更新","refresh","定位设置",()=>SettingsTab(SettingsGroup.Maintenance,"core")),
-            ("内核更新","refresh","Mihomo · 桌面和虚拟网卡版本",()=>EnginesPanel())
+            ("Mihomo · 检查内核更新","refresh","桌面与虚拟网卡版本",()=>EnginesPanel())
         };
         commands.AddRange(Areas.Select(a=>("前往"+a.Label,a.Icon,NavigationHint(a.Key),(Action)(()=>Go(a.Key)))));
         commands.AddRange(Modes.Select(m=>("切换到"+m.Label+"模式","rules",Hint(ShortcutMap.ForMode(m.Key)),(Action)(()=>WithSession(()=>SelectMode(m.Key))))));

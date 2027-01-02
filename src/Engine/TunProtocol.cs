@@ -14,7 +14,7 @@ internal sealed record TunnelInput(string Body, Dictionary<string,string> Select
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public Inputs? Snapshots {get;init;}
     internal TunnelInput Bind(Profile p)
     {
-        if(Body!=p.Body||ExternalInputs.Missing(p))throw new UserError("虚拟网卡需要完整的本地集合快照。");
+        if(Body!=p.Body||ExternalInputs.Missing(p))throw new UserError("虚拟网卡需要完整的本地集合快照。"+TunSafety.Refresh);
         return this with{Snapshots=new(p.Id,p.SourceOrigin,p.ProxySnapshot,p.RuleSnapshot)};
     }
     public static TunnelInput From(Profile p,Preferences prefs,bool readsAddressPolicy=false,AddressPolicy? network=null)
@@ -22,7 +22,7 @@ internal sealed record TunnelInput(string Body, Dictionary<string,string> Select
         var policy=network??AddressPolicy.Inspect();
         var (body,allow)=readsAddressPolicy?(p.Body,policy.AllowV6):policy.ForOlderService(p.Body);
         return new(body,p.Selection,p.Overrides,
-            prefs with {Ipv6=allow,FixedPort=false,LanPassword=prefs.AllowLan?prefs.LanPassword:"",Autostart=false,Silent=false,AutoConnect=false})
+            TunSafety.Runtime(prefs) with {Ipv6=allow,FixedPort=false,LanPassword=prefs.AllowLan?prefs.LanPassword:"",Autostart=false,Silent=false,AutoConnect=false})
             {Addresses=policy};
     }
     public Profile AsProfile(TunFamily family=TunFamily.Auto)
@@ -30,6 +30,7 @@ internal sealed record TunnelInput(string Body, Dictionary<string,string> Select
         if(Settings.Transport!=Transport.Tun||!Enum.IsDefined(Settings.Mode))
             throw new UserError("服务只能启动虚拟网卡。");
         Settings.Validate();
+        if(Settings.AutoGeo)throw new UserError(TunSafety.GeoRisk);
         if(string.IsNullOrWhiteSpace(Body)||Encoding.UTF8.GetByteCount(Body)>SubscriptionSource.Limit||
             Overrides.Count>50000||Selection.Count>2000)
             throw new UserError("虚拟网卡配置无效或过大。");
@@ -41,10 +42,10 @@ internal sealed record TunnelInput(string Body, Dictionary<string,string> Select
                 s.Rules is {Values:null}||s.Rules?.Files?.Count>128||s.Rules?.Values.Count>128)
                 throw new UserError("服务收到的集合快照字段无效。");
             p=p with{Id=s.Id,SealedOrigin=s.Origin,ProxySnapshot=s.Proxies,RuleSnapshot=s.Rules};
-            if(ExternalInputs.Missing(p))throw new UserError("虚拟网卡缺少必要集合。");
+            if(ExternalInputs.Missing(p))throw new UserError("虚拟网卡缺少必要集合。"+TunSafety.Refresh);
             string revision=EngineRules.Fingerprint(p);
             if(s.Proxies!=null&&s.Proxies.Revision!=revision||s.Rules!=null&&s.Rules.Revision!=revision)
-                throw new UserError("集合版本与当前订阅不一致。");
+                throw new UserError("集合版本与当前订阅不一致。"+TunSafety.Refresh);
         }
         p.Check();
         return p;

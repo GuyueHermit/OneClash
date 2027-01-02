@@ -163,7 +163,7 @@ final class Dialogs {
         String count=names.size()==1?names.get(0):range+names.size()+" 项可测";
         d.put(v,d.body(count+(names.size()>1?" · 最多并行 2 项":""),d.ink),0);
         if(matched>names.size())d.put(v,d.body("跳过 "+(matched-names.size())+
-            (retry==null?" 项分组、内置策略或不可测成员":" 项来源已变化的节点"),d.sub),5);
+            (retry==null?" 项内置策略或不可测成员":" 项来源已变化的节点"),d.sub),5);
         if(names.size()>1)d.put(v,d.body("按列表顺序 · 从 "+names.get(0)+" 开始",d.sub),5);
         TextView estimate=d.body("",d.accent);d.put(v,estimate,7);
         d.put(v,d.body("移动网络可能额外收费。探测、协议和重传开销另计。",d.bad),7);

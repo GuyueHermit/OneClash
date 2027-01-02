@@ -55,6 +55,7 @@ final class Config {
         final List<String> groups=new ArrayList<>(),rules=new ArrayList<>(),sets=new ArrayList<>(),providers=new ArrayList<>();
         Map<String,Long> versions=Collections.emptyMap();
         boolean ipv4Exit,ipv4Dns,fakeIp,redirHost,processRules,guarded;
+        int steamBlock;
         String globalDefault="";
         int count,restricted;
         volatile boolean restored,checking;
@@ -128,6 +129,23 @@ final class Config {
             }
         }
         boolean changedType(String saved,String key){return saved!=null&&!saved.startsWith(GRANT)&&directAlias(key);}
+        boolean probeLeaf(String key){
+            Node n=nodes.get(key);
+            return n!=null&&!n.group&&n.restriction==null&&!BUILT_INS.contains(key)&&!directAlias(key)&&
+                !"reject".equalsIgnoreCase(n.type)&&!"reject-drop".equalsIgnoreCase(n.type)&&
+                (n.provider==null||n.proof!=null);
+        }
+        String probeTarget(String key,Profile profile,boolean online){
+            Node group=nodes.get(key);
+            if(group==null||!group.group)return probeLeaf(key)?key:null;
+            if(!group.automatic||group.restriction!=null||profile==null||BUILT_INS.contains(key))return null;
+            String saved=profile.selected.get(key),now=group.now;
+            if(saved!=null&&(!now.equals(restore(saved,group))||changedType(saved,now)))return null;
+            // A live or pinned choice must never fall through to another exit.
+            if(!now.isEmpty())return group.members.contains(now)&&probeLeaf(now)?now:null;
+            if(!online&&saved==null)for(String member:group.members)if(probeLeaf(member))return member;
+            return null;
+        }
         String restore(String old,Node group){
             if(old==null||old.isEmpty())return null;
             if(old.startsWith(GRANT))old=old.substring(GRANT.length());
@@ -352,6 +370,10 @@ final class Config {
     }
     static Index index(Profile p)throws Exception{
         JSONObject data=base(p);Index result=new Index();
+        result.steamBlock=VpnSafety.desktopSteam(data,p.ignoredSteamRules);
+        // Activation, refresh and rollback all rebuild the index. Never carry
+        // an old grant through a different or incomplete rule block.
+        if(p.ignoredSteamRules!=result.steamBlock)p.ignoredSteamRules=0;
         result.ipv4Exit=disabled(data);
         result.fakeIp=VpnSafety.affected(data.optJSONObject("dns"));
         result.redirHost=data.optJSONObject("dns")!=null&&"redir-host".equalsIgnoreCase(data.optJSONObject("dns").optString("enhanced-mode").trim());
@@ -409,6 +431,7 @@ final class Config {
     }
     static String build(Profile p,Store.State settings,int port,String secret,boolean tun,NetworkPath path)throws Exception{
         JSONObject out=base(p);
+        VpnSafety.desktopSteam(out,p.ignoredSteamRules);
         JSONArray global=globalMembers(out);
         if(global!=null)out.getJSONArray("proxy-groups").put(object("name","GLOBAL","type","select","proxies",global));
         out.put("geo-auto-update",false);

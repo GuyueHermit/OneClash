@@ -172,7 +172,7 @@ internal sealed record EngineRules(string Revision,Dictionary<string,string[]> V
             }
             else if(cache.Values==null||!cache.Values.TryGetValue(name,out rows)||rows==null||rows.Length==0||
                 rows.Any(r=>string.IsNullOrWhiteSpace(r)||r.Length>4096||r.Any(char.IsControl)))
-                throw EnginePlan.Unsupported("缺少已验证的规则快照");
+                throw EnginePlan.Unsupported("缺少已验证的规则快照。"+TunSafety.Refresh);
             if(cache.Stamps!=null)
             {
                 int.TryParse(provider.Text("interval"),out int interval);
@@ -181,7 +181,7 @@ internal sealed record EngineRules(string Revision,Dictionary<string,string[]> V
                 if(!cache.Stamps.TryGetValue(name,out var stamp)||stamp==null||stamp.Interval!=interval||
                     stamp.Size<1||stamp.Size>new ProviderRequest(provider).Limit||stamp.Digest!=digest||
                     cache.Files?.GetValueOrDefault(name) is {} stored&&stamp.Size!=stored.Bytes.Length)
-                    throw EnginePlan.Unsupported("规则快照校验失败");
+                    throw EnginePlan.Unsupported("规则快照校验失败。"+TunSafety.Refresh);
             }
             if(provider.Text("format")=="mrs")continue;
             provider.Children.Clear();
@@ -189,7 +189,7 @@ internal sealed record EngineRules(string Revision,Dictionary<string,string[]> V
         }
         if(cache.Values==null||cache.Values.Count+(cache.Files?.Count??0)!=matched||
             cache.Stamps!=null&&(cache.Stamps.Count!=matched||cache.Stamps.Values.Sum(s=>(long)s.Size)>SubscriptionSource.Limit))
-            throw EnginePlan.Unsupported("规则快照代次不一致");
+            throw EnginePlan.Unsupported("规则快照代次不一致。"+TunSafety.Refresh);
         return p with{Body=source.ToYaml(),RuleSnapshot=null,BinaryRules=cache.Files};
     }
     internal static IReadOnlyDictionary<string,byte[]>? ApplyNative(Profile p,Map data)

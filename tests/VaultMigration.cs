@@ -25,6 +25,37 @@ internal static partial class Program
         var old=new EngineChoice(b,c,c,true){CanRollback=true};
         Expect(!old.Next(c,false).CanRevert&&!old.Abort().CanRevert,
             "a historical pending choice cannot roll back to itself");
+        var cancelData=new Vault(Path.Combine(parent.Root,"cancel-tunnel"));
+        var pendingState=new ClientState{Engines=new(){Installed=[b,c],Default=stable,Tunnel=trial}};
+        Expect(pendingState.Engines.HasDesktop(c)&&pendingState.Engines.HasDesktop(seed)&&
+            !(pendingState.Engines with{Installed=[b]}).HasDesktop(c),
+            "availability of the matching probe package is independent of the desktop default");
+        cancelData.Save(pendingState);
+        await using(var owner=new Client(cancelData,new FakeInternet()))
+        {
+            await Reject(()=>owner.CancelTunnel(TunInventory.Key(b),Ct),"stale cancellation cannot replace the pending TUN version");
+            Expect(owner.Engines.Tunnel==trial,"a stale TUN cancellation leaves the queued choice intact");
+            await owner.CancelTunnel(TunInventory.Key(c),Ct);
+            Expect(owner.Engines.Tunnel==stable&&cancelData.Load().Engines?.Tunnel==stable&&owner.Engines.Default==stable,
+                "cancelling a pending TUN change also restores the client's verified choice on disk");
+        }
+        var inventory=new TunInventory{Revision=8,Installed=[b,c],Selected=TunInventory.Key(b),Previous=TunInventory.Key(c)};
+        var delay=DeferredTunnel.Create(inventory,trial,true);
+        var wait=trial with{Deferred=delay};
+        var hello=TunHello.Idle(inventory);
+        delay.Check(hello,wait);
+        await Reject(()=>Task.FromResult(DeferredTunnel.Create(inventory with{Previous=null},trial,true)),
+            "only the protected previous version can be queued as a rollback");
+        await Reject(()=>Task.Run(()=>delay.Check(hello with{Revision=9},wait)),
+            "a changed service inventory cannot silently accept a deferred choice");
+        Expect(wait.Confirm().Deferred==null&&wait.Abort()==stable,"both commit and rollback retire deferred TUN work");
+        cancelData.Save(pendingState with{Engines=pendingState.Engines! with{Tunnel=wait}});
+        await using(var owner=new Client(cancelData,new FakeInternet()))
+        {
+            Expect(owner.Engines.Tunnel==wait,"a pending service change survives a normal desktop restart");
+            await owner.CancelTunnel(TunInventory.Key(c),Ct);
+            Expect(cancelData.Load().Engines?.Tunnel==stable,"a delayed service change can be cancelled without an idle pipe");
+        }
 
         using var feed=new LocalServer{Unavailable=true};
         var p=Single("""

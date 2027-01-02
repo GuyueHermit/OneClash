@@ -115,9 +115,13 @@ internal sealed record Preferences
         if(Encoding.UTF8.GetByteCount(value)>4096||value.Contains('#')||url.Fragment.Length!=0)
             throw new UserError(label+"最长 4096 字节，不能包含 # 片段。");
     }
+    internal void ValidatePort()
+    {
+        if(Port is <1024 or >65535)throw new UserError("请在「设置 → 网络与恢复」将混合端口设为 1024 到 65535。");
+    }
     public void Validate()
     {
-        if (Port is < 1024 or > 65535) throw new UserError("混合端口应在 1024 到 65535 之间。");
+        ValidatePort();
         if (Mtu is < 1280 or > 9000) throw new UserError("MTU 应在 1280 到 9000 之间。");
         if (Timeout is < 1000 or > 30000) throw new UserError("测速超时应在 1 到 30 秒之间。");
         if (Parallelism is < 1 or > 24) throw new UserError("测速并发数应在 1 到 24 之间。");

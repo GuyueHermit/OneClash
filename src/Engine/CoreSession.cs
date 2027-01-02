@@ -121,6 +121,7 @@ internal sealed partial class CoreSession : IEngineSession
     {
         if(Probe||prefs.Port!=_prefs.Port||prefs.Transport!=_prefs.Transport)
             throw EnginePlan.Unsupported("切换接入方式需要重连");
+        if(DirectLease!=null)prefs=TunSafety.Runtime(prefs);
         using var linked=CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token,ct);
         ct=linked.Token;
         await _transition.WaitAsync(ct);

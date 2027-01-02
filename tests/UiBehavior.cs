@@ -608,7 +608,7 @@ internal static partial class Program
         s.Go(Section.Settings);Layout();
         Expect(Has("开机自启")&&Has("静默启动"),"startup controls live in general settings");
         Press("网络与恢复");Layout();
-        Expect(Has("普通恢复")&&Has("自动重连")&&Has("断线保护不可用")&&Has("严格路由"),
+        Expect(Has("普通恢复")&&Has("自动重连")&&Texts().Any(t=>t.Text.Contains("可能直连"))&&Has("严格路由"),
             "the network page distinguishes strict routing from protection after disconnect");
         Press("保护范围");Layout();
         Expect(Has("断线保护范围"),"transport-dependent protection guidance is reachable");
@@ -713,14 +713,18 @@ internal static partial class Program
         Capture("33-tun-dialog");
         Press("取消");
         s.Go(Section.Settings);Press("维护与关于");Layout();
-        Expect(Has("检查软件更新")&&Has("检查内核更新"),"client and engine release checks have separate buttons");
+        Expect(ById("settings.software.open").IsEnabled&&ById("settings.core.open").IsEnabled&&!Has("检查内核更新")&&
+            Buttons().Count(b=>AutomationProperties.GetName(b)=="内核更新")==1,"one entry per product, no second kernel check");
         Press("内核更新");Layout();
-        Expect(Has("MetaCubeX / Mihomo")&&Has("指定版本")&&Has("导入官方 ZIP")&&Has("全局默认")&&
-            Has(ProductInfo.CoreVersion+" · 出厂")&&(Has("服务副本")||Has("管理员直启")),
-            "Mihomo update dialog shows the desktop and protected roles without a download");
+        Expect(Has("Mihomo")&&ById("core.check").IsEnabled&&Has("全局默认")&&Has("版本管理")&&!Has("导入官方 ZIP")&&
+            (Has("服务副本")||Has("管理员直启")),"the kernel panel separates the desktop and protected roles without a download");
         Capture("34-engines");
         var stateBeforeReview=client.State;
         var connectionBeforeReview=client.Runtime;
+        Activate("core.versions");Layout();
+        Expect(Has("指定版本")&&Has("导入官方 ZIP")&&Has(ProductInfo.CoreVersion)&&Has("仅此订阅"),
+            "version tools and the profile scope are accessible from a single menu");
+        Activate("core.pick");Layout();Activate("dialog.back");Layout();
         Activate("core.factory.repair");Layout();
         Expect(Has("修复桌面出厂文件")&&Has("核对并修复")&&Texts().Any(t=>t.Text.Contains("离线核对桌面文件")),
             "factory repair identifies the offline source and requires confirmation");
@@ -728,13 +732,15 @@ internal static partial class Program
         Expect(ReferenceEquals(stateBeforeReview,client.State)&&ReferenceEquals(connectionBeforeReview,client.Runtime),
             "cancelled factory repair keeps both loaded state and connection");
         Press("内核更新");Layout();
+        Activate("core.versions");Layout();
         Press("查看影响");
-        await Until(()=>Has("返回内核更新"));Layout();
+        await Until(()=>Has("仅读取本地存档，不刷新订阅。预检通过后仍需在连接时验证。"));Layout();
         Expect(Has("仅读取本地存档，不刷新订阅。预检通过后仍需在连接时验证。")&&
             !Has("保存选择")&&ReferenceEquals(stateBeforeReview,client.State)&&ReferenceEquals(connectionBeforeReview,client.Runtime),
             "read-only engine impact dialog cannot change the live or queued role");
         Capture("35-engine-impact");
-        Press("返回内核更新");Layout();
+        Activate("dialog.back");Layout();
+        Expect(Has("版本管理")&&Has("查看影响"),"the impact view returns to its version list");
         Activate("dialog.close");Layout();
         client.Log.Add("diagnostic-canary.example process-secret.exe");
         Press("运行检查");await Until(()=>Has("复制诊断摘要"));Layout();
@@ -754,7 +760,7 @@ internal static partial class Program
             "A11 only the allow-listed report is previewed for copy, without profile, host, process or log text");
         Press("返回诊断");Layout();Expect(Has("收起详情"),"copy preview returns to expanded diagnostics");
         Press("取消");Layout();
-        Press("查看许可");Layout();
+        Press("开源许可");Layout();
         Expect(Children<TextBox>(visual).Any(x=>x.Text.Contains("GNU GENERAL PUBLIC LICENSE")),"embedded GPL text is accessible in settings");
         Press("gVisor 许可");Layout();
         Expect(Children<TextBox>(visual).Any(x=>x.Text.Contains("Apache License")&&x.Text.Contains("Google Inc.")),"gVisor license and notices are readable offline");

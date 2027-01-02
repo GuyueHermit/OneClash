@@ -178,14 +178,28 @@ internal static partial class Program
         var settings=new Preferences{Transport=Transport.Tun,DnsServers="192.0.2.53"};
         var p=Single(body) with{Selection=new(){{"Test","B"}}};
         var forced=p with{Body="dns: {enable: true, enhanced-mode: fake-ip, fake-ip-range6: 'fd99::1/64', nameserver: [192.0.2.53]}\n"+body};
-        var consent=settings with{TunRealDns=true,DnsServers=""};
-        var input=TunnelInput.From(forced,consent,true,new(true,true));
+        var consent=settings with{TunRealDns=true,DnsServers="",Port=7897,AutoGeo=true};
+        var input=TunnelInput.From(forced,consent,true,new(true,true)).Bind(forced);
         var protectedPlan=Configuration.Build(input.AsProfile(),input.Settings,network:new(true,true));
-        var effectiveDns=YamlTools.Read(protectedPlan.Yaml).Map("dns")!;
+        var effective=YamlTools.Read(protectedPlan.Yaml);
+        var effectiveDns=effective.Map("dns")!;
+        TunSafety.CheckInput(effective,input.Settings,true);
         TunSafety.Check(protectedPlan.Yaml);
+        var system=YamlTools.Read(Configuration.Build(forced,consent with{Transport=Transport.SystemProxy}).Yaml);
+        Expect(!input.Settings.AutoGeo&&effective.Text("geo-auto-update")=="false"&&consent.AutoGeo&&system.Text("geo-auto-update")=="true",
+            "W2 suspend GEO for the TUN request only, keep the global preference");
+        await Reject(()=>Task.Run(()=>(input with{Settings=consent}).AsProfile()),"W2 refuse raw service GEO setting");
+        await Reject(()=>Task.Run(()=>TunSafety.CheckInput(YamlTools.Read("geo-auto-update: true"),input.Settings,true)),
+            "W2 refuse unprocessed GEO update in service YAML");
+        foreach(int port in new[]{1023,65536})
+            await Reject(()=>Task.Run(()=>TunSafety.CheckInput(effective,input.Settings with{Port=port},true)),"W2 service port range");
+        await Reject(()=>Task.Run(()=>TunSafety.CheckInput(YamlTools.Read("proxy-providers: {remote: {type: http}}"),input.Settings,true)),
+            "W2 reject unfrozen proxy feed");
+        await Reject(()=>Task.Run(()=>TunSafety.Check(Configuration.Build(forced,input.Settings with{TunRealDns=false},network:new(true,false)).Yaml)),
+            "W2 explicit Fake-IP stays blocked independently of GEO");
         Expect(input.Body==forced.Body&&effectiveDns.Text("enhanced-mode")=="redir-host"&&effectiveDns.Get("fake-ip-range6")==null&&
             effectiveDns.Seq("nameserver")?.Children.Single().Str()=="192.0.2.53"&&protectedPlan.Catalog.CurrentNode(Routing.Rule)=="B"&&
-            YamlTools.Read(Configuration.Build(forced,consent with{Transport=Transport.SystemProxy}).Yaml).Map("dns")!.Text("enhanced-mode")=="fake-ip",
+            system.Map("dns")!.Text("enhanced-mode")=="fake-ip",
             "W2 explicit TUN real DNS preserves nameservers, hand selection, system proxy and source");
         foreach(var release in ReplayReleases())
         {
@@ -244,7 +258,11 @@ internal static partial class Program
         Expect(host.HasV2&&!(host with{FileVersion="1.8.2.0"}).HasV2&&
             !(host with{FileVersion="2.9.0.0"}).HasV2&&TunService.Channel2!=TunService.Channel,
             "W2 uses a separate negotiation pipe only for supported binaries");
-        foreach(string operation in new[]{"preflight","unauthorized","run","uncommitted","stale","legacy"})
+        var candidate=ReplayKits().First(p=>p.Release.Tag!=MihomoLock.Factory.Release.Tag);
+        var keyForNext=TunInventory.Key(candidate);
+        var next=new EngineChoice().Next(candidate,false);
+        DeferredTunnel? deferred=null;
+        foreach(string operation in new[]{"preflight","unauthorized","run","deferred","uncommitted","stale","legacy"})
         {
             string channel="OneClash.W2."+Guid.NewGuid().ToString("N");
             using var listener=TunBroker.Listen(channel,sid);
@@ -252,7 +270,7 @@ internal static partial class Program
             using var client=TunService.NewPipe(channel);
             await client.ConnectAsync(3000,ct);await accepted;
             var lease=new TunLease(ledger,(_,_,_,_,_)=>throw new InvalidOperationException(),
-                (pkg,p,prefs,_)=>{if(pkg!=null||prefs.Transport!=Transport.Tun)throw new InvalidOperationException();
+                (pkg,p,prefs,_)=>{if(pkg!=null&&pkg!=candidate||prefs.Transport!=Transport.Tun)throw new InvalidOperationException();
                     prescans++;return Task.CompletedTask;});
             var serving=TunBroker.Serve(listener,sid,localOnly,ct,lease:lease);
             var input=TunnelInput.From(profile,settings);
@@ -272,6 +290,22 @@ internal static partial class Program
                     Expect(session.Identity?.Pid==session.ProcessId&&session.Alive&&session.VerifiedPackage==MihomoLock.Factory&&
                         ledger.Snapshot() is {Selected:"factory",Trial:null}&&session.Catalog.CurrentNode(Routing.Rule)=="节点 B",
                         "W2 real loopback session confirms PID, digest and selected node before activation");
+                    var before=ledger.Change(s=>s.Add(candidate));
+                    await session.CheckCandidate(new("check-v2",input,keyForNext,"start"),ct);
+                    deferred=DeferredTunnel.Create(ledger.Snapshot(),next,false);
+                    Expect(session.Alive&&ledger.Snapshot() is {Selected:"factory",Pending:null}&&deferred.Revision==before.Revision,
+                        "W2 an active service validates the next package without switching or opening another pipe");
+                }
+                else if(operation=="deferred")
+                {
+                    var hello=await TunProtocol.Negotiate(client,candidate,ct);
+                    deferred!.Check(hello,next);
+                    await TunProtocol.Write(client,new TunRequest("choose-v2",input,keyForNext,"start"),ct);
+                    TunSession.ConfirmCheck(await TunProtocol.Read<TunReply>(client,ct),keyForNext);
+                    var staged=ledger.Snapshot();
+                    Expect(staged.Pending==keyForNext&&staged.Selected==TunInventory.Factory,
+                        "W2 deferred selection is queued only after an idle negotiation and a second service preflight");
+                    ledger.Change(s=>s.Cancel(keyForNext).Remove(keyForNext),staged.Revision);
                 }
                 else
                 {

@@ -12,7 +12,14 @@ import static app.oneclash.CoreFiles.*;
 // Only bundled, read-only public data may be shared. Each profile keeps its
 // private rules, cache and check/probe/main work directories as before.
 final class OfflineGeo {
-    private static final Pattern USES=Pattern.compile("geoip|geosite|ip-asn|rule-providers|fallback",Pattern.CASE_INSENSITIVE);
+    // Match GEO rules and DNS fallback, not provider names or fallback selectors.
+    private static final Pattern USES=Pattern.compile("(?<![a-z0-9_.-])(?:src-)?(?:geoip|geosite|ip-asn)"+
+        "|(?:^|[\\s{,])['\"]?fallback(?:-filter)?['\"]?\\s*:",Pattern.CASE_INSENSITIVE);
+    private static final Pattern SETS=Pattern.compile("rule-providers",Pattern.CASE_INSENSITIVE);
+    private static final Pattern CLASSICAL=Pattern.compile("classical",Pattern.CASE_INSENSITIVE);
+    static boolean required(String config){
+        return USES.matcher(config).find()||SETS.matcher(config).find()&&CLASSICAL.matcher(config).find();
+    }
     private static final String[] NAMES={"geoip.metadb","GeoIP.dat","GeoSite.dat","ASN.mmdb"};
     private static final Map<String,String> verified=new HashMap<>();
 
@@ -55,7 +62,7 @@ final class OfflineGeo {
         ensure(app,app,home,config);
     }
     static synchronized void ensure(Context app,Context assets,File home,String config)throws Exception{
-        if(!USES.matcher(config).find())return;
+        if(!required(config))return;
         try{
             File root=new File(app.getNoBackupFilesDir(),"geo");
             if(!root.isDirectory()&&!root.mkdirs())throw new IOException();

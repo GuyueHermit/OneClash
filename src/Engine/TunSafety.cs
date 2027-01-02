@@ -7,8 +7,14 @@ namespace OneClash.Engine;
 internal static class TunSafety
 {
     internal const string Lost="无法确认虚拟网卡内核身份、端口和网卡状态。";
-    internal const string RuleRisk="同一 UDP 源端口访问不同目标时，SOCKS5 或虚拟网卡可能沿用第一个出口。要求严格分流时请勿使用这两种方式。";
-    internal const string UdpRisk="为避免多个域名共用 IP 时 UDP 回包错配，已阻止 Fake-IP 接管。可在「设置 → 网络与恢复 → 网卡选项」选择真实解析。";
+    internal const string RuleRisk="SOCKS5 和 TUN 可能复用同一 UDP 源端口的出口，不适合严格分流。";
+    internal const string UdpRisk="已阻止 Fake-IP 接管。请在「网卡选项」开启真实解析，保存后重试。";
+    internal const string GeoRisk="虚拟网卡服务不允许内核自动更新 GEO 数据。请在「设置 → 维护与关于」关闭自动更新 GEO 数据后重试。";
+    internal const string Refresh="请在「设置 → 维护与关于 → 内核更新」缓存或更新本地快照。";
+
+    // Only the desktop derives a runtime copy. Never repair untrusted pipe input here.
+    internal static Preferences Runtime(Preferences prefs)=>
+        prefs.Transport==Transport.Tun&&prefs.AutoGeo?prefs with{AutoGeo=false}:prefs;
     internal static void CheckPins(Profile p,Catalog catalog)
     {
         foreach(var (group,pin) in p.Selection)
@@ -55,10 +61,15 @@ internal static class TunSafety
             if(cfg.Get(key) is {} node)Walk(node,0);
         if(elevated)
         {
-            if(settings.Port<1024||settings.AutoGeo||cfg.Map("proxy-providers")?.Children.Values.OfType<Map>()
-                .Any(m=>m.Text("type")!="inline")==true)throw EnginePlan.Unsupported("服务端口或远程依赖");
-            if(cfg.Map("rule-providers")?.Children.Values.OfType<Map>().Any(m=>m.Text("type") is not ("inline" or "file"))==true)
-                throw EnginePlan.Unsupported("服务需要完整规则快照");
+            settings.ValidatePort();
+            if(settings.AutoGeo||cfg.Get("geo-auto-update") is {} geo&&!geo.Str().Equals("false",StringComparison.OrdinalIgnoreCase))
+                throw new UserError(GeoRisk);
+            if(cfg.Get("proxy-providers") is {} proxies&&(proxies is not Map feeds||
+                feeds.Children.Values.Any(v=>v is not Map provider||provider.Text("type")!="inline")))
+                throw new UserError("代理集合未转换为本地节点。"+Refresh);
+            if(cfg.Get("rule-providers") is {} rules&&(rules is not Map sets||
+                sets.Children.Values.Any(v=>v is not Map provider||provider.Text("type") is not ("inline" or "file"))))
+                throw new UserError("规则集合缺少可用的本地快照。"+Refresh);
         }
     }
 

@@ -128,6 +128,8 @@ final class ProfileScreen {
         Design d=dialogs.a.ui;LinearLayout list=d.col();
         d.put(list,d.body(p.title,d.sub),0);
         d.put(list,d.action("编辑订阅",null,null,()->dialogs.edit(p)),4);
+        if(p.index!=null&&p.index.steamBlock>0)
+            d.put(list,d.action("忽略桌面 Steam 进程规则",p.ignoredSteamRules==0?"关":"开",null,()->steam(dialogs,p)),0);
         d.put(list,d.action("内核更新",p.review?"待确认":p.updated()?"更新组件":"内置版",null,()->{
             dialogs.dismiss();new CoreUpdates(dialogs.a).list(p);
         }),0);
@@ -144,6 +146,17 @@ final class ProfileScreen {
         remove.setTextColor(d.bad);d.put(list,remove,12);
         dialogs.sheet("更多操作",list);
         dialogs.reopen=next->{if(next.app.state.profile(p.id)==p)more(next,p);};
+    }
+    private static void steam(Dialogs dialogs,Profile p){
+        OneClash app=dialogs.app;
+        ApplyIntent shown=new ApplyIntent(app);
+        int grant=p.ignoredSteamRules==0?p.index.steamBlock:0;
+        String effect=grant==0?"恢复进程规则，规则模式可能暂停。":
+            "仅在本订阅运行时跳过 "+grant+" 条桌面进程规则，保留个人规则和原订阅。";
+        dialogs.confirm(grant==0?"恢复 Steam 进程规则？":"忽略桌面 Steam 进程规则？",
+            effect+(shown.interrupts(p.id)?"将重连 VPN。":""),grant==0?"恢复":"忽略",()->
+                app.submit(app.network,"steam/"+p.id,"正在校验规则",()->app.rules(p,p.rules,grant,shown),"已保存",null));
+        dialogs.reopen=next->{if(next.app.state.profile(p.id)==p)steam(next,p);};
     }
     static void capacity(Dialogs dialogs){
         OneClash app=dialogs.app;

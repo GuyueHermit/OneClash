@@ -355,6 +355,12 @@ internal static partial class Program
         await using var app=new Client(vault,fake,Launch);
         await app.Initialize();await app.Connect(ct);
         Expect(fake.Read().Enabled&&app.Proxy.Active&&app.Runtime is CoreSession,"system transport owns exactly one proxy lease");
+        var originalSession=app.Runtime;
+        var originalPrefs=app.Prefs;
+        await Reject(()=>app.Customize(settings,ct),"Fake-IP stops the switch before releasing the proxy");
+        Expect(app.Runtime==originalSession&&app.Proxy.OwnsCurrent()&&app.Prefs==originalPrefs,
+            "a blocked Fake-IP switch keeps the same session and preferences");
+        settings=settings with{TunRealDns=true};
         await Reject(()=>app.Customize(settings,ct),"unavailable service reports a failed switch");
         Expect(app.Connected&&app.Proxy.OwnsCurrent()&&app.Prefs.Transport==Transport.SystemProxy&&app.Runtime is CoreSession,
             "a failed switch restores the previous running proxy");

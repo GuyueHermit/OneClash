@@ -27,7 +27,26 @@ public final class MobileChecks extends Activity {
         if(!success)throw new AssertionError(description);
         android.util.Log.i("OneClashQA","PASS "+description);checks++;
     }
+    static void uidSafety()throws Exception{
+        JSONObject only=Util.object("mode","rule","rules",new JSONArray().put("DOMAIN,uid.invalid,DIRECT").put("MATCH,DIRECT"));
+        VpnSafety.check(only,false);
+        if(VpnSafety.process("MATCH,UID")||VpnSafety.process("DOMAIN-KEYWORD,UID,DIRECT")||
+            VpnSafety.process("DOMAIN-REGEX,(UID,abc),DIRECT"))throw new AssertionError("UID in a name");
+        for(String rule:Arrays.asList("UID,1001,OneVPN","AND,((NETWORK,TCP),(UID,1000-2000)),OneVPN",
+            "SUB-RULE,(NOT,((UID,42))),child")){
+            JSONObject conflict=Util.object("mode","rule","rules",new JSONArray().put(rule).put("MATCH,DIRECT"));
+            try{VpnSafety.check(conflict,false);throw new AssertionError("unresolved "+rule);}
+            catch(Util.Problem refusal){if(!VpnSafety.PROCESS.equals(refusal.getMessage()))throw refusal;}
+        }
+        JSONArray rows=new JSONArray().put("UID,1100-1200,REJECT");
+        if(!VpnSafety.processRules(Util.object("sub-rules",Util.object("child",rows)))||
+            !VpnSafety.processRules(Util.object("rule-providers",Util.object("set",Util.object("behavior","classical","payload",rows))))||
+            !VpnSafety.processFile("yaml",Util.bytes("payload:\n- UID,1000-2000\n"))||
+            !VpnSafety.processFile("text",Util.bytes("\uFEFFUID,1001\n"))||
+            VpnSafety.processFile("text",Util.bytes("# UID,1001\nDOMAIN,uid.invalid\n")))throw new AssertionError("UID in classical rules");
+    }
     private void processSafety()throws Exception{
+        uidSafety();
         String text="PROCESS-NAME,steam.exe,OneVPN";
         org.json.JSONObject plan=Util.object("mode","rule","dns",Util.object("enhanced-mode","redir-host"),
             "rules",new org.json.JSONArray().put(text));
@@ -197,6 +216,10 @@ public final class MobileChecks extends Activity {
         }finally{app.store.clearCache(p);}
     }
     void geoChecks()throws Exception{
+        ok(!OfflineGeo.required("type: fallback\nempty-fallback: REJECT\nrule-providers: {onevpn-geoip-cn: {behavior: ipcidr}}\n"+
+            "rules:\n- RULE-SET,onevpn-geosite-cn,DIRECT\n")&&OfflineGeo.required("dns: {fallback: [1.1.1.1]}")&&
+            OfflineGeo.required("rule-providers: {test: {behavior: classical}}")&&OfflineGeo.required("SRC-GEOIP,CN,DIRECT"),
+            "only GEO rules, classical providers and DNS fallback need databases");
         // No real subscription credentials or internet destination is used.
         Profile p=new Profile();
         p.title="Offline Geo";

@@ -151,8 +151,9 @@ internal sealed partial class MainShell
                 if(route.Affected.Count>0)warning.Tip(route.Warning(online)+" · 重选节点");
                 var sample=C.PreviousDelay(route.Leaf);
                 bool old=sample?.Historical(online,DisplayNow)??false;
-                delay.Text=sample is {} read?(old?"上次 ":"")+Ping(read.Value):"";
-                delay.Foreground=B(old?"Sub":PingColor(sample?.Value));
+                delay.Text=sample is {} read?Ping(read.Value):"";
+                delay.ToolTip=sample is {At:{} at}?$"{at:MM-dd HH:mm:ss}"+(old?" · 历史测量":""):null;
+                delay.Foreground=B(PingColor(sample?.Value));
                 AutomationProperties.SetName(choose,string.Join(" · ",new[]{route.Label,route.Choice,delay.Text,"查看节点"}
                     .Where(x=>x.Length>0)));
                 count.Text=C.Catalog.Count>0?C.Catalog.Count+" 个节点":"";

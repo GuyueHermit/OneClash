@@ -304,6 +304,6 @@ internal static partial class Ui
     }
     public static string RouteName(Routing m)=>m switch { Routing.Rule=>"规则",Routing.Global=>"全局",_=>"直连" };
     public static string Ping(int? ms)=>ms switch {null=>"未测",<0=>"超时",0=>"失败",_=>ms+" ms"};
-    public static string PingColor(int? ms)=>ms switch {null=>"Muted",<=0=>"Bad",<180=>"Good",<450=>"Warn",_=>"Bad"};
+    public static string PingColor(int? ms)=>ms switch {null=>"Muted",<=0=>"DelaySlow",<200=>"DelayFast",<450=>"DelayMedium",_=>"DelaySlow"};
     public static string Limit(string s,int n=70)=>s.Length>n?s[..n]+"…":s;
 }

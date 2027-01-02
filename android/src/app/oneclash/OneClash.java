@@ -97,15 +97,17 @@ public final class OneClash extends Application {
     static final class StartPlan {
         final String id,url,body,update,engine,updateSnapshot;
         final List<String> rules;
+        final int ignoredSteamRules;
         StartPlan(Profile p,boolean measuring){
             id=p==null?null:p.id;url=p==null?null:p.url;body=p==null?null:p.body;
             engine=p==null?null:p.runtime+"/"+p.snapshot;
             update=p!=null&&p.staged&&!measuring?p.alternate:null;
             updateSnapshot=update==null?null:p.alternateSnapshot;
             rules=p==null?Collections.emptyList():new ArrayList<>(p.rules);
+            ignoredSteamRules=p==null?0:p.ignoredSteamRules;
         }
         boolean matches(Profile p){
-            return p!=null&&p.id.equals(id)&&(p.runtime+"/"+p.snapshot).equals(engine)&&p.url.equals(url)&&p.body.equals(body)&&p.rules.equals(rules)&&
+            return p!=null&&p.id.equals(id)&&p.ignoredSteamRules==ignoredSteamRules&&(p.runtime+"/"+p.snapshot).equals(engine)&&p.url.equals(url)&&p.body.equals(body)&&p.rules.equals(rules)&&
                 (update==null||p.staged&&update.equals(p.alternate)&&updateSnapshot.equals(p.alternateSnapshot));
         }
         static final String CHANGED="连接配置已变化，请重新确认并连接";
@@ -397,7 +399,8 @@ public final class OneClash extends Application {
         if(stale||!next.activeId.equals(state.activeId))invalidateStarts();
         Profile prior=state.active(),fresh=next.active();
         boolean changed=!next.activeId.equals(state.activeId)||prior!=null&&fresh!=null&&
-            (!prior.body.equals(fresh.body)||!prior.runtime.equals(fresh.runtime)||!prior.snapshot.equals(fresh.snapshot)||!prior.url.equals(fresh.url)||!prior.rules.equals(fresh.rules));
+            (!prior.body.equals(fresh.body)||prior.ignoredSteamRules!=fresh.ignoredSteamRules||!prior.runtime.equals(fresh.runtime)||
+                !prior.snapshot.equals(fresh.snapshot)||!prior.url.equals(fresh.url)||!prior.rules.equals(fresh.rules));
         if(changed)resetTests();
         else if(!next.test.equals(state.test)){
             if(measuring())pendingParameters=true;
@@ -536,6 +539,7 @@ public final class OneClash extends Application {
         if(changed){
             if(!original.sameSource(state.profile(id)))throw new Problem("订阅已变化，请确认新版本");
             p.url=link.trim();secure(p.url);checkUnique(p);p.clearQuota();
+            p.ignoredSteamRules=0;
             p.etag="";p.modified="";
             p.body=subscription(p,false,request);p.refreshed=System.currentTimeMillis();
             p.staged=false;p.alternate="";p.alternateSnapshot="";p.alternateFeeds=FeedSchedule.EMPTY;p.feedRetry=0;
@@ -607,17 +611,25 @@ public final class OneClash extends Application {
         commit(next,active);store.clearCache(p);
     }
     void rules(Profile expected,List<String> customs,ApplyIntent intent)throws Exception{
-        if(customs.equals(expected.rules))return;
+        rules(expected,customs,expected.ignoredSteamRules,intent);
+    }
+    void rules(Profile expected,List<String> customs,int steam,ApplyIntent intent)throws Exception{
+        if(customs.equals(expected.rules)&&steam==expected.ignoredSteamRules)return;
         Profile probe=new Profile(expected);probe.rules.clear();probe.rules.addAll(customs);
+        probe.ignoredSteamRules=steam;
         Engine.preflight(this,probe,state,new Request());
+        if(probe.ignoredSteamRules!=steam)throw new Problem("Steam 规则已变化，请重新确认");
         onControl(()->{
             Profile live=state.profile(expected.id);
             if(!expected.sameSource(live)||!expected.rules.equals(live.rules))
                 throw new Problem("订阅或规则已更新，请重新确认");
             intent.check(this,expected.id,false);
+            if(intent.interrupts(expected.id))VpnSafety.checkMode(state.mode,probe.index.processRules&&!probe.index.guarded,false);
             Profile p=new Profile(live);
             p.rules.clear();p.rules.addAll(customs);
+            p.ignoredSteamRules=steam;
             p.index=Config.index(p);
+            if(probe.index.processRules&&!probe.index.guarded){p.index.processRules=true;p.index.guarded=false;}
             Store.State next=new Store.State(state);next.put(p,false);commit(next,p.id.equals(next.activeId));
         });
     }

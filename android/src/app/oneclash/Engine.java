@@ -285,8 +285,8 @@ final class Engine implements AutoCloseable {
         return Uri.encode(name);
     }
     boolean unchanged(String key){return alive()&&index.nodes.containsKey(key)&&!index.blocked(key);}
-    void run(Benchmark plan,Probe job,Map<String,String> guards,Frame event)throws Exception{
-        Transfer.run(this,plan,job,guards,event);
+    void run(Benchmark plan,Probe job,MeasurementScope scope,Frame event)throws Exception{
+        Transfer.run(this,plan,job,scope,event);
     }
     static byte[] fetch(OneClash app,Profile p,String via,String url,Map<String,List<String>> headers,int limit,Request call)throws Exception{
         return Transfer.fetch(app,p,via,url,headers,limit,call);

@@ -25,7 +25,7 @@ internal sealed record BenchmarkPlan(string[] Names,string Address,string Target
     public void Validate()
     {
         if(Names.Length is <1 or >256||Names.Any(string.IsNullOrWhiteSpace)||Names.Distinct().Count()!=Names.Length)
-            throw new UserError("请选择 1 至 256 个独立节点，可先用搜索缩小范围。");
+            throw new UserError("请选择 1 至 256 个测速目标，可先用搜索缩小范围。");
         if(Cap is <131072 or >32*MiB||Budget is <131072 or >128*MiB||Timeout is <200 or >15000)
             throw new UserError("测速预算或超时超出范围。");
         Preferences.ValidateTarget(Address,"下载地址");
@@ -44,7 +44,7 @@ internal sealed partial class Client
         if(Active is not {} profile||profile.Id!=profileId||Changing)throw new UserError("订阅已变化，请重新选择测速节点。");
         plan.Validate();
         var targets=plan.Names.Select(n=>Catalog.Nodes.GetValueOrDefault(n)).ToList();
-        if(targets.Any(n=>n==null||n.BuiltIn||n.Group||n.Restriction!=null))throw new UserError("测速节点已变化，请重新选择。");
+        if(targets.Any(n=>n==null||Catalog.ProbeTarget(n.Name,profile,Connected)==null))throw new UserError("测速节点已变化，请重新选择。");
         var prefs=Prefs;
         var scope=Samples;
         var rows=new List<BenchmarkRow>();
@@ -85,7 +85,7 @@ internal sealed partial class Client
                 if(!ProbeMatches(pkg))throw new UserError("当前服务内核与桌面探测版本不一致。");
                 path+=" · "+pkg.Digest[..12];
                 bool Current(string name)=>ProbeMatches(pkg)&&scope.Matches(this,name);
-                result=await new EngineProbe(new(Vault),pkg,profile,prefs,scope.Directory,Current,w=>ObserveProbe(w,pkg))
+                result=await new EngineProbe(new(Vault),pkg,profile,prefs,scope.Directory,Current,w=>ObserveProbe(w,pkg),Connected)
                     .Measure(plan,Advance,test.Token);
             }
             await CheckMeasurementPath(force:true);

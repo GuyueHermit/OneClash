@@ -34,6 +34,9 @@
     <tone name="DownLine" day="#00887C" night="#64E1CA"/>
     <tone name="UpLine" day="#D44E72" night="#FF9FB7"/>
     <tone name="Good" day="#006E67" night="#64E1CA"/>
+    <tone name="DelayFast" day="#10703C" night="#65E694"/>
+    <tone name="DelayMedium" day="#806000" night="#FFDA57"/>
+    <tone name="DelaySlow" day="#B32632" night="#FF8888"/>
     <tone name="Mint" day="#E1F8F3" night="#183E3C"/>
     <tone name="Warn" day="#9B4C00" night="#FFC081"/>
     <tone name="Peach" day="#FFF4E5" night="#423429"/>
@@ -117,6 +120,14 @@
   <color name="denim"  day="#58849A" night="#87B7C8"/>
   <color name="night"  day="#284850" night="#173E45"/>
 
+  <icon name="corecat">
+    <p f="snow" w="1.35" d="M3.1 10.3Q2.8 5.9 4.1 3.2Q4.6 2.3 5.6 3L9.9 6.1Q12.2 5.7 14.1 6L18.4 2.9Q19.6 2 20.1 3.5Q21.1 6.5 20.7 10C24.9 16.9 19.7 21 12.1 21.1C4.1 21.4 -.9 17 3.1 10.3Z"/>
+    <p f="mint" s="mint" w=".7" d="M9.8 6.8Q12.4 6.4 14.4 6.7Q13.8 9.2 13.2 9.2Q12.6 9.2 12.4 7.7Q12 10.3 11.3 10.2Q10.6 10.2 9.8 6.8Z"/>
+    <p f="pink" s="pink" w=".8" d="M4.8 8.3L5.2 5.2L7.7 7.1ZM16.5 7L19 5.1L19.2 8.1Z"/>
+    <p s="night" w="1.9" d="M7.5 12.3L7.5 13.3M16.4 12L16.5 13"/>
+    <p s="night" w="1.1" d="M9.6 15.3Q10.5 17.2 12 15Q13.3 17 14.5 15.1"/>
+    <p s="pink" w="1.5" d="M5.2 15.4L6.7 15.2M17.3 15L18.9 14.9"/>
+  </icon>
   <icon name="headset">
     <p f="fog" d="M2.7 13.9C1.4 6.1 6.5 2.2 11.8 2.1C18.1 1.7 22.1 6.5 21.1 14.2L18.5 13.4C19.1 7.3 15.8 4.8 11.9 4.9C7.8 4.9 5.1 7.9 5.5 13.4Z"/>
     <p f="mint" d="M5.6 10C3.8 10.4 1.8 10.5 1.7 13.2Q1.5 19.1 6.5 18.7Q8.2 18.6 7.7 15.7L7.3 11.6Q7 9.5 5.6 10ZM18.7 9.7Q16.8 9.4 16.7 11.8L16.3 16.5C16.2 20.3 21.7 18.3 22.1 15Q22.9 10.2 18.7 9.7Z"/>

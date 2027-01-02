@@ -9,7 +9,7 @@ internal sealed partial class EngineProbe
     // PUT or a lookup by an unqualified, potentially ambiguous display name.
     internal async Task Delays(string[] names,Action<string,int?> record,CancellationToken ct)
     {
-        var first=names.FirstOrDefault(n=>Eligible(n)&&!directory.Nodes[n].Group);
+        var first=names.FirstOrDefault(n=>Target(n) is {} target&&!directory.Nodes[target].Group);
         if(names.Length==1||first==null)
         {
             foreach(var name in names)
@@ -35,10 +35,10 @@ internal sealed partial class EngineProbe
                 ct.ThrowIfCancellationRequested();
                 var key=names[i];
                 int? value=null;
-                if(Eligible(key)&&SampleScope.SameMember(directory,worker.Plan.Catalog,key)&&
-                    SampleScope.SameGeneration(directory,worker.Plan.Catalog,key))
+                if(Target(key) is {} target&&Compatible(worker.Plan.Catalog,key,target)&&
+                    SampleScope.SameGeneration(directory,worker.Plan.Catalog,target))
                 {
-                    var node=directory.Nodes[key];
+                    var node=directory.Nodes[target];
                     if(node.Group||node.RawName is "." or "..")value=await Delay(key,ct);
                     else value=await worker.LookupDelay(api,node,settings,ct);
                 }

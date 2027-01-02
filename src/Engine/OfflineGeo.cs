@@ -17,9 +17,9 @@ internal static class OfflineGeo
     // Includes sub-rules, nameserver-policy, overrides and classical rule
     // providers whose actual payload can be unavailable at configuration time.
     // DNS fallback enables a CN GeoIP test by default even without a GEOIP rule.
-    static bool Required(string yaml)=>yaml.Contains("geoip",StringComparison.OrdinalIgnoreCase)
-        || yaml.Contains("geosite",StringComparison.OrdinalIgnoreCase)
-        || yaml.Contains("ip-asn",StringComparison.OrdinalIgnoreCase)
+    // A provider name such as onevpn-geoip-cn is not a database dependency.
+    static bool Required(string yaml)=>Regex.IsMatch(yaml,@"(?<![a-z0-9_.-])(?:src-)?(?:geoip|geosite|ip-asn)",
+            RegexOptions.IgnoreCase|RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1))
         || yaml.Contains("rule-providers",StringComparison.OrdinalIgnoreCase)&&yaml.Contains("classical",StringComparison.OrdinalIgnoreCase)
         // The selector's empty-fallback and the fallback policy type have
         // no GEO dependency. Only a DNS fallback list adds a GeoIP lookup.

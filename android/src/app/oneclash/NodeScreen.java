@@ -169,13 +169,13 @@ final class NodeScreen {
     }
     private int pageSize(){return a.layout.columns*18;}
     private boolean testable(Config.Node node){
-        return node!=null&&node.restriction==null&&!node.group&&!Config.BUILT_INS.contains(node.name)&&!index.directAlias(node.name)&&
-            !"reject".equalsIgnoreCase(node.type)&&!"reject-drop".equalsIgnoreCase(node.type);
+        return node!=null&&index.probeTarget(node.name,owner,app.connected!=null)!=null;
     }
     private LinearLayout member(String name,int position,int width){
         Config.Node node=index.nodes.get(name);
         boolean selected=group.selectable()&&name.equals(group.now)&&!index.held(group,owner.selected),child=node!=null&&node.group;
-        boolean stacked=d.c.getResources().getConfiguration().fontScale>1.3f||width<284;
+        String target=index.probeTarget(name,owner,app.connected!=null);
+        boolean stacked=d.c.getResources().getConfiguration().fontScale>1.3f||width<(child&&target!=null?350:284);
         LinearLayout card=d.round(d.box(!stacked),selected?d.mint:d.card,14,selected?d.accent:0);
         LinearLayout body=d.row();d.pad(body,12,10,4,10);body.setMinimumHeight(d.dp(68));
         if(group.selectable()){
@@ -186,6 +186,8 @@ final class NodeScreen {
         LinearLayout text=d.stretch(body,d.col(),WRAP);
         d.put(text,middle(node!=null?node.raw():name,15,selected?d.accent:d.ink,true),0);
         String secondary=node==null?"尚未载入":child?(group.selectable()?"选用这个组":"订阅分组"):node.type;
+        if(child&&target!=null)secondary=(node.now.isEmpty()?"离线取样":owner.selected.containsKey(name)?"已固定":
+            "fallback".equalsIgnoreCase(node.type)?"故障转移":"自动优选")+" · "+target;
         if(node!=null&&node.provider!=null)secondary+=" · "+node.provider;
         if(index.blocked(name))secondary="不兼容 · "+secondary;
         if(selected)secondary=(group.automatic?(owner.selected.containsKey(group.name)?"已固定":"自动命中"):"已选")+" · "+secondary;
@@ -205,14 +207,15 @@ final class NodeScreen {
         if(child&&!node.hidden){
             TextView enter=d.label("查看",14,d.accent,true);enter.setGravity(Gravity.CENTER);
             enter.setTag("node.open."+position);
-            d.add(tools,d.click(enter,()->a.openGroup(name,true),"查看组内成员 · "+name),stacked?88:64,48);
-        }else if(testable(node)){
+            d.add(tools,d.click(enter,()->a.openGroup(name,true),"查看组内成员 · "+name),target!=null?52:stacked?88:64,48);
+        }
+        if(target!=null){
             TextView ms=d.label("",13,d.accent,true);ms.setGravity(Gravity.CENTER);delay.put(name,ms);
             android.graphics.drawable.StateListDrawable state=new android.graphics.drawable.StateListDrawable();
             state.addState(new int[]{-android.R.attr.state_enabled},d.shape(d.well,10,0));
             state.addState(new int[]{},d.shape(Color.TRANSPARENT,10,0));
             ms.setBackground(state);ms.setTag("node.delay."+position);
-            d.add(tools,d.click(ms,()->run(Collections.singletonList(name)),"测延迟 · "+name),stacked?130:70,48);
+            d.add(tools,d.click(ms,()->run(Collections.singletonList(name)),"测延迟 · "+name),stacked&&!child?130:70,48);
         }
         boolean star=owner.favorites.contains(index.storeKey(name));
         View favorite=icon(star?"starred":"star",(star?"已收藏，取消收藏":"收藏节点")+" · "+name,star,()->
@@ -234,7 +237,7 @@ final class NodeScreen {
             Integer ms=app.delay(name);
             String text=ms==null?"未测":OneClash.Delay.format(ms);
             if(!text.contentEquals(v.getText())){
-                v.setText(text);v.setTextColor(ms==null?d.sub:ms>0?d.accent:d.bad);
+                v.setText(text);v.setTextColor(ms==null?d.sub:d.tone(ms<=0||ms>=450?"DelaySlow":ms<200?"DelayFast":"DelayMedium"));
                 v.setContentDescription("测延迟 · "+name+" · "+text);
             }
             d.available(v,!app.testing,"请先停止当前测速");
@@ -307,6 +310,8 @@ final class NodeScreen {
             d.put(panel,d.body(node.type+" · "+(node.provider==null?"订阅配置":node.provider),d.sub),6);
             if(node.restriction!=null)d.put(panel,d.body(node.restriction+"。可在内核更新中切换版本后重试。",d.bad),6);
             if(node.group&&!node.now.isEmpty())d.put(panel,d.body("当前选择 · "+node.now,d.sub),6);
+            if(node.automatic&&node.now.isEmpty()&&testable(node))
+                d.put(panel,d.body("离线取样 · "+index.probeTarget(name,owner,app.connected!=null),d.sub),6);
             Benchmark.Report report=app.lastReport();
             OneClash.Delay prior=app.previousDelay(name);
             if(prior!=null)d.put(panel,d.body(prior.detail(app),d.sub),6);
@@ -317,7 +322,8 @@ final class NodeScreen {
                     !app.testing,"请先停止当前测速");
                 d.available(d.put(panel,d.button("下载测速",false,()->dialogs.benchmark(owner,Collections.singletonList(name),true)),8),
                     !app.testing,"请先停止当前测速");
-            }else if(node.group&&!node.hidden){
+            }
+            if(node.group&&!node.hidden){
                 d.put(panel,d.button("查看组内成员",false,()->{dialogs.dismiss();a.openGroup(name,true);}),12);
             }
         }

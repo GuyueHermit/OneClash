@@ -62,8 +62,10 @@ internal sealed partial class MainShell
             NodeType(n).Contains(term,StringComparison.OrdinalIgnoreCase)||
             aliases.Contains(term,StringComparison.OrdinalIgnoreCase);
     }
-    static bool CanMeasure(Node n)=>n.Restriction==null&&n.Name is not ("REJECT" or "REJECT-DROP" or "PASS" or "PASS-RULE" or "COMPATIBLE")&&n.Type!="Provider";
-    static bool Independent(Node n)=>!n.Group&&!n.BuiltIn&&CanMeasure(n);
+    bool CanBenchmark(Node n)=>n.Type!="Provider"&&C.Active is {} profile&&C.Catalog.ProbeTarget(n.Name,profile,C.Connected)!=null;
+    bool CanMeasure(Node n)=>n.Group&&!n.Automatic?!n.BuiltIn&&n.Restriction==null&&n.Type!="Provider":CanBenchmark(n);
+    string ProbeHint(Node n)=>n.Automatic&&C.Active is {} p&&C.Catalog.ProbeTarget(n.Name,p,C.Connected) is {} member
+        ?(n.Now.Length>0?"测当前出口 · ":"离线测组内首个可测节点 · ")+member:"";
     static bool SameDirectory(Catalog before,Catalog after)
     {
         if(ReferenceEquals(before,after))return true;
@@ -375,6 +377,8 @@ internal sealed partial class MainShell
         bool starred=profile.Stars.Contains(C.Catalog.StoreKey(n.Name));
         bool canSelect=group?.Selectable==true&&group.Restriction==null&&n.Type!="Provider"&&n.Restriction==null;
         string source=NodeType(n)+(n.Provider!=null?" · "+n.Provider:n.Group&&n.Now.Length>0?" · "+n.Now:"");
+        if(n.Automatic&&n.Now.Length==0&&C.Catalog.ProbeTarget(n.Name,profile,C.Connected) is {} sample)
+            source="离线取样 · "+sample;
         string detail=n.Name+"\n"+source;
         var actions=new Dictionary<string,Button>();
         Button ActionFor(string key,Button button,string description)
@@ -410,7 +414,7 @@ internal sealed partial class MainShell
         System.Windows.Automation.AutomationProperties.SetItemStatus(fav,starred?"已收藏":"未收藏");
         var tools=HStack();
         if(n.Group&&!n.Hidden)tools.Children.Add(ActionFor("open",IBtn("chevron","查看组内成员",()=>UseShown(shown,()=>OpenGroup(n.Name,true)),size:36),"查看组内成员"));
-        else if(Independent(n))
+        else if(CanBenchmark(n))
         {
             const string cost="测下载 · 消耗流量";
             var download=ActionFor("download",IBtn("throughput",cost,()=>UseShown(shown,()=>DownloadDialog(n)),size:36),cost);
@@ -440,7 +444,7 @@ internal sealed partial class MainShell
             var sample=C.PreviousDelay(n.Name);
             bool old=sample?.Historical(C.Connected,DisplayNow)??false;
             int? delay=sample?.Value;
-            string display=(old?"上次 ":"")+Ping(delay);
+            string display=Ping(delay);
             string action=sample==null?"测延迟":"重测延迟";
             if(time.Text!=display)
             {
@@ -448,8 +452,12 @@ internal sealed partial class MainShell
                 System.Windows.Automation.AutomationProperties.SetName(latency,$"{action} · {n.Name} · {display}");
             }
             string hint=sample is {At:{} stamp}?$"{action} · {stamp:MM-dd HH:mm:ss}":action;
+            string status=sample?.Changed==true?"网络已变化":old?"历史测量":"";
+            if(status.Length>0)hint+=" · "+status;
+            System.Windows.Automation.AutomationProperties.SetItemStatus(latency,status);
+            if(ProbeHint(n) is {Length:>0} route)hint+="\n"+route;
             if(!Equals(latency.ToolTip,hint))latency.ToolTip=hint;
-            time.Foreground=B(C.Testing||old?"Sub":PingColor(delay));
+            time.Foreground=B(PingColor(delay));
             var latest=C.Rate(n.Name);
             string value=latest==null?"—":Size(latest.BytesPerSecond,true);
             if(rate.Text!=value)rate.Text=value;
@@ -493,13 +501,14 @@ internal sealed partial class MainShell
             (reading.Changed?" · 网络已变化":reading.At!=null?" · 网络未变":""):"延迟未测";
         var panel=VStack(name,P(NodeType(n)+" · "+(n.Provider??"订阅配置"),13,"Sub").M(top:8),
             P(latency,14,"Sub").M(top:14),P("最近下载 · "+rate,14,"Sub").M(top:6));
+        if(ProbeHint(n) is {Length:>0} route)panel.Children.Add(P(route,13,"Sub").M(top:8));
         if(n.Group&&!n.Hidden)panel.Children.Add(Btn("查看组内成员",Guard(()=>{Dismiss();OpenGroup(n.Name,true);}),"chevron").M(top:16));
         if(group?.Selectable==true&&n.Group)
             panel.Children.Add(Btn("选用这个组",Guard(()=>{Dismiss();SelectNode(group.Name,n.Name);}),"check").M(top:10));
         if(!C.Testing&&CanMeasure(n))
             panel.Children.Add(Btn("测延迟",Guard(()=>{Dismiss();StartTest([n.Name]);}),"speed").M(top:10));
-        if(!C.Testing&&Independent(n))
-            panel.Children.Add(Btn("单节点下载测速",Guard(()=>DownloadDialog(n)),"throughput").M(top:10));
+        if(!C.Testing&&CanBenchmark(n))
+            panel.Children.Add(Btn(n.Automatic?"分组下载测速":"单节点下载测速",Guard(()=>DownloadDialog(n)),"throughput").M(top:10));
         Modal("节点详情",panel,width:455);
     }
     void SelectNode(string group,string name,bool dismiss=false)

@@ -103,6 +103,17 @@ Var Approved
     ${EndIf}
 !macroend
 
+; Mark only the new, empty payload directory for inherited NTFS compression.
+; Normal files stay independently verifiable. Other file systems can decline.
+!macro CompressStage
+    System::Call 'kernel32::CreateFileW(w "$Stage",i 0xC0000000,i 7,p 0,i 3,i 0x02200000,p 0)p.r0'
+    ${If} $0 != -1
+        ; FSCTL_SET_COMPRESSION, COMPRESSION_FORMAT_DEFAULT (USHORT).
+        System::Call 'kernel32::DeviceIoControl(p r0,i 0x9C040,*i 1,i 2,p 0,i 0,*i .r1,p 0)i.r2'
+        System::Call 'kernel32::CloseHandle(p r0)'
+    ${EndIf}
+!macroend
+
 !macro LockSetup
     !ifdef QA_HOME
         System::Call 'kernel32::CreateMutexW(p 0,i 0,w "Local\OneClash.IsolatedSetupTests.v1")p.r0 ?e'
@@ -254,6 +265,32 @@ Function DesktopShortcut
     !endif
 FunctionEnd
 
+!ifndef QA_HOME
+; Only measure our explicit payload after the switch. Leave the build-time
+; estimate in place if the filesystem can't report all of the sizes.
+Function CountInstalledFile
+    Pop $0
+    ${If} $4 == -1
+        Return
+    ${EndIf}
+    System::Call 'kernel32::GetFileAttributesW(w r0)i.r1'
+    IntOp $1 $1 & 0x410
+    ${If} $1 != 0
+        StrCpy $4 -1
+        Return
+    ${EndIf}
+    System::Call 'kernel32::GetCompressedFileSizeW(w r0,*i .r2)i.r1'
+    ${If} $1 < 0
+    ${OrIf} $2 != 0
+        StrCpy $4 -1
+    ${Else}
+        IntOp $1 $1 + 1023
+        IntOp $1 $1 / 1024
+        IntOp $4 $4 + $1
+    ${EndIf}
+FunctionEnd
+!endif
+
 Section "OneClash" SEC_APP
     StrCpy $Previous ""
     StrCpy $Err "无法写入安装目录，请检查可用空间及目录权限。"
@@ -265,6 +302,7 @@ Section "OneClash" SEC_APP
     CreateDirectory "$Stage"
     IfErrors fail
     !insertmacro NoLink "$Stage"
+    !insertmacro CompressStage
     SetOutPath "$Stage"
     DetailPrint "正在展开程序和运行库…"
     SetDetailsPrint none
@@ -374,6 +412,11 @@ Section "OneClash" SEC_APP
     DetailPrint "正在添加开始菜单和卸载选项…"
     SetOutPath "$INSTDIR\app"
     !ifndef QA_HOME
+        StrCpy $4 0
+        !insertmacro MeasurePayload
+        ${If} $4 <= 0
+            StrCpy $4 ${INSTALLED_KB}
+        ${EndIf}
         ClearErrors
         WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "OneClash"
         WriteRegStr HKCU "${UNINSTALL}" "DisplayVersion" "${VERSION}"
@@ -385,7 +428,7 @@ Section "OneClash" SEC_APP
         WriteRegStr HKCU "${UNINSTALL}" "QuietUninstallString" '"$INSTDIR\app\Uninstall.exe" /S'
         WriteRegDWORD HKCU "${UNINSTALL}" "NoModify" 1
         WriteRegDWORD HKCU "${UNINSTALL}" "NoRepair" 1
-        WriteRegDWORD HKCU "${UNINSTALL}" "EstimatedSize" ${INSTALLED_KB}
+        WriteRegDWORD HKCU "${UNINSTALL}" "EstimatedSize" $4
         ExecWait '"$INSTDIR\app\OneClash.exe" --setup-register' $0
         ${If} $0 != 0
             DetailPrint "请在设置中检查开机启动和网页一键导入。"

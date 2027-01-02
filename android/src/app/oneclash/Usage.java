@@ -67,8 +67,9 @@ final class Usage {
     static final class Meter {
         private final Map<String,String> aliases=new HashMap<>();
         private final Config.Index nodes;
+        Meter(Config.Index index){nodes=index;}
         Meter(NativeGraph graph){
-            nodes=graph.index;
+            this(graph.index);
             for(String id:nodes.providers)aliases.put(graph.alias(id),id);
         }
         String resolve(String profile,JSONObject row){
@@ -87,9 +88,10 @@ final class Usage {
             return n!=null&&!n.group&&n.provider==null?label(profile,node,""):UNKNOWN;
         }
     }
+    private static final int FLOW_LIMIT=8192;
     private final Map<String,Amount> counters=new HashMap<>();
     private Amount water=new Amount();
-    private boolean saturated;
+    private boolean overflow;
     private final WeakHashMap<Object,Boolean> retired=new WeakHashMap<>();
     private Object owner;
     private long revision,saved;
@@ -142,7 +144,7 @@ final class Usage {
         }
         // Release the last session's graph and flow identities on disconnect.
         if(owner!=null){retired.put(owner,true);owner=null;}
-        counters.clear();water=new Amount();saturated=false;
+        counters.clear();water=new Amount();overflow=false;
         opened=0;lastSample=0;revision++;urgent=true;
     }
     synchronized String missing(LocalDate now,boolean monthly){
@@ -192,35 +194,49 @@ final class Usage {
         if(days.size()>=64&&!days.containsKey(day))days.pollFirstEntry();
         days.computeIfAbsent(day,k->new Period()).add(name,down,up);revision++;
     }
+    private static String flow(JSONObject row){
+        if(row==null||!(row.opt("id") instanceof String)||!(row.opt("start") instanceof String))return null;
+        String id=row.optString("id"),start=row.optString("start");
+        return id.isEmpty()||id.length()>64||start.isEmpty()||start.length()>64?null:id+"\0"+start;
+    }
     synchronized boolean observe(Object child,String profile,JSONObject data,LocalDate now){
         if(child==null||retired.containsKey(child))return false;
         long totalDown=ExactJson.count(data,"downloadTotal"),totalUp=ExactJson.count(data,"uploadTotal");
         if(totalDown<0||totalUp<0||totalDown>Long.MAX_VALUE-totalUp)return false;
         if(owner!=child){
             if(owner!=null)retired.put(owner,true);
-            owner=child;counters.clear();water=new Amount();saturated=false;
+            owner=child;counters.clear();water=new Amount();overflow=false;
         }
         lastSample=System.currentTimeMillis();
         String day=date(now),month=day.substring(0,6);
         long down=Math.max(0,totalDown-water.down),up=Math.max(0,totalUp-water.up);
         water.add(down,up);
         JSONArray list=data.optJSONArray("connections");
-        if(!saturated&&list!=null){
+        if(list!=null){
+            if(list.length()>FLOW_LIMIT-counters.size()){
+                // Keep all live watermarks, even if a long flow is last in this snapshot.
+                Set<String> active=new HashSet<>();
+                for(int i=0;i<list.length();i++){
+                    String key=flow(list.optJSONObject(i));
+                    if(key!=null&&counters.containsKey(key))active.add(key);
+                }
+                counters.keySet().retainAll(active);
+            }
+            boolean incomplete=overflow;overflow=false;
             Set<String> seen=new HashSet<>();
             for(int i=0;i<list.length();i++){
-                JSONObject row=list.optJSONObject(i);if(row==null)continue;
-                if(!(row.opt("id") instanceof String)||!(row.opt("start") instanceof String))continue;
-                String id=row.optString("id"),start=row.optString("start");
-                if(id.isEmpty()||id.length()>64||start.isEmpty()||start.length()>64)continue;
-                String key=id+"\0"+start;
+                JSONObject row=list.optJSONObject(i);String key=flow(row);
+                if(key==null)continue;
                 long received=ExactJson.count(row,"download"),sent=ExactJson.count(row,"upload");
-                if(received<0||sent<0||!seen.add(id))continue;
-                if(counters.size()>=8192&&!counters.containsKey(key)){
-                    // No eviction and replay of historical bytes. Fall back to
-                    // the session totals after a large churn of distinct flows.
-                    saturated=true;counters.clear();break;
+                if(received<0||sent<0||seen.contains(row.optString("id")))continue;
+                Amount old=counters.get(key);
+                if(old==null){
+                    if(counters.size()>=FLOW_LIMIT){overflow=true;continue;}
+                    counters.put(key,old=new Amount());
+                    // An untracked flow may include bytes already charged to UNKNOWN.
+                    if(incomplete)old.add(received,sent);
                 }
-                Amount old=counters.computeIfAbsent(key,k->new Amount());
+                seen.add(row.optString("id"));
                 long d=Math.max(0,received-old.down),u=Math.max(0,sent-old.up);
                 old.add(d,u);
                 d=Math.min(d,down);u=Math.min(u,up);
