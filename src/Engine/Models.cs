@@ -4,7 +4,7 @@ namespace OneClash.Engine;
 
 internal static class ProductInfo
 {
-    public const string Version = "2.0.3";
+    public const string Version = "2.0.4";
     public static string CoreVersion=>MihomoLock.Factory.Release.Tag;
     public static string CoreSha256=>MihomoLock.Factory.Digest.ToUpperInvariant();
     public static string CoreFolder=>MihomoLock.Factory.Release.Key;
@@ -233,7 +233,10 @@ internal sealed record ClientState
     };
     // Desktop-only bindings must never enter the privileged tunnel protocol.
     // An absent entry follows the default, while Key.None explicitly disables it.
-    public bool NodeCards { get; init; }
+    public bool NodeCards { get; init; }=true;
+    // Node cards are now the default presentation. Keep an explicit choice of
+    // the compact list across launches while older state adopts the new layout.
+    public bool NodeCardsChosen { get; init; }
     public bool ShowIllustration { get; init; }=true;
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public bool AutoTunDns { get; init; }

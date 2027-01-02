@@ -37,7 +37,7 @@ if($sequence -cnotin '1.5.0,1.6.0','1.5.0,1.7.0','1.6.0,1.7.0',
     '1.5.0,1.8.1','1.6.0,1.8.1','1.7.0,1.8.1','1.7.1,1.8.1','1.8.0,1.8.1',
     '1.5.0,1.8.2','1.6.0,1.8.2','1.7.0,1.8.2','1.7.1,1.8.2','1.8.0,1.8.2','1.8.1,1.8.2',
     '1.5.0,2.0.0','1.6.0,2.0.0','1.7.0,2.0.0','1.7.1,2.0.0','1.8.0,2.0.0','1.8.1,2.0.0','1.8.2,2.0.0',
-    '1.7.1,2.0.1','1.8.2,2.0.1','1.7.1,2.0.2','1.8.2,2.0.2','2.0.1,2.0.2','2.0.2,2.0.3'){
+    '1.7.1,2.0.1','1.8.2,2.0.1','1.7.1,2.0.2','1.8.2,2.0.2','2.0.1,2.0.2','2.0.2,2.0.3','2.0.2,2.0.4','2.0.3,2.0.4'){
     throw "Unsupported upgrade sequence $sequence"
 }
 $server="#nullable enable`nusing System; using System.Threading; using System.Threading.Tasks; using System.Linq;`n"
@@ -82,7 +82,7 @@ try{
         $proj="$sub\OneClash.Tests.csproj"
         [IO.File]::WriteAllText($proj,$template)
         $flags=if($i -eq $versions.Count-1){'FINAL'}elseif($pair -or $i -eq 2){'HAS_USAGE'}else{'PRE_USAGE'}
-        $checkHost=$i -eq 0 -and $versions[-1] -in '2.0.0','2.0.1','2.0.2','2.0.3' -and $version -in '1.7.1','1.8.2','2.0.1','2.0.2'
+        $checkHost=$i -eq 0 -and $versions[-1] -in '2.0.0','2.0.1','2.0.2','2.0.3','2.0.4' -and $version -in '1.7.1','1.8.2','2.0.1','2.0.2','2.0.3'
         if($checkHost){$flags+='%3BLEGACY_HOST_CHECK'}
         if($pair){$flags+='%3BPAIR'}
         if([version]$version -ge [version]'1.7.0'){$flags+='%3BHAS_AUTO_PORT'}

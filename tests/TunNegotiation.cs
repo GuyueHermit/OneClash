@@ -99,8 +99,18 @@ internal static partial class Program
         await CheckProtectedPlans(fixtures[0]);
         var image=MihomoLock.Factory;
         if(!TunSafety.CanTestFakeIp(image))
-            Expect(!await EngineWorker.CheckUdpReplies(new(vault),image,ct)&&!EngineWorker.VerifiedFakeIp(image),
+        {
+            // FreePort is only a preflight. Under active desktop traffic the
+            // OS can reuse a checked ephemeral port before the probe starts.
+            bool replies=false;
+            for(int attempt=0;;attempt++)
+            {
+                try{replies=await EngineWorker.CheckUdpReplies(new(vault),image,ct);break;}
+                catch(UserError e) when(attempt<2&&e.Message.Contains("临时端口")){await Task.Delay(250,ct);}
+            }
+            Expect(!replies&&!EngineWorker.VerifiedFakeIp(image),
                 "W2 affected official binary reproduces the shared-IP UDP reply mismatch on loopback");
+        }
         using(var started=new ManualResetEventSlim())
         {
             using var busy=File.Open(Path.Combine(vault.Root,"tunnel-packages-v2.lock"),FileMode.OpenOrCreate,
@@ -277,11 +287,14 @@ internal static partial class Program
         (TunHello.Idle(new()) with{HostVersion="2.0.0"}).Verify(null);
         (TunHello.Idle(new()) with{HostVersion="2.0.1"}).Verify(null);
         (TunHello.Idle(new()) with{HostVersion="2.0.2"}).Verify(null);
+        (TunHello.Idle(new()) with{HostVersion="2.0.3"}).Verify(null);
         await Reject(()=>Task.Run(()=>(TunHello.Idle(new()) with{HostVersion="2.9.0"}).Verify(null)),
             "W2 an unknown service cannot negotiate using a familiar protocol number");
         var previous=host with{FileVersion="2.0.1.0"};
         var previous202=host with{FileVersion="2.0.2.0"};
-        Expect(previous202.HasV2&&previous202.Supported&&previous202.SupportsFamily&&previous202.UpdateAvailable&&
+        var previous203=host with{FileVersion="2.0.3.0"};
+        Expect(previous203.HasV2&&previous203.Supported&&previous203.SupportsFamily&&previous203.UpdateAvailable&&
+            previous202.HasV2&&previous202.Supported&&previous202.SupportsFamily&&previous202.UpdateAvailable&&
             previous.HasV2&&previous.Supported&&previous.SupportsFamily&&previous.UpdateAvailable&&
             host.HasV2&&host.Supported&&host.SupportsFamily&&host.UpdateAvailable&&current.HasV2&&current.Supported&&
             !current.UpdateAvailable&&!(host with{FileVersion="1.8.2.0"}).HasV2&&

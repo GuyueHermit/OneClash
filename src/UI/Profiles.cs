@@ -1,4 +1,5 @@
 using Microsoft.Win32;
+using System.Windows.Automation;
 using static OneClash.UI.Ui;
 
 namespace OneClash.UI;
@@ -151,15 +152,54 @@ internal sealed partial class MainShell
             var note=T("保留上次可用配置 · "+reason,13,"Bad").Tip(reason);
             block.Children.Add(Columns("auto *",Icon("info",17,"Bad").M(right:6),note).M(top:12));
         }
-        FrameworkElement main=active?new Border{Child=block,Padding=new Thickness(18,16,8,16)}:
-            Identify(Click(block,()=>UseProfile(p),padding:new Thickness(18,16,8,16),radius:16,tip:"切换到订阅 · "+p.Title),
-                key+"card","切换到订阅 · "+p.Title);
-        var card=Card(Columns("* auto",main,actions.M(0,16,16,0).At(Horizontal.Right,Vertical.Top)),new Thickness(0),16).M(bottom:12);
+        var grid=new Grid();
+        grid.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
+        grid.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
+        Button switchButton=null!;
+        if(active)
+        {
+            var main=new Border{Child=block,Padding=new Thickness(18,16,8,16)};
+            Grid.SetColumn(main,0);grid.Children.Add(main);
+        }
+        else
+        {
+            // One full-card target gives the card a single hover highlight and
+            // lets a click anywhere outside its actions switch the profile.
+            switchButton=Identify(Click(block,()=>UseProfile(p),bg:"Card",padding:new Thickness(18,16,8,16),radius:15,
+                tip:"切换到订阅 · "+p.Title),key+"card","切换到订阅 · "+p.Title);
+            switchButton.Style=(Style)Application.Current.FindResource("CardSwitch");
+            Grid.SetColumnSpan(switchButton,2);
+            switchButton.HorizontalAlignment=HorizontalAlignment.Stretch;
+            switchButton.VerticalAlignment=VerticalAlignment.Stretch;
+            grid.Children.Add(switchButton);
+        }
+        var actionHost=actions.M(0,16,16,0).At(Horizontal.Right,Vertical.Top);
+        Grid.SetColumn(actionHost,1);grid.Children.Add(actionHost);
+        if(switchButton!=null)
+        {
+            void ReserveActions()
+            {
+                double width=actions.ActualWidth>0?actions.ActualWidth:140;
+                double right=width+16;
+                var pad=switchButton.Padding;
+                if(Math.Abs(pad.Right-right)>0.5)switchButton.Padding=new Thickness(pad.Left,pad.Top,right,pad.Bottom);
+            }
+            actions.SizeChanged+=(_,_)=>ReserveActions();
+            switchButton.Loaded+=(_,_)=>ReserveActions();
+            grid.Loaded+=(_,_)=>ReserveActions();
+        }
+        var card=Card(grid,new Thickness(0),16).M(bottom:12);
+        AutomationProperties.SetAutomationId(card,key+"frame");
         if(active)
         {
             card.BorderBrush=B("Accent");
             return Identify(card,key+"card");
         }
+        var hover=new Border{Background=B("Over"),CornerRadius=new CornerRadius(15),IsHitTestVisible=false,Opacity=0};
+        AutomationProperties.SetAutomationId(hover,key+"hover");
+        Grid.SetColumnSpan(hover,2);grid.Children.Add(hover);
+        card.MouseEnter+=(_,_)=>hover.Opacity=1;
+        card.MouseLeave+=(_,_)=>hover.Opacity=0;
         return card;
     }
 

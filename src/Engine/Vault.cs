@@ -103,6 +103,10 @@ internal sealed class Vault
         catch(UserError){target=ProductInfo.DefaultTestUrl;}
         // A restored old opt-out cannot enable the affected factory/service image.
         bool real=state.Settings.TunRealDns||!TunSafety.CanTestFakeIp(state.Engines?.Tunnel.Artifact??MihomoLock.Factory);
+        // Before 2.0.4 the node page opened as a compact list. States written
+        // before the explicit choice flag existed should now open with the
+        // full-width group cards and multi-column member subcards.
+        if(!state.NodeCardsChosen)state=state with {NodeCards=true};
         return state with {Settings=state.Settings with {Ipv6=true,TestUrl=target,TunRealDns=real}};
     }
 

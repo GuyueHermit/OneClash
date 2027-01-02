@@ -3,7 +3,9 @@ using System.Reflection;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 using OneClash.Engine;
 using OneClash.UI;
@@ -27,6 +29,7 @@ internal static partial class Program
         catalog.Nodes["Group"]=new("Group","Selector",names,selected);
         catalog.Nodes["Pool"]=new("Pool","LoadBalance",names,"");
         catalog.Nodes["GLOBAL"]=new("GLOBAL","Selector",["Group","Pool"],"Group");
+        catalog.Nodes["Wrapper"]=new("Wrapper","Selector",["Group","Pool"],"Group");
         var p=Single(Fixture()) with {Selection=new(){{"Group",selected}}};
         var state=new ClientState();
         for(int i=0;i<31;i++)state=state.Put(p with{Id=Guid.NewGuid().ToString("N"),Title="测试订阅 "+(i+1)});
@@ -58,41 +61,89 @@ internal static partial class Program
             var hit=shell.Root.InputHitTest(center) as DependencyObject;
             return hit!=null&&(b==hit||b.IsAncestorOf(hit));
         }
+        Button GroupButton(string name)=>Children<Button>(shell.Root).Single(b=>b.IsVisible&&
+            AutomationProperties.GetAutomationId(b)?.StartsWith("nodes.group.")==true&&
+            AutomationProperties.GetName(b)=="策略组 · "+name);
+        string ExpandedName()=>Children<Button>(shell.Root).Where(b=>b.IsVisible&&
+            AutomationProperties.GetAutomationId(b)?.StartsWith("nodes.group.")==true&&
+            AutomationProperties.GetItemStatus(b)=="已展开").Select(b=>AutomationProperties.GetName(b)).SingleOrDefault()??"";
+        UniformGrid Members()=>Children<UniformGrid>(shell.Root).Single(g=>g.IsVisible&&
+            AutomationProperties.GetAutomationId(g)=="nodes.members");
+        Grid RowGrid(Button choose)
+        {
+            for(DependencyObject? el=VisualTreeHelper.GetParent(choose);el!=null;el=VisualTreeHelper.GetParent(el))
+                if(el is Grid{ColumnDefinitions.Count:4} row)return row;
+            throw new InvalidOperationException("node row grid not found");
+        }
+        MenuItem? SortOption(string name)
+        {
+            foreach(var source in PresentationSource.CurrentSources.OfType<PresentationSource>())
+                if(source.RootVisual is DependencyObject root)
+                    foreach(var item in Children<MenuItem>(root))
+                        if(AutomationProperties.GetName(item)==name)return item;
+            return null;
+        }
+        void CloseMenus()
+        {
+            foreach(var source in PresentationSource.CurrentSources.OfType<PresentationSource>())
+                if(source.RootVisual is DependencyObject root)
+                    foreach(var menu in Children<ContextMenu>(root))menu.IsOpen=false;
+        }
         using var test=new CancellationTokenSource();
         try
         {
             shell.Show();shell.Go(Section.Nodes);Layout();
             InspectTray(shell,c,selected,Layout);
             var visit=order[p.Id];
-            Expect(AutomationProperties.GetName(Button("nodes.group")).StartsWith("策略组 · Group")&&
-                Children<Button>(shell.Root).Any(b=>b.IsVisible&&AutomationProperties.GetAutomationId(b)=="nodes.group.3"&&
-                    AutomationProperties.GetName(b).StartsWith("策略组 · 全部节点"))&&
-                Children<Button>(shell.Root).Any(b=>b.IsVisible&&AutomationProperties.GetAutomationId(b)=="node.choose.0")&&
-                !Children<Button>(shell.Root).Any(b=>b.IsVisible&&AutomationProperties.GetAutomationId(b).StartsWith("nodes.pick."))&&
-                Part<ScrollViewer>("nodes.groups")!=null,
-                "W04 the active group card holds member subcards beside compact group cards");
-            Click(Button("nodes.group.3"));
-            Expect(visit.Group==NodeVisit.All&&AutomationProperties.GetName(Button("nodes.group")).StartsWith("策略组 · 全部节点"),
-                "W04 the all-nodes card opens the cross-group view");
-            Click(Button("nodes.group.0"));
-            Expect(visit.Group=="Group"&&AutomationProperties.GetName(Button("nodes.group")).StartsWith("策略组 · Group"),
-                "W04 clicking a group card opens that group");
+            var groupCard=GroupButton("Group");
+            var poolCard=GroupButton("Pool");
+            Expect(AutomationProperties.GetName(groupCard)=="策略组 · Group"&&AutomationProperties.GetItemStatus(groupCard)=="已展开"&&
+                AutomationProperties.GetName(poolCard)=="策略组 · Pool"&&AutomationProperties.GetItemStatus(poolCard)=="已收起"&&
+                !Children<Button>(shell.Root).Any(b=>b.IsVisible&&(AutomationProperties.GetName(b).Contains("GLOBAL")||AutomationProperties.GetName(b).Contains("全部节点")))&&
+                Children<Button>(shell.Root).Any(b=>b.IsVisible&&AutomationProperties.GetAutomationId(b)?.StartsWith("node.choose.")==true)&&
+                List().ActualWidth>0&&groupCard.ActualWidth>List().ActualWidth*.75,
+                "W04 subscription groups are full-width cards; only the groups supplied by the profile are shown");
+            var members=Members();
+            Expect(MainShell.MemberColumns(249)==1&&MainShell.MemberColumns(500)==2&&MainShell.MemberColumns(750)==3&&
+                members.Columns==MainShell.MemberColumns(members.ActualWidth)&&members.Columns>=2,
+                "W04 node subcards use adaptive columns inside the expanded group card");
+            var wideColumns=members.Columns;
+            var savedWidth=shell.Width;
+            shell.Width=900;Layout();
+            var narrowColumns=Members().Columns;
+            shell.Width=savedWidth;Layout();
+            Expect(narrowColumns>=1&&narrowColumns<wideColumns,"W04 node subcard columns shrink with the available width");
+            Click(poolCard);
+            Expect(visit.Group=="Pool"&&visit.Expanded&&ExpandedName()=="策略组 · Pool"&&
+                AutomationProperties.GetItemStatus(GroupButton("Group"))=="已收起"&&
+                AutomationProperties.GetItemStatus(GroupButton("Pool"))=="已展开",
+                "W04 clicking a collapsed group card expands it inline and closes the previous one");
+            Click(GroupButton("Pool"));
+            Expect(visit.Group=="Pool"&&!visit.Expanded&&ExpandedName()==""&&
+                !Children<Button>(shell.Root).Any(b=>b.IsVisible&&AutomationProperties.GetAutomationId(b)?.StartsWith("node.choose.")==true),
+                "W04 clicking the expanded group card again collapses it");
+            Click(GroupButton("Group"));
+            Expect(visit.Group=="Group"&&visit.Expanded&&ExpandedName()=="策略组 · Group","W04 a collapsed card expands again");
             Search().Text="线路 0";Layout();
             List().ScrollToVerticalOffset(570);Layout();
+            var savedOffset=List().VerticalOffset;
             shell.Go(Section.Home);Layout();shell.Go(Section.Nodes);Layout();
-            Expect(Search().Text=="线路 0"&&Math.Abs(List().VerticalOffset-570)<2,"A08 navigation restores the actual child list and filter");
+            Expect(Search().Text=="线路 0"&&savedOffset>0&&Math.Abs(List().VerticalOffset-savedOffset)<2,
+                "A08 navigation restores the actual child list and filter");
             shell.Go(Section.Home);Layout();
             Invoke("JumpToGroup","Group",selected);Layout();
             Expect(Search().Text==""&&Hit(Button("node.choose.36"))&&AutomationProperties.GetName(Button("node.choose.36")).Contains(selected),
                 "A08 a jump from Home locates the selected 37th row outside the old filter");
             Expect(shell.HandleKey(new(Key.Escape)),"A08 explicit jump can return to its source");
             Layout();shell.Go(Section.Nodes);Layout();
-            Expect(Search().Text=="线路 0"&&Math.Abs(List().VerticalOffset-570)<2,
+            Expect(Search().Text=="线路 0"&&Math.Abs(List().VerticalOffset-savedOffset)<2,
                 "A08 a temporary jump has not modified the normal visit");
             Expect(shell.HandleKey(new(Key.Escape),editing:true)&&Search().Text=="","A08 Escape clears a focused search");
-            Invoke("OpenGroup","GLOBAL",false);Layout();
+            Invoke("OpenGroup","Wrapper",false);Layout();
             Click(Button("node.open.0"));
-            Expect(visit.Group=="Group"&&shell.HandleKey(new(Key.Escape))&&visit.Group=="GLOBAL",
+            var openedChild=visit.Group=="Group";
+            var escapeHandled=shell.HandleKey(new(Key.Escape));Layout();
+            Expect(openedChild&&escapeHandled&&visit.Group=="Wrapper"&&visit.Expanded&&ExpandedName()=="策略组 · Wrapper",
                 "A08 viewing subgroup members and backing out do not choose that group");
             Layout();Click(Button("node.open.1"));
             Expect(AutomationProperties.GetName(Button("node.choose.0")).StartsWith("查看详情")&&c.Active!.Selection.Count==1,
@@ -199,6 +250,46 @@ internal static partial class Program
             shell.Go(Section.Nodes);Layout();
             Expect(vault.Load().NodeCards&&Hit(Button("node.choose.0"))&&Hit(Button("node.star.0")),
                 "A11 card view persists independently of engine preferences and has distinct targets");
+            await c.Display(cards:false);
+            var listSaved=vault.Load();
+            shell.Go(Section.Nodes);Layout();
+            Expect(!listSaved.NodeCards&&listSaved.NodeCardsChosen&&
+                !Children<UniformGrid>(shell.Root).Any(g=>g.IsVisible&&AutomationProperties.GetAutomationId(g)=="nodes.members")&&
+                Button("node.choose.0").IsVisible,
+                "A11 an explicit compact list choice persists instead of reopening with cards");
+            shell.Width=900;Layout();
+            Search().Text="线路 0990";Layout();
+            var narrowRow=RowGrid(Button("node.choose.0"));
+            Expect(List().ActualWidth<753&&narrowRow.Children[2].Visibility==Visibility.Collapsed&&
+                narrowRow.ColumnDefinitions[2].Width.Value==0&&Button("node.choose.0").IsVisible,
+                "A11 rebuilding a narrow list keeps the download column hidden");
+            shell.Width=savedWidth;Layout();
+            await c.Display(cards:true);
+            shell.Go(Section.Nodes);Layout();
+            Expect(vault.Load().NodeCards&&Members().Columns>=2,"A11 switching back to cards persists the multi-column layout");
+            Search().Text="";Layout();
+            Click(Button("nodes.stars"));
+            Expect(AutomationProperties.GetName(Button("nodes.stars"))=="显示所有节点"&&
+                AutomationProperties.GetItemStatus(Button("nodes.stars"))=="已选中"&&
+                Children<Button>(shell.Root).Count(b=>b.IsVisible&&AutomationProperties.GetAutomationId(b)?.StartsWith("node.choose.")==true)==1&&
+                AutomationProperties.GetName(Button("node.choose.0")).Contains(names[1]),
+                "W04 the favorites control updates and rebuilds the current group");
+            Click(Button("nodes.stars"));Layout();
+            Expect(AutomationProperties.GetName(Button("nodes.stars"))=="只看收藏"&&
+                AutomationProperties.GetItemStatus(Button("nodes.stars"))=="未选中"&&
+                Children<Button>(shell.Root).Count(b=>b.IsVisible&&AutomationProperties.GetAutomationId(b)?.StartsWith("node.choose.")==true)>1,
+                "W04 clearing favorites restores the group and its control text");
+            Search().Text="不存在的节点";Layout();
+            var showAll=Children<Button>(shell.Root).Single(b=>b.IsVisible&&Children<TextBlock>(b).Any(t=>t.Text=="显示全部"));
+            Click(showAll);
+            Expect(Search().Text==""&&AutomationProperties.GetName(Button("nodes.stars"))=="只看收藏"&&Button("node.choose.0").IsVisible,
+                "W04 show-all clears both the search field and the favorites control");
+            Click(Button("nodes.sort"));
+            var nameSort=SortOption("名称排序");
+            if(nameSort!=null){nameSort.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));Layout();}
+            CloseMenus();Layout();
+            Expect(nameSort!=null&&AutomationProperties.GetName(Button("nodes.sort"))=="节点排序 · 名称排序"&&Button("node.choose.0").IsVisible,
+                "W04 choosing a sort mode rebuilds the selector label");
 
             runtime.SetValue(c,null);
             var rules=c.Catalog.Nodes;
@@ -220,12 +311,12 @@ internal static partial class Program
             Click(Button("home.repair"));
             Expect(!Children<Button>(shell.Root).Any(b=>b.IsVisible&&AutomationProperties.GetAutomationId(b)=="issue.action"),
                 "A03 reaching the group acknowledges the reminder without removing its pin");
-            Expect(AutomationProperties.GetName(Button("nodes.group")).EndsWith("Video")&&
+            Expect(ExpandedName()=="策略组 · Video"&&
                 AutomationProperties.GetItemStatus(Button("node.choose.0"))!="已选中"&&pins["Group"]=="REJECT"&&pins["Video"]=="unavailable",
                 "A03 one click reaches only the affected group without highlighting the protective REJECT as a choice");
             shell.HandleKey(new(Key.Escape));Layout();
             Click(Button("home.route"));
-            Expect(AutomationProperties.GetName(Button("nodes.group")).EndsWith("Group")&&
+            Expect(ExpandedName()=="策略组 · Group"&&
                 AutomationProperties.GetItemStatus(Button("node.choose.0"))=="已选中",
                 "A03 a deliberate REJECT stays checked when inspecting its own group");
             shell.HandleKey(new(Key.Escape));Layout();
@@ -234,7 +325,7 @@ internal static partial class Program
             Click(Button("home.repair"));
             Click(Children<Button>(shell.Root).Single(b=>b.IsVisible&&AutomationProperties.GetAutomationId(b)
                 .StartsWith("repair.group.")&&AutomationProperties.GetName(b).Contains("Series")));
-            Expect(AutomationProperties.GetName(Button("nodes.group")).EndsWith("Series")&&
+            Expect(ExpandedName()=="策略组 · Series"&&
                 Children<Button>(shell.Root).Any(b=>b.IsVisible&&AutomationProperties.GetName(b)=="恢复自动")&&pins["Series"]=="gone",
                 "A03 group picker reaches the affected automatic group without resetting a pin");
             shell.HandleKey(new(Key.Escape));Layout();
@@ -242,6 +333,37 @@ internal static partial class Program
             shell.ReadTick();Layout();
             Expect(!Children<Button>(shell.Root).Any(b=>b.IsVisible&&AutomationProperties.GetAutomationId(b)=="home.repair"),
                 "A03 the latest recovered directory removes the warning");
+
+            var stateProperty=typeof(Client).GetProperty(nameof(Client.State))!;
+            var previousState=c.State;
+            stateProperty.SetValue(c,c.State with {Settings=c.Prefs with {Mode=Routing.Global}});
+            shell.Go(Section.Nodes);Layout();
+            Expect(!Children<Button>(shell.Root).Any(b=>b.IsVisible&&AutomationProperties.GetName(b)=="策略组 · GLOBAL")&&
+                Button("nodes.global").IsVisible,
+                "W04 global mode keeps GLOBAL out of the subscription group cards and exposes a dedicated exit control");
+            Click(Button("nodes.global"));
+            var exit=Children<Button>(shell.Root).Single(b=>b.IsVisible&&
+                AutomationProperties.GetAutomationId(b)=="nodes.global.Group");
+            Click(exit);
+            var waiting=Environment.TickCount64;
+            while(c.Active?.Selection.GetValueOrDefault("GLOBAL")!="Group"&&Environment.TickCount64-waiting<5000)await Task.Delay(20);
+            Layout();
+            Expect(c.Active?.Selection.GetValueOrDefault("GLOBAL")=="Group"&&
+                !Children<Button>(shell.Root).Any(b=>b.IsVisible&&AutomationProperties.GetAutomationId(b)=="nodes.global.Group"),
+                "W04 the dedicated global exit dialog saves the selected exit without adding a GLOBAL group card");
+            var globalNode=c.Catalog.Nodes["GLOBAL"];
+            c.Catalog.Nodes["GLOBAL"]=globalNode with{Now=names[0]};
+            shell.Go(Section.Home);Layout();
+            Invoke("JumpToGroup","GLOBAL",names[0]);Layout();
+            Expect(Children<Button>(shell.Root).Any(b=>b.IsVisible&&AutomationProperties.GetAutomationId(b)=="nodes.global.Group")&&
+                !Children<Button>(shell.Root).Any(b=>b.IsVisible&&AutomationProperties.GetName(b)=="策略组 · GLOBAL"),
+                "W04 a GLOBAL leaf exit opens the exit chooser instead of unrelated subscription cards");
+            Expect(shell.HandleKey(new(Key.Escape)),"W04 the automatically opened exit chooser closes on Escape");Layout();
+            Expect(!Children<Button>(shell.Root).Any(b=>b.IsVisible&&AutomationProperties.GetAutomationId(b)=="nodes.global.Group"),
+                "W04 dismissing the exit chooser returns to the node page");
+            c.Catalog.Nodes["GLOBAL"]=globalNode;
+            stateProperty.SetValue(c,previousState);
+            shell.Go(Section.Nodes);Layout();
         }
         finally
         {

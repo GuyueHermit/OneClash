@@ -500,6 +500,21 @@ internal static partial class Program
         Expect(!Buttons().Any(b=>Children<TextBlock>(b).Any(t=>t.Text=="使用"))&&
             AutomationProperties.GetName(profileCard)=="切换到订阅 · "+other.Title&&profileCard.ToolTip is string switchTip&&
             switchTip.StartsWith("切换到订阅 · "),"C11 inactive subscriptions offer a clickable card, not a use button");
+        var profileKey="profile."+other.Id+".";
+        var profileFrame=Children<Border>(visual).Single(b=>Visible(b)&&AutomationProperties.GetAutomationId(b)==profileKey+"frame");
+        var profileHover=Children<Border>(visual).Single(b=>Visible(b)&&AutomationProperties.GetAutomationId(b)==profileKey+"hover");
+        void Hover(Border frame,bool enter)
+        {
+            frame.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,Environment.TickCount)
+                {RoutedEvent=enter?Mouse.MouseEnterEvent:Mouse.MouseLeaveEvent,Source=frame});
+            Layout();
+        }
+        Hover(profileFrame,true);bool lit=profileHover.Opacity==1;
+        Hover(profileFrame,false);bool dark=profileHover.Opacity==0;
+        Expect(profileCard.ActualWidth>=profileFrame.ActualWidth-3&&
+            profileHover.ActualWidth>=profileFrame.ActualWidth-3&&profileHover.ActualHeight>=profileFrame.ActualHeight-3&&
+            !profileHover.IsHitTestVisible&&lit&&dark,
+            "C11 hovering an inactive subscription lights the whole card frame, while the switch target spans the full card");
         Activate("profile."+other.Id+".rules");Layout();
         Expect(client.Active?.Id==activeId,"C11 a nested card action does not switch the subscription");
         s.Go(Section.Profiles);Layout();

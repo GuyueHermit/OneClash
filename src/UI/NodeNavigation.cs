@@ -10,11 +10,11 @@ internal sealed class NodePosition
     internal string Filter="",Sort="默认排序";
     internal bool Stars;
     internal int Page,TextStart,TextLength;
-    internal double Inset;
+    internal double Inset,Offset;
     internal string? First,Focus,Action;
     internal void Top(int page=0)
     {
-        Page=page;First=Focus=Action=null;Inset=0;
+        Page=page;First=Focus=Action=null;Inset=0;Offset=0;
     }
     internal int Locate(IReadOnlyList<Node> items,int size)
     {
@@ -28,12 +28,13 @@ internal sealed class NodePosition
 }
 internal sealed class NodeVisit(string owner,Section? source=null)
 {
-    internal const string All="\u0001";
     internal readonly string Owner=owner;
     internal readonly Section? Source=source;
     internal readonly Stack<string> Parents=new();
     readonly Dictionary<string,NodePosition> _spots=new(StringComparer.Ordinal);
     internal string Group {get;private set;}="";
+    internal bool Expanded {get;private set;}
+    internal string? Reveal {get;set;}
     internal bool CanReturn=>Parents.Count>0||Source!=null;
     internal NodePosition Here
     {
@@ -45,12 +46,20 @@ internal sealed class NodeVisit(string owner,Section? source=null)
     }
     internal void Resolve(Catalog directory,Routing mode)
     {
-        bool Valid(string key)=>key==All||directory.Nodes.TryGetValue(key,out var n)&&n.Group&&!n.Hidden;
-        while(!Valid(Group)&&Parents.TryPop(out var prior))Group=prior;
-        if(Valid(Group))return;
-        var preferred=directory.PreferredGroup(mode);
-        Group=preferred!=null&&Valid(preferred)?preferred:
-            directory.Nodes.Values.FirstOrDefault(n=>n.Group&&!n.Hidden)?.Name??All;
+        // GLOBAL is a built-in selector, not a subscription group. The node
+        // page shows only groups supplied by the profile; in global mode the
+        // current global target is the preferred visible group when possible.
+        bool Shown(string key)=>!string.IsNullOrEmpty(key)&&directory.Nodes.TryGetValue(key,out var n)&&
+            n.Group&&!n.Hidden&&!n.BuiltIn;
+        while(!Shown(Group)&&Parents.TryPop(out var prior))Group=prior;
+        if(Shown(Group))return;
+        string? preferred=null;
+        if(mode==Routing.Global&&directory.Nodes.TryGetValue("GLOBAL",out var global)&&Shown(global.Now))preferred=global.Now;
+        if(preferred==null&&Shown(directory.Primary??""))preferred=directory.Primary;
+        if(preferred==null)preferred=directory.Nodes.Values.FirstOrDefault(n=>Shown(n.Name))?.Name;
+        Group=preferred??"";
+        Expanded=preferred!=null;
+        Reveal=preferred;
     }
     internal void Open(string key,bool child=false,string? member=null)
     {
@@ -61,13 +70,34 @@ internal sealed class NodeVisit(string owner,Section? source=null)
         }
         else Parents.Clear();
         Group=key;
+        Expanded=true;
+        Reveal=member==null?key:null;
         if(member==null)return;
         Here.Top();Here.First=Here.Focus=member;Here.Action="choose";
+    }
+    internal void Toggle(string key)
+    {
+        if(Group==key)
+        {
+            Expanded=!Expanded;
+            Reveal=Expanded?key:null;
+            return;
+        }
+        Parents.Clear();
+        Group=key;
+        Expanded=true;
+        Reveal=key;
+    }
+    internal void Expand()
+    {
+        if(Group.Length>0)Expanded=true;
     }
     internal bool Back()
     {
         if(!Parents.TryPop(out var key))return false;
         Group=key;
+        Expanded=true;
+        Reveal=key;
         return true;
     }
 }
@@ -87,10 +117,22 @@ internal sealed partial class MainShell
     {
         if(AskToLeave(()=>JumpToGroup(group,member)))return;
         if(C.Active is not {} p)return;
+        bool chooseExit=false;
+        if(group=="GLOBAL")
+        {
+            // GLOBAL is not a subscription group card. Locate its selected
+            // group (or the requested member's group) when one is visible;
+            // otherwise the global exit control on the node page remains.
+            group=C.Catalog.Nodes.TryGetValue(member??"",out var named)&&named.Group&&!named.BuiltIn?member:
+                C.Catalog.Nodes.TryGetValue("GLOBAL",out var global)&&C.Catalog.Nodes.TryGetValue(global.Now,out var chosen)&&
+                chosen.Group&&!chosen.BuiltIn?chosen.Name:null;
+            chooseExit=group==null;
+        }
         RememberPage();
         _temporary=new(p.Id,_current==Section.Nodes?Section.Home:_current);
         if(group!=null)_temporary.Open(group,member:member);
         Go(Section.Nodes);
+        if(chooseExit&&_current==Section.Nodes&&_dialog.Visibility!=Visibility.Visible)GlobalExitDialog();
     }
     void OpenGroup(string name,bool child)
     {
@@ -100,6 +142,14 @@ internal sealed partial class MainShell
         string before=visit.Group;
         visit.Open(name,child);
         if(child&&before==visit.Group)Notify("此组已在返回路径中，或嵌套过深。",true);
+        Page(false);
+    }
+    void ToggleGroup(string name)
+    {
+        if(C.Active is not {} p)return;
+        var visit=Visit(p);
+        RememberPage();
+        visit.Toggle(name);
         Page(false);
     }
     bool BackInNodes(bool editing=false)

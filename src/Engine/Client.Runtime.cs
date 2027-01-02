@@ -18,6 +18,7 @@ internal sealed partial class Client
     public Task Display(bool? cards=null,bool? illustration=null,bool? systemHeadings=null)=>Exclusive(_=>Save(State with
     {
         NodeCards=cards??State.NodeCards,ShowIllustration=illustration??State.ShowIllustration,
+        NodeCardsChosen=State.NodeCardsChosen||cards!=null,
         SystemHeadings=systemHeadings??State.SystemHeadings
     }));
     public Task SetShortcuts(IReadOnlyDictionary<string,ShortcutKey> changes,CancellationToken ct=default)

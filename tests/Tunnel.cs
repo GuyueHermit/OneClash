@@ -75,14 +75,16 @@ internal static partial class Program
         var prior=new TunService.HostStatus("2.0.0.0",1,false);
         var v201=new TunService.HostStatus("2.0.1.0",4,false);
         var v202=new TunService.HostStatus("2.0.2.0",4,false);
-        Expect(v202.Supported&&v202.HasV2&&!v202.CanMaintain&&v202.HasRouteGuard&&v202.SupportsFamily&&v202.UpgradeWithApp&&
+        var v203=new TunService.HostStatus("2.0.3.0",4,false);
+        Expect(v203.Supported&&v203.HasV2&&!v203.CanMaintain&&v203.HasRouteGuard&&v203.SupportsFamily&&v203.UpgradeWithApp&&
+            v202.Supported&&v202.HasV2&&!v202.CanMaintain&&v202.HasRouteGuard&&v202.SupportsFamily&&v202.UpgradeWithApp&&
             v201.Supported&&v201.HasV2&&!v201.CanMaintain&&v201.HasRouteGuard&&v201.SupportsFamily&&v201.UpgradeWithApp&&
             prior.UpgradeWithApp&&(prior with{State=4}).UpgradeWithApp&&v182.UpgradeWithApp&&
             !(prior with{Disabled=true}).UpgradeWithApp&&!latest.UpgradeWithApp&&
             !default(TunService.HostStatus).UpgradeWithApp&&!unlisted.UpgradeWithApp&&
             !(prior with{FileVersion="9.9.9.0"}).UpgradeWithApp,
             "setup upgrades only an owned, enabled and recognized older service");
-        Expect(latest.CanMaintain&&!prior.CanMaintain&&!v201.CanMaintain&&!v202.CanMaintain,
+        Expect(latest.CanMaintain&&!prior.CanMaintain&&!v201.CanMaintain&&!v202.CanMaintain&&!v203.CanMaintain,
             "service copies are offered for maintenance only with the current worker");
         Expect(TunService.NeedsSetup(true,true,true,false)&&TunService.NeedsSetup(false,false,false,false)&&
             TunService.NeedsSetup(true,false,true,false)&&!TunService.NeedsSetup(true,true,false,true)&&
@@ -91,6 +93,7 @@ internal static partial class Program
         Expect(TunService.CompatibleRuntimeWorker(ProductInfo.Version+".0","AA","AA")&&
             !TunService.CompatibleRuntimeWorker(ProductInfo.Version+".0","AA","BB")&&
             !TunService.CompatibleRuntimeWorker(ProductInfo.Version+".0",null,"AA")&&
+            TunService.CompatibleRuntimeWorker("2.0.3.0","old","current")&&
             TunService.CompatibleRuntimeWorker("2.0.2.0","old","current")&&
             TunService.CompatibleRuntimeWorker("2.0.1.0","old","current")&&
             TunService.CompatibleRuntimeWorker("2.0.0.0","old","current")&&
