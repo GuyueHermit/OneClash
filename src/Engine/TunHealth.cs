@@ -29,6 +29,21 @@ internal static class TunHealth
     internal const string Unknown="虚拟网卡未能启动。请查看运行日志，或在「设置 → 网络与恢复」修复服务。";
     // Mihomo publishes the adapter some seconds after the driver returns.
     internal static readonly TimeSpan ReadinessWait=TimeSpan.FromSeconds(22);
+    // Restoring the previous TUN entry after a failed switch must cover the
+    // normal enable request (30s) and readiness window without waiting for the
+    // old 8s/15s cutoffs to abort it. Stay below the 45s outer rollback.
+    internal static readonly TimeSpan RecoveryWait=TimeSpan.FromSeconds(35);
+    internal static CancellationTokenSource RecoveryBudget(CancellationToken stop)
+    {
+        var budget=CancellationTokenSource.CreateLinkedTokenSource(stop);
+        budget.CancelAfter(RecoveryWait);
+        return budget;
+    }
+    internal static async Task<T> Recover<T>(Func<CancellationToken,Task<T>> recover,CancellationToken stop)
+    {
+        using var budget=RecoveryBudget(stop);
+        return await recover(budget.Token).ConfigureAwait(false);
+    }
 
     // Allow only fixed explanations in the shareable diagnostics. Never pass
     // through device paths, addresses or provider-supplied log lines.

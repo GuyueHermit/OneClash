@@ -111,8 +111,11 @@ internal sealed partial class MainShell
         if(C.Testing)FreezeDelays();
         var choices=catalog.Nodes.Values.Where(n=>n.Group&&!n.Hidden&&!n.BuiltIn)
             .Select(n=>(Key:n.Name,Node:n)).ToList();
-        var group=catalog.Nodes.GetValueOrDefault(visit.Group);
-        bool held=group!=null&&catalog.IsHeld(group,p);
+        var ungrouped=catalog.UnreferencedNodes();
+        Node? loose=ungrouped.Count>0?new Node(NodeVisit.Ungrouped,"Ungrouped",ungrouped.Select(n=>n.Name).ToArray(),""):null;
+        if(loose!=null)choices.Add((NodeVisit.Ungrouped,loose));
+        var group=visit.Group==NodeVisit.Ungrouped?loose:catalog.Nodes.GetValueOrDefault(visit.Group);
+        bool held=group!=null&&visit.Group!=NodeVisit.Ungrouped&&catalog.IsHeld(group,p);
         bool requestedCards=C.State.NodeCards;
         bool cards=requestedCards;
         var back=visit.CanReturn?Identify(IBtn("back","返回上一级",()=>BackInNodes(),size:36),"nodes.back"):null;
@@ -224,18 +227,21 @@ internal sealed partial class MainShell
             foreach(var (index,entry) in choices.Select((entry,index)=>(index,entry)))
             {
                 var cardGroup=entry.Node;
+                bool looseCard=entry.Key==NodeVisit.Ungrouped;
                 bool expanded=entry.Key==visit.Group&&visit.Expanded;
-                bool cardHeld=catalog.IsHeld(cardGroup,p);
-                string kind=cardHeld?"需重选":cardGroup.Selectable?cardGroup.Automatic?(p.Selection.ContainsKey(cardGroup.Name)?"已指定":"自动选择"):NodeType(cardGroup):"仅查看";
+                bool cardHeld=!looseCard&&catalog.IsHeld(cardGroup,p);
+                string kind=looseCard?"仅浏览":cardHeld?"需重选":cardGroup.Selectable?cardGroup.Automatic?(p.Selection.ContainsKey(cardGroup.Name)?"已指定":"自动选择"):NodeType(cardGroup):"仅查看";
                 string now=cardHeld?"当前选择不可用":cardGroup.Now.Length>0?cardGroup.Now:cardGroup.Automatic?"自动选择中":"尚未选择";
-                string subtitle=now+(cardGroup.Members.Length>0?"  ·  "+cardGroup.Members.Length+" 项":"");
+                string subtitle=looseCard?"未被任何策略组引用  ·  "+cardGroup.Members.Length+" 项":
+                    now+(cardGroup.Members.Length>0?"  ·  "+cardGroup.Members.Length+" 项":"");
                 var headerBody=Columns("auto * auto auto",ArtTile(GroupArt(cardGroup),44,32).M(right:12),
-                    VStack(LineName(cardGroup.Name,16,"Ink",true),LineName(subtitle,12.5,"Sub").M(top:2)).At(Horizontal.Stretch),
+                    VStack(LineName(looseCard?NodeVisit.UngroupedTitle:cardGroup.Name,16,"Ink",true),LineName(subtitle,12.5,"Sub").M(top:2)).At(Horizontal.Stretch),
                     Badge(kind,cardHeld?"Bad":"Sub","Well").M(right:8),
                     Tile(expanded?"up":"down","Sub","Well",30,13));
-                var header=Identify(Click(headerBody,()=>ToggleGroup(cardGroup.Name),bg:"Card",
+                string headerName=looseCard?NodeVisit.UngroupedTitle:"策略组 · "+cardGroup.Name;
+                var header=Identify(Click(headerBody,()=>ToggleGroup(entry.Key),bg:"Card",
                     padding:new Thickness(16,13,14,13),radius:15,
-                    tip:(expanded?"收起":"展开")+"策略组 · "+cardGroup.Name),"nodes.group."+index,"策略组 · "+cardGroup.Name);
+                    tip:(expanded?"收起":"展开")+(looseCard?"未分组节点":"策略组 · "+cardGroup.Name)),"nodes.group."+index,headerName);
                 System.Windows.Automation.AutomationProperties.SetItemStatus(header,expanded?"已展开":"已收起");
                 FrameworkElement content=header;
                 if(expanded)
@@ -278,17 +284,22 @@ internal sealed partial class MainShell
             string term=spot.Filter.Trim();
             if(term.Length>0)items=items.Where(n=>MatchesNode(n,term));
             sortedAt=DisplayNow;sortedOnline=C.Connected;sortedRevision=C.DelayRevision;nextChange=DateTimeOffset.MaxValue;
-            _visibleNodes=spot.Sort switch
+            var visible=spot.Sort switch
             {
                 "名称排序"=>items.OrderBy(n=>n.Name,StringComparer.CurrentCultureIgnoreCase).ToList(),
                 "延迟优先"=>items.OrderBy(n=>DelayRank(n.Name)).ToList(),
                 _=>items.ToList()
             };
+            // A collapsed card still remembers its group and filter, but it
+            // contributes no measurement targets. Latency, aggregate and
+            // download entry points all read this shared list.
+            bool expanded=visit.Expanded;
+            _visibleNodes=expanded?visible:[];
             AfterSearchFilter?.Invoke();
             int targets=LatencyTargets().Count;
             amount.Text=$" · {targets} 项";
             System.Windows.Automation.AutomationProperties.SetName(start,"测延迟"+amount.Text);
-            var summary=new List<string>{_visibleNodes.Count==0?"暂无节点":$"{_visibleNodes.Count} 项"};
+            var summary=new List<string>{!expanded?"策略组已收起":_visibleNodes.Count==0?"暂无节点":$"{_visibleNodes.Count} 项"};
             if(targets!=_visibleNodes.Count)summary.Add($"{targets} 项可测");
             if(catalog.Usable!=catalog.Count)summary.Add($"可用 {catalog.Usable}/{catalog.Count}");
             if(mode==Routing.Direct)summary.Add("直连模式中");
@@ -300,6 +311,7 @@ internal sealed partial class MainShell
             Available(start,targets>0,"此范围没有可测节点");
             start.ToolTip=WithHint(targets==0?"此范围没有可测节点":$"测量全部匹配的 {targets} 项，不更改选择",ShortcutAction.Test);
             ToolTipService.SetShowOnDisabled(start,true);
+            if(!expanded){RenderCards();Progress();return;}
             if(title!=null)title.Visibility=_visibleNodes.Count>0?Visibility.Visible:Visibility.Collapsed;
             if(_visibleNodes.Count==0)
             {
@@ -514,7 +526,9 @@ internal sealed partial class MainShell
             else NodeDetails(n,group);
         }
         string select=n.Restriction!=null?"查看不支持原因":canSelect?n.Group?"选用这个组":"选用节点":group==null?"选择目标策略组":"查看详情";
-        var body=ActionFor("choose",Click(identity,Choose,padding:cards?new Thickness(11,9,10,2):Pad(12,6),tip:select+" · "+detail),
+        var body=ActionFor("choose",cards
+            ?Click(new Grid(),Choose,bg:chosen?"Selected":"Hover",border:chosen?"Accent":"Edge",radius:14,padding:new Thickness(0),tip:select+" · "+detail)
+            :Click(identity,Choose,padding:Pad(12,6),tip:select+" · "+detail),
             (chosen?"已选中 · ":"")+select+" · "+source);
         if(n.Restriction!=null){body.ToolTip=n.Restriction;identity.Opacity=.68;}
         System.Windows.Automation.AutomationProperties.SetItemStatus(body,n.Restriction??(chosen?"已选中":canSelect?"未选中":""));
@@ -578,8 +592,21 @@ internal sealed partial class MainShell
         {
             tools.At(Horizontal.Left);
             var foot=Columns("* auto",tools,latency).M(6,0,6,3);
-            var card=Box(Rows("* auto",body,foot),chosen?"Selected":"Hover",14,border:chosen?"Accent":"Edge");
-            if(chosen)card.BorderThickness=new Thickness(1.5);
+            // The whole subcard is one Button. Non-interactive content is drawn
+            // above it without hit testing, while footer actions remain on top
+            // as independent buttons.
+            var overlay=new Grid();
+            overlay.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+            overlay.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+            var info=new Border{Child=identity,Padding=new Thickness(11,9,10,2),IsHitTestVisible=false};
+            Grid.SetRow(info,0);overlay.Children.Add(info);
+            Grid.SetRow(foot,1);overlay.Children.Add(foot);
+            var card=new Grid();
+            card.Children.Add(body);
+            card.Children.Add(overlay);
+            body.HorizontalAlignment=HorizontalAlignment.Stretch;
+            body.VerticalAlignment=VerticalAlignment.Stretch;
+            if(chosen)body.BorderThickness=new Thickness(1.5);
             return new(n,card.M(4,4,4,4),actions,Update);
         }
         tools.At(Horizontal.Right);
@@ -591,7 +618,7 @@ internal sealed partial class MainShell
     {
         internal NodeIntent(Client client,Node member,Node? group):this(client.Samples,client.StopVersion,member.Name,group?.Name){}
         internal bool Current(Client c)=>Stop==c.StopVersion&&Scope.Matches(c,Name)&&c.Catalog.Nodes.ContainsKey(Name)&&
-            (Group==null||c.Catalog.Nodes.TryGetValue(Group,out var g)&&g.Members.Contains(Name));
+            (Group==null||Group==NodeVisit.Ungrouped||c.Catalog.Nodes.TryGetValue(Group,out var g)&&g.Members.Contains(Name));
     }
     void UseShown(NodeIntent shown,Action action)
     {

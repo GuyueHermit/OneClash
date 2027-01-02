@@ -28,6 +28,10 @@ internal sealed class NodePosition
 }
 internal sealed class NodeVisit(string owner,Section? source=null)
 {
+    // UI-only entry for ordinary nodes no subscription group references. It is
+    // never added to the catalog, YAML, GLOBAL or any kernel policy group.
+    internal const string Ungrouped="\u0002";
+    internal const string UngroupedTitle="未分组节点";
     internal readonly string Owner=owner;
     internal readonly Section? Source=source;
     internal readonly Stack<string> Parents=new();
@@ -49,14 +53,17 @@ internal sealed class NodeVisit(string owner,Section? source=null)
         // GLOBAL is a built-in selector, not a subscription group. The node
         // page shows only groups supplied by the profile; in global mode the
         // current global target is the preferred visible group when possible.
+        var ungrouped=directory.UnreferencedNodes();
         bool Shown(string key)=>!string.IsNullOrEmpty(key)&&directory.Nodes.TryGetValue(key,out var n)&&
             n.Group&&!n.Hidden&&!n.BuiltIn;
-        while(!Shown(Group)&&Parents.TryPop(out var prior))Group=prior;
-        if(Shown(Group))return;
+        bool Visible(string key)=>key==Ungrouped?ungrouped.Count>0:Shown(key);
+        while(!Visible(Group)&&Parents.TryPop(out var prior))Group=prior;
+        if(Visible(Group))return;
         string? preferred=null;
         if(mode==Routing.Global&&directory.Nodes.TryGetValue("GLOBAL",out var global)&&Shown(global.Now))preferred=global.Now;
         if(preferred==null&&Shown(directory.Primary??""))preferred=directory.Primary;
         if(preferred==null)preferred=directory.Nodes.Values.FirstOrDefault(n=>Shown(n.Name))?.Name;
+        if(preferred==null&&ungrouped.Count>0)preferred=Ungrouped;
         Group=preferred??"";
         Expanded=preferred!=null;
         Reveal=preferred;

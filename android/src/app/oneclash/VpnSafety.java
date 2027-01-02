@@ -29,27 +29,32 @@ final class VpnSafety {
     private static final String[] STEAM={"steam.exe","steamwebhelper.exe","steam","steamwebhelper","steam_osx"};
     // Only the two exact, ordered subscription blocks qualify. The grant
     // identifies a specific layout, never arbitrary process names or a title.
-    static int desktopSteam(JSONObject plan,int grant)throws JSONException{
-        JSONArray rows=plan.getJSONArray("rules");
+    private static int[] desktopSteamBlock(JSONArray rows)throws JSONException{
         int start=-1,length=0;
         for(int i=0;i<rows.length();i++){
             if(!"PROCESS-NAME,steam.exe,OneVPN".equals(rows.opt(i)))continue;
-            if(start>=0)return 0;
+            if(start>=0)return null;
             boolean paired="PROCESS-NAME,steam.exe,REJECT".equals(rows.opt(i+1));
             int anchor=i-(paired?3:2);
             if(!"RULE-SET,onevpn-steam-download,DIRECT".equals(rows.opt(anchor))||
                 !"RULE-SET,onevpn-steam,OneVPN".equals(rows.opt(anchor+1))||
-                paired&&!"RULE-SET,onevpn-steam,REJECT".equals(rows.opt(anchor+2)))return 0;
+                paired&&!"RULE-SET,onevpn-steam,REJECT".equals(rows.opt(anchor+2)))return null;
             int next=i;
             for(String name:STEAM){
                 String prefix="PROCESS-NAME,"+name+",";
-                if(!(prefix+"OneVPN").equals(rows.opt(next++))||paired&&!(prefix+"REJECT").equals(rows.opt(next++)))return 0;
+                if(!(prefix+"OneVPN").equals(rows.opt(next++))||paired&&!(prefix+"REJECT").equals(rows.opt(next++)))return null;
             }
             start=i;length=next-i;
         }
+        return length==0?null:new int[]{start,length};
+    }
+    static int desktopSteam(JSONObject plan,int grant)throws JSONException{
+        JSONArray rows=plan.getJSONArray("rules");
+        int[] block=desktopSteamBlock(rows);
+        int length=block==null?0:block[1];
         if(length!=0&&grant==length){
             JSONArray kept=new JSONArray();
-            for(int i=0;i<rows.length();i++)if(i<start||i>=start+length)kept.put(rows.get(i));
+            for(int i=0;i<rows.length();i++)if(i<block[0]||i>=block[0]+length)kept.put(rows.get(i));
             plan.put("rules",kept);
         }
         return length;
@@ -101,15 +106,52 @@ final class VpnSafety {
             "app.oneclash.sandbox".equals(app.getPackageName())&&
             (app.getApplicationInfo().flags&ApplicationInfo.FLAG_TEST_ONLY)!=0;
     }
-    // Android has no reliable process identity. Simple top-level
+    // Android has no reliable process identity. Simple top-level desktop
     // PROCESS-NAME/PROCESS-PATH rules can never match with process lookup
-    // disabled, so omit only those rules and preserve every other rule
-    // (including later DIRECT rules) unchanged. UID, logical, nested and
-    // provider-based process dependencies remain fail-closed.
+    // disabled, so omit only those confirmed desktop rules and preserve every
+    // other rule (including later DIRECT rules) unchanged. A suspected Android
+    // package or app path with a REJECT or proxy policy is never silently
+    // dropped: it must pause rule mode. UID, logical, nested and provider-based
+    // process dependencies remain fail-closed.
+    private static final Pattern PACKAGE=Pattern.compile("^[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)+(?::[A-Za-z0-9_.-]+)?$");
+    private static final String[] DESKTOP_EXECUTABLE={".exe",".bat",".cmd",".scr",".msi",".dll",".ps1",".vbs"};
+    private static final String[] ANDROID_PATH={"/data/","/sdcard/","/storage/","/mnt/user/","/mnt/expand/",
+        "/mnt/runtime/","/mnt/media_rw/","/mnt/pass_through/","/mnt/installer/","/mnt/androidwritable/","/mnt/asec/",
+        "/mnt/obb/","/mnt/shell/","/system/","/system_ext/","/vendor/","/product/","/apex/","/odm/","/oem/",
+        "/linkerconfig/","/bionic/"};
+    // Never classify by a dot alone: steam.exe is a confirmed desktop binary.
+    private static boolean desktopExecutable(String target){
+        String name=target;
+        if(name.indexOf('/')<0&&name.indexOf('\\')<0){
+            int colon=name.indexOf(':');
+            if(colon>0)name=name.substring(0,colon);
+        }
+        String lower=name.toLowerCase(java.util.Locale.ROOT);
+        for(String suffix:DESKTOP_EXECUTABLE)if(lower.endsWith(suffix))return true;
+        for(String steam:STEAM)if(lower.equals(steam))return true;
+        return false;
+    }
+    private static boolean androidPath(String target){
+        if(target.length()>=3&&Character.isLetter(target.charAt(0))&&target.charAt(1)==':'&&
+            (target.charAt(2)=='\\'||target.charAt(2)=='/'))return false;
+        if(target.startsWith("\\\\"))return false;
+        String lower=target.toLowerCase(java.util.Locale.ROOT);
+        for(String prefix:ANDROID_PATH)if(lower.startsWith(prefix))return true;
+        return false;
+    }
+    // DIRECT rows remain skippable; they cannot hide a REJECT or proxy policy
+    // behind the default route. Every other action on a suspected Android
+    // package/app path is unverified and must keep rule mode fail-closed.
+    private static boolean unverifiedAppPolicy(String target,String action){
+        if("DIRECT".equalsIgnoreCase(action))return false;
+        if(target.indexOf('/')>=0||target.indexOf('\\')>=0)return androidPath(target);
+        return !desktopExecutable(target)&&PACKAGE.matcher(target).matches();
+    }
     static JSONArray guarded(JSONObject cfg)throws JSONException{
         if(processRules(new JSONObject().put("sub-rules",cfg.opt("sub-rules")).put("rule-providers",cfg.opt("rule-providers"))))return null;
         JSONArray rows=cfg.optJSONArray("rules"),out=new JSONArray();
         if(rows==null)return null;
+        int[] steam=desktopSteamBlock(rows);
         boolean skipped=false,complete=false;
         for(int i=0;i<rows.length();i++){
             String row=rows.getString(i);
@@ -117,6 +159,11 @@ final class VpnSafety {
                 String[] fields=row.split(",",-1);
                 if(fields.length!=3||!fields[0].trim().matches("(?i)PROCESS-(NAME|PATH)")||
                     fields[1].trim().isEmpty()||fields[2].trim().isEmpty())return null;
+                // The exact Steam subscription block is confirmed desktop.
+                // Any other simple row must not silently drop an unverified
+                // Android app policy.
+                boolean confirmed=steam!=null&&i>=steam[0]&&i<steam[0]+steam[1];
+                if(!confirmed&&unverifiedAppPolicy(fields[1].trim(),fields[2].trim()))return null;
                 skipped=true;continue;
             }
             out.put(row);

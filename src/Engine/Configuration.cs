@@ -23,6 +23,17 @@ internal sealed partial record Catalog(Dictionary<string,Node> Nodes, List<Polic
     public string? Primary => Nodes.Values.FirstOrDefault(n=>n.Group && n.Selectable && !n.Hidden && n.Name!="GLOBAL")?.Name
         ?? Nodes.Values.FirstOrDefault(n=>n.Group && n.Name!="GLOBAL")?.Name
         ?? (Nodes.ContainsKey("GLOBAL")?"GLOBAL":null);
+    // Ordinary nodes no subscription group points at. Built-in groups such as
+    // GLOBAL mirror every node and must not hide an omission; hidden groups
+    // still count as references so explicitly hidden content stays hidden.
+    internal IReadOnlyList<Node> UnreferencedNodes()
+    {
+        var referenced=new HashSet<string>(StringComparer.Ordinal);
+        foreach(var group in Nodes.Values)
+            if(group.Group&&!group.BuiltIn)
+                foreach(var member in group.Members)referenced.Add(member);
+        return Nodes.Values.Where(n=>!n.Group&&!n.BuiltIn&&!n.Hidden&&!referenced.Contains(n.Name)).ToList();
+    }
 
     public string? PreferredGroup(Routing mode)=>mode==Routing.Global && Nodes.ContainsKey("GLOBAL") ? "GLOBAL" : Primary;
     // A removed pin must never turn into the core's implicit DIRECT. Check

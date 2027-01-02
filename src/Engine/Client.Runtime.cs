@@ -234,7 +234,9 @@ internal sealed partial class Client
             {
                 try
                 {
-                    using var undo=new CancellationTokenSource(TimeSpan.FromSeconds(8));
+                    using var undo=Prefs.Transport==Transport.Tun
+                        ?TunHealth.RecoveryBudget(token)
+                        :new CancellationTokenSource(TimeSpan.FromSeconds(8));
                     // Restore automatic groups to their policy, not a frozen snapshot
                     // of whichever member happened to be active before the switch.
                     var prior=g.Automatic?Catalog.RestoreKey(p.Selection.GetValueOrDefault(group,""),g)??"":g.Now;

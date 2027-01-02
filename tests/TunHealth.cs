@@ -66,6 +66,17 @@ internal static partial class Program
         await TunHealth.WaitForRelease(ct,()=>++probes<4?TunLink.Ready:TunLink.Absent,0);
         Expect(probes==4,"reconnect waits for the previous interface to disappear");
         await Reject(()=>TunHealth.WaitForRelease(ct,()=>TunLink.Ready,0),"persistent active adapter is left alone");
+        Expect(TunHealth.RecoveryWait>=TimeSpan.FromSeconds(30)&&TunHealth.RecoveryWait>=TunHealth.ReadinessWait&&
+            TunHealth.RecoveryWait<TimeSpan.FromSeconds(45),
+            "W2 the unified TUN recovery budget covers enable and readiness windows below the outer rollback");
+        Expect(await TunHealth.Recover(async token=>{await Task.Delay(TimeSpan.FromMilliseconds(60),token);return 17;},
+            CancellationToken.None)==17,"W2 the TUN recovery helper returns the restored entry");
+        using var stopRecovery=new CancellationTokenSource();
+        var pendingRecovery=TunHealth.Recover(async token=>{await Task.Delay(TimeSpan.FromSeconds(30),token);return 0;},stopRecovery.Token);
+        stopRecovery.Cancel();
+        bool interrupted=false;
+        try{await pendingRecovery;}catch(OperationCanceledException){interrupted=true;}
+        Expect(interrupted,"W2 user stop cancels a pending TUN recovery without waiting for its deadline");
         int calls=0;
         var log=new Journal();
         Task<int> Old() => ++calls==1?Task.FromException<int>(new UserError(TunHealth.LegacyFailure)):Task.FromResult(17);

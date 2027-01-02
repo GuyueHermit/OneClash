@@ -46,7 +46,7 @@ internal static partial class TunService
     internal static bool NeedsSetup(bool installed,bool ready,bool administrator,bool hasV2)=>installed&&!hasV2||!ready&&!administrator;
     // v1 pipe compatibility is independent of the new optional member
     // proofs. Older services keep route guards and UDP isolation.
-    private static bool IsLegacyV2Host(string? version)=>version is "2.0.0.0" or "2.0.1.0" or "2.0.2.0" or "2.0.3.0";
+    private static bool IsLegacyV2Host(string? version)=>version is "2.0.0.0" or "2.0.1.0" or "2.0.2.0" or "2.0.3.0" or "2.0.4.0";
     private static bool IsV2Host(string? version)=>IsLegacyV2Host(version)||version==ProductInfo.Version+".0";
     private static bool SupportsRouteGuard(string? version)=>IsV2Host(version)||
         version is "1.3.7.0" or "1.4.0.0" or "1.5.0.0" or "1.6.0.0" or "1.7.0.0" or "1.7.1.0" or "1.8.0.0" or "1.8.1.0" or "1.8.2.0";

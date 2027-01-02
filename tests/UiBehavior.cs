@@ -104,7 +104,8 @@ internal static partial class Program
         void Press(string name)
         {
             Layout();
-            var btn=Buttons().LastOrDefault(b=> AutomationProperties.GetName(b)==name || Children<TextBlock>(b).Any(t=>t.Text==name));
+            var btn=Buttons().LastOrDefault(b=> AutomationProperties.GetName(b)==name || Children<TextBlock>(b).Any(t=>t.Text==name) ||
+                AutomationProperties.GetAutomationId(b)?.StartsWith("node.choose.")==true&&AutomationProperties.GetName(b).EndsWith(" · "+name));
             if(btn==null)throw new Exception("No button: "+name+". Visible: "+string.Join(" / ",Texts().Select(t=>t.Text)));
             btn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         }

@@ -150,8 +150,8 @@ final class ProfileScreen {
         ApplyIntent shown=new ApplyIntent(app);
         int grant=p.ignoredSteamRules==0?p.index.steamBlock:0;
         String effect=grant==0?
-            "恢复 "+p.index.steamBlock+" 条桌面 Steam 进程规则；Android 仍会自动跳过无法识别的简单进程规则，其他复杂进程规则按原策略检查。":
-            "仅在本订阅运行时跳过 "+grant+" 条桌面进程规则；Android 也会自动跳过这些简单进程规则，个人规则和原订阅保留。";
+            "恢复 "+p.index.steamBlock+" 条桌面 Steam 进程规则；Android 会跳过可确认的桌面进程规则，无法核实来源的 Android 应用拒绝或代理规则会暂停规则模式，其他规则按原策略检查。":
+            "仅在本订阅运行时跳过 "+grant+" 条桌面进程规则；Android 也会跳过可确认的桌面进程规则，个人规则和原订阅保留。";
         dialogs.confirm(grant==0?"恢复 Steam 进程规则？":"忽略桌面 Steam 进程规则？",
             effect+(shown.interrupts(p.id)?"将重连 VPN。":""),grant==0?"恢复":"忽略",()->
                 app.submit(app.network,"steam/"+p.id,"正在校验规则",()->app.rules(p,p.rules,grant,shown),"已保存",null));

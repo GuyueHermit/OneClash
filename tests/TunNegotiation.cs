@@ -288,12 +288,15 @@ internal static partial class Program
         (TunHello.Idle(new()) with{HostVersion="2.0.1"}).Verify(null);
         (TunHello.Idle(new()) with{HostVersion="2.0.2"}).Verify(null);
         (TunHello.Idle(new()) with{HostVersion="2.0.3"}).Verify(null);
+        (TunHello.Idle(new()) with{HostVersion="2.0.4"}).Verify(null);
         await Reject(()=>Task.Run(()=>(TunHello.Idle(new()) with{HostVersion="2.9.0"}).Verify(null)),
             "W2 an unknown service cannot negotiate using a familiar protocol number");
         var previous=host with{FileVersion="2.0.1.0"};
         var previous202=host with{FileVersion="2.0.2.0"};
         var previous203=host with{FileVersion="2.0.3.0"};
-        Expect(previous203.HasV2&&previous203.Supported&&previous203.SupportsFamily&&previous203.UpdateAvailable&&
+        var previous204=host with{FileVersion="2.0.4.0"};
+        Expect(previous204.HasV2&&previous204.Supported&&previous204.SupportsFamily&&previous204.UpdateAvailable&&
+            previous203.HasV2&&previous203.Supported&&previous203.SupportsFamily&&previous203.UpdateAvailable&&
             previous202.HasV2&&previous202.Supported&&previous202.SupportsFamily&&previous202.UpdateAvailable&&
             previous.HasV2&&previous.Supported&&previous.SupportsFamily&&previous.UpdateAvailable&&
             host.HasV2&&host.Supported&&host.SupportsFamily&&host.UpdateAvailable&&current.HasV2&&current.Supported&&

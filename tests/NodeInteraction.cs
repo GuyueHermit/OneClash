@@ -30,6 +30,30 @@ internal static partial class Program
         catalog.Nodes["Pool"]=new("Pool","LoadBalance",names,"");
         catalog.Nodes["GLOBAL"]=new("GLOBAL","Selector",["Group","Pool"],"Group");
         catalog.Nodes["Wrapper"]=new("Wrapper","Selector",["Group","Pool"],"Group");
+        foreach(var sample in new[]{"recommended","full"})
+        {
+            var body=File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"fixtures","onevpn",sample+".yaml"));
+            var built=Configuration.Build(Single(body),new Preferences{Transport=Transport.Local},0,new string('k',40),probe:true).Catalog;
+            Expect(built.UnreferencedNodes().Count==0,$"W04 standard OneVPN {sample} profile shows no empty ungrouped entry");
+        }
+        var fallback=Configuration.Build(Single("""
+            proxies:
+              - {name: A, type: http, server: 127.0.0.1, port: 1}
+            rules: ['MATCH,DIRECT']
+            """),new Preferences{Transport=Transport.Local},0,new string('k',40),probe:true).Catalog;
+        Expect(fallback.Nodes.ContainsKey("节点选择")&&fallback.UnreferencedNodes().Count==0,
+            "W04 the generated no-group fallback references every ordinary node");
+        var looseNodes=Catalog.Empty with {Nodes=new Dictionary<string,Node>{
+            ["A"]=new("A","http",[],""),["B"]=new("B","http",[],""),
+            ["GLOBAL"]=new("GLOBAL","Selector",["A","B"],"A"),
+            ["Visible"]=new("Visible","Selector",["A"],"A"),
+            ["Hidden"]=new("Hidden","Selector",["B"],"B",Hidden:true),
+            ["DIRECT"]=new("DIRECT","Direct",[],""),
+            ["HiddenNode"]=new("HiddenNode","http",[],"",Hidden:true),
+            ["Solo"]=new("Solo","http",[],"")
+        }};
+        Expect(looseNodes.UnreferencedNodes().Select(n=>n.Name).SequenceEqual(["Solo"]),
+            "W04 only ordinary nodes unreferenced by any non-built-in group become ungrouped; built-in and hidden entries stay out");
         var p=Single(Fixture()) with {Selection=new(){{"Group",selected}}};
         var state=new ClientState();
         for(int i=0;i<31;i++)state=state.Put(p with{Id=Guid.NewGuid().ToString("N"),Title="测试订阅 "+(i+1)});
@@ -118,12 +142,30 @@ internal static partial class Program
                 AutomationProperties.GetItemStatus(GroupButton("Group"))=="已收起"&&
                 AutomationProperties.GetItemStatus(GroupButton("Pool"))=="已展开",
                 "W04 clicking a collapsed group card expands it inline and closes the previous one");
+            Search().Text="线路 000";Layout();
+            Expect(Label("nodes.delay")=="测延迟 · 9 项",
+                "W04 the expanded group exposes only its own filtered latency targets");
             Click(GroupButton("Pool"));
             Expect(visit.Group=="Pool"&&!visit.Expanded&&ExpandedName()==""&&
-                !Children<Button>(shell.Root).Any(b=>b.IsVisible&&AutomationProperties.GetAutomationId(b)?.StartsWith("node.choose.")==true),
-                "W04 clicking the expanded group card again collapses it");
+                !Children<Button>(shell.Root).Any(b=>b.IsVisible&&AutomationProperties.GetAutomationId(b)?.StartsWith("node.choose.")==true)&&
+                Search().Text=="线路 000"&&Label("nodes.delay")=="测延迟 · 0 项"&&!Button("nodes.delay").IsEnabled&&
+                Button("nodes.measure").IsEnabled,
+                "W04 collapsing keeps the group name and filter but clears every measurement target");
+            Click(Button("nodes.measure"));
+            var blockedTests=Children<Button>(shell.Root).Where(b=>b.IsVisible&&Children<TextBlock>(b).Any(t=>t.Text is "综合测速" or "下载测速")).ToArray();
+            Expect(blockedTests.Length==2&&blockedTests.All(b=>!b.IsEnabled)&&
+                Children<Button>(shell.Root).Any(b=>b.IsVisible&&Children<TextBlock>(b).Any(t=>t.Text.StartsWith("上次结果"))),
+                "W04 aggregate and download entries are disabled while the history menu stays reachable");
+            Expect(shell.HandleKey(new(Key.Escape)),"W04 the measurement menu closes with Escape");Layout();
+            Invoke("DispatchAction",ShortcutAction.Test);Layout();
+            Expect(!c.Testing&&Label("nodes.delay")=="测延迟 · 0 项",
+                "W04 the latency shortcut shares the collapsed empty-target condition");
+            Click(GroupButton("Pool"));
+            Expect(visit.Group=="Pool"&&visit.Expanded&&Search().Text=="线路 000"&&Label("nodes.delay")=="测延迟 · 9 项",
+                "W04 re-expanding restores the previous filter and its targets");
             Click(GroupButton("Group"));
-            Expect(visit.Group=="Group"&&visit.Expanded&&ExpandedName()=="策略组 · Group","W04 a collapsed card expands again");
+            Expect(visit.Group=="Group"&&visit.Expanded&&ExpandedName()=="策略组 · Group"&&Search().Text==""&&Label("nodes.delay")=="测延迟 · 1000 项",
+                "W04 switching groups measures only the newly expanded group and its filter");
             Search().Text="线路 0";Layout();
             List().ScrollToVerticalOffset(570);Layout();
             var savedOffset=List().VerticalOffset;
@@ -364,6 +406,62 @@ internal static partial class Program
             c.Catalog.Nodes["GLOBAL"]=globalNode;
             stateProperty.SetValue(c,previousState);
             shell.Go(Section.Nodes);Layout();
+
+            shell.Go(Section.Home);Layout();shell.Go(Section.Nodes);Layout();
+            Expect(!Children<Button>(shell.Root).Any(b=>b.IsVisible&&AutomationProperties.GetName(b)=="未分组节点"),
+                "W04 no empty ungrouped entry appears when every node is referenced");
+            var originalPool=c.Catalog.Nodes["Pool"];
+            c.Catalog.Nodes["Solo"]=new("Solo","http",[],"");
+            c.Catalog.Nodes["Linked"]=new("Linked","http",[],"");
+            c.Catalog.Nodes["Pool"]=originalPool with{Members=[..originalPool.Members,"Linked"]};
+            shell.Go(Section.Home);Layout();shell.Go(Section.Nodes);Layout();
+            var loose=Children<Button>(shell.Root).Single(b=>b.IsVisible&&AutomationProperties.GetName(b)=="未分组节点");
+            Expect(AutomationProperties.GetItemStatus(loose)=="已收起","W04 an omitted ordinary node exposes the collapsed ungrouped entry");
+            Click(loose);
+            var orphanChoices=Children<Button>(shell.Root).Where(b=>b.IsVisible&&AutomationProperties.GetAutomationId(b)?.StartsWith("node.choose.")==true).ToArray();
+            Expect(orphanChoices.Length==1&&AutomationProperties.GetName(orphanChoices[0]).Contains("Solo")&&
+                !Children<Button>(shell.Root).Any(b=>b.IsVisible&&AutomationProperties.GetName(b).Contains("Linked"))&&
+                AutomationProperties.GetName(Button("node.choose.0")).StartsWith("查看详情")&&
+                Label("nodes.delay")=="测延迟 · 1 项"&&Button("node.delay.0").IsEnabled,
+                "W04 the ungrouped entry lists only omitted nodes for browsing and latency testing");
+            Expect(!c.Catalog.Nodes.ContainsKey("未分组节点")&&!c.Catalog.Nodes["GLOBAL"].Members.Contains("Solo")&&
+                !c.Active!.Selection.ContainsKey("未分组节点"),
+                "W04 the ungrouped entry is UI-only and adds no kernel policy group or selection");
+            var soloKey=c.Catalog.StoreKey("Solo");
+            Click(Button("node.star.0"));
+            var waitStars=Environment.TickCount64;
+            while(!c.Active!.Stars.Contains(soloKey)&&Environment.TickCount64-waitStars<5000)await Task.Delay(20);
+            Layout();
+            Expect(c.Active.Stars.Contains(soloKey),
+                "W04 ungrouped nodes keep the existing favorites action");
+            shell.Go(Section.Home);Layout();shell.Go(Section.Nodes);Layout();
+            Expect(ExpandedName()=="未分组节点"&&AutomationProperties.GetItemStatus(Button("node.star.0"))=="已收藏",
+                "W04 the ungrouped favorite survives a page rebuild");
+            c.Catalog.Nodes.Remove("Solo");
+            shell.Go(Section.Home);Layout();shell.Go(Section.Nodes);Layout();
+            Expect(!Children<Button>(shell.Root).Any(b=>b.IsVisible&&AutomationProperties.GetName(b)=="未分组节点"),
+                "W04 the ungrouped entry disappears once no ordinary node is omitted");
+            c.Catalog.Nodes["Pool"]=originalPool;
+            c.Catalog.Nodes.Remove("Linked");
+
+            var activeGroup=c.Catalog.Nodes["Group"];
+            c.Catalog.Nodes["Group"]=activeGroup with{Members=[..activeGroup.Members,names[0]]};
+            Invoke("OpenGroup","Group",false);Layout();
+            Search().Text=names[0];Layout();
+            var whole=Button("node.choose.0");
+            var blankPoint=whole.TranslatePoint(new Point(whole.ActualWidth/2,whole.ActualHeight-8),shell.Root);
+            var blankHit=shell.Root.InputHitTest(blankPoint) as DependencyObject;
+            Expect(blankHit!=null&&(whole==blankHit||whole.IsAncestorOf(blankHit)),
+                "W04 a blank footer area of a node subcard hits the whole-card switch target");
+            Click(whole);
+            var waitChoice=Environment.TickCount64;
+            while(c.Active?.Selection.GetValueOrDefault("Group")!=names[0]&&Environment.TickCount64-waitChoice<5000)await Task.Delay(20);
+            Layout();
+            Expect(c.Active?.Selection.GetValueOrDefault("Group")==names[0]&&c.Catalog.Nodes["Group"].Now==names[0],
+                "W04 clicking the whole node subcard switches to that node");
+            shell.Go(Section.Home);Layout();shell.Go(Section.Nodes);Layout();
+            Expect(AutomationProperties.GetName(Button("node.choose.0")).StartsWith("已选中")&&Hit(Button("node.choose.0")),
+                "W04 the whole-card switch is reflected as the selected node after a page rebuild");
         }
         finally
         {

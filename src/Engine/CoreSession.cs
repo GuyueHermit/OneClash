@@ -171,8 +171,16 @@ internal sealed partial class CoreSession : IEngineSession
                 await candidate.DisposeAsync();
                 if(released&&_closed==0)
                 {
-                    using var restore=new CancellationTokenSource(TimeSpan.FromSeconds(15));
-                    try{_link=await Open(old,_profile,_prefs,restore.Token);}
+                    try
+                    {
+                        if(_tun)
+                            _link=await TunHealth.Recover(ct=>Open(old,_profile,_prefs,ct),_lifetime.Token);
+                        else
+                        {
+                            using var restore=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                            _link=await Open(old,_profile,_prefs,restore.Token);
+                        }
+                    }
                     catch
                     {
                         Lost(old);

@@ -66,6 +66,63 @@ public final class MobileChecks extends Activity {
         ok(filtered!=null&&filtered.toString().equals(expected.toString())&&safe.toString().equals(originalSafe),
             "Android skips simple desktop process rules, preserves rule order and leaves the subscription untouched");
         VpnSafety.check(safe,false);
+        org.json.JSONObject steamReject=Util.object("mode","rule","rules",
+            new org.json.JSONArray().put("PROCESS-NAME,steam.exe,REJECT")
+                .put("PROCESS-PATH,/opt/steam/client,DIRECT").put("DOMAIN-SUFFIX,cn,DIRECT").put("MATCH,OneVPN"));
+        org.json.JSONArray steamRejectFiltered=VpnSafety.guarded(steamReject);
+        ok(steamRejectFiltered!=null&&steamRejectFiltered.toString().equals(
+            new org.json.JSONArray().put("DOMAIN-SUFFIX,cn,DIRECT").put("MATCH,OneVPN").toString()),
+            "S06 dotted desktop steam.exe with REJECT remains a confirmed desktop rule");
+        org.json.JSONArray block=new org.json.JSONArray()
+            .put("RULE-SET,onevpn-steam-download,DIRECT").put("RULE-SET,onevpn-steam,OneVPN")
+            .put("PROCESS-NAME,steam.exe,OneVPN").put("PROCESS-NAME,steamwebhelper.exe,OneVPN")
+            .put("PROCESS-NAME,steam,OneVPN").put("PROCESS-NAME,steamwebhelper,OneVPN")
+            .put("PROCESS-NAME,steam_osx,OneVPN")
+            .put("DOMAIN-SUFFIX,cn,DIRECT").put("RULE-SET,onevpn-geosite-cn,DIRECT").put("MATCH,OneVPN");
+        org.json.JSONObject blockPlan=Util.object("mode","rule","rules",block);
+        org.json.JSONArray blockFiltered=VpnSafety.guarded(blockPlan);
+        org.json.JSONArray expectedBlock=new org.json.JSONArray().put("RULE-SET,onevpn-steam-download,DIRECT")
+            .put("RULE-SET,onevpn-steam,OneVPN").put("DOMAIN-SUFFIX,cn,DIRECT")
+            .put("RULE-SET,onevpn-geosite-cn,DIRECT").put("MATCH,OneVPN");
+        ok(blockFiltered!=null&&blockFiltered.toString().equals(expectedBlock.toString()),
+            "S06 exact desktop Steam subscription block stays confirmed and other rules keep order");
+        for(String action:new String[]{"REJECT","OneVPN"}){
+            org.json.JSONObject app=Util.object("mode","rule",
+                "dns",Util.object("enhanced-mode","redir-host"),
+                "rules",new org.json.JSONArray().put("PROCESS-NAME,com.example.app,"+action).put("MATCH,DIRECT"));
+            String appOriginal=app.toString();
+            boolean appRefused=false;
+            try{VpnSafety.check(app,false);}catch(Util.Problem refusal){appRefused=VpnSafety.PROCESS.equals(refusal.getMessage());}
+            ok(VpnSafety.guarded(app)==null&&appRefused&&app.toString().equals(appOriginal),
+                "S06 unverified Android app "+action+" policy pauses rule mode instead of leaving only MATCH,DIRECT");
+            Profile profile=new Profile();
+            profile.body="proxies:\n  - {name: node, type: socks5, server: 127.0.0.1, port: 1080}\n"+
+                "proxy-groups:\n  - {name: OneVPN, type: select, proxies: [node]}\n"+
+                "rules:\n  - PROCESS-NAME,com.example.app,"+action+"\n  - MATCH,DIRECT\n";
+            Config.Index appIndex=Config.index(profile);
+            boolean modeRefused=false;
+            try{VpnSafety.checkMode("rule",appIndex.processRules&&!appIndex.guarded,false);}
+            catch(Util.Problem refusal){modeRefused=VpnSafety.PROCESS.equals(refusal.getMessage());}
+            ok(appIndex.processRules&&!appIndex.guarded&&modeRefused,
+                "S06 index and online rule switch keep unverified app "+action+" policy unguarded");
+        }
+        for(String appPath:new String[]{"/data/app/com.example.app/base.apk","/data/user/0/com.example.app/files/x"}){
+            org.json.JSONObject pathPlan=Util.object("mode","rule","rules",
+                new org.json.JSONArray().put("PROCESS-PATH,"+appPath+",OneVPN").put("MATCH,DIRECT"));
+            boolean pathRefused=false;
+            try{VpnSafety.check(pathPlan,false);}catch(Util.Problem refusal){pathRefused=VpnSafety.PROCESS.equals(refusal.getMessage());}
+            ok(VpnSafety.guarded(pathPlan)==null&&pathRefused,
+                "S06 unverified Android app path pauses rule mode: "+appPath);
+        }
+        Profile desktopProfile=new Profile();
+        desktopProfile.body="proxies:\n  - {name: node, type: socks5, server: 127.0.0.1, port: 1080}\n"+
+            "proxy-groups:\n  - {name: OneVPN, type: select, proxies: [node]}\n"+
+            "rules:\n  - PROCESS-NAME,steam.exe,OneVPN\n  - PROCESS-PATH,/opt/steam/client,DIRECT\n"+
+            "  - DOMAIN-SUFFIX,cn,DIRECT\n  - MATCH,OneVPN\n";
+        Config.Index desktop=Config.index(desktopProfile);
+        VpnSafety.checkMode("rule",desktop.processRules&&!desktop.guarded,false);
+        ok(desktop.processRules&&desktop.guarded,
+            "S06 index keeps confirmed desktop rules guarded so online rule mode stays available");
         for(String unsupported:new String[]{"PROCESS-NAME-REGEX,^steam$,OneVPN","PROCESS-PATH-WILDCARD,/opt/*,OneVPN",
             "PROCESS-NAME,steam.exe,OneVPN,no-resolve"}){
             org.json.JSONObject negative=Util.object("mode","rule","rules",
